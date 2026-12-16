@@ -115,17 +115,43 @@ func TestDatabaseSwitchRejectsNewMigrationAtAdmissionAndCutover(t *testing.T) {
 	}
 	// A migration can start and fail during restore without promoting its code.
 	fx.release("", 50*time.Second, state.AppTaskFailed)
-	sw.Phase, sw.LeaseToken = state.DatabaseSwitchSwitching, uuid.NewString()
-	if _, err := pool.Exec(ctx, "UPDATE release_database_switches SET phase=$2,lease_token=$3,lease_until=clock_timestamp()+interval '1 minute' WHERE id=$1",
-		sw.ID, sw.Phase, sw.LeaseToken); err != nil {
+	legacy, err := pool.Exec(ctx, "UPDATE release_database_switches SET lease_token='legacy-worker',lease_until=clock_timestamp()+interval '1 minute' WHERE id=$1", sw.ID)
+	if err != nil || legacy.RowsAffected() != 0 {
+		t.Fatalf("legacy claim was not skipped: %v %v", legacy, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE release_database_switches SET phase=$2 WHERE id=$1", sw.ID, state.DatabaseSwitchSwitching); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().UTC()
+	due, err := store.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(time.Minute), 1)
+	if err != nil || len(due) != 1 || due[0].ID != sw.ID {
+		t.Fatalf("upgraded worker could not lease reserved switch: %+v %v", due, err)
+	}
+	sw = due[0]
 	if err := store.MarkDeploymentLive(state.WithDatabaseSwitchLease(ctx, sw), sw.TargetDeploymentID); !errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
 		t.Fatalf("stale promotion returned %v", err)
 	}
 	live, err := store.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
 	if err != nil || live.ID != sw.FromDeploymentID {
 		t.Fatalf("stale promotion changed live release to %s: %v", live.ID, err)
+	}
+
+	// Confirm a fresh review in this fixture, then exercise the real publication.
+	if _, err := pool.Exec(ctx, "UPDATE release_database_switch_recoveries SET release_review_hash=$2 WHERE switch_id=$1", sw.ID, planHash()); err != nil {
+		t.Fatal(err)
+	}
+	writeCtx := state.WithDatabaseSwitchLease(ctx, sw)
+	if err := store.MarkDeploymentLive(writeCtx, sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if owns, err := store.OwnsDatabaseSwitchPromotion(ctx, sw); err != nil || !owns {
+		t.Fatalf("switch-owned promotion is missing its receipt: %v %v", owns, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE deployments SET promoted_at=clock_timestamp()+interval '1 second' WHERE id=$1", sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if owns, err := store.OwnsDatabaseSwitchPromotion(ctx, sw); err != nil || owns {
+		t.Fatalf("receipt accepted a different serving period of the same deployment: %v %v", owns, err)
 	}
 }
 

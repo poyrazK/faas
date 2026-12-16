@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -234,6 +235,10 @@ func activationStep(step string, err error) error {
 func publishActivatedCutover(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover, sources []sqlc.ManagedPostgresBinding, now time.Time) (ActivatedCutover, error) {
 	n, err := q.ActivateManagedPostgresCutover(ctx, tx, sqlc.ActivateManagedPostgresCutoverParams{Now: healthTimestamp(now), ID: c.ID, AccountID: c.AccountID})
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.ConstraintName == "guard_reserved_database_switch_activation" {
+			return ActivatedCutover{}, activationBlocked(ActivationReleaseChanged)
+		}
 		return ActivatedCutover{}, activationStep("activate", err)
 	}
 	if n != 1 {

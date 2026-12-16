@@ -55,6 +55,7 @@ type Releases interface {
 	DeploymentByID(ctx context.Context, id string) (state.Deployment, error)
 	PrepareDeploymentRollback(ctx context.Context, appID, targetDeploymentID string) (state.Deployment, error)
 	MarkDeploymentLive(ctx context.Context, id string) error
+	OwnsDatabaseSwitchPromotion(ctx context.Context, sw state.DatabaseSwitch) (bool, error)
 }
 
 // Event names a step an Observer records.

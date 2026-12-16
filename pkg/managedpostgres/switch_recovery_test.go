@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -223,6 +224,18 @@ func TestSwitchRecoveryActivationIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := CutoverActivation{AccountID: c.AccountID, CutoverID: c.ID, FencedAt: fence.FencedAt, LiveDeploymentID: live.ID, Now: time.Now().UTC().Truncate(time.Microsecond)}
+	// Simulate a worker that reached activation with a lease from before the
+	// compatibility migration. It must fail even if it skips the Go checks.
+	_, err = s.catalog.Exec(ctx, "UPDATE managed_postgres_cutovers SET state='activated',verified_at=NULL WHERE id=$1", c.ID)
+	var guard *pgconn.PgError
+	if !errors.As(err, &guard) || guard.ConstraintName != "guard_reserved_database_switch_activation" {
+		t.Fatalf("old writer could activate without finalizing recovery: %v", err)
+	}
+	// This fixture starts with live code. Record the same epoch that a real
+	// DatabaseSwitch promotion writes in its traffic transaction.
+	if _, err := s.catalog.Exec(ctx, "WITH live AS (UPDATE deployments SET rollout_completed_at=coalesce(rollout_completed_at,clock_timestamp()) WHERE id=$2 RETURNING greatest(promoted_at,rollout_completed_at) AS epoch) UPDATE release_database_switches SET release_promotion_epoch=live.epoch FROM live WHERE id=$1", sw.ID, live.ID); err != nil {
+		t.Fatal(err)
+	}
 	// The binding transaction has marked the recovery active before it
 	// discovers that the drain isn't finished. Both writes must roll back.
 	_, err = s.ActivateCutover(ctx, a)

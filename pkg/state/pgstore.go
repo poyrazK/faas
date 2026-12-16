@@ -12097,6 +12097,9 @@ func (s *PgStore) markDeploymentLiveOnce(ctx context.Context, id string, fenceLa
 			 where id = $1`, id); err != nil {
 			return fmt.Errorf("state: mark stable deployment live: %w", err)
 		}
+		if err := recordDatabaseSwitchPromotionTx(ctx, tx, dep); err != nil {
+			return err
+		}
 		snap, policySnap, err := s.captureDeploymentOpenAPISnapshotTx(ctx, tx, dep)
 		if err != nil {
 			return err

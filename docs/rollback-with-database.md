@@ -125,6 +125,8 @@ refuses the switch with
 `restore_plan_changed` (HTTP 409). Review a fresh preview before trying again.
 If the migration tasks change after approval, Gregale stops the switch before
 promoting the target. The switch receipt reports `restore_plan_changed`.
+If another operation promotes the target during the restore, Gregale keeps
+that release in place and leaves the database bindings on the source.
 At the database limit a replacement requires the reviewed hash, even when
 the script sends `--acknowledge-releases`. Otherwise, scripts that omit the
 hash approve the plan calculated at request time.

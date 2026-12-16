@@ -219,7 +219,15 @@ func (s *PgStore) ClaimDueDatabaseSwitches(ctx context.Context, token string, no
 	if token == "" || !until.After(now) || limit <= 0 || limit > 1000 {
 		return nil, ErrInvalidArgument
 	}
-	rows, err := sqlc.New().ClaimDueReleaseDatabaseSwitches(ctx, s.pool, sqlc.ClaimDueReleaseDatabaseSwitchesParams{
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('faas.database_switch_recovery_worker','on',true)"); err != nil {
+		return nil, mapErr(err)
+	}
+	rows, err := sqlc.New().ClaimDueReleaseDatabaseSwitches(ctx, tx, sqlc.ClaimDueReleaseDatabaseSwitchesParams{
 		Token: token, LeaseUntil: pgTimestamptzUTC(until), Now: pgTimestamptzUTC(now), MaxRows: int32(limit)}) //nolint:gosec // bounded above
 	if err != nil {
 		return nil, mapErr(err)
@@ -231,6 +239,9 @@ func (s *PgStore) ClaimDueDatabaseSwitches(ctx context.Context, token string, no
 			return nil, err
 		}
 		out = append(out, sw)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, mapErr(err)
 	}
 	return out, nil
 }

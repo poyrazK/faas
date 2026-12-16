@@ -61,21 +61,22 @@ type DatabaseSwitchDrain struct {
 // UndoneDeploymentIDs are the deployments whose release commands the
 // restore undoes; none when the switch keeps the release.
 type DatabaseSwitch struct {
-	ID                   string
-	AccountID            string
-	AppID                string
-	Scope                string
-	FromDeploymentID     string
-	TargetDeploymentID   string
-	UndoneDeploymentIDs  []string
-	releaseReviewHash    string
-	SourceDatabaseID     string
-	TargetDatabaseID     string
-	TargetName           string
-	RestorePoint         time.Time
-	MigrationOperationID string
-	CutoverID            string
-	Phase                string
+	ID                    string
+	AccountID             string
+	AppID                 string
+	Scope                 string
+	FromDeploymentID      string
+	TargetDeploymentID    string
+	UndoneDeploymentIDs   []string
+	releaseReviewHash     string
+	releasePromotionEpoch *time.Time
+	SourceDatabaseID      string
+	TargetDatabaseID      string
+	TargetName            string
+	RestorePoint          time.Time
+	MigrationOperationID  string
+	CutoverID             string
+	Phase                 string
 	// HealthStatus tracks serving separately from the irreversible binding
 	// move. The catalog phase remains resuming while checks are pending.
 	HealthStatus      string
@@ -477,7 +478,7 @@ func copyDatabaseSwitch(sw DatabaseSwitch) DatabaseSwitch {
 	sw.Verification = copyVerification(sw.Verification)
 	sw.UndoneDeploymentIDs = append([]string{}, sw.UndoneDeploymentIDs...)
 	for _, p := range []**time.Time{&sw.CancelRequestedAt, &sw.FencedAt, &sw.DrainRequestedAt, &sw.ReleaseSwitchedAt,
-		&sw.ActivatedAt, &sw.FinishedAt, &sw.LeaseUntil} {
+		&sw.ActivatedAt, &sw.FinishedAt, &sw.LeaseUntil, &sw.releasePromotionEpoch} {
 		*p = utcTimePtr(*p)
 	}
 	return sw

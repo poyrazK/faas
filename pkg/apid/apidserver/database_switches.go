@@ -45,11 +45,12 @@ func (s *server) databaseSwitchDrain() (state.DatabaseSwitchDrainStore, bool) {
 func (s *server) databaseSwitchWorker() *databaseswitch.Worker {
 	switches, ok := s.databaseSwitchStore()
 	drain, drainOK := s.databaseSwitchDrain()
-	if !ok || !drainOK || s.managedPostgres == nil || s.managedPostgresCutovers == nil {
+	releases, releaseOK := s.store.(databaseswitch.Releases)
+	if !ok || !drainOK || !releaseOK || s.managedPostgres == nil || s.managedPostgresCutovers == nil {
 		return nil
 	}
 	return &databaseswitch.Worker{
-		Store: switches, Drain: drain, Databases: s.managedPostgres, Cutovers: s.managedPostgresCutovers, Releases: s.store,
+		Store: switches, Drain: drain, Databases: s.managedPostgres, Cutovers: s.managedPostgresCutovers, Releases: releases,
 		MigrationTargets: s.managedPostgres,
 		InvalidateSnapshots: func(ctx context.Context, appID string) error {
 			_, err := state.InvalidateAppSnapshots(ctx, s.store, appID)

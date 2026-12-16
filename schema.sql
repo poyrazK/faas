@@ -9449,6 +9449,22 @@ $$;
 
 
 --
+-- Name: database_switch_owns_release(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.database_switch_owns_release(uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM release_database_switches sw JOIN deployments d ON d.id = sw.target_deployment_id
+        WHERE sw.id = $1 AND d.app_id = sw.app_id AND d.deleted_at IS NULL
+          AND d.status = 'live' AND d.traffic_percent = 100
+          AND greatest(d.promoted_at, d.rollout_completed_at) = sw.release_promotion_epoch
+    )
+$_$;
+
+
+--
 -- Name: default_api_key_org_role(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -22275,6 +22291,48 @@ END $$;
 
 
 --
+-- Name: guard_reserved_database_switch_activation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_reserved_database_switch_activation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    recovery_activated_at timestamptz;
+BEGIN
+    IF NEW.state = 'activated' AND OLD.state IS DISTINCT FROM NEW.state THEN
+        SELECT activated_at INTO recovery_activated_at
+        FROM release_database_switch_recoveries WHERE switch_id = NEW.id;
+        IF FOUND AND (recovery_activated_at IS NULL OR NOT database_switch_owns_release(NEW.id)) THEN
+            RAISE check_violation USING CONSTRAINT = 'guard_reserved_database_switch_activation',
+                MESSAGE = 'the reserved database switch must own the live release and finalize its reservation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_reserved_database_switch_lease(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_reserved_database_switch_lease() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+       AND current_setting('faas.database_switch_recovery_worker', true) IS DISTINCT FROM 'on'
+       AND EXISTS (SELECT 1 FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
+    THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_retired_queue_invocation(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28086,6 +28144,25 @@ BEGIN
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: preserve_progressive_rollback(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_progressive_rollback() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->'progressive' = 'true'::jsonb
+       AND NEW.receipt->'progressive' IS DISTINCT FROM 'true'::jsonb
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_progressive_rollback',
+            MESSAGE = 'cannot remove the progressive rollback mode';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -69490,6 +69567,7 @@ CREATE TABLE public.release_database_switches (
     migration_lease_until timestamp with time zone,
     health_status text DEFAULT ''::text NOT NULL,
     verification jsonb,
+    release_promotion_epoch timestamp with time zone,
     CONSTRAINT release_database_switches_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 1000000))),
     CONSTRAINT release_database_switches_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT release_database_switches_check1 CHECK (((phase = ANY (ARRAY['completed'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -114528,6 +114606,20 @@ CREATE TRIGGER guard_release_event_routing_recovery BEFORE UPDATE OF state ON pu
 
 
 --
+-- Name: managed_postgres_cutovers guard_reserved_database_switch_activation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_reserved_database_switch_activation BEFORE UPDATE OF state ON public.managed_postgres_cutovers FOR EACH ROW EXECUTE FUNCTION public.guard_reserved_database_switch_activation();
+
+
+--
+-- Name: release_database_switches guard_reserved_database_switch_lease; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_reserved_database_switch_lease BEFORE UPDATE OF lease_token ON public.release_database_switches FOR EACH ROW EXECUTE FUNCTION public.guard_reserved_database_switch_lease();
+
+
+--
 -- Name: deployments guard_verified_project_rollback; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -116674,6 +116766,13 @@ CREATE TRIGGER postgres_capacity_target_mapping_guard BEFORE UPDATE ON public.po
 --
 
 CREATE TRIGGER pr_preview_set_account_trg BEFORE INSERT OR UPDATE OF root_app_id ON public.pr_preview_sets FOR EACH ROW EXECUTE FUNCTION public.pr_preview_set_account();
+
+
+--
+-- Name: deployment_rollback_operations preserve_progressive_rollback; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_progressive_rollback BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_progressive_rollback();
 
 
 --

@@ -101,6 +101,15 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 					t.Fatalf("old writer could remove the window: %v", err)
 				}
 			}
+			if scenario == "pass" {
+				// The previous worker replaces the public receipt on cutover.
+				// A basic progressive rollback must reject the write even without a regression guard.
+				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET status='complete', receipt=jsonb_build_object('id',id,'status','complete') WHERE id=$1", op.ID)
+				var check *pgconn.PgError
+				if !errors.As(err, &check) || check.ConstraintName != "preserve_progressive_rollback" {
+					t.Fatalf("old writer could complete the rollback without its stages: %v", err)
+				}
+			}
 			if scenario == "guard_pass" {
 				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET receipt=receipt-'guard_regressions' WHERE id=$1", op.ID)
 				var check *pgconn.PgError

@@ -256,6 +256,15 @@ func (w *Worker) switchOver(ctx context.Context, sw state.DatabaseSwitch) state.
 	if c.State == managedpostgres.CutoverActivated {
 		return w.activated(sw)
 	}
+	if !sw.KeepsRelease() {
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
+			return w.retry(sw, errorCode(err))
+		}
+		if !owns {
+			return w.beginAbort(sw, codeReleaseChanged, "The database switch no longer owns the serving release.")
+		}
+	}
 	if w.migrationActivationExpired(sw) {
 		return w.abortExpiredMigration(sw)
 	}
@@ -350,10 +359,23 @@ func (w *Worker) switchRelease(ctx context.Context, sw state.DatabaseSwitch) sta
 			}
 		}
 		if err := w.promoteRelease(ctx, sw, sw.TargetDeploymentID); err != nil {
-			if errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+			switch {
+			case errors.Is(err, state.ErrDatabaseSwitchReviewChanged):
 				return w.beginAbort(sw, api.CodeRestorePlanChanged, "The migration history changed after approval. Review a new restore plan.")
+			case errors.Is(err, state.ErrDatabaseSwitchPromotionChanged):
+				return w.beginAbort(sw, codeReleaseChanged, "Another release started serving after the switch was requested.")
+			default:
+				return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be made live: "+errorCode(err)+".")
 			}
-			return w.beginAbort(sw, codeReleaseSwitchFailed, "The rollback target could not be made live: "+errorCode(err)+".")
+		}
+	} else if !sw.KeepsRelease() {
+		// Only our own promotion can be resumed after a lost checkpoint.
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
+			return w.retry(sw, errorCode(err))
+		}
+		if !owns {
+			return w.beginAbort(sw, codeReleaseChanged, "The rollback target was promoted by another operation.")
 		}
 	}
 	at := w.now()
@@ -454,22 +476,19 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 			return w.activated(sw)
 		}
 	}
-	// A promotion can commit before its reply (or our progress save) is
-	// lost. Once we fenced the app, reconcile traffic rather than using the
-	// checkpoint as proof that the code change did not happen.
-	// A switch that keeps its release never changed the code, so there is
-	// no release to put back (ADR-20261023181931 amendment 3).
+	// Compensate only this switch's promotion, even if its progress save was lost.
 	if sw.FencedAt != nil && sw.FromDeploymentID != "" && !sw.KeepsRelease() {
-		live, err := w.Releases.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
-		if err != nil && !errors.Is(err, state.ErrNotFound) {
+		owns, err := w.Releases.OwnsDatabaseSwitchPromotion(ctx, sw)
+		if err != nil {
 			return w.retry(sw, errorCode(err))
 		}
-		if live.ID == sw.TargetDeploymentID {
+		if owns {
 			if _, err := w.prepareRelease(ctx, sw, sw.FromDeploymentID, sw.TargetDeploymentID); err != nil &&
 				!errors.Is(err, state.ErrRollbackTargetAlreadyLive) {
 				return w.retry(sw, errorCode(err))
 			}
-			if err := w.promoteRelease(ctx, sw, sw.FromDeploymentID); err != nil {
+			if err := w.promoteRelease(ctx, sw, sw.FromDeploymentID); err != nil &&
+				!errors.Is(err, state.ErrDatabaseSwitchPromotionChanged) {
 				return w.retry(sw, errorCode(err))
 			}
 		}

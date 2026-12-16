@@ -24,10 +24,7 @@ func (m *MemStore) checkPlainRollbackReleasesLocked(ctx context.Context, d Deplo
 		return err
 	}
 	if switching {
-		if switchLease.Phase == DatabaseSwitchSwitching && d.ID == switchLease.TargetDeploymentID {
-			return m.checkDatabaseSwitchReleaseReviewLocked(m.databaseSwitches[switchLease.ID])
-		}
-		return nil
+		return m.checkDatabaseSwitchPublicationLocked(switchLease, d)
 	}
 	review := m.plainRollbackReleaseReviews[d.ID]
 	if synchronous {
@@ -50,11 +47,7 @@ func checkPlainRollbackReleasesTx(ctx context.Context, tx pgx.Tx, d Deployment) 
 		return err
 	}
 	if switching {
-		// Compensation restores the original release even if the review drifted.
-		if switchLease.Phase != DatabaseSwitchSwitching || d.ID != switchLease.TargetDeploymentID {
-			return nil
-		}
-		return checkReservedDatabaseSwitchCutover(ctx, tx, switchLease)
+		return checkDatabaseSwitchPublicationTx(ctx, tx, switchLease, d)
 	}
 	var review []ReleaseRun
 	if !synchronous && len(raw) > 0 {

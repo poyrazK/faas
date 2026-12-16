@@ -11423,6 +11423,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		m.reactivateCronsForAppLocked(d.AppID)
 		d.MCPTaskMigrationOverride = false
 		m.putDeploymentLocked(id, d)
+		m.recordDatabaseSwitchPromotionLocked(ctx, m.deployments[id])
 		return nil
 	}
 
