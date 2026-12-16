@@ -151,7 +151,7 @@ const (
 )
 
 // SandboxDesktopRunsDocsURL documents runs.
-const SandboxDesktopRunsDocsURL = "https://gregale.dev/docs/sandboxes/desktop-runs"
+const SandboxDesktopRunsDocsURL = "https://gregale.dev/docs/mcp#desktops"
 
 // ValidateSandboxDesktopRunRequest says why r is not a run a desktop takes,
 // or "". It fills MaxSteps's default.

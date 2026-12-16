@@ -91,13 +91,14 @@ func TestSandboxDesktopRunLifecycle(t *testing.T) {
 		t.Fatalf("second claim = %+v, %v, %v", c, found, err)
 	}
 	answer := "42 leads exported"
-	usage.Calls, usage.InputTokens = 2, 300
+	// Each report carries only the usage since the last one; the run sums them.
+	usage.Calls, usage.InputTokens = 1, 300
 	if ok, err := s.FinishClaimedSandboxDesktopRun(ctx, c, agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: usage}); err != nil || !ok {
 		t.Fatalf("finish = %v, %v", ok, err)
 	}
 	run, err = s.GetSandboxDesktopRun(ctx, account, sb.ID, id)
 	if err != nil || run.State != api.SandboxDesktopRunSucceeded || run.Answer == nil || *run.Answer != answer ||
-		run.FinishedAt == nil || run.Usage.Calls != 2 {
+		run.FinishedAt == nil || run.Usage.Calls != 2 || run.Usage.InputTokens != 400 {
 		t.Fatalf("finished = %+v, %v", run, err)
 	}
 	if active, err := s.ActiveSandboxDesktopRun(ctx, sb.ID); err != nil || active != "" {
