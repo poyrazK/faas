@@ -10,6 +10,7 @@ import {
   SandboxNotFoundError,
   TimeoutError,
   UnsupportedError,
+  VolumeVersionBehindError,
 } from './errors.js';
 
 export const DEFAULT_API_BASE = 'https://api.gregale.dev';
@@ -43,6 +44,8 @@ export function toSandboxError(err: unknown, what: string): unknown {
       return new SandboxNotFoundError(detail);
     case err.code === 'sandbox_entry_not_found' || err.status === 404:
       return new NotFoundError(detail);
+    case err.code === 'sandbox_volume_version_behind':
+      return new VolumeVersionBehindError(detail);
     case err.code === 'sandbox_unsupported':
       return new UnsupportedError(what, err.message);
     case err.status === 429 || err.code === 'agent_limit':

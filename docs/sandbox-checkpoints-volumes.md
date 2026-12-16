@@ -153,6 +153,12 @@ code as its outcome. You choose what happens next:
   From the API, `POST /v1/sandboxes/{id}/resume` with
   `{"accept_older_volume_versions": true}`. From the Agents SDK,
   `client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } })`.
+  From the E2B-compatible SDKs,
+  `Sandbox.connect(id, { acceptOlderVolumeVersions: true })` (TypeScript) or
+  `Sandbox.connect(id, accept_older_volume_versions=True)` (Python); without
+  it, `connect` raises `VolumeVersionBehindError`
+  (`VolumeVersionBehindException` in Python). The MCP tool
+  `gregale_resume_sandbox` takes `accept_older_volume_versions`.
 - **Delete** the session.
 
 A call to a paused session's ports or files never accepts on your behalf. The

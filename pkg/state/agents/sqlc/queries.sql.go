@@ -2558,6 +2558,25 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 	return i, err
 }
 
+const countSandboxSessionsVolumeBehind = `-- name: CountSandboxSessionsVolumeBehind :one
+SELECT count(DISTINCT a.session_id)::bigint AS sessions
+  FROM sandbox_session_volume_attachments a
+  JOIN sandbox_sessions s ON s.id = a.session_id
+ WHERE s.state = 'paused' AND a.mode = 'rw'
+   AND a.pause_version_missing_at <= now() - make_interval(secs => $1::double precision)
+   AND (a.older_version_accepted_at IS NULL OR a.older_version_accepted_at < a.pause_version_missing_at)
+`
+
+// Paused writers whose resume waits for the owner to accept an older named
+// volume version (ADR-20261209094558 amendment 1): the sessions
+// SandboxResumeVolumeBehind answers true for, counted for agentd's gauge.
+func (q *Queries) CountSandboxSessionsVolumeBehind(ctx context.Context, db DBTX, waitSeconds float64) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxSessionsVolumeBehind, waitSeconds)
+	var sessions int64
+	err := row.Scan(&sessions)
+	return sessions, err
+}
+
 const createHumanInput = `-- name: CreateHumanInput :one
 INSERT INTO agent_human_inputs (account_id, app_id, org_id, app_slug, endpoint_id, thread_id, tool_call_id, issued_at,
  issuer_org, issuer_account, issuer_revision, definition, created_at, expires_at)
