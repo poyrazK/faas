@@ -112,9 +112,10 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 # Railpack is compiled from its checksum-pinned source with the image's Go
 # 1.26.12 toolchain, so the binary never carries an older upstream Go
 # standard library. Railpack 0.46.1's own go.mod already requires patched
-# x/net v0.63.0, x/crypto v0.60.0, containerd v2.4.3 and otel v1.48.0, newer
-# than the floors the BuildKit build forces, so nothing is forced here (that
-# would downgrade them). The checks below are floors read from the binary's
+# x/crypto v0.60.0, containerd v2.4.3 and otel v1.48.0, so those are not
+# forced here (that could downgrade them). Its x/net v0.63.0 predates the
+# GO-2026-7052 fix, so x/net alone is raised to v0.64.0 before the tidy.
+# The checks below are floors read from the binary's
 # exact module lines: the build fails if a later Railpack selects anything
 # older (or drops a module the floor names), and newer versions pass.
 FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS railpack-build
@@ -137,6 +138,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
       tar -xzf /tmp/railpack-source.tgz --strip-components=1 -C /src/railpack && \
       rm /tmp/railpack-source.tgz && \
       go mod edit -go=1.26.12 && \
+      go mod edit -require=golang.org/x/net@v0.64.0 && \
       GOTOOLCHAIN=local go mod tidy && \
       GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
         GOMAXPROCS=2 GOMEMLIMIT=2GiB GOGC=10 \
@@ -145,7 +147,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
           -o /out/railpack ./cmd/cli && \
       go version -m /out/railpack | tee /tmp/railpack-build-info && \
       grep -q '^/out/railpack: go1.26.12$' /tmp/railpack-build-info && \
-      for floor in golang.org/x/net@v0.63.0 golang.org/x/crypto@v0.60.0 \
+      for floor in golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 \
           github.com/containerd/containerd/v2@v2.4.3 \
           go.opentelemetry.io/otel/sdk@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0; do \
         mod="${floor%@*}"; want="${floor#*@}"; \
@@ -178,7 +180,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       go mod edit -go=1.26.12 && \
       go mod edit -require=github.com/opencontainers/cgroups@v${RUNC_CGROUPS_VERSION} && \
       go mod edit -require=github.com/cilium/ebpf@v${RUNC_EBPF_VERSION} && \
-      go mod edit -require=golang.org/x/net@v0.60.0 && \
+      go mod edit -require=golang.org/x/net@v0.64.0 && \
       go mod download && \
       CGO_ENABLED=1 GOOS=linux GOARCH=${TARGETARCH} \
         go build -mod=mod -trimpath -buildmode=pie \
@@ -186,7 +188,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
           -ldflags "-linkmode external -extldflags -static-pie -X main.gitCommit=v${RUNC_VERSION}" \
           -o /out/runc . && \
       go version -m /out/runc | tee /tmp/runc-build-info && \
-      grep -q 'golang.org/x/net.*v0.60.0' /tmp/runc-build-info && \
+      grep -q 'golang.org/x/net.*v0.64.0' /tmp/runc-build-info && \
       ! grep -Eq 'v0.50.0|go1.25.12|go1.26.6' /tmp/runc-build-info
 
 # BuildKit's server has a deliberately strict session liveness check. The
@@ -223,8 +225,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
       rm /tmp/buildkit-source.tgz && \
       git apply /tmp/buildkit-session-health.patch /tmp/buildkit-frontend-startup.patch && \
       go mod edit -require=github.com/moby/go-archive@v${GO_ARCHIVE_VERSION} && \
-      go mod edit -require=golang.org/x/net@v0.60.0 && \
-      go mod edit -require=golang.org/x/crypto@v0.57.0 && \
+      go mod edit -require=golang.org/x/net@v0.64.0 && \
+      go mod edit -require=golang.org/x/crypto@v0.60.0 && \
       go mod edit -require=google.golang.org/grpc@v${BUILDKIT_GRPC_VERSION} && \
       go mod edit -require=github.com/klauspost/compress@v${BUILDKIT_COMPRESS_VERSION} && \
       go mod edit -require=github.com/containerd/containerd/v2@v${CONTAINERD_VERSION} && \
