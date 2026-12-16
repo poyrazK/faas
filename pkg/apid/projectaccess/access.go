@@ -160,7 +160,7 @@ func authorize(r *http.Request, store Store, audit authz.AuditEmitter, actor sta
 	if !ok {
 		return zero, member, fence, api.ErrCapacity("project access requires an authenticated principal")
 	}
-	foreignKey := key != nil && key.OrgID != "" && key.OrgID != org.ID && !appaccess.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)
+	foreignKey := key != nil && key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)
 	if org.DeletedPending || org.Status == state.OrgStatusDeletedPending || key != nil && key.AppID != "" || foreignKey {
 		return zero, member, fence, lookupProblem(state.ErrNotFound)
 	}

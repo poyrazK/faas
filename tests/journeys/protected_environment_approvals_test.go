@@ -9,13 +9,19 @@ import (
 )
 
 // TestProtectedEnvironmentApprovals (ADR-20261205155648): in an
-// organization's protected production environment, a developer key's deploy
-// builds and waits staged without traffic; the developer cannot approve it,
-// and an owner's approval starts it. The organization's owner deploys there
-// directly. Skips while protected_environment_approvals is off for the
-// account (the change routes answer 404).
+// organization's protected production environment, a developer's key deploy
+// builds and waits staged without traffic; the key cannot approve it, and
+// the owner's approval starts it. The owner deploys there directly from the
+// CLI login (amendment 3). The developer is the second account
+// (GREGALE_E2E_OTHER_TOKEN): a change requested with a key the owner minted
+// would be the owner's own, which the owner may not approve. Skips while
+// protected_environment_approvals is off for the account (the change routes
+// answer 404).
 func TestProtectedEnvironmentApprovals(t *testing.T) {
 	tg := needs(t, tierFull, true)
+	if tg.otherToken == "" {
+		t.Skip("needs a second account as the developer: set GREGALE_E2E_OTHER_TOKEN")
+	}
 	t.Parallel()
 	org := tg.slug("apr-org")
 	project := tg.slug("apr")
@@ -78,13 +84,33 @@ func TestProtectedEnvironmentApprovals(t *testing.T) {
 	s.step("protect_production", func(t *testing.T) {
 		res := tg.run(t, time.Minute, "--org", org, "environment", "change", "list", project, "production")
 		if res.exit != 0 && strings.Contains(res.problem(), "not_found") {
+			s.blocked = "protect_production" // the later steps assume holds
 			t.Skip("protected environment approvals are off for this account")
 		}
 		tg.ok(t, time.Minute, "--org", org, "environment", "protect", "production", "--project", project)
 	})
 
+	s.step("developer_joins", func(t *testing.T) {
+		email := str(object(t, tg.runAs(t, tg.otherToken, time.Minute, "whoami").stdout), "email")
+		if email == "" {
+			t.Fatal("whoami for the second account printed no email")
+		}
+		inv := object(t, tg.ok(t, time.Minute, "org", "members", "invite", "--org", org, "--email", email, "--role", "developer", "--no-email").stdout)
+		token := str(inv, "token")
+		if token == "" {
+			t.Fatalf("invite printed no token: %s", compact(inv))
+		}
+		tg.addSensitive(token)
+		if res := tg.runAs(t, tg.otherToken, time.Minute, "org", "invitation", "accept", token); res.exit != 0 {
+			t.Fatalf("second account could not accept (exit %d): %s", res.exit, tg.redact(res.problem()))
+		}
+	})
+
 	s.step("developer_key", func(t *testing.T) {
-		res := tg.ok(t, time.Minute, "org", "keys", "add", "--org", org, "--label", tg.slug("apr-dev"), "--role", "developer")
+		res := tg.runAs(t, tg.otherToken, time.Minute, "org", "keys", "add", "--org", org, "--label", tg.slug("apr-dev"), "--role", "developer")
+		if res.exit != 0 {
+			t.Fatalf("developer could not mint an org key (exit %d): %s", res.exit, tg.redact(res.problem()))
+		}
 		key = apiKeyRe.FindString(string(res.stdout))
 		keyID = str(object(t, res.stdout), "id")
 		if key == "" || keyID == "" {

@@ -175,11 +175,19 @@ The approvals journey found it on prod: an owner's
 The owner chose to let only that key through. A key labelled `cli-login`
 (a label no customer key may take, `reservedKeyLabelProblem`), bound to the
 caller's personal organization, with no app or project limit, reaches a
-company organization's projects and apps with the caller's membership and
-role, as a browser session does. Every other key bound to the personal
-organization, MCP login keys and the holder's own keys included, still
-stops at it; company keys remain the way to give automation company access.
-Account inventories (`app list` without `--org`) do not change.
+company organization's projects, apps, buckets, secret groups and browser
+profiles with the caller's membership and role, as a browser session does,
+and app inventories list the company apps a session would see
+(`authmw.LoginKeyActsAsPerson`). On those resources every other key bound to
+the personal organization, MCP login keys and the holder's own keys
+included, still stops at it; company keys remain the way to give automation
+company access.
+
+Organization routes themselves (`/v1/orgs/{slug}/…`: members, keys,
+settings) already admit any key bound to the holder's personal organization
+(`keyMayActOnOrg`), and decision 4 counts any such key as the person
+(`keyActsAsHolder`). This amendment leaves both as they are; narrowing them
+to the login key is a separate decision.
 
 ## Rejected alternatives
 
