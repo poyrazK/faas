@@ -9,5 +9,9 @@ import type { FlagExperimentGuardrailSetting } from './FlagExperimentGuardrailSe
 export type FlagExperimentGuardrailSettings = {
   server_error_rate: FlagExperimentGuardrailSetting;
   p95_latency: FlagExperimentGuardrailSetting;
+  /**
+   * Present only when the AI cost guardrail is on; max_increase is relative.
+   */
+  ai_cost?: FlagExperimentGuardrailSetting;
 };
 
