@@ -35,6 +35,7 @@ from .filesystem import (
     WriteEntry,
     WriteInfo,
 )
+from .volume import Volume
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -88,6 +89,7 @@ __all__ = [
     "SandboxState",
     "SnapshotInfo",
     "CheckpointInfo",
+    "Volume",
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",

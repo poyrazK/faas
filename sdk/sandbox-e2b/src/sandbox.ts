@@ -8,6 +8,7 @@ import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
+import { controlCall, deleted } from './volume.js';
 
 /** The harness presets a template name may be. */
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
@@ -652,6 +653,24 @@ export class Sandbox {
     return metricsFrom(stats, opts.start, opts.end);
   }
 
+  /** Gregale only: this account's checkpoints, newest first. */
+  static async listCheckpoints(opts: ConnectionOpts = {}): Promise<CheckpointInfo[]> {
+    return (await controlCall<{ items: CheckpointInfo[] }>(opts, 'checkpoints', 'GET', '/v1/sandbox-checkpoints')).items;
+  }
+
+  /** Gregale only: one checkpoint by name or ID. */
+  static async getCheckpoint(name: string, opts: ConnectionOpts = {}): Promise<CheckpointInfo> {
+    return await controlCall<CheckpointInfo>(opts, `checkpoint ${name}`, 'GET', `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Gregale only: deletes a checkpoint and its stored memory and disk;
+   * false when there is none. Sessions started from it keep running.
+   */
+  static async deleteCheckpoint(name: string, opts: ConnectionOpts = {}): Promise<boolean> {
+    return await deleted(opts, `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, `checkpoint ${name}`);
+  }
+
   async getMcpUrl(): Promise<never> {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
   }
@@ -694,6 +713,12 @@ export type CheckpointInfo = {
   name: string;
   state: 'saving' | 'ready' | 'failed';
   error?: { code: string; message: string };
+  source_sandbox_id?: string;
+  labels?: Record<string, string>;
+  stored_bytes?: number;
+  shape?: { kind: string; preset: string; image?: string; ram_mb: number; vcpu?: number; network_mode: string; volume_gb?: number; browser?: boolean; docker?: boolean };
+  created_at?: string;
+  ready_at?: string;
 };
 
 function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {

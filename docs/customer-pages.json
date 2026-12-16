@@ -20,6 +20,7 @@
     {"path": "agent-approval-requests", "source": "docs/agent-approval-requests.md"},
     {"path": "agent-budget", "source": "docs/agent-budget.md"},
     {"path": "agent-budget-pricing", "source": "docs/agent-budget-pricing.md"},
+    {"path": "agent-guardrails", "source": "docs/agent-guardrails.md"},
     {"path": "agent-activity", "source": "docs/agent-activity.md"},
     {"path": "agent-undo", "source": "docs/agent-undo.md"},
     {"path": "ai-gateway", "source": "docs/ai-gateway.md"},
