@@ -581,7 +581,7 @@ CREATE TABLE sandbox_extractions (
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
--- ADR-20261215080439 §1–§7 (migration 20261216064316100).
+-- ADR-20261215080439 §1–§7 (migration 20261216191258100).
 CREATE TABLE sandbox_desktop_runs (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  session_id uuid NOT NULL,
