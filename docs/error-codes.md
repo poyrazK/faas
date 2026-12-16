@@ -4608,6 +4608,10 @@ HTTP 409 Conflict · Binding changed; Suggestion changed
 
 HTTP 409 Conflict · Split in flight; Undo in progress
 
+### `route_split_route_app`
+
+HTTP 409 Conflict · App serves a route of another app
+
 ### `route_split_rule_conflict`
 
 HTTP 409 Conflict · Rule conflicts with a route split
