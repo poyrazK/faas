@@ -46,6 +46,9 @@ type runFixture struct {
 	templateAccountID string
 	artifacts         sched.ExecutionRuntimeArtifacts
 	barrierRoot       string
+	// extraRuntimes are the runtimes besides node24 pinned to their own
+	// release base (FAAS_TEST_EXECUTION_BASE_<RUNTIME>).
+	extraRuntimes []api.ExecutionRuntime
 }
 
 func newRunFixture(t *testing.T) *runFixture { return newRunFixtureWithTemplates(t, false) }
@@ -184,6 +187,15 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 		"FAAS_EXECUTION_NODE24_KERNEL_KEY=" + kernelKey, "FAAS_EXECUTION_NODE24_BASE_KEY=" + baseKey,
 		"FAAS_EXECUTION_NODE24_LAYER_KEY=" + layerKey, "FAAS_EXECUTION_NODE24_FC_VERSION=" + os.Getenv("FAAS_TEST_FC_VERSION"),
 	}
+	var runtimes []api.ExecutionRuntime
+	if os.Getenv("FAAS_RUN_ENVIRONMENT_QUALIFICATION") != "1" {
+		// ADR-171 amendment 4: release mode pins each other runtime to its
+		// own release base so every offered runtime cold boots on the
+		// release bytes. Unset runtimes stay unconfigured.
+		var extra []string
+		runtimes, extra = stageExtraRuntimeBases(t, storageRoot, root, kernelKey, kernelDigest, initDigest)
+		env = append(env, extra...)
+	}
 	if os.Getenv("FAAS_RUN_ENVIRONMENT_QUALIFICATION") == "1" {
 		pythonBase := environmentPythonBase
 		if override := os.Getenv("FAAS_TEST_SYSTEM_ENVIRONMENT_BASE_REF"); override != "" {
@@ -277,7 +289,7 @@ func startRunFixtureWithServices(t *testing.T, templates bool, apidEnv []string,
 		t.Fatalf("fixture compute node: count=%d err=%v", len(nodes), err)
 	}
 	t.Logf("fixture: runtime=node24 kernel_sha256=%s base_sha256=%s guest_init_sha256=%s fc=%s catalog_empty_before_startup=true scan=fixture recovery=%s", kernelDigest, baseDigest, initDigest, os.Getenv("FAAS_TEST_FC_VERSION"), recovery)
-	return &runFixture{webhookRecipient: identity.Recipient(), h: h, client: api.NewClient(h.APIDURL, token), accountID: account.ID, runs: map[string]bool{}, root: root, storageRoot: storageRoot, nativeRoot: nativeRoot, templateAccountID: templateAccountID, barrierRoot: barrierRoot,
+	return &runFixture{webhookRecipient: identity.Recipient(), h: h, client: api.NewClient(h.APIDURL, token), accountID: account.ID, runs: map[string]bool{}, root: root, storageRoot: storageRoot, nativeRoot: nativeRoot, templateAccountID: templateAccountID, barrierRoot: barrierRoot, extraRuntimes: runtimes,
 		artifacts: sched.ExecutionRuntimeArtifacts{Architecture: "amd64", KernelDigest: kernelDigest, GuestExecutorDigest: initDigest, BaseImageDigest: baseDigest, KernelKey: kernelKey, BaseKey: baseKey, LayerKey: layerKey, FCVersion: os.Getenv("FAAS_TEST_FC_VERSION")},
 		identity:  sched.RuntimeSnapshotIdentity{FCVersion: os.Getenv("FAAS_TEST_FC_VERSION"), Runtime: api.ExecutionRuntimeNode24, Architecture: "amd64", KernelDigest: kernelDigest, GuestExecutorDigest: initDigest, BaseImageDigest: baseDigest, MemoryMB: 256, EphemeralDiskMB: 64, FormatVersion: sched.CurrentRuntimeSnapshotFormatVersion, NodeID: nodes[0].ID}}
 }
@@ -517,4 +529,37 @@ func (f *runFixture) waitGuestStarted(t *testing.T, id string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("guest produced no execution witness")
+}
+
+// stageExtraRuntimeBases stages FAAS_TEST_EXECUTION_BASE_<RUNTIME> for the
+// runtimes other than node24 and returns their schedd pins.
+func stageExtraRuntimeBases(t *testing.T, storageRoot, root, kernelKey, kernelDigest, initDigest string) ([]api.ExecutionRuntime, []string) {
+	t.Helper()
+	var runtimes []api.ExecutionRuntime
+	var env []string
+	for _, rt := range []api.ExecutionRuntime{api.ExecutionRuntimeNode22, api.ExecutionRuntimePython312, api.ExecutionRuntimePython313} {
+		up := strings.ToUpper(string(rt))
+		source := os.Getenv("FAAS_TEST_EXECUTION_BASE_" + up)
+		if source == "" {
+			continue
+		}
+		baseKey, layerKey := "base/runner-"+string(rt)+"-amd64.ext4", "layers/run-"+string(rt)+".ext4"
+		baseDigest := stageRunFile(t, source, filepath.Join(storageRoot, baseKey))
+		ref := "gregale.invalid/run-lifecycle-" + string(rt) + "@sha256:" + baseDigest
+		stageRunLayer(t, filepath.Join(storageRoot, layerKey), filepath.Join(root, "layer-"+string(rt)))
+		scan := filepath.Join(storageRoot, wire.ScanKeyForBaseKey(baseKey))
+		if err := os.MkdirAll(filepath.Dir(scan), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(scan, []byte(`{"image":"`+ref+`","findings":{"CRITICAL":0},"fix_available_findings":{"CRITICAL":0}}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		p := "FAAS_EXECUTION_" + up + "_"
+		env = append(env, "FAAS_DEPLOY_BASE_REF_"+up+"="+ref,
+			p+"ARCH=amd64", p+"KERNEL_DIGEST="+kernelDigest, p+"EXECUTOR_DIGEST="+initDigest, p+"BASE_DIGEST="+baseDigest,
+			p+"KERNEL_KEY="+kernelKey, p+"BASE_KEY="+baseKey, p+"LAYER_KEY="+layerKey, p+"FC_VERSION="+os.Getenv("FAAS_TEST_FC_VERSION"))
+		t.Logf("fixture: runtime=%s base_sha256=%s", rt, baseDigest)
+		runtimes = append(runtimes, rt)
+	}
+	return runtimes, env
 }
