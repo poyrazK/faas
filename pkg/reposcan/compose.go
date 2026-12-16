@@ -54,6 +54,17 @@ type composeCandidate struct {
 	ExtraHosts any `yaml:"extra_hosts"`
 	// Ulimits are set on the app process by the guest (ADR-20261208170000).
 	Ulimits any `yaml:"ulimits"`
+	// Sysctls, CapAdd, CapDrop, ShmSize, Tmpfs and the tmpfs-type Volumes
+	// are applied by the guest (ADR-20261213183620).
+	Sysctls any `yaml:"sysctls"`
+	CapAdd  any `yaml:"cap_add"`
+	CapDrop any `yaml:"cap_drop"`
+	ShmSize any `yaml:"shm_size"`
+	Tmpfs   any `yaml:"tmpfs"`
+	Volumes any `yaml:"volumes"`
+	// interpolationWarnings are keys left out because they could not be
+	// interpolated: keys the scan used to ignore never fail it.
+	interpolationWarnings []string
 	// Resources and replicas (ADR-20261023120000); deploy wins over the
 	// service-level keys.
 	Deploy   any `yaml:"deploy"`
@@ -279,6 +290,14 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 	)
 	warnings = append(warnings, linkWarnings...)
 	topSecrets, _ := rawDoc["secrets"].(map[string]any)
+	// file: paths are interpolated like configs, so `gregale deploy` reads
+	// the file Compose would (ADR-20261213183620). A value that cannot be
+	// interpolated keeps the raw definitions, as before.
+	if resolved, resolveErr := resolveComposeConfigDefinitions(topSecrets, composeEnv, ".", src); resolveErr == nil {
+		topSecrets = resolved
+	} else {
+		warnings = append(warnings, "reposcan: "+src+": secrets: "+resolveErr.Error())
+	}
 	rootConfigs, _ := rawDoc["configs"].(map[string]any)
 	topConfigs, err := resolveComposeConfigDefinitions(rootConfigs, composeEnv, ".", src)
 	if err != nil {
@@ -509,7 +528,7 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 				warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 			}
 		}
-		secretFiles, secretWarnings, err := composeSecretFiles(s.Secrets, topSecrets)
+		secretFiles, secretFileSources, secretWarnings, err := composeSecretFiles(s.Secrets, topSecrets)
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("reposcan: %s: %s: %w", src, name, err)
 		}
@@ -537,6 +556,13 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 		ulimits, ulimitWarning := composeServiceUlimits(s.Ulimits)
 		if ulimitWarning != "" {
 			warnings = append(warnings, "reposcan: "+src+": "+name+": "+ulimitWarning)
+		}
+		for _, warning := range s.interpolationWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
+		}
+		containerOptions, optionWarnings := composeContainerOptions(s)
+		for _, warning := range optionWarnings {
+			warnings = append(warnings, "reposcan: "+src+": "+name+": "+warning)
 		}
 		resources, resourceWarnings, err := composeResources(s)
 		if err != nil {
@@ -600,10 +626,12 @@ func detectCompose(fsys fs.FS) ([]workloadSeed, []Managed, []string, error) {
 			readinessCheck:      readinessCheck,
 			imageProcess:        process,
 			secretFiles:         secretFiles,
+			secretFileSources:   secretFileSources,
 			configFiles:         configFiles,
 			hostname:            hostname,
 			extraHosts:          extraHosts,
 			ulimits:             ulimits,
+			containerOptions:    containerOptions,
 			resources:           resources,
 			scaledToZero:        composeScaledToZero(s),
 			command:             command,

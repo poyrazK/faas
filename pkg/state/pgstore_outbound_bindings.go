@@ -28,6 +28,7 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 	var id, accountID pgtype.UUID
 	var dailyRequestLimit, aiDailyTokenLimit, aiDailyCostLimit, aiMonthlyCostLimit pgtype.Int8
 	var aiUserDailyTokenLimit, aiUserDailyCostLimit pgtype.Int8
+	var aiCustomerDailyTokenLimit, aiCustomerDailyCostLimit pgtype.Int8
 	var traceMaxCalls, traceMaxCost, traceMaxRepeats pgtype.Int8
 	var onlineEvalPercent pgtype.Int2
 	var semanticCache []byte
@@ -52,7 +53,7 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 		&offer.AIContentPolicy.Response.Secret, &offer.AIContentPolicy.Response.BlockedTerms,
 		&offer.AIContentPolicy.Response.Moderation, &traceMaxCalls, &traceMaxCost, &traceMaxRepeats, &onlineEvalPercent,
 		&offer.AIOnlineEvalJudgeIntegrationID, &offer.AIOnlineEvalModel, &offer.AIOnlineEvalRubric, &offer.AIQualityAlerts,
-		&semanticCache); err != nil {
+		&semanticCache, &aiCustomerDailyTokenLimit, &aiCustomerDailyCostLimit); err != nil {
 		return OutboundIntegrationOffer{}, mapErr(err)
 	}
 	if len(semanticCache) > 0 {
@@ -70,6 +71,8 @@ func scanOutboundOffer(row pgx.Row) (OutboundIntegrationOffer, error) {
 	}
 	offer.AIUserDailyTokenLimit = outboundAITokenLimit(aiUserDailyTokenLimit)
 	offer.AIUserDailyCostLimit = outboundAITokenLimit(aiUserDailyCostLimit)
+	offer.AICustomerDailyTokenLimit = outboundAITokenLimit(aiCustomerDailyTokenLimit)
+	offer.AICustomerDailyCostLimit = outboundAITokenLimit(aiCustomerDailyCostLimit)
 	offer.AIDailyTokenLimit = outboundAITokenLimit(aiDailyTokenLimit)
 	offer.AIDailyCostLimit = outboundAITokenLimit(aiDailyCostLimit)
 	offer.AIMonthlyCostLimit = outboundAITokenLimit(aiMonthlyCostLimit)
@@ -172,7 +175,8 @@ func (s *PgStore) ListOutboundIntegrationOffers(ctx context.Context, accountID s
 		       integration.ai_trace_max_repeated_tool_calls, integration.ai_online_eval_percent,
 		       COALESCE(integration.ai_online_eval_judge_integration_id::text, ''), COALESCE(integration.ai_online_eval_model, ''),
 		       COALESCE(integration.ai_online_eval_rubric, ''), integration.ai_quality_alerts,
-		       integration.ai_semantic_cache
+		       integration.ai_semantic_cache,
+		       integration.ai_customer_daily_token_limit, integration.ai_customer_daily_cost_limit_millicents
 		  FROM outbound_integrations integration
 		  JOIN accounts account ON account.id = integration.account_id
 		  LEFT JOIN outbound_integration_credentials credential

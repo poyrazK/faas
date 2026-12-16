@@ -25,11 +25,13 @@ from gregale_sandbox_e2b import (
     PtySize,
     Sandbox,
     SandboxException,
+    SandboxMetrics,
     VolumeAttach,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
     UnsupportedException,
+    VolumeVersionBehindException,
     WatchHandle,
     WriteEntry,
 )
@@ -68,6 +70,10 @@ class FakeGregale:
         self.kind = "ephemeral"
         self.links: List[Dict[str, Any]] = []
         self.controls: List[str] = []
+        # ADR-20261209094558 amendment 1: resume bodies and agentd's refusal.
+        self.resume_bodies: List[Dict[str, Any]] = []
+        self.refuse_resume = False
+        self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
         self.checkpoint_req: Optional[Dict[str, Any]] = None
         self.checkpoint_polls = 0
@@ -102,6 +108,8 @@ class FakeGregale:
             "created_at": "2026-11-05T00:00:00Z",
             "labels": {"team": "evals"},
         }
+        if self.outcome:
+            v["outcome"] = self.outcome
         if self.state in ("queued", "ready", "frozen"):
             v["token"] = "sbx-1"
             v["token_expires_at"] = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
@@ -137,7 +145,18 @@ class FakeGregale:
                     self.fork_req = json.loads(text)
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
+                if op == "/resume":
+                    req = json.loads(text) if text else {}
+                    self.resume_bodies.append(req)
+                    self.outcome = None
+                    if self.refuse_resume and not req.get("accept_older_volume_versions"):
+                        self.state = "paused"
+                        self.outcome = {"code": "sandbox_volume_version_behind", "message": "accept the older version"}
                 return js(202, self.view())
+            if path == f"{base}/browser/request-rules":
+                if method == "PUT":
+                    self.request_rules = json.loads(text)
+                return js(200, {**getattr(self, "request_rules", {}), "revision": 2, "applied_revision": 2, "hits": [{"id": "img", "hits": 3}]})
             if method == "POST" and path == f"{base}/actions":
                 self.actions.append(json.loads(text))
                 return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
@@ -302,6 +321,18 @@ class FakeGregale:
             return js(200, {})
         if key == "POST /workspace:persist":
             return js(200, {"snapshot_id": "snap-1"})
+        if key == "GET /stats":
+            if getattr(self, "stats_refusal", None):
+                status, code = self.stats_refusal
+                return js(status, {"code": code, "title": "x", "detail": "y"})
+            return js(200, {
+                "sandbox_id": ID, "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
+                "history": [
+                    {"at": "2026-12-14T16:00:00Z", "cpu_percent": 10, "memory_bytes": 100, "rx_bytes": 0, "tx_bytes": 0},
+                    {"at": "2026-12-14T16:00:05Z", "cpu_percent": 50, "memory_bytes": 200, "rx_bytes": 7, "tx_bytes": 9},
+                ],
+                "disk": {"used_bytes": 1000, "total_bytes": 4000, "at": "2026-12-14T16:00:05Z"},
+            })
         return js(404, {"code": "not_found"})
 
 
@@ -313,6 +344,26 @@ class ShimTest(unittest.TestCase):
         time_sleep = time.sleep
         self.addCleanup(setattr, time, "sleep", time_sleep)
         time.sleep = lambda s: None  # the fake starts queued; skip the backoff
+
+    # adr: 20261214155209 §2
+    def test_get_metrics_maps_live_stats(self) -> None:
+        sbx = Sandbox.create("base", **self.opts)
+        got = sbx.get_metrics()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[1], SandboxMetrics(
+            timestamp=datetime(2026, 12, 14, 16, 0, 5, tzinfo=timezone.utc), cpu_used_pct=50.0, cpu_count=2,
+            mem_used=200, mem_total=2048 * 1024 * 1024, disk_used=1000, disk_total=4000))
+        later = sbx.get_metrics(start=datetime(2026, 12, 14, 16, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(later), 1)
+        for refusal in ((409, "sandbox_not_ready"), (422, "sandbox_unsupported")):
+            self.fake.stats_refusal = refusal
+            self.assertEqual(sbx.get_metrics(), [], refusal)
+        self.fake.stats_refusal = (503, "internal")
+        with self.assertRaises(SandboxException):
+            sbx.get_metrics()
+        self.fake.stats_refusal = None
+        self.fake.state = "paused"
+        self.assertEqual(sbx.get_metrics(), [])
 
     # adr: 20261209094558 §1, §2
     def test_checkpoints_and_named_volumes(self) -> None:
@@ -469,6 +520,21 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.actions, [{"kind": "snapshot", "dialog": {"accept": True, "text": "Ada"}}])
         with self.assertRaises(InvalidArgumentException):
             sbx.browser_answer_dialog(False, "x")
+
+    def test_browser_request_rules(self) -> None:
+        # adr: 20261214102716 §3, §6
+        mock = {"id": "api", "url": "*://api.test/**", "action": "mock", "status": 201, "body": "[]"}
+        sbx = Sandbox.create("base", network="web", browser=True, request_rules=[mock], block_resource_types=["image"], **self.opts)
+        self.assertEqual(self.fake.created["request_rules"], [mock])
+        self.assertEqual(self.fake.created["block_resource_types"], ["image"])
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", block_resource_types=["image"], **self.opts)
+        out = sbx.set_browser_request_rules([{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}])
+        self.assertEqual(self.fake.request_rules, {"request_rules": [{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}]})
+        self.assertEqual(out["applied_revision"], 2)
+        self.assertEqual(sbx.browser_request_rules()["hits"], [{"id": "img", "hits": 3}])
+        sbx.set_browser_request_rules()
+        self.assertEqual(self.fake.request_rules, {}, "no arguments clear the rules")
 
     def test_browser_storage_state(self) -> None:
         # adr: 20261206194509 §5
@@ -753,6 +819,20 @@ class ShimTest(unittest.TestCase):
         forks = back.fork(1, metadata={"run": "a"})
         self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+
+    # adr: 20261209094558 amendment 1 — a resume refused because a written
+    # volume's newer copy went with its node raises at once; the flag sends
+    # the owner's acceptance.
+    def test_connect_needs_accept_for_an_older_volume_version(self) -> None:
+        sbx = Sandbox.create(kind="persistent", **self.opts)
+        sbx.beta_pause()
+        self.fake.refuse_resume = True
+        with self.assertRaisesRegex(VolumeVersionBehindException, "sandbox_volume_version_behind"):
+            Sandbox.connect(ID, **self.opts)
+        self.assertEqual(self.fake.state, "paused")
+        back = Sandbox.connect(ID, accept_older_volume_versions=True, **self.opts)
+        self.assertEqual(self.fake.resume_bodies, [{}, {"accept_older_volume_versions": True}])
+        self.assertTrue(back.is_running())
 
     # adr: 20261122132055 §1 — an answer whose call resumed the session
     # carries a fresh token, which the next calls use without reading the

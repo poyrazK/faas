@@ -135,6 +135,7 @@ func (m *Manager) coldBootSpecForWake(nc netns.Config, req WakeRequest, serviceD
 		ServiceDiscoveryIP:  serviceDiscoveryIP,
 		Networkless:         req.networkless(),
 		GuestMAC:            nc.GuestMAC,
+		IPv6:                nc.IPv6,
 		AppTask:             req.AppTaskOnly,
 		ExecutionGuest:      req.ExecutionOnly,
 		AgentInput:          req.agentRunOnly,

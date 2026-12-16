@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|pause|resume|fork|network|port-forward|rm> [args]"
-	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
+	sandboxSessionsUsage      = "usage: gregale sandbox session <create|open|checkout|exec|logs|doctor|attach|import|export|list|get|usage|stats|pause|resume|fork|network|port-forward|rm> [args]"
+	sandboxSessionCreateUsage = "usage: gregale sandbox session create [--count N] [--preset P | --template T] [--kind ephemeral|persistent] [--cli-app SLUG] [--ram-mb N] [--network MODE] [--egress-proxy NAME] [--browser [--record] [--max-actions N] [--profile NAME [--profile-org ORG] [--profile-mode read_write|read_only]]] [--locale TAG] [--timezone ZONE] [--geolocation LAT,LONG[,ACCURACY]] [--device NAME | --viewport WxH[@SCALE] [--mobile]] [--user-agent UA] [--capture-bodies] [--dialogs accept|dismiss|leave] [--request-rules FILE] [--block TYPES] [--storage-state FILE] [--credential ENV=GROUP/KEY@HOSTS]... [--credential-value ENV@HOSTS]... [--type-credential NAME=GROUP/KEY@SITES[:totp]]... [--type-credential-value NAME=ENV@SITES[:totp]]... [--checkpoint NAME] [--volume NAME:/path[:ro]]... [--lifetime DURATION] [--label K=V]..."
 	sandboxSessionListUsage   = "usage: gregale sandbox session list [--paused] [--state STATE] [--limit N]"
 	sandboxSessionPauseUsage  = "usage: gregale sandbox session pause <id> [--no-wait] [--wait-timeout D]"
-	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--no-wait] [--wait-timeout D]"
+	sandboxSessionResumeUsage = "usage: gregale sandbox session resume <id> [--accept-older-volume-versions] [--no-wait] [--wait-timeout D]"
 	sandboxSessionForkUsage   = "usage: gregale sandbox session fork <id> [--count N] [--kind ephemeral|persistent]"
 	sandboxSessionPollDefault = 2 * time.Second
 )
@@ -61,6 +61,10 @@ func cmdSandboxSessions(args []string) int {
 		return cmdSandboxSessionList(args[1:])
 	case subGet:
 		return cmdSandboxSessionGet(args[1:])
+	case "usage":
+		return cmdSandboxSessionUsage(args[1:])
+	case "stats":
+		return cmdSandboxSessionStats(args[1:])
 	case "pause":
 		return cmdSandboxSessionPauseResume(args[1:], true)
 	case "resume":
@@ -109,6 +113,8 @@ func cmdSandboxSessionCreate(args []string) int {
 	userAgent := fs.String("user-agent", "", "the browser's user agent, over the device's; {chrome} is its version")
 	captureBodies := fs.Bool("capture-bodies", false, "the browser also keeps response and request bodies in its network capture")
 	dialogs := fs.String("dialogs", "", "how the browser answers pages' JavaScript dialogs: accept, dismiss or leave (default: OK alerts, cancel questions)")
+	requestRules := fs.String("request-rules", "", "the browser's request rules from its first page: a JSON file (see sandbox browser rules)")
+	blockTypes := fs.String("block", "", "the browser blocks these resource types from its first page, comma-separated (e.g. image,media,font)")
 	docker := fs.Bool("docker", false, "start a Docker Engine in the session before it is ready (at least 1024 MB; raised to it when --ram-mb is unset)")
 	storageState := fs.String("storage-state", "", "load these logins (a Playwright storageState file) into the browser once it runs")
 	checkpoint := fs.String("checkpoint", "", "start from this checkpoint's memory and disk; it fixes the session's shape")
@@ -172,10 +178,16 @@ func cmdSandboxSessionCreate(args []string) int {
 		printCommandValidation(os.Stderr, "%v\n", err)
 		return 1
 	}
+	rules, err := sandboxRequestRulesInput(*requestRules, *blockTypes, os.Stdin)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
 	req := api.CreateSandboxRequest{Preset: *preset, Template: *template, Kind: *kind, CLIApp: *cliApp, RAMMB: *ramMB, Labels: labels,
 		Browser: *browser, Record: *record, MaxActions: *maxActions, LifetimeS: int((*lifetime + time.Second - 1) / time.Second),
 		Locale: *locale, Timezone: *timezone, Geolocation: geo, Device: *device, Viewport: vp, UserAgent: *userAgent,
-		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker}
+		CaptureBodies: *captureBodies, Dialogs: *dialogs, Credentials: creds, Docker: *docker,
+		RequestRules: rules.RequestRules, BlockResourceTypes: rules.BlockResourceTypes}
 	if *profile != "" {
 		req.BrowserProfile = &api.SandboxBrowserProfileRef{Name: *profile, Mode: *profileMode, Org: *profileOrg}
 	}
@@ -387,6 +399,46 @@ func cmdSandboxSessionGet(args []string) int {
 	return 0
 }
 
+// cmdSandboxSessionUsage prints a session's measured use and its unbilled
+// estimate (ADR-20261214155209 §1).
+func cmdSandboxSessionUsage(args []string) int {
+	if len(args) != 1 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox session usage <id>", "sandbox-sessions")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	u, err := client.SandboxUsage(context.Background(), args[0])
+	if err != nil {
+		return printErr("Could not read the sandbox session's usage", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(u))
+	}
+	printSandboxUsage(u)
+	return 0
+}
+
+func printSandboxUsage(u api.SandboxUsage) {
+	row := func(k, v string) { _, _ = fmt.Fprintf(osStdout, "%-10s %s\n", k+":", v) }
+	secs := func(s float64) string { return (time.Duration(s * float64(time.Second))).Round(time.Second).String() }
+	row("running", secs(u.RunningSeconds))
+	row("paused", fmt.Sprintf("%s (%s frozen)", secs(u.PausedSeconds), secs(u.FrozenSeconds)))
+	row("memory", fmt.Sprintf("%.4f GB-hours, peak %d MB", u.GBHours, u.PeakMemoryMB))
+	e := u.Estimate
+	row("estimate", fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour)))
+	switch {
+	case u.UpdatedAt == nil:
+		row("measured", "not yet (vmmd reports every minute)")
+	case u.Final:
+		row("measured", "final, "+u.UpdatedAt.UTC().Format(time.RFC3339))
+	default:
+		row("measured", "as of "+u.UpdatedAt.UTC().Format(time.RFC3339))
+	}
+}
+
 func printSandboxSession(s api.Sandbox) {
 	row := func(k, v string) {
 		if v != "" {
@@ -427,9 +479,14 @@ func cmdSandboxSessionPauseResume(args []string, pause bool) int {
 	if pause {
 		usage, verb, want = sandboxSessionPauseUsage, "pause", "paused"
 	}
-	flags, positional := splitArgsForFlags(args, "no-wait")
+	flags, positional := splitArgsForFlags(args, "no-wait", "accept-older-volume-versions")
 	fs := newFlagSet("sandbox session "+verb, flag.ContinueOnError)
 	noWait := fs.Bool("no-wait", false, "ask and return without waiting")
+	acceptOlder := false
+	if !pause {
+		fs.BoolVar(&acceptOlder, "accept-older-volume-versions", false,
+			"resume from the newest reachable version of a named volume whose newer copy was lost with its node")
+	}
 	waitTimeout := fs.Duration("wait-timeout", 5*time.Minute, "maximum time to wait")
 	if err := fs.Parse(flags); err != nil {
 		return 1
@@ -444,7 +501,9 @@ func cmdSandboxSessionPauseResume(args []string, pause bool) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
-	call := client.ResumeSandbox
+	call := func(ctx context.Context, id string) (api.Sandbox, error) {
+		return client.ResumeSandboxWith(ctx, id, api.ResumeSandboxRequest{AcceptOlderVolumeVersions: acceptOlder})
+	}
 	if pause {
 		call = client.PauseSandbox
 	}
@@ -487,6 +546,12 @@ func waitSandboxSession(ctx context.Context, client *api.Client, id, want string
 				outcome = ": " + strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message)
 			}
 			return s, fmt.Errorf("the session %s%s", s.State, outcome)
+		case "paused":
+			// agentd refused the resume: the session is back to paused with
+			// no request pending and says why in its outcome.
+			if want == "ready" && s.ResumeRequestedAt == nil && s.Outcome != nil {
+				return s, fmt.Errorf("the resume was refused: %s", strings.TrimSpace(s.Outcome.Code+" "+s.Outcome.Message))
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -9,6 +9,20 @@ export class SandboxError extends Error {
   }
 }
 
+/**
+ * Gregale only: a paused session writes a named volume whose newer copy was
+ * lost with its node, so it resumes only from the volume's newest stored
+ * version, without its memory, once you accept that: connect again with
+ * acceptOlderVolumeVersions (ADR-20261209094558 amendment 1).
+ */
+export class VolumeVersionBehindError extends SandboxError {
+  readonly code = 'sandbox_volume_version_behind';
+  constructor(message: string) {
+    super(message);
+    this.name = 'VolumeVersionBehindError';
+  }
+}
+
 /** A session, file or command that does not exist. */
 export class NotFoundError extends SandboxError {
   constructor(message: string) {

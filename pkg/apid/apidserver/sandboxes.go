@@ -74,6 +74,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
+		// ADR-20261214102716 §8: request rules are on once vmmd and the
+		// agent base image carry them.
+		BrowserRequestRules: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_REQUEST_RULES")) == "1",
 		// ADR-20261128180713 rollout: the live view is on once vmmd starts
 		// the browser's live server and gateways name the preview mode.
 		BrowserLive: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1" &&
@@ -96,6 +99,7 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// vmmd, schedd and agentd apply them.
 		NetworkUpdate:      strings.TrimSpace(getenv("FAAS_SANDBOX_NETWORK_UPDATE")) == "1",
 		EgressAddressRules: strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_ADDRESS_RULES")) == "1",
+		EgressIPv6:         strings.TrimSpace(getenv("FAAS_SANDBOX_EGRESS_IPV6")) == "1",
 		// ADR-20261202083459 §1 rollout: customer egress proxies are on once
 		// vmmd, schedd and agentd carry them and the agent egress gateway
 		// runs.
@@ -147,11 +151,12 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		}
 	}
 	// ADR-20261122132055 §8 amendment 2: closing months of sandbox storage
-	// is off until the operator turns it on; it only records, nothing is
-	// sent to the billing provider.
+	// is off until the operator turns it on. Delivering the charges to the
+	// billing provider is then gated again by its own policy.
 	if pool != nil && s.store != nil && strings.TrimSpace(getenv("FAAS_SANDBOX_STORAGE_BILLING")) == "record" {
 		s.sandboxStorageBilling = &sandboxes.StorageBilling{Store: agentstore.New(pool), Accounts: s.store,
 			Log: s.log, Now: time.Now}
+		h.StorageBilling = s.sandboxStorageBilling
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID

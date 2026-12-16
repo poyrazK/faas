@@ -74,6 +74,7 @@ export {
   currentGregaleRelease,
   currentGregaleAsyncHop,
   currentGregaleRequestDeadline,
+  currentGregaleCustomer,
   gregaleReleaseMetaTag,
   gregaleRequestTimeRemainingMs,
   withGregaleReleaseContext,

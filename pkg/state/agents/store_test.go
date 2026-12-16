@@ -103,7 +103,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261130084554300_sandbox_actions_api.sql", "20261130084554400_sandbox_actions_api_idx.sql",
 		"20261130084554500_sandbox_actions_api_validate.sql", "20261130084554600_sandbox_browser_profiles_validate.sql",
 		"20261130084554700_sandbox_storage_hours_browser_profiles.sql", "20261130084554800_sandbox_storage_hours_browser_profiles_validate.sql",
-		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql",
+		"20261201164451100_sandbox_browser_recordings.sql", "20261201164451200_sandbox_storage_hours_browser_recordings.sql", "20261213140400255_sandbox_storage_sweeps.sql", "20261214110257100_sandbox_storage_billing_periods.sql", "20261214180902100_sandbox_storage_billing_progress.sql",
 		"20261201164451300_sandbox_storage_hours_browser_recordings_validate.sql",
 		"20261202085353100_sandbox_sessions_desktop.sql",
 		"20261202085353200_sandbox_actions_desktop.sql", "20261202085353300_sandbox_actions_desktop_validate.sql",
@@ -153,6 +153,8 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261211072955100_sandbox_checkpoints.sql", "20261211072955200_sandbox_checkpoints_validate.sql",
 		// ADR-20261209094558 §2: named volumes.
 		"20261211072955300_sandbox_named_volumes.sql",
+		// ADR-20261209094558 amendment 1: owner acceptance of older volume versions.
+		"20261215075646100_sandbox_volume_resume_accept.sql",
 		// ADR-20261124075005 amendment 26: desktop_choose_file (kind CHECK v11).
 		"20261210152323100_sandbox_desktop_choose_file.sql", "20261210152323200_sandbox_desktop_choose_file_validate.sql",
 		// ADR-20261210094342: live network revisions.
@@ -164,7 +166,9 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261124075005 amendment 27: desktop_request_help, desktop_type_secret (kind CHECK v13).
 		"20261211195818100_sandbox_desktop_help_type_secret.sql", "20261211195818200_sandbox_desktop_help_type_secret_validate.sql",
 		// ADR-20261211201414: drag and check (kind CHECK v14).
-		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql"} {
+		"20261213211424100_sandbox_browser_form_actions.sql", "20261213211424200_sandbox_browser_form_actions_validate.sql",
+		// ADR-20261214102716: browser request rules (kind CHECK v15).
+		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
@@ -190,13 +191,16 @@ class Commands:
         self._pids: Dict[str, int] = {}
         self._handles: Dict[int, str] = {}
         self._next_pid = 1
+        self._lock = threading.Lock()
 
     def _pid(self, handle: str) -> int:
-        if handle not in self._pids:
-            self._pids[handle] = self._next_pid
-            self._handles[self._next_pid] = handle
-            self._next_pid += 1
-        return self._pids[handle]
+        # AsyncSandbox runs commands from several threads at once.
+        with self._lock:
+            if handle not in self._pids:
+                self._pids[handle] = self._next_pid
+                self._handles[self._next_pid] = handle
+                self._next_pid += 1
+            return self._pids[handle]
 
     def _handle_of(self, pid: int) -> str:
         if pid not in self._handles:

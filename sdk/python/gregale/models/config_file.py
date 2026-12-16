@@ -21,6 +21,9 @@ class ConfigFile:
     """The file's bytes, base64-encoded (at most 64 KiB)."""
     mode: int | Unset = UNSET
     """File permission bits; omitted means 0444."""
+    environment: str | Unset = UNSET
+    """For a config declared with environment: or external:, the variable or app secret whose value guest-init
+    writes at target before the app starts; content is then empty."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -29,6 +32,8 @@ class ConfigFile:
         content = self.content
 
         mode = self.mode
+
+        environment = self.environment
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -40,6 +45,8 @@ class ConfigFile:
         )
         if mode is not UNSET:
             field_dict["mode"] = mode
+        if environment is not UNSET:
+            field_dict["environment"] = environment
 
         return field_dict
 
@@ -52,10 +59,13 @@ class ConfigFile:
 
         mode = d.pop("mode", UNSET)
 
+        environment = d.pop("environment", UNSET)
+
         config_file = cls(
             target=target,
             content=content,
             mode=mode,
+            environment=environment,
         )
 
         config_file.additional_properties = d

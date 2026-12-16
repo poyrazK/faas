@@ -75,6 +75,12 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, p)
 		return
 	}
+	if body.Kind == api.SandboxBrowserActionRequestRules {
+		// ADR-20261214102716 §3: rules change through their route, which
+		// stores them first.
+		api.WriteProblem(w, api.ErrValidation("request rules change with PUT /v1/sandboxes/{id}/browser/request-rules"))
+		return
+	}
 	var args agentstore.SandboxActionArgs
 	var p *api.Problem
 	if sb.Browser {

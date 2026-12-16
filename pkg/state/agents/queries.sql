@@ -498,7 +498,7 @@ SELECT image_storage_key::text AS storage_key FROM jobs
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,workspace_snapshot_id,
   image_ref,image_job_id,template_id,browser,task_kind,task_url,task_max_chars,egress_allow,egress_deny,vcpu,volume_gb,desktop_resolution,egress_proxy_id,
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
   credentials_sealed,credentials_set,credentials,created_by_key_id)
 VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.arg(kind)::text,sqlc.arg(preset)::text,
@@ -510,7 +510,11 @@ VALUES (sqlc.arg(account_id)::text::uuid,sqlc.narg(tenant_id)::text::uuid,sqlc.a
   sqlc.narg(max_actions)::integer,sqlc.narg(locale)::text,sqlc.narg(timezone)::text,sqlc.narg(geo_latitude)::double precision,
   sqlc.narg(geo_longitude)::double precision,sqlc.narg(geo_accuracy_m)::integer,sqlc.narg(device)::text,
   sqlc.narg(viewport_width)::integer,sqlc.narg(viewport_height)::integer,sqlc.narg(viewport_scale)::double precision,
-  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.narg(browser_dialogs)::text,sqlc.arg(docker)::boolean,sqlc.arg(requires_app_read)::boolean,
+  sqlc.narg(viewport_mobile)::boolean,sqlc.narg(user_agent)::text,sqlc.arg(browser_capture_bodies)::boolean,sqlc.narg(browser_dialogs)::text,sqlc.narg(browser_request_rules)::jsonb,
+  -- Create-time rules are revision 1, and the guest runs them from its
+  -- first page (ADR-20261214102716 §3).
+  (CASE WHEN sqlc.narg(browser_request_rules)::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,
+  (CASE WHEN sqlc.narg(browser_request_rules)::jsonb IS NULL THEN 0 ELSE 1 END)::bigint,sqlc.arg(docker)::boolean,sqlc.arg(requires_app_read)::boolean,
   sqlc.narg(pinned_template_rootfs_key)::text,sqlc.narg(pinned_template_start_cmd)::text,
   sqlc.narg(pinned_template_ready_cmd)::text,sqlc.narg(pinned_template_ready_timeout_s)::integer,sqlc.narg(pinned_registry_rootfs_key)::text,
   sqlc.narg(template_build_id)::text::uuid,sqlc.narg(template_start_cmd)::text,
@@ -538,6 +542,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
@@ -561,6 +566,7 @@ SELECT id::text AS id,account_id::text AS account_id,coalesce(tenant_id::text, '
   coalesce(locale, '')::text AS locale, coalesce(timezone, '')::text AS timezone, geo_latitude, geo_longitude, geo_accuracy_m,
   coalesce(device, '')::text AS device, viewport_width, viewport_height, viewport_scale, viewport_mobile,
   coalesce(user_agent, '')::text AS user_agent, browser_capture_bodies, coalesce(browser_dialogs, '')::text AS browser_dialogs, docker,
+  coalesce(browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, browser_request_rules_revision, browser_request_rules_applied,
   requires_app_read, coalesce(credentials, '[]'::jsonb)::jsonb AS credentials,
   coalesce(created_by_key_id::text, '')::text AS created_by_key_id,
   -- ADR-20261122132055 §8: what the session keeps stored (4194304 is
@@ -755,7 +761,8 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id, a.plan, sb.ram_mb, 
   coalesce(sb.device, '')::text AS device, sb.viewport_width, sb.viewport_height, sb.viewport_scale, sb.viewport_mobile,
   coalesce(sb.user_agent, '')::text AS user_agent, sb.browser_capture_bodies,
   coalesce(sb.browser_dialogs, '')::text AS browser_dialogs, sb.docker,
-  sb.network_revision, sb.network_applied_revision
+  sb.network_revision, sb.network_applied_revision,
+  coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision
  FROM sandbox_sessions sb JOIN accounts a ON a.id=sb.account_id
  LEFT JOIN sandbox_egress_proxies ep ON ep.id=sb.egress_proxy_id AND ep.account_id=sb.account_id
  LEFT JOIN sandbox_session_captures cap ON (sb.fork_capture_id IS NOT NULL AND cap.id=sb.fork_capture_id)
@@ -781,11 +788,21 @@ UPDATE sandbox_sessions SET placed_node_id=sqlc.arg(node_id)::text,
   placed_instance_id=sqlc.arg(instance_id)::text, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state IN ('starting','resuming');
 
--- name: MarkSandboxSessionReady :execrows
+-- name: MarkSandboxSessionReady :one
 -- The VM is up: record where it runs, so a read mints a token that reaches it.
-UPDATE sandbox_sessions SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
-  fork_capture_id=NULL, last_activity_at=now(), updated_at=now()
- WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text AND state='starting';
+-- A browser that started fresh did so with the session's request rules
+-- (ADR-20261214102716 §3), which change only once it is ready, so their
+-- revision is applied. One restored from a fork's or checkpoint's capture
+-- holds the rules of the capture's time instead: none is applied until the
+-- resync action the store queues has run (restored says which).
+UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
+  fork_capture_id=NULL, last_activity_at=now(),
+  browser_request_rules_applied=CASE WHEN old.restored THEN 0 ELSE sb.browser_request_rules_revision END, updated_at=now()
+ FROM (SELECT o.id, (o.fork_capture_id IS NOT NULL) AS restored FROM sandbox_sessions o
+        WHERE o.id=sqlc.arg(session_id)::text::uuid FOR UPDATE) old
+ WHERE sb.id=old.id AND sb.lease_token=sqlc.arg(lease_token)::text AND sb.state='starting'
+ RETURNING old.restored::boolean AS restored, sb.account_id::text AS account_id, (sb.browser AND sb.desktop_resolution IS NULL)::boolean AS browser,
+  coalesce(sb.browser_request_rules, '{}'::jsonb)::jsonb AS browser_request_rules, sb.browser_request_rules_revision;
 
 -- name: RenewSandboxSessionLease :one
 -- Renewing also records the last call agentd has seen, so last_activity_at
@@ -817,6 +834,10 @@ WITH session AS (
 UPDATE sandbox_sessions sb SET state='ready', node_id=sqlc.arg(node_id)::text, instance_id=sqlc.arg(instance_id)::text,
   last_activity_at=now(), paused_at=NULL, durability=NULL, resumed_cold=sqlc.arg(resumed_cold)::boolean,
   outcome_code=NULL, outcome_message=NULL,
+  -- A cold resume started the browser with the stored request rules; a
+  -- restored one kept those it had (ADR-20261214102716 §3).
+  browser_request_rules_applied=CASE WHEN sqlc.arg(resumed_cold)::boolean THEN sb.browser_request_rules_revision
+    ELSE sb.browser_request_rules_applied END,
   expires_at=now()+make_interval(secs=>sqlc.arg(run_seconds)::double precision), updated_at=now()
  WHERE sb.id IN (SELECT id FROM session);
 
@@ -941,7 +962,7 @@ ON CONFLICT (sandbox_id) DO UPDATE SET method=excluded.method, samples=excluded.
 
 -- name: GetSandboxSessionUsage :one
 SELECT method, samples, expected_samples, measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms,
-       billable_mb_ms, peak_private_mb, cold_boot, final
+       billable_mb_ms, peak_private_mb, cold_boot, final, updated_at
   FROM sandbox_session_usage WHERE sandbox_id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
 -- name: RequeueSandboxSession :execrows
@@ -1358,19 +1379,20 @@ SELECT state, (task_kind IS NOT NULL)::boolean AS is_task,
 -- volume size, action cap (ADR-20261203195815 §4), locale, timezone and
 -- location (ADR-20261204171327 §1), device (ADR-20261205144118 §1) and
 -- body capture (ADR-20261206083500 §3), dialog policy
--- (ADR-20261206152828 §2) and brokered credentials (ADR-20261208174206
+-- (ADR-20261206152828 §2), request rules (ADR-20261214102716 §3; the
+-- capture's guest already runs them) and brokered credentials (ADR-20261208174206
 -- §6), queued until its capture is uploaded.
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   sqlc.arg(expires_at)::timestamptz, sqlc.arg(labels)::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF(sqlc.arg(fork_capture_id)::text, '')::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
@@ -1886,7 +1908,8 @@ UPDATE sandbox_actions a SET state='done', exit_code=sqlc.narg(exit_code)::integ
  FROM sandbox_sessions sb
  WHERE a.id=sqlc.arg(id)::text::uuid AND a.state='running' AND sb.id=a.session_id
  AND sb.lease_token=sqlc.arg(lease_token)::text
- RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver;
+ RETURNING a.session_id::text AS session_id, (a.endpoint_id IS NOT NULL)::boolean AS deliver, a.kind,
+  coalesce((a.args->'request_rules'->>'revision')::bigint, 0)::bigint AS request_rules_revision;
 
 -- name: EndOpenSandboxActions :one
 -- Ends a session's actions that will not run to their end: on a fresh
@@ -1986,6 +2009,16 @@ SELECT sb.id, sb.account_id, n.next_seq,
  AND (sqlc.arg(kind)::text <> 'extract' OR n.extracts < sqlc.arg(max_extracts)::integer)
 ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
 RETURNING id::text AS id, seq;
+
+-- name: InsertSandboxRequestRulesResync :execrows
+-- ADR-20261214102716 §3: a browser session restored from a capture gets its
+-- stored rules again as its next action; it is the session's own, outside
+-- the API's budgets, and queued once.
+INSERT INTO sandbox_actions (session_id, account_id, seq, kind, args, idempotency_key)
+SELECT sqlc.arg(session_id)::text::uuid, sqlc.arg(account_id)::text::uuid,
+  coalesce((SELECT max(a.seq) FROM sandbox_actions a WHERE a.session_id = sqlc.arg(session_id)::text::uuid), 0) + 1,
+  'request_rules', sqlc.arg(args)::jsonb, sqlc.arg(idempotency_key)::text
+ON CONFLICT (session_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING;
 
 -- name: SandboxActionByIdempotencyKey :one
 SELECT id::text AS id, seq, kind, args FROM sandbox_actions
@@ -2766,6 +2799,24 @@ UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
   network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
+-- name: UpdateSandboxSessionRequestRules :one
+-- ADR-20261214102716 §3: apid replaces a running browser session's request
+-- rules and bumps their revision; the request_rules action it queues
+-- carries that revision to the guest. Only a VM that is up takes a change
+-- (frozen is woken by the action); no row otherwise.
+UPDATE sandbox_sessions SET browser_request_rules=sqlc.narg(rules)::jsonb,
+  browser_request_rules_revision=browser_request_rules_revision+1, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
+ AND browser AND desktop_resolution IS NULL AND state IN ('ready','frozen')
+RETURNING browser_request_rules_revision;
+
+-- name: MarkSandboxSessionRequestRulesApplied :execrows
+-- ADR-20261214102716 §3: the revision the session's guest runs; it only
+-- rises, and never past the stored one.
+UPDATE sandbox_sessions SET browser_request_rules_applied=greatest(browser_request_rules_applied,
+  least(sqlc.arg(revision)::bigint, browser_request_rules_revision)), updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
+
 -- name: GetSandboxCheckpointSource :one
 -- ADR-20261209094558 §1.1: the session a checkpoint names, locked so the
 -- checkpoint sees one state.
@@ -2934,7 +2985,7 @@ SELECT k.id::text AS id, k.state, coalesce(k.capture_id::text, '')::text AS capt
 INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mode,idle_timeout_sec,expires_at,labels,
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
-  browser_capture_bodies,browser_dialogs,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
+  browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   credentials_sealed,credentials_set,credentials,created_by_key_id)
 SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb, src.network_mode,
   coalesce(sqlc.narg(idle_timeout_sec)::integer, src.idle_timeout_sec),
@@ -2942,7 +2993,7 @@ SELECT src.account_id, src.tenant_id, sqlc.arg(kind)::text, src.preset, k.ram_mb
   src.egress_allow, src.egress_deny, k.vcpu, k.volume_gb, sqlc.arg(checkpoint_id)::text::uuid, sqlc.arg(capture_id)::text::uuid,
   src.egress_proxy_id, src.max_actions, src.locale, src.timezone, src.geo_latitude, src.geo_longitude, src.geo_accuracy_m,
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
-  src.browser_capture_bodies,src.browser_dialogs,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
+  src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
   src.credentials_sealed,src.credentials_set,src.credentials,sqlc.narg(created_by_key_id)::text::uuid
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=sqlc.arg(checkpoint_id)::text::uuid AND k.source_session_id=src.id
@@ -3053,10 +3104,55 @@ VALUES (sqlc.arg(session_id)::text::uuid, sqlc.arg(volume_id)::text::uuid, sqlc.
 -- A session's named volumes in drive order, with what vmmd needs to
 -- prepare them: the size, and the newest version a writer starts from.
 SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::text, '')::text AS version_id, a.mount_path,
-  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at
+  a.position, v.size_gb, coalesce(v.latest_version_id::text, '')::text AS latest_version_id, a.pause_version_missing_at,
+  a.older_version_accepted_at
  FROM sandbox_session_volume_attachments a JOIN sandbox_named_volumes v ON v.id=a.volume_id
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid
  ORDER BY a.position;
+
+-- name: CountSandboxSessionsVolumeBehind :one
+-- Paused writers whose resume waits for the owner to accept an older named
+-- volume version (ADR-20261209094558 amendment 1): the sessions
+-- SandboxResumeVolumeBehind answers true for, counted for agentd's gauge.
+SELECT count(DISTINCT a.session_id)::bigint AS sessions
+  FROM sandbox_session_volume_attachments a
+  JOIN sandbox_sessions s ON s.id = a.session_id
+ WHERE s.state = 'paused' AND a.mode = 'rw'
+   AND a.pause_version_missing_at <= now() - make_interval(secs => sqlc.arg(wait_seconds)::double precision)
+   AND (a.older_version_accepted_at IS NULL OR a.older_version_accepted_at < a.pause_version_missing_at);
+
+-- name: SandboxResumeVolumeBehind :one
+-- Whether a paused writer's resume would boot without its capture from an
+-- older version than the pause's node holds: a written volume's pauses
+-- stored no version for longer than wait_seconds, and its owner has not
+-- accepted that since (ADR-20261209094558 amendment 1).
+SELECT EXISTS (
+  SELECT 1 FROM sandbox_session_volume_attachments
+   WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw'
+     AND pause_version_missing_at <= now() - make_interval(secs => sqlc.arg(wait_seconds)::double precision)
+     AND (older_version_accepted_at IS NULL OR older_version_accepted_at < pause_version_missing_at)
+)::boolean AS behind;
+
+-- name: AcceptSandboxOlderVolumeVersions :execrows
+-- The owner accepts that a writer whose node copy is out of reach resumes
+-- from its newest stored version, without the pause's capture.
+UPDATE sandbox_session_volume_attachments a SET older_version_accepted_at=now()
+  FROM sandbox_sessions s
+ WHERE a.session_id=s.id AND s.id=sqlc.arg(session_id)::text::uuid AND s.account_id=sqlc.arg(account_id)::text::uuid
+   AND a.mode='rw' AND a.pause_version_missing_at IS NOT NULL;
+
+-- name: ClearSandboxVolumePins :exec
+-- A writer resumed from its newest stored version without the capture: its
+-- copy is current again, so neither the pin nor the acceptance carries over
+-- to a later pause.
+UPDATE sandbox_session_volume_attachments SET pause_version_missing_at=NULL, older_version_accepted_at=NULL
+ WHERE session_id=sqlc.arg(session_id)::text::uuid AND mode='rw';
+
+-- name: MarkSandboxResumeVolumeBehind :exec
+-- A paused session whose resume apid refused for an older volume version
+-- shows why until it resumes (ADR-20261207161113 §1).
+UPDATE sandbox_sessions SET outcome_code=sqlc.arg(outcome_code)::text, outcome_message=sqlc.arg(outcome_message)::text, updated_at=now()
+ WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND state='paused';
 
 -- name: MarkSandboxPauseVersions :execrows
 -- A pause stored a version of each volume in recorded and none of the
@@ -3251,6 +3347,19 @@ WHERE h.hour < sqlc.arg(before_hour)::timestamptz
     WHERE p.account_id = h.account_id
       AND p.period_start = date_trunc('month', h.hour AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
 ORDER BY month;
+
+-- name: SandboxStorageUndeliveredPeriods :many
+-- ADR-20261122132055 §8 amendment 2: closed months from from_period on whose
+-- month-close step has not been delivered under this provider and mode.
+SELECT p.account_id::text AS account_id, p.period_start, p.stored_byte_hours, p.included_byte_hours,
+    p.millicents_per_gib_month, p.storage_millicents, p.finalized_at
+FROM sandbox_storage_billing_periods p
+WHERE p.period_start >= sqlc.arg(from_period)::timestamptz
+  AND NOT EXISTS (
+    SELECT 1 FROM sandbox_storage_billing_progress g
+    WHERE g.provider = sqlc.arg(provider)::text AND g.mode = sqlc.arg(mode)::text
+      AND g.account_id = p.account_id AND g.period_start = p.period_start AND g.closed_at IS NOT NULL)
+ORDER BY p.period_start, p.account_id;
 
 -- name: GetSandboxStorageBillingPeriod :one
 SELECT stored_byte_hours, included_byte_hours, millicents_per_gib_month, storage_millicents, finalized_at

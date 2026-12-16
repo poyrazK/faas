@@ -162,6 +162,27 @@ from .._typed_jobs import JobRunOptions as JobRunOptions
 from .._typed_jobs import JobSubmitOptions as JobSubmitOptions
 from .._typed_jobs import TypedJob as TypedJob
 from .._typed_jobs import TypedJobRun as TypedJobRun
+from ..flags import (
+    GREGALE_CLIENT_COUNTRY_HEADER,
+    GREGALE_CLIENT_UA_FAMILY_HEADER,
+    GREGALE_FLAG_CONTEXT_HEADER,
+    GREGALE_FLAG_EVIDENCE_HEADER,
+    GREGALE_FLAG_KILLS_HEADER,
+    GREGALE_FLAG_PROPAGATION_HEADER,
+    AsyncGregaleFlagsTransport,
+    FlagDecision,
+    GregaleFlags,
+    GregaleFlagsMiddleware,
+    evaluate_flag,
+    evaluate_variant,
+    flag_bucket,
+    flag_subject_bucket,
+    flag_subject_variant_bucket,
+    flag_variant_bucket,
+    match_conditions,
+    parse_kills,
+    validate_bundle,
+)
 from ..job_runtime import JobCode as JobCode
 from ..job_runtime import JobContext as JobContext
 from ..job_runtime import JobContract as JobContract
@@ -176,6 +197,7 @@ from ..job_runtime import prepare_job_input as prepare_job_input
 from ..job_runtime import read_job_input as read_job_input
 from ..job_runtime import run_job_task as run_job_task
 from ..job_runtime import run_local_job_batch as run_local_job_batch
+from . import flags as flags  # deprecated alias of gregale.flags
 from ._binding_creation import (
     BindingVerificationCreationError,
     acreate_binding_verification_from_review,
@@ -219,6 +241,7 @@ from ._work_inbox_protocol import WORK_INBOX_SCHEMA
 from ._wrapper import FaaSClient as FaaSClient
 from .ai_gateway import (
     AI_CALL_HEADER,
+    AI_CUSTOMER_HEADER,
     AI_PROMPT_VERSION_HEADER,
     AI_SESSION_HEADER,
     AI_TAGS_HEADER,
@@ -231,6 +254,7 @@ from .ai_gateway import (
     ai_gateway_headers,
     ai_gateway_url,
     ai_prompt,
+    is_valid_ai_customer,
     is_valid_ai_user_id,
     opaque_ai_user_id,
 )
@@ -492,27 +516,6 @@ from .files import (
     FileUploadResult,
     PathFileSource,
     file_source_digest,
-)
-from .flags import (
-    GREGALE_CLIENT_COUNTRY_HEADER,
-    GREGALE_CLIENT_UA_FAMILY_HEADER,
-    GREGALE_FLAG_CONTEXT_HEADER,
-    GREGALE_FLAG_EVIDENCE_HEADER,
-    GREGALE_FLAG_KILLS_HEADER,
-    GREGALE_FLAG_PROPAGATION_HEADER,
-    AsyncGregaleFlagsTransport,
-    FlagDecision,
-    GregaleFlags,
-    GregaleFlagsMiddleware,
-    evaluate_flag,
-    evaluate_variant,
-    flag_bucket,
-    flag_subject_bucket,
-    flag_subject_variant_bucket,
-    flag_variant_bucket,
-    match_conditions,
-    parse_kills,
-    validate_bundle,
 )
 from .issues import IssueReporter
 from .job_pipeline_client import (
@@ -1171,6 +1174,7 @@ __all__ = (
     'FILE_PIPELINE_SCHEMA', 'FileCreatedEvent', 'FileDelivery', 'FilePipeline', 'FilePipelineError', 'FilePipelineInput', 'FilePipelineIntent', 'FilePipelineOptions', 'FilePipelineOutcome', 'FilePipelineOwner', 'FilePipelineReceipt', 'FilePipelineScope', 'FilePipelineStore', 'NativeFileVerifier', 'PostgresFilePipelineStore', 'file_event_invocation_id', 'file_pipeline_identity', 'parse_file_created_event',
     *_PACKAGE_ALL,
     "AI_CALL_HEADER",
+    "AI_CUSTOMER_HEADER",
     "AI_PROMPT_VERSION_HEADER",
     "AI_SESSION_HEADER",
     "AI_TAGS_HEADER",
@@ -1183,6 +1187,7 @@ __all__ = (
     "AIPrompt",
     "AIPromptResult",
     "ai_prompt",
+    "is_valid_ai_customer",
     "is_valid_ai_user_id",
     "opaque_ai_user_id",
     "IssueReporter",

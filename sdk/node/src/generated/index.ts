@@ -626,6 +626,7 @@ export type { ConsumerSignupResponse } from './models/ConsumerSignupResponse.js'
 export type { ConsumerSignupSettingsResponse } from './models/ConsumerSignupSettingsResponse.js';
 export type { ConsumerUpgradeResponse } from './models/ConsumerUpgradeResponse.js';
 export type { ConsumerUpgradeResult } from './models/ConsumerUpgradeResult.js';
+export type { ContainerOptions } from './models/ContainerOptions.js';
 export type { ControlApplicationStandardOperationRequest } from './models/ControlApplicationStandardOperationRequest.js';
 export type { ControlDataPipelineRequest } from './models/ControlDataPipelineRequest.js';
 export type { ControlEventExecutionLineageCaseBackfillRequest } from './models/ControlEventExecutionLineageCaseBackfillRequest.js';
@@ -2957,6 +2958,10 @@ export type { OutboundAIBudgetAlertList } from './models/OutboundAIBudgetAlertLi
 export type { OutboundAIBudgetThresholdWebhookPayload } from './models/OutboundAIBudgetThresholdWebhookPayload.js';
 export type { OutboundAIContentBody } from './models/OutboundAIContentBody.js';
 export type { OutboundAIContentPolicy } from './models/OutboundAIContentPolicy.js';
+export type { OutboundAICustomerLimit } from './models/OutboundAICustomerLimit.js';
+export type { OutboundAICustomerLimits } from './models/OutboundAICustomerLimits.js';
+export type { OutboundAICustomerUsageItem } from './models/OutboundAICustomerUsageItem.js';
+export type { OutboundAICustomerUsageResponse } from './models/OutboundAICustomerUsageResponse.js';
 export type { OutboundAIEvaluation } from './models/OutboundAIEvaluation.js';
 export type { OutboundAIEvaluationItem } from './models/OutboundAIEvaluationItem.js';
 export type { OutboundAIEvaluationList } from './models/OutboundAIEvaluationList.js';
@@ -3059,6 +3064,7 @@ export type { PlatformTenantActivationSurfaceResponse } from './models/PlatformT
 export type { PlatformTenantActivityFilters } from './models/PlatformTenantActivityFilters.js';
 export type { PlatformTenantActivityItem } from './models/PlatformTenantActivityItem.js';
 export type { PlatformTenantActivityResponse } from './models/PlatformTenantActivityResponse.js';
+export type { PlatformTenantAIUsageResponse } from './models/PlatformTenantAIUsageResponse.js';
 export type { PlatformTenantBillingPolicyResponse } from './models/PlatformTenantBillingPolicyResponse.js';
 export type { PlatformTenantConsumerProvisioningPolicyResponse } from './models/PlatformTenantConsumerProvisioningPolicyResponse.js';
 export type { PlatformTenantCredentialIntent } from './models/PlatformTenantCredentialIntent.js';
@@ -3672,6 +3678,7 @@ export type { PutJobRegistryCredentialRequest } from './models/PutJobRegistryCre
 export type { PutManagedPostgresCustomRoleRequest } from './models/PutManagedPostgresCustomRoleRequest.js';
 export type { PutMCPListingRequest } from './models/PutMCPListingRequest.js';
 export type { PutOperationWebhookBindingRequest } from './models/PutOperationWebhookBindingRequest.js';
+export type { PutOutboundAICustomerLimitRequest } from './models/PutOutboundAICustomerLimitRequest.js';
 export type { PutOutboundAIFeedbackRequest } from './models/PutOutboundAIFeedbackRequest.js';
 export type { PutOutboundAIPolicyRequest } from './models/PutOutboundAIPolicyRequest.js';
 export type { PutOutboundAIPricesRequest } from './models/PutOutboundAIPricesRequest.js';
@@ -4546,6 +4553,7 @@ export type { SweepStuckBuildsResponse } from './models/SweepStuckBuildsResponse
 export type { SyntheticCheckResponse } from './models/SyntheticCheckResponse.js';
 export type { SyntheticCheckResults } from './models/SyntheticCheckResults.js';
 export type { SyntheticCheckRun } from './models/SyntheticCheckRun.js';
+export type { Sysctl } from './models/Sysctl.js';
 export type { TaskReleaseReview } from './models/TaskReleaseReview.js';
 export type { TaskReviewLimits } from './models/TaskReviewLimits.js';
 export type { TaskToolQuarantine } from './models/TaskToolQuarantine.js';
@@ -4581,6 +4589,7 @@ export type { TestNotificationChannelResponse } from './models/TestNotificationC
 export type { ThrottlePreviewRow } from './models/ThrottlePreviewRow.js';
 export type { ThrottleSuggestionRow } from './models/ThrottleSuggestionRow.js';
 export type { ThrottleSuggestionsResponse } from './models/ThrottleSuggestionsResponse.js';
+export type { TmpfsMount } from './models/TmpfsMount.js';
 export type { ToolGrantAccess } from './models/ToolGrantAccess.js';
 export type { ToolGrantCredential } from './models/ToolGrantCredential.js';
 export type { ToolGrantIntent } from './models/ToolGrantIntent.js';

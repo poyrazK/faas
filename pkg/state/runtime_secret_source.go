@@ -33,6 +33,31 @@ type RuntimeSecretSource struct {
 // (ADR-20261024140000), plus the build-only secrets the app never receives
 // (ADR-20261209114649), which resolve by their own key outside the grants.
 func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEnvironmentSecretIntent, keys []string) ([]RuntimeSecretSource, []string, error) {
+	sources, missing, err := ResolveRuntimeSecretSourcesExplained(snapshot, intent, keys)
+	if err != nil {
+		return nil, nil, err
+	}
+	var names []string
+	for _, m := range missing {
+		names = append(names, m.Key)
+	}
+	return sources, names, nil
+}
+
+// MissingRuntimeSecret is an environment key with no sealed source, and why,
+// so a build can say what to set. Source is the secret the key reads when it
+// is an alias of another name: that secret is the one to set. NotGranted
+// means the deployment's explicit env_secrets grants leave the key out, so a
+// secret by that name would not reach it even if the app has one.
+type MissingRuntimeSecret struct {
+	Key        string
+	Source     string
+	NotGranted bool
+}
+
+// ResolveRuntimeSecretSourcesExplained is ResolveRuntimeSecretSources with
+// the reason each missing key has no source.
+func ResolveRuntimeSecretSourcesExplained(snapshot RuntimeAppValuesSnapshot, intent AppEnvironmentSecretIntent, keys []string) ([]RuntimeSecretSource, []MissingRuntimeSecret, error) {
 	refs, err := DeploymentSecretReferences(snapshot.SecretGrants.OverrideEnvSecrets)
 	if err != nil {
 		return nil, nil, fmt.Errorf("decode deployment secret grants: %w", err)
@@ -55,7 +80,7 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 	}
 
 	var sources []RuntimeSecretSource
-	var missing []string
+	var missing []MissingRuntimeSecret
 	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		if seen[key] {
@@ -81,7 +106,11 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 			source := strings.TrimPrefix(ref, api.SecretRefPrefix)
 			row, ok := index[source]
 			if !ok || len(row.Ciphertext) == 0 {
-				missing = append(missing, key)
+				gone := MissingRuntimeSecret{Key: key}
+				if source != key {
+					gone.Source = source
+				}
+				missing = append(missing, gone)
 				continue
 			}
 			if err := CheckBuildSecretSource(row, source, ref); err != nil {
@@ -98,7 +127,7 @@ func ResolveRuntimeSecretSources(snapshot RuntimeAppValuesSnapshot, intent AppEn
 			sources = append(sources, RuntimeSecretSource{Key: key, SourceKey: secret.Key, Ciphertext: append([]byte(nil), secret.Ciphertext...)})
 			continue
 		}
-		missing = append(missing, key)
+		missing = append(missing, MissingRuntimeSecret{Key: key, NotGranted: explicit})
 	}
 	return sources, missing, nil
 }

@@ -999,6 +999,59 @@ Python offers `ai_gateway_url`, `ai_gateway_headers` and `opaque_ai_user_id`
 from `faas_sdk`. `opaqueAIUserId` turns an e-mail address into a stable
 `u_…` ID. Pass a secret so the ID cannot be traced back to the address.
 
+## Per-customer AI usage
+
+Platforms that resell to their own customers (platform tenants) can name the
+customer a call serves with `X-Gregale-AI-Customer` (ADR-20261212122309):
+
+- The value is the tenant's UUID or `ref:EXTERNAL_REF`.
+- It must name an active tenant of the integration's account. An unknown,
+  malformed, repeated, other-account or suspended tenant gets `400
+  outbound_ai_customer_unknown` before the provider, and the call is not
+  billed. If the tenant lookup fails the call gets `503
+  outbound_ai_customer_unavailable`.
+- Only the account's own integrations attribute calls. On a Gregale-managed
+  integration the header is ignored.
+- The gateway never forwards it to the provider.
+- The SDKs add it automatically (ADR-20261212122309 slice 2). Inside a
+  request whose verified customer Gregale stamped in
+  `X-Faas-Platform-Tenant-Id`, Node's `createGregaleFetch` and
+  `withAIGatewayHeaders`, Python's `GregaleReleaseTransport` and Go's
+  `NewGregaleReleaseTransport` set it on calls to `$GREGALE_OUTBOUND_URL/i/`,
+  `/r/` and `/p/` that do not set it, and on no other destination. Request
+  context comes from the function adapters, `withGregaleRequestContext`,
+  `GregaleReleaseMiddleware` (Python ASGI and Go) or
+  `with_gregale_request_context`.
+- outboundd caches a resolved value for 30 seconds, so a tenant suspended
+  just now can still be attributed for up to 30 seconds.
+
+Each attributed call adds to two rollups in the same transaction as the
+call's other usage:
+
+- the tenant's UTC day per integration, kept 90 days;
+- the tenant's UTC minute per integration and calling app (no app for an
+  access-token caller), kept as long as tenant usage minutes.
+
+With the request log on, the log row and the log export line carry
+`platform_tenant_id`.
+
+`gregale ai customers <id> [--date D] [--customer ref:acme]` (or
+`GET .../ai-usage/customers`) lists a day's customers by cost, with each
+tenant's external ref and name. Calls without the header are unattributed:
+metered and limited as before.
+
+Per-customer limits (slice 4): the integration columns
+`ai_customer_daily_token_limit` and `ai_customer_daily_cost_limit_millicents`
+cap every attributed customer per UTC day; a row in
+`outbound_ai_customer_limits` (at most 1,000 per integration, written by apid)
+replaces either for one tenant. Admission reads the effective limits, the
+tenant's `outbound_ai_customer_usage_daily` row and the reservations of live
+leases with that `ai_platform_tenant_id` in the same locked batch as the other
+AI budgets. A refusal shows as `X-Gregale-Outbound-Rejection:
+customer_daily_token_limit` (or `customer_daily_cost_limit`) and in
+`outbound_rejections_total` under that reason. A tenant's deletion removes its
+rows.
+
 ## AI usage tags
 
 An AI call can name up to five tags with `X-Gregale-AI-Tags:

@@ -67,6 +67,26 @@ func (s *Store) SandboxStorageUnclosedMonths(ctx context.Context, before time.Ti
 	return months, nil
 }
 
+// SandboxStorageUndeliveredPeriods lists the closed months from `from` on
+// whose month-close step has not been delivered under provider and mode,
+// oldest first.
+func (s *Store) SandboxStorageUndeliveredPeriods(ctx context.Context, provider, mode string, from time.Time) ([]SandboxStorageBillingPeriod, error) {
+	rows, err := s.q.SandboxStorageUndeliveredPeriods(ctx, s.pool, sqlc.SandboxStorageUndeliveredPeriodsParams{
+		FromPeriod: pgTime(from), Provider: provider, Mode: mode})
+	if err != nil {
+		return nil, fmt.Errorf("list undelivered sandbox storage periods: %w", err)
+	}
+	out := make([]SandboxStorageBillingPeriod, 0, len(rows))
+	for _, r := range rows {
+		start := r.PeriodStart.Time.UTC()
+		out = append(out, SandboxStorageBillingPeriod{AccountID: r.AccountID, PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0),
+			StoredByteHours: r.StoredByteHours, IncludedByteHours: r.IncludedByteHours,
+			MillicentsPerGiBMonth: r.MillicentsPerGibMonth, StorageMillicents: r.StorageMillicents,
+			FinalizedAt: r.FinalizedAt.Time.UTC()})
+	}
+	return out, nil
+}
+
 // SandboxStorageBillingPeriod returns the account's closed month starting
 // at periodStart, and false when it is not closed yet.
 func (s *Store) SandboxStorageBillingPeriod(ctx context.Context, accountID string, periodStart time.Time) (SandboxStorageBillingPeriod, bool, error) {

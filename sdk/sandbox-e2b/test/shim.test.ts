@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { CommandExitError, FilesystemEventType, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError, type FilesystemEvent } from '../src/index.js';
+import { CommandExitError, FilesystemEventType, InvalidArgumentError, NotFoundError, Sandbox, SandboxError, SandboxNotFoundError, UnsupportedError, VolumeVersionBehindError, type FilesystemEvent } from '../src/index.js';
 
 const API = 'https://api.gregale.test';
 const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
@@ -34,6 +34,10 @@ class FakeGregale {
   forkReq?: Record<string, unknown>;
   checkpointReq?: Record<string, unknown>;
   checkpointPolls = 0;
+  /** ADR-20261209094558 amendment 1: resume bodies, and agentd's refusal. */
+  resumeBodies: Record<string, unknown>[] = [];
+  refuseResume = false;
+  outcome?: { code: string; message?: string };
   created?: Record<string, unknown>;
   patched?: Record<string, unknown>;
   deleted = 0;
@@ -49,6 +53,8 @@ class FakeGregale {
   code: Record<string, unknown>[] = [];
   watches: Record<string, string>[] = [];
   links: Record<string, unknown>[] = [];
+  /** A code /stats answers with instead of samples. */
+  statsRefusal?: { status: number; code: string };
 
   fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(String(input));
@@ -78,7 +84,16 @@ class FakeGregale {
         const op = path.slice(base.length);
         this.controls.push(op);
         if (op === '/pause') this.state = 'pausing';
-        else if (op === '/resume') this.state = 'resuming';
+        else if (op === '/resume') {
+          const req = text ? JSON.parse(text) : {};
+          this.resumeBodies.push(req);
+          this.state = 'resuming';
+          this.outcome = undefined;
+          if (this.refuseResume && !req.accept_older_volume_versions) {
+            this.state = 'paused';
+            this.outcome = { code: 'sandbox_volume_version_behind', message: 'accept the older version' };
+          }
+        }
         else if (op === '/fork') {
           this.forkReq = JSON.parse(text);
           return json(201, { forks: [{ ...this.view(), id: FORK, state: 'queued', kind: 'ephemeral', forked_from: ID }] });
@@ -242,6 +257,16 @@ class FakeGregale {
         return json(200, {});
       case 'POST /workspace:persist':
         return json(200, { snapshot_id: 'snap-1' });
+      case 'GET /stats':
+        if (this.statsRefusal) return json(this.statsRefusal.status, { code: this.statsRefusal.code, title: 'x', detail: 'y' });
+        return json(200, {
+          sandbox_id: ID, state: this.state === 'frozen' ? 'frozen' : 'running', vcpus: 2, memory_limit_mb: 2048, interval_seconds: 5,
+          history: [
+            { at: '2026-12-14T16:00:00Z', cpu_percent: 10, memory_bytes: 100, rx_bytes: 0, tx_bytes: 0 },
+            { at: '2026-12-14T16:00:05Z', cpu_percent: 50, memory_bytes: 200, rx_bytes: 7, tx_bytes: 9 },
+          ],
+          disk: { used_bytes: 1000, total_bytes: 4000, at: '2026-12-14T16:00:05Z' },
+        });
     }
     return json(404, { code: 'not_found' });
   };
@@ -258,6 +283,7 @@ class FakeGregale {
       expires_at: '2026-11-05T04:00:00Z',
       created_at: '2026-11-05T00:00:00Z',
       labels: { team: 'evals' },
+      ...(this.outcome ? { outcome: this.outcome } : {}),
       ...(this.state !== 'ready' && this.state !== 'frozen' && this.state !== 'queued' ? {} : { token: 'sbx-1', token_expires_at: new Date(Date.now() + 900_000).toISOString() }),
     };
   }
@@ -652,4 +678,42 @@ test('downloadUrl and uploadUrl link one workspace file', async () => {
   assert.deepEqual(fake.links, [{ path: 'out/report.pdf', op: 'read' }, { path: 'in/data.csv', op: 'write', expires_in_s: 60 }]);
   await assert.rejects(sbx.downloadUrl('/etc/passwd'), UnsupportedError);
   await assert.rejects(sbx.uploadUrl('/workspace'), UnsupportedError);
+});
+
+// adr: 20261214155209 §2
+test('getMetrics maps the live stats history and is empty for a session that is not running', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create(opts);
+  const all = await sbx.getMetrics();
+  assert.equal(all.length, 2);
+  assert.deepEqual(all[1], {
+    timestamp: new Date('2026-12-14T16:00:05Z'), cpuUsedPct: 50, cpuCount: 2, memUsed: 200, memTotal: 2048 * 1024 * 1024, diskUsed: 1000, diskTotal: 4000,
+  });
+  const later = await sbx.getMetrics({ start: new Date('2026-12-14T16:00:01Z') });
+  assert.equal(later.length, 1);
+  for (const refusal of [{ status: 409, code: 'sandbox_not_ready' }, { status: 422, code: 'sandbox_unsupported' }]) {
+    fake.statsRefusal = refusal;
+    assert.deepEqual(await sbx.getMetrics(), [], refusal.code);
+  }
+  fake.statsRefusal = { status: 503, code: 'internal' };
+  await assert.rejects(sbx.getMetrics());
+  fake.statsRefusal = undefined;
+  fake.state = 'paused';
+  assert.deepEqual(await sbx.getMetrics(), []);
+});
+
+// adr: 20261209094558 amendment 1 — a resume refused because a written
+// volume's newer copy went with its node throws VolumeVersionBehindError at
+// once; acceptOlderVolumeVersions sends the owner's acceptance.
+test('connect needs acceptOlderVolumeVersions for an older volume version', async () => {
+  const { fake, opts } = setup();
+  const sbx = await Sandbox.create({ ...opts, kind: 'persistent' });
+  await sbx.betaPause();
+  fake.refuseResume = true;
+  await assert.rejects(Sandbox.connect(ID, opts), (err) => err instanceof VolumeVersionBehindError && /sandbox_volume_version_behind/.test(err.message));
+  assert.equal(fake.state, 'paused');
+  await assert.rejects(sbx.connect(), VolumeVersionBehindError);
+  const back = await Sandbox.connect(ID, { ...opts, acceptOlderVolumeVersions: true });
+  assert.deepEqual(fake.resumeBodies, [{}, {}, { accept_older_volume_versions: true }]);
+  assert.equal(await back.isRunning(), true);
 });

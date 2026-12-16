@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
 	"github.com/onebox-faas/faas/pkg/objectreadprobe"
@@ -29,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -3043,6 +3045,30 @@ func RunAnalyticsArchivePass(s *server, now time.Time) {
 	s.runAnalyticsArchivePass(context.Background(), now, nil, &analyticsarchive.RunState{})
 }
 
+// WithJobPrefixMetrics counts prefix listings and task requests on reg
+// (ADR-20261215090000).
+func (r *server) WithJobPrefixMetrics(reg prometheus.Registerer) {
+	r.jobPrefixMetrics = newJobPrefixMetrics(reg, "apid")
+}
+
+// Prefix task request results (ADR-20261215090000).
+var (
+	JobPrefixFailureResult = jobPrefixFailureResult
+)
+
+// JobPrefixListingRetry reports whether a listing error is retried (not
+// terminal) and the result its attempt counts as.
+func JobPrefixListingRetry(err error) (bool, string) {
+	var terminal errJobPrefixTerminal
+	return !errors.As(jobPrefixSelectError(err), &terminal), jobPrefixRetryResult(err, "retrying")
+}
+
+// JobPrefixIssueResultFor writes the credential problem for err, as the
+// runtime handlers do, and names its result.
+func JobPrefixIssueResultFor(r *http.Request, err error) string {
+	return jobPrefixIssueResult(r, err, jobPrefixCredentialProblem(httptest.NewRecorder(), err))
+}
+
 // Workload credential metrics (ADR-20261210085843).
 var WorkloadCredentialResult = workloadCredentialResult
 
@@ -3057,5 +3083,63 @@ var (
 	WorkloadCredentialResultFor = workloadCredentialResultFor
 )
 
+// DigestMailHarness is a server over store with a recording mailer and no
+// internal mail outbox, the production shape for account_digest_mail.go.
+func DigestMailHarness(store state.Store) (*server, *recordingMailer) {
+	mailer := &recordingMailer{}
+	srv := newServerWithDeps(store, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		"example.com", noopNotifier{}, "", mailer, nil, nil, nil, 0, "")
+	return srv, mailer
+}
+
+// NoticeSecretRotationDue runs the digest sweep's notify hook.
+func (s *server) NoticeSecretRotationDue(ctx context.Context, recipient string, notice secretrotation.DigestNotice) error {
+	return s.noticeSecretRotationDue(ctx, recipient, notice)
+}
+
+// SetSendErr makes every later send fail with err.
+func (m *recordingMailer) SetSendErr(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sendErr = err
+}
+
 // SubjectKeySealer is apid's customer-user digest key sealer (ADR-20261209093623).
 var SubjectKeySealer state.SubjectKeySealer = subjectKeySealer{}
+
+// RefuseCheckpointDirectOnlyPostgresLoginsForTest runs the checkpoint path's
+// refusal of migration logins (ADR-590 amendment 2026-12-15).
+func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
+	return s.refuseCheckpointDirectOnlyPostgresLogins(ctx, op)
+}
+
+// ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
+var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
+
+// ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
+// linker, and managed_postgres_notice_email_enabled on when enabled.
+func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
+	t.Helper()
+	srv, mailer := DigestMailHarness(store)
+	srv.managedPostgresNoticeLinker = linker
+	srv.runtimeConfig = newRuntimeConfigManager(nil)
+	if err := srv.runtimeConfig.apply(runtimeConfigManagedPostgresNoticeEmail, json.RawMessage(strconv.FormatBool(enabled))); err != nil {
+		t.Fatal(err)
+	}
+	return srv, mailer
+}
+
+// NoticeManagedPostgresCap runs the cap sweep's notify hook.
+func (s *server) NoticeManagedPostgresCap(ctx context.Context, event managedpostgres.CapEvent) error {
+	return s.noticeManagedPostgresCap(ctx, event)
+}
+
+// NoticeManagedPostgresRestoreSlot runs the restore slot sweep's notify hook.
+func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice managedpostgres.RestoreSlotNotice) error {
+	return s.noticeManagedPostgresRestoreSlot(ctx, notice)
+}
+
+// NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
+func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
+	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}

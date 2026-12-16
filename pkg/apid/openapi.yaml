@@ -7871,6 +7871,49 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/integrations/{integration}/ai-usage/customers:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose per-customer AI usage is being read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAICustomerUsage
+      summary: Read one UTC day of AI gateway usage by customer.
+      description: >-
+        Requires MFA and read scope. Customers are the platform tenants apps name with the
+        X-Gregale-AI-Customer header; rows are kept for 90 days and listed by cost, then tokens.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
+          schema: { type: string, format: date }
+        - name: customer
+          in: query
+          required: false
+          description: Read only this customer, named by platform tenant UUID or ref:EXTERNAL_REF.
+          schema: { type: string, maxLength: 260 }
+        - name: limit
+          in: query
+          required: false
+          description: Customer rows to return, 1 to 1000; defaults to 1000.
+          schema: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        '200':
+          description: Per-customer AI usage for the selected day.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerUsageResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/outbound/integrations/{integration}/ai-usage/users/export:
     parameters:
       - name: integration
@@ -8153,6 +8196,89 @@ paths:
               schema: { $ref: '#/components/schemas/OutboundAITagUsageExportRow' }
             text/csv:
               schema: { type: string }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/outbound/integrations/{integration}/ai-customer-limits:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limits are read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [outbound]
+      operationId: listOutboundAICustomerLimits
+      summary: List an AI integration's per-customer daily limits.
+      description: >-
+        Requires MFA and read scope. Returns the customers with limits of their own, at most 1000, and the integration's
+        per-customer defaults they replace.
+      responses:
+        '200':
+          description: The integration's per-customer limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimits' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limit changes.
+        schema: { type: string, format: uuid }
+      - name: customer
+        in: path
+        required: true
+        description: The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+        schema: { type: string, maxLength: 260 }
+    put:
+      tags: [outbound]
+      operationId: setOutboundAICustomerLimit
+      summary: Set one customer's own daily AI limits.
+      description: >-
+        Requires MFA and deploy-write scope and AI handling on the integration. A call that names the customer with
+        X-Gregale-AI-Customer is refused with 429 outbound_ai_customer_limit, carrying limit, observed and docs_url, once
+        the customer's settled UTC-day use reaches a limit, before the provider. An integration gives at most 1000
+        customers limits of their own; one more answers 409 outbound_ai_customer_limits_full.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutOutboundAICustomerLimitRequest' }
+      responses:
+        '200':
+          description: The customer's limits as stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The integration already gives 1000 customers limits of their own.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAICustomerLimit
+      summary: Remove one customer's own daily AI limits.
+      description: Requires MFA and deploy-write scope. The integration's per-customer limits apply to the customer again.
+      responses:
+        '204': { description: The customer's limits were removed. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
@@ -18591,8 +18717,8 @@ paths:
               required: [stage, engine, landing]
               properties:
                 stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
-                engine: { type: string, enum: [google, other] }
-                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools] }
+                engine: { type: string, enum: [google, other, chatgpt, claude, perplexity, gemini, copilot] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools, free_backend, discord_hosting, integration_claude_code, integration_chatgpt] }
       responses:
         '204': { description: Counted in aggregate. }
         '400': { description: Invalid event. }
@@ -52354,6 +52480,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment keeps the purged history.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose shared secret's history is purged.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    delete:
+      tags: [projects]
+      operationId: purgeProjectEnvironmentSecretHistory
+      summary: Destroy a shared project secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of a secret shared by a project
+        environment and keeps its current value, so a leaked value can be
+        destroyed after a rotation without removing the key the
+        environment's services still read. A key already removed still has
+        its retained values purged. Services are not restarted and no
+        configuration changes. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the shared secret were destroyed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate:
     parameters:
@@ -110986,6 +111148,22 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: UTC-day cost limit for each end user named by X-Gregale-AI-User.
+        ai_customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer has
+            its own. Absent when unlimited.
+        ai_customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when
+            unlimited.
         ai_online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -111116,6 +111294,29 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
+        customer_limits_set:
+          type: boolean
+          default: false
+          description: >-
+            Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one is
+            cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them
+            does not clear them.
         online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -111480,6 +111681,69 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIUserUsageItem' }
+    OutboundAICustomerUsageItem:
+      type: object
+      description: >-
+        One customer's UTC-day AI usage on an integration; tokens is input plus output. external_ref and
+        name are empty for a customer deleted since.
+      required: [platform_tenant_id, external_ref, name, requests, error_requests, input_tokens, output_tokens,
+        cached_input_tokens, cache_write_tokens, tokens, cost_millicents]
+      properties:
+        platform_tenant_id: { type: string, format: uuid }
+        external_ref: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 128 }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
+        cached_input_tokens: { type: integer, format: int64, minimum: 0, description: Part of input_tokens read from the provider's prompt cache. }
+        cache_write_tokens: { type: integer, format: int64, minimum: 0, description: Part of input_tokens written to the provider's prompt cache. }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        cost_millicents: { type: integer, format: int64, minimum: 0 }
+    OutboundAICustomerUsageResponse:
+      type: object
+      description: One UTC day of per-customer AI usage, most expensive first.
+      required: [usage_date, tracked_customers, items]
+      properties:
+        usage_date: { type: string, format: date }
+        tracked_customers: { type: integer, format: int64, minimum: 0, description: Customers with AI usage on the day. }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OutboundAICustomerUsageItem' }
+    OutboundAICustomerLimit:
+      type: object
+      description: One customer's own UTC-day AI limits on an integration; a null limit keeps the integration's for that kind.
+      required: [platform_tenant_id, external_ref, name, daily_token_limit, daily_cost_limit_millicents, updated_at]
+      properties:
+        platform_tenant_id: { type: string, format: uuid }
+        external_ref: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 256 }
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
+        updated_at: { type: string, format: date-time }
+    OutboundAICustomerLimits:
+      type: object
+      description: An integration's per-customer AI limits by customer name, with the defaults they replace.
+      required: [customer_daily_token_limit, customer_daily_cost_limit_millicents, limits]
+      properties:
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's token limit for customers without their own; null when unlimited.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's cost limit for customers without their own; null when unlimited.
+        limits:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+    PutOutboundAICustomerLimitRequest:
+      type: object
+      description: One customer's own UTC-day AI limits; at least one is required, and a null one keeps the integration's.
+      properties:
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
     OutboundAITagUsageItem:
       type: object
       description: >-
@@ -123213,6 +123477,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Fixed charge per tenant per UTC month while this card is in force when the tenant's month starts. Statements for periods it prices must cover one calendar month." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Minimum usage charge per tenant per UTC month for this card's unit; statements top up the difference." }
         prorate_monthly_fees: { type: boolean, default: false, description: "Scale the base fee and minimum in the tenant's first month to the share of it left after the tenant was created." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, example: 2000, description: "Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed." }
 
     PlatformTenantRateCardResponse:
       description: Immutable, versioned customer price shared across every app attributed to one platform tenant.
@@ -123226,6 +123491,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's fixed monthly charge per tenant." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's minimum monthly usage charge per tenant." }
         prorate_monthly_fees: { type: boolean, description: "Whether the first month's fees are prorated." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup this card bills; absent, AI use is not billed while it is in force." }
         price_millicents_per_unit: { type: integer, format: int64, minimum: 0 }
         included_units_per_month: { type: integer, format: int64, minimum: 0, description: "Free units per tenant per UTC calendar month." }
         tiers:
@@ -123511,7 +123777,23 @@ components:
         buckets:
           type: array
           items: { $ref: '#/components/schemas/PlatformTenantUsageBucketResponse' }
+        ai_tokens: { type: integer, format: int64, minimum: 0, description: "AI gateway input plus output tokens the tenant used in the window; no cost." }
+        ai:
+          type: array
+          description: "AI gateway use per integration and calling app, tokens only."
+          items: { $ref: '#/components/schemas/PlatformTenantAIUsageResponse' }
         as_of: { type: string, format: date-time }
+
+    PlatformTenantAIUsageResponse:
+      description: A tenant's AI gateway use through one integration from one app in the window. app_id is absent for a caller outside Gregale.
+      type: object
+      required: [integration_id, requests, input_tokens, output_tokens]
+      properties:
+        integration_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        requests: { type: integer, format: int64, minimum: 0 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
 
     PlatformTenantActivityItem:
       description: One observed telemetry row and the app it belongs to. Request details contain no HTTP body or headers.
@@ -123550,14 +123832,15 @@ components:
           items: { $ref: '#/components/schemas/PlatformTenantActivityItem' }
 
     PlatformTenantStatementLineResponse:
-      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is.
+      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0.
       type: object
-      required: [app_id, window_start, window_end, billable_units, amount_millicents]
+      required: [window_start, window_end, billable_units, amount_millicents]
       properties:
-        app_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid, description: "Absent only on an AI line for a caller outside Gregale." }
         consumer_id: { type: string, format: uuid }
         surface_id: { type: string, format: uuid }
         jwt_authorization_rule_id: { type: string, format: uuid }
+        ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id." }
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time, description: Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage. }
         billable_units: { type: integer, format: int64, description: "Units on this line; negative only in a re-priced month adjustment." }
@@ -128238,6 +128521,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -144064,6 +144349,12 @@ components:
         group:
           type: string
           description: Secret group of a group key; absent for an app key.
+        project:
+          type: string
+          description: Project of a shared project environment secret; absent otherwise.
+        environment:
+          type: string
+          description: Project environment of a shared project environment secret; absent otherwise.
         purged:
           type: integer
           format: int64
@@ -144073,7 +144364,8 @@ components:
           description: |
             The app's project environment when it also shares the key. Its
             earlier values are retained apart and this purge does not reach
-            them; absent otherwise.
+            them (purge them with purgeProjectEnvironmentSecretHistory);
+            absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -147990,6 +148282,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -148153,6 +148514,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:

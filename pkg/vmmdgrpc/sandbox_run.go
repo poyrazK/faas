@@ -82,8 +82,12 @@ type sandboxActivity struct {
 	networkUpdated atomic.Bool
 	brokerLive     atomic.Bool
 
-	mu        sync.Mutex
-	inFlight  int
+	mu       sync.Mutex
+	inFlight int
+	// holds are vmmd's own guest reads (live stats' fs_usage,
+	// ADR-20261214155209 §2): they fence a pause like a call but are not
+	// the session's activity.
+	holds     int
 	lastEnded time.Time
 	dirty     bool
 	// pausing refuses new calls while a pause captures the VM
@@ -100,6 +104,9 @@ type sandboxActivity struct {
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
+	// stats samples the VM for its live stats (ADR-20261214155209 §2), or
+	// is nil when the VMM cannot.
+	stats *sandboxStats
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
 	// for a session that takes none; actionLock runs them and profile
 	// saves one at a time, its wait bounded by the caller's context.
@@ -226,11 +233,29 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// tryHold fences a pause while vmmd reads the guest itself, unless one is
+// under way; it marks no activity. release ends the hold.
+func (a *sandboxActivity) tryHold() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		return false
+	}
+	a.holds++
+	return true
+}
+
+func (a *sandboxActivity) release() {
+	a.mu.Lock()
+	a.holds--
+	a.mu.Unlock()
+}
+
 // beginPause fences new calls for a pause, unless one is in flight.
 func (a *sandboxActivity) beginPause() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.inFlight > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
+	if a.inFlight > 0 || a.holds > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
 	}
 	a.pausing = true
@@ -431,6 +456,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
+	act.stats = s.startSandboxStats(wake, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
@@ -1073,6 +1099,18 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Dialogs = d
 	}
+	if raw := start.GetBrowserRequestRules(); len(raw) > 0 {
+		// ADR-20261214102716 §3: the list and its revision reach the guest's
+		// environment, so they are checked again here.
+		var rr api.SandboxBrowserRequestRulesAction
+		if !wake.Browser || json.Unmarshal(raw, &rr) != nil || rr.Get || rr.Revision < 1 {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules goes with a browser session and is {revision, rules}")
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules: " + problem)
+		}
+		wake.RequestRules = raw
+	}
 	if start.GetDocker() {
 		// ADR-20261207161113 §2: the desktop base ships no Docker Engine.
 		if storagekey.IsSandboxDesktopBase(wake.BaseKey) {
@@ -1296,6 +1334,9 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	}
 	if a.GetExtractSelector() != "" && a.GetKind() != api.SandboxBrowserActionExtract {
 		return nil, 0, 0, a.GetKind() + " takes no extract selector"
+	}
+	if len(a.GetRequestRules()) > 0 && a.GetKind() != api.SandboxBrowserActionRequestRules {
+		return nil, 0, 0, a.GetKind() + " takes no request rules"
 	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
@@ -1523,6 +1564,34 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			args = "{}"
 		}
 		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
+	case api.SandboxBrowserActionRequestRules:
+		// ADR-20261214102716 §3: the list reaches the guest as base64 JSON,
+		// so no rule reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "request_rules takes no screenshot"
+		}
+		var rr api.SandboxBrowserRequestRulesAction
+		if json.Unmarshal(a.GetRequestRules(), &rr) != nil {
+			return nil, 0, 0, "request_rules needs its rules or get"
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if rr.Get {
+			argv = append(argv, "--get")
+			break
+		}
+		rules, err := json.Marshal(rr.Rules)
+		if err != nil {
+			return nil, 0, 0, "request_rules could not be encoded"
+		}
+		if rr.Rules == nil {
+			rules = []byte("[]")
+		}
+		argv = append(argv, "--revision", strconv.FormatInt(rr.Revision, 10), "--rules-b64", base64.StdEncoding.EncodeToString(rules))
+		if rr.Resync {
+			argv = append(argv, "--resync")
+		}
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
