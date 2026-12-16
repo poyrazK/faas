@@ -259,9 +259,35 @@ every screenshot with the tree unless the agent says `tree: false`
 (ADR-20261124075005 amendment 11, before amendment 13 made it opt-in again).
 `no-text` leaves out `find_text` and clicks by text (amendment 25); compare
 it with `tree` on an image built with `tesseract-ocr`.
+`no-choose-file` leaves out `choose_file` (amendment 26), so file dialogs are
+worked by mouse and keyboard; compare it with `tree` on
+`desktop_tasks_long.json`'s `upload-receipt`.
 `desktop_tasks_text.json` (`--task-file`) holds targets that are hard to see,
 where text answers should matter: labels drawn on a canvas, one row's button
 far down 300 rows of small type, and two checkboxes among 60.
+`desktop_tasks_cross.json` holds tasks that cross programs: a file dragged from the file manager onto a page with no picker, a
+code printed in a terminal typed into a form, a CSV row with look-alike names
+copied into a form, a command drawn on a canvas run in a terminal, and a file
+downloaded, edited in Mousepad and uploaded again.
+`desktop_tasks_secrets.json` signs in to a local CRM with typed credentials
+(ADR-20261124075005 amendment 27): a username, a password and a TOTP code the
+agent types with `type_secret` by name. The task's fixture values go to
+`desktop-eval-mcp -typed-credentials` in a private file; the agent sees only
+the names. The hosted variant cannot run it.
+`desktop_tasks_long.json` holds longer tasks aimed at what still breaks
+desktop agents once the hard set passes: Chromium's file chooser deep in a
+folder tree with look-alike files, a key in look-alike characters saved to a
+hidden folder, a virtualized grid whose row is not in the page until scrolled
+to, sliders with no number box, a scrolling multi-select list, a ledger in
+files reconciled against a paged statement, a custom calendar across months,
+and a terminal check that reports one config problem at a time. Its web apps
+are in `desktop_apps_server.py`, and the check script is `desktop_config_check.py`.
+First run (2026-12-10, `tree`, 1280 wide): 8/8 pass, mean 15 turns and
+$0.55 (grid-edit rerun after a cell-width fix) against about 8 turns and
+$0.33 on the hard set. The file chooser cost
+most (40 turns, $1.38): the agent clicked through the dialog without looking,
+then typed a path under the wrong home folder and Chromium failed the submit
+with `ERR_FILE_NOT_FOUND` before it retried with `~`. No run used `find_text`.
 
 ```sh
 docker build -f images/sandbox-desktop.Dockerfile -t gregale/sandbox-desktop:eval .   # on the desktop host

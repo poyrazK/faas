@@ -347,6 +347,9 @@ func loadManagedPostgres(ctx context.Context, pool *pgxpool.Pool, getenv func(st
 	if err := configurePostgresCutoverVerifier(ctx, secretSink, getenv); err != nil {
 		return nil, nil, nil, nil, nil, nil, err
 	}
+	// ADR-20261204214006 §4: a database task's login is sealed as binding
+	// credentials are.
+	service.SetConsoleLoginSealer(secretSink)
 	bindingService, err := managedpostgres.NewBindingService(registry, store, store, secretSink, managedpostgres.BindingServiceOptions{
 		Logger:              log,
 		ProvisioningEnabled: operationsGate,

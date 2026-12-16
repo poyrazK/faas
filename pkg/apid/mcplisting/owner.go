@@ -28,8 +28,9 @@ type Host interface {
 	// PublicOrigin is the https origin the public listing is served from.
 	PublicOrigin() string
 	// ServerStatusReleased reports whether the mcp_server_status flag
-	// releases server status to the account (ADR-20261209184217).
-	ServerStatusReleased(ctx context.Context, accountID string) bool
+	// releases server status to the account (ADR-20261209184217). An
+	// account that cannot be read is an error, never a quiet no.
+	ServerStatusReleased(ctx context.Context, accountID string) (bool, error)
 }
 
 // Owner serves GET, PUT and DELETE /v1/apps/{slug}/mcp-listing.
@@ -100,7 +101,7 @@ func (o Owner) Put(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	// Turning the status block on needs the release; a listing already
 	// showing it keeps it through a republish (the page hides it while the
 	// release is off).
-	if listing.ShowStatus && (prev == nil || !prev.ShowStatus) && !o.Host.ServerStatusReleased(r.Context(), app.AccountID) {
+	if listing.ShowStatus && (prev == nil || !prev.ShowStatus) && !o.statusReleased(w, r, app.AccountID) {
 		api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeForbidden, "Server status unavailable", "public server status is not enabled for this account").
 			WithHint("Publish without show_status; an operator releases server status account by account."))
 		return
@@ -214,4 +215,15 @@ func (o Owner) Delete(w http.ResponseWriter, r *http.Request, acct state.Account
 // hosts; a listing whose app stopped answering there must not serve it.
 func OnAppHost(endpoint string, hosts []string) bool {
 	return checkEndpoint(endpoint, hosts) == nil
+}
+
+// statusReleased reports whether the account may turn the status block on,
+// writing a 503 when the release cannot be read.
+func (o Owner) statusReleased(w http.ResponseWriter, r *http.Request, accountID string) bool {
+	released, err := o.Host.ServerStatusReleased(r.Context(), accountID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("server status"))
+		return false
+	}
+	return released
 }

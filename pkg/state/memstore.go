@@ -157,10 +157,12 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
-	previewReviewLinks   map[string]PreviewReviewLink
-	previewFixTracks     map[previewFixTrackKey]PRPreviewFixTrack
-	previewBrowserGrants map[string]PreviewBrowserGrant
-	previewFeedback      map[string]map[string]memPreviewFeedback
+	// customerEmailBindings are keyless email bindings (created lazily).
+	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
+	previewReviewLinks    map[string]PreviewReviewLink
+	previewFixTracks      map[previewFixTrackKey]PRPreviewFixTrack
+	previewBrowserGrants  map[string]PreviewBrowserGrant
+	previewFeedback       map[string]map[string]memPreviewFeedback
 	// deploymentLayerUploads holds developer layers handed off before their
 	// upload (ADR-20261204195146), keyed by deployment id.
 	deploymentLayerUploads         map[string]DeploymentLayerUpload
@@ -195,6 +197,16 @@ type MemStore struct {
 	toolGrants                     map[string]api.ToolGrantRecord
 	toolOAuthConnections           map[string]ToolOAuthConnection
 	cacheSavedChecks               map[string][]memCacheSavedCheck
+	postgresDatabaseTasks          map[string]PostgresDatabaseTask
+	// postgresDatabaseTaskLogins are the tasks' sealed console logins by
+	// task id, dropped when the login is turned off.
+	postgresDatabaseTaskLogins map[string][]byte
+	// postgresDatabaseTaskLoginLocks are AcquirePostgresDatabaseTaskLoginLock's
+	// locks by database id.
+	postgresDatabaseTaskLoginLocks sync.Map
+	// postgresDatabaseTaskClock is the last time given to a database task,
+	// so tasks order as the PG store's clock_timestamp() orders them.
+	postgresDatabaseTaskClock time.Time
 	// ownerReleaseRequests are app_owner_release_requests by app id
 	// (ADR-20261110210000 §4); allocated on first use under mu.
 	ownerReleaseRequests map[string]AppOwnerReleaseRequest
@@ -487,6 +499,11 @@ type MemStore struct {
 	orgResourceMoves []OrgResourceMove
 	// environmentChanges mirrors environment_changes (ADR-20261205155648).
 	environmentChanges map[string]EnvironmentChange
+	// environmentChangePolicies and environmentChangesExpiryNotified mirror
+	// project_environments' change_* columns and
+	// environment_changes.expiry_notified_at.
+	environmentChangePolicies        map[string]EnvironmentChangePolicy
+	environmentChangesExpiryNotified map[string]bool
 	// releaseGates mirrors app_release_gates (ADR-20261019071734).
 	releaseGates map[string]ReleaseGate
 	// releaseGateProbes mirrors release_gate_probe_results
@@ -605,6 +622,8 @@ type MemStore struct {
 	outboundAIPromptVersions      map[string][]OutboundAIPromptVersion
 	outboundAIPromptEvaluations   map[string]OutboundAIPromptEvaluation
 	outboundAIUserUsage           map[string][]OutboundAIUserUsageItem
+	outboundAICustomerUsage       map[string][]OutboundAICustomerUsageItem
+	outboundAICustomerLimits      map[string]map[string]api.OutboundAICustomerLimit
 	outboundAITagUsage            map[string][]OutboundAITagUsageItem
 	outboundAITagLimits           map[string][]api.OutboundAITagLimit
 	outboundAITraces              map[string][]OutboundAITrace
@@ -883,6 +902,7 @@ type MemStore struct {
 	jobs                     map[string]Job
 	jobRuns                  map[string]JobRun
 	jobTasks                 map[string]map[int]JobTask // run_id → task_index → task
+	jobPrefix                *memJobPrefixState         // ADR-20261211103408, lazily created
 	jobTaskAttempts          map[string]map[int]map[int]JobTaskAttempt
 	scheduleOccurrences      map[string]ScheduleOccurrence
 	jobMaterializationClaims map[string]jobMaterializationClaim
@@ -1176,6 +1196,8 @@ type MemStore struct {
 	// store MAY garbage-collect expired rows on every read; the pg
 	// contract is "WHERE expires_at > NOW()".
 	oidcExchangedTokens map[string]OIDCExchangedToken
+	// agentGitHubActionsTrusts: keyless CI trusts by key id (ADR-20261211105719).
+	agentGitHubActionsTrusts map[string]AgentGitHubActionsTrust
 	// tenantSurfaces is keyed by TenantSurface.ID (uuid); the
 	// account-keyed lookup GetTenantSurfaceByName and the host-keyed
 	// TenantSurfaceByHostname linear-scan on demand. MemStore holds
@@ -1413,6 +1435,9 @@ type MemStore struct {
 	// routePriorities holds ADR-978 saved route priorities keyed by app ID.
 	routePriorities     map[string]memRoutePriorities
 	platformTenantUsage map[string]APIConsumerUsageBucket
+	// platformTenantAIUsage stands in for outboundd's tenant AI rollup
+	// (ADR-20261212122309); tests seed it with SeedPlatformTenantAIUsage.
+	platformTenantAIUsage []memPlatformTenantAIUsage
 	// platformTenantSourceRouteUsage counts surface and JWT-rule requests per
 	// route (ADR-1310).
 	platformTenantSourceRouteUsage map[string]PlatformTenantSourceRouteUsageBucket
@@ -1507,7 +1532,8 @@ type MemStore struct {
 	objectStorageBillingDeliveries map[string]ObjectStorageBillingDelivery
 	// objectStorageBillingProgress is the object-storage charge delivered
 	// so far per provider, account, month and mode (ADR-20261027093220).
-	objectStorageBillingProgress map[string]ObjectStorageBillingProgress
+	objectStorageBillingProgress  map[string]ObjectStorageBillingProgress
+	sandboxStorageBillingProgress map[string]SandboxStorageBillingProgress
 	// accountCredits is the in-memory mirror of the `account_credits`
 	// table (migration 00049, issue #279). Keyed by credit id. The
 	// handler is the only writer in production; meterd never reads
@@ -1625,6 +1651,9 @@ type MemStore struct {
 	agentApprovalChannelBindings []memApprovalChannelBinding
 	// ADR-20261107220000: agent keys' write requests.
 	agentActivity []AgentActivity
+	// agentGuardrails holds ADR-20261213183141 overrides, pauses and
+	// pause notifications (created lazily).
+	agentGuardrails *memAgentGuardrails
 	// ADR-20261111114059: agent keys' budgets and monthly spend.
 	agentKeyBudgets  map[string]AgentKeyBudget
 	agentBudgetSpend map[agentBudgetSpendKey]int64
@@ -1705,6 +1734,7 @@ type MemStore struct {
 	secretGroups                         map[string]SecretGroup
 	secretGroupValues                    map[string]SecretGroupValue
 	secretRotationPolicies               map[string]SecretRotationPolicy
+	secretRotationDigestClaims           map[string]time.Time
 	secretGroupVersions                  map[string][]SecretGroupValueVersion
 	secretGroupLinks                     map[string]SecretGroupLink
 	secretGroupPresenceChangedAt         map[SecretGroupLinkTarget]time.Time
@@ -2615,6 +2645,21 @@ func (m *MemStore) AuthenticateOIDCBearer(_ context.Context, hash []byte) (Accou
 		delete(m.oidcExchangedTokens, rowKey)
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	if row.AgentKeyID != "" {
+		// A keyless CI run token authenticates as its agent key
+		// (ADR-20261211105719).
+		k, ok := m.keys[row.AgentKeyID]
+		if !ok {
+			return Account{}, APIKey{}, ErrNotFound
+		}
+		acct, k, err := m.authenticateStoredKeyLocked(k)
+		if err != nil {
+			return acct, k, err
+		}
+		k.AgentRunTokenID = row.ID
+		k.Scopes = api.NarrowAgentRunScopes(slices.Clone(k.Scopes), row.AgentScopes)
+		return acct, k, nil
+	}
 	return acct, row.ToAPIKey(), nil
 }
 
@@ -2808,6 +2853,11 @@ func (m *MemStore) InsertOIDCExchangedToken(_ context.Context, t *OIDCExchangedT
 	if len(row.Scopes) == 0 {
 		row.Scopes = []string{api.ScopeDeployWrite}
 	}
+	row.AgentScopes = slices.Clone(t.AgentScopes)
+	if t.AgentRun != nil {
+		run := *t.AgentRun
+		row.AgentRun = &run
+	}
 	row.TokenHash = storedCredential(credTagOIDCToken, t.TokenHash)
 	m.oidcExchangedTokens[hex.EncodeToString(row.TokenHash)] = row
 	return t.ID, nil
@@ -2854,6 +2904,12 @@ func (m *MemStore) AuthenticateKey(_ context.Context, hash []byte) (Account, API
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
 	}
+	return m.authenticateStoredKeyLocked(k)
+}
+
+// authenticateStoredKeyLocked is AuthenticateKey's account read and IAM-5
+// gate for a key already found.
+func (m *MemStore) authenticateStoredKeyLocked(k APIKey) (Account, APIKey, error) {
 	acct, ok := m.accounts[k.AccountID]
 	if !ok {
 		return Account{}, APIKey{}, ErrNotFound
@@ -5863,6 +5919,17 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	if m.slugHeldLocked(app.Slug, app.AccountID) {
 		return App{}, ErrConflict
 	}
+	// An Auth app past the exempt allowance is created as a plain app
+	// (ADR-20261206194000), as PgStore does.
+	if app.ManagedKind == AppManagedKindAuth {
+		_, personal, err := m.resolveAppQuotaLocked(&app, limits)
+		if err != nil {
+			return App{}, err
+		}
+		if countAppQuotaIn(app, personal, QuotaErrorKindAuthApps, apps) >= api.ExemptAuthAppsPerAccount {
+			app.ManagedKind = ""
+		}
+	}
 	// 2. Authoritative count under the same lock.
 	if err := m.checkAppQuotaDeltaInLocked(app, limits, 1, apps); err != nil {
 		return App{}, err
@@ -8862,6 +8929,7 @@ func (m *MemStore) UpsertGithubInstallBinding(_ context.Context, b GitHubBinding
 	// Mirrors PgStore: a re-bind keeps the app's GitHub policy.
 	b.ProductionTrigger = m.githubBindings[b.AppID].ProductionTrigger
 	b.PreviewsOff = m.githubBindings[b.AppID].PreviewsOff
+	b.NativePreviewRequired = m.githubBindings[b.AppID].NativePreviewRequired
 	m.githubBindings[b.AppID] = b
 	return nil
 }
@@ -8893,6 +8961,9 @@ func (m *MemStore) UpdateGitHubAppPolicy(_ context.Context, appID, accountID str
 	}
 	if patch.CIGate != nil {
 		b.CIGate = *patch.CIGate
+	}
+	if patch.NativePreviewRequired != nil {
+		b.NativePreviewRequired = *patch.NativePreviewRequired
 	}
 	m.githubBindings[appID] = b
 	return nil
@@ -19573,6 +19644,10 @@ func (m *MemStore) upsertComputeNodeLocked(node ComputeNode, preserveTargetURLOn
 		}
 		if preserveTargetURLOnConflict && existing.GatewayTargetURL != nil && n.GatewayTargetURL == nil {
 			n.GatewayTargetURL = existing.GatewayTargetURL
+		}
+		if !preserveTargetURLOnConflict {
+			// Only vmmd's registration writes forward_target_url.
+			n.ForwardTargetURL = existing.ForwardTargetURL
 		}
 	} else if n.ID == "" {
 		n.ID = uuid.NewString()

@@ -17,7 +17,7 @@ internal `agents` capability flag is released to, and schedd serves
 | --- | --- |
 | `/etc/systemd/system/faas-agentd.service` | the generated unit (`pkg/daemonunitspec/agentd.go`); it leaves agentd idle |
 | `/etc/systemd/system/faas-agentd.service.d/50-faas-agentd.conf` | `FAAS_AGENTD_AGENT_RUNS=1` and the feature switches below |
-| `/etc/faas/secrets/agentd/agentd.env` | `DATABASE_URL`, from `faas_agentd_env_src`, 0400 root:root |
+| `/etc/faas/secrets/agentd/agentd.env` | `DATABASE_URL`, from `faas_agentd_env_src` or `faas_agentd_database_url`, 0400 root:root |
 | `/etc/faas/tls/agentd/schedd-client.{crt,key}` | agentd's schedd client leaf (`agentd.faas`, pkg/pki feature `agentd`), only for a `tcp://` schedd target; key 0440 root:faas |
 
 agentd also reads `/etc/faas/storage.env` (the artifact store for checkouts
@@ -38,7 +38,8 @@ daemons that run as the `faas` OS user (ADR-20261023104734 amendment,
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `faas_agentd_enabled` | `true` | `false` stops agentd and removes its drop-in and secret |
-| `faas_agentd_env_src` | `""` | controller-local file with `DATABASE_URL`; required |
+| `faas_agentd_env_src` | `""` | controller-local file with `DATABASE_URL`; this or `faas_agentd_database_url` |
+| `faas_agentd_database_url` | `""` | a local-socket `postgres:///…` URL without credentials (peer auth), written to `agentd.env` |
 | `faas_agentd_concurrency` | `8` | runs one replica drives at once, 1-256 |
 | `faas_agentd_sandbox_concurrency` | `""` | sandbox sessions one replica holds at once, 1-1000; empty keeps agentd's default (64). Size it to the sandbox nodes' memory (ADR-20261205174347 §3) |
 | `faas_agentd_checkouts` | `true` | prepare runs' checkouts through githubd |

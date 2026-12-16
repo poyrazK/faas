@@ -12,15 +12,18 @@ import (
 )
 
 func notificationPGParams(s ProductNotificationScope, v productHelpView, now time.Time) sqlc.ProductNotificationListParams {
-	return sqlc.ProductNotificationListParams{AccountID: mustPgUUID(s.AccountID), AppID: mustPgUUID(s.AppID), TenantID: mustPgUUID(s.TenantID), AuthAppID: mustPgUUID(s.AuthAppID), OrganizationID: mustPgUUID(s.OrganizationID), CanViewWork: v.permissions.ViewWork, CanViewFeature: v.permissions.RunWork || v.permissions.ViewBilling, ObservedAt: pgtype.Timestamptz{Time: now, Valid: true}, WindowStart: pgtype.Timestamptz{Time: now.Add(-api.ProductControlNotificationWindow), Valid: true}, PageLimit: api.ProductControlNotificationPageSize + 1}
+	return sqlc.ProductNotificationListParams{AccountID: mustPgUUID(s.AccountID), AppID: mustPgUUID(s.AppID), TenantID: mustPgUUID(s.TenantID), AuthAppID: mustPgUUID(s.AuthAppID), OrganizationID: mustPgUUID(s.OrganizationID), CanViewWork: v.permissions.ViewWork, CanViewFeature: v.permissions.RunWork || v.permissions.ViewBilling, CanManageBilling: v.permissions.ManageBilling, ObservedAt: pgtype.Timestamptz{Time: now, Valid: true}, WindowStart: pgtype.Timestamptz{Time: now.Add(-api.ProductControlNotificationWindow), Valid: true}, PageLimit: api.ProductControlNotificationPageSize + 1}
 }
 
 func notificationPGValue(s ProductNotificationScope, row sqlc.ProductNotificationListRow) (productNotificationSource, api.ProductNotification, error) {
-	_, id, ok := productcontrol.NotificationReference(row.NotificationID)
+	kind, id, ok := productcontrol.NotificationReference(row.NotificationID)
 	if !ok || !row.OccurredAt.Valid {
 		return productNotificationSource{}, api.ProductNotification{}, ErrConflict
 	}
 	source := notificationSource(row.Kind, id, row.Feature, row.HelpKind, row.SourceVersion, row.OccurredAt.Time)
+	if kind == "trial" {
+		source = productNotificationSource{value: api.ProductNotification{ID: row.NotificationID, ReferenceID: id, Kind: row.Kind, OccurredAt: row.OccurredAt.Time.UTC().Truncate(time.Microsecond)}, version: row.SourceVersion}
+	}
 	if source.value.ID != row.NotificationID {
 		return source, api.ProductNotification{}, ErrConflict
 	}

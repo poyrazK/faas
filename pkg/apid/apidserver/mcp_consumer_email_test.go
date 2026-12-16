@@ -100,14 +100,15 @@ func TestMCPConsumerEmailSettingAndUnsubscribe(t *testing.T) {
 	if out, _ := emails.APIConsumerEmailOptedOut(t.Context(), app.ID, consumer.ID); out {
 		t.Fatal("GET unsubscribed the consumer")
 	}
-	// The token is bound to its app, and a tampered one is refused.
-	do(http.MethodPost, "/v1/consumer-email/other/unsubscribe?"+u.RawQuery, nil, public, http.StatusBadRequest, nil)
+	// A tampered token is refused.
 	do(http.MethodPost, u.RequestURI()+"x", nil, public, http.StatusBadRequest, nil)
+
+	// The token names its app, so the link keeps working after a rename (or
+	// whatever slug the path carries) and never touches another app.
+	done := do(http.MethodPost, "/v1/consumer-email/other/unsubscribe?"+u.RawQuery, nil, public, http.StatusOK, nil)
 	if out, _ := emails.APIConsumerEmailOptedOut(t.Context(), other.ID, consumer.ID); out {
 		t.Fatal("other app opted out")
 	}
-
-	done := do(http.MethodPost, u.RequestURI(), nil, public, http.StatusOK, nil)
 	if !strings.Contains(done.Body.String(), "You are unsubscribed") {
 		t.Fatalf("done page = %s", done.Body)
 	}

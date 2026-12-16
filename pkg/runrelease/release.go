@@ -63,7 +63,20 @@ type Plan struct {
 	RollbackConfig  File            `json:"rollback_config"`
 	Artifacts       map[string]File `json:"artifacts"`
 	Acceptance      File            `json:"acceptance"`
+	// EvidencePolicy names the acceptance the plan relies on. Empty is the
+	// native policy: bare-metal evidence that is release eligible. ADR-171
+	// amendment 1 adds EvidencePolicyPreviewVirtualized for the code-runs
+	// preview only: reviewed functional evidence from a nested-KVM host. The
+	// result records the exception; beta and GA require the native policy.
+	EvidencePolicy string `json:"evidence_policy,omitempty"`
 }
+
+// EvidencePolicyPreviewVirtualized accepts a reviewed native-recovery summary
+// recorded on a nested-KVM host for the code-runs preview (ADR-171 amendment
+// 1). Only the bare-metal facts are relaxed: the summary must still pass
+// functionally on KVM and cover the source, release pins, every required
+// scenario, the leak exits and the execution ledger.
+const EvidencePolicyPreviewVirtualized = "preview-virtualized"
 
 // Config contains only release-relevant effective vmmd values. cmd/vmmd uses
 // its real LoadConfig, including environment overrides, to construct it.
@@ -180,6 +193,9 @@ func Evaluate(ctx context.Context, action string, in Inputs) Result {
 		r.add("artifact_"+name, err, "artifact bytes match reviewed release pin")
 	}
 	if action == "preflight" {
+		if in.Plan.EvidencePolicy == EvidencePolicyPreviewVirtualized {
+			r.add("evidence_policy", nil, "PREVIEW EXCEPTION (ADR-171 amendment 1): nested-KVM functional evidence accepted; beta or GA requires bare-metal evidence")
+		}
 		r.add("native_acceptance", verifyAcceptance(ctx, in.Plan), "native lifecycle evidence matches source, artifacts and complete Run coverage")
 	} else {
 		_, err := verifyFile(ctx, in.Plan.Acceptance, false)
@@ -216,6 +232,9 @@ func artifactNames() []string {
 func (p Plan) Validate() error {
 	if p.Schema != PlanSchema || !validHex(p.SourceCommit, 40) && !validHex(p.SourceCommit, 64) {
 		return errors.New("invalid plan schema or source commit")
+	}
+	if p.EvidencePolicy != "" && p.EvidencePolicy != EvidencePolicyPreviewVirtualized {
+		return fmt.Errorf("unknown evidence_policy %q; want empty (native) or %q", p.EvidencePolicy, EvidencePolicyPreviewVirtualized)
 	}
 	if len(p.Artifacts) != len(artifactNames()) {
 		return errors.New("exactly kernel, base, guest_executor, firecracker, jailer and jail_helper artifact pins required")
@@ -296,7 +315,11 @@ func verifyAcceptance(ctx context.Context, p Plan) error {
 	if err := DecodeObject(body, &evidence); err != nil {
 		return errors.New("invalid native acceptance summary")
 	}
-	if evidence["schema"] != "gregale.run-native-recovery-summary/v1" || evidence["functional_pass"] != true || evidence["bare_metal_host"] != true || evidence["p0_3_complete"] != true || evidence["runtime_release_eligibility"] != true || evidence["source_recovery_profile"] != "native_process_recovery_owner_v3" {
+	preview := p.EvidencePolicy == EvidencePolicyPreviewVirtualized
+	if evidence["schema"] != "gregale.run-native-recovery-summary/v1" || evidence["functional_pass"] != true || evidence["source_recovery_profile"] != "native_process_recovery_owner_v3" {
+		return errors.New("requires reviewed native Run release evidence")
+	}
+	if !preview && (evidence["bare_metal_host"] != true || evidence["p0_3_complete"] != true || evidence["runtime_release_eligibility"] != true) {
 		return errors.New("requires reviewed native Run release evidence; functional-only or virtualized evidence cannot enable production")
 	}
 	source, _ := evidence["source"].(map[string]any)
@@ -304,7 +327,8 @@ func verifyAcceptance(ctx context.Context, p Plan) error {
 		return errors.New("native acceptance source differs from release plan")
 	}
 	host, _ := evidence["host"].(map[string]any)
-	if host["architecture"] != "x86_64" || host["virtualization"] != "none" || host["kvm"] != true {
+	virtualization, _ := host["virtualization"].(string)
+	if host["architecture"] != "x86_64" || host["kvm"] != true || virtualization == "" || (!preview && virtualization != "none") {
 		return errors.New("native acceptance host is unsupported")
 	}
 	pins, _ := evidence["release_artifact_sha256"].(map[string]any)
@@ -318,34 +342,133 @@ func verifyAcceptance(ctx context.Context, p Plan) error {
 	}
 	checks, _ := evidence["checks"].(map[string]any)
 	cohort, _ := checks["template-clones"].(map[string]any)
-	passed, _ := cohort["passed_tests"].([]any)
-	set := map[string]bool{}
-	for _, test := range passed {
-		if s, ok := test.(string); ok {
-			set[s] = true
-		}
+	set := stringSet(cohort["passed_tests"])
+	if fault, ok := evidence["fault_injection"]; ok {
+		return verifySplitAcceptance(evidence, set, fault, p.Candidate.File.SHA256)
 	}
 	for _, test := range RequiredScenarios() {
 		if !set[test] {
 			return fmt.Errorf("native acceptance is missing required scenario %s", test)
 		}
 	}
+	if err := requireExits(evidence, "native_recovery", "leakcheck_before", "leakcheck_after"); err != nil {
+		return err
+	}
+	return requireCoverage(evidence, coverage{runs: map[string]float64{"total_customer_runs": 27, "native_recovery_customer_runs": 11, "template_cohort_customer_runs": 9, "warm_oom_customer_runs": 7}, receipts: 27, crashLeakchecks: 5, teardownLeakchecks: 3})
+}
+
+// Split evidence (ADR-171 amendment 3): the capture checkpoints that stop a
+// capture mid-flight exist only in a metal-tagged vmmd, so those scenarios run
+// on a fault-injection build of the same source commit. Every other scenario
+// must have run on the exact candidate vmmd, and the fault-injection build may
+// stand in for nothing else.
+const (
+	// splitNativeReleaseRuns is the native fixture's customer runs on the
+	// release binaries: the release publication run, the published-template
+	// restart and two runs for each restarted owner.
+	splitNativeReleaseRuns = 6
+	// splitFaultRuns is the full native fixture on the fault-injection build.
+	splitFaultRuns = 11
+)
+
+func verifySplitAcceptance(evidence map[string]any, release map[string]bool, raw any, candidate string) error {
+	fault, _ := raw.(map[string]any)
+	faultVMMD, _ := fault["vmmd_sha256"].(string)
+	if !isHexDigest(faultVMMD) || faultVMMD == candidate {
+		return errors.New("native acceptance fault-injection evidence must name a distinct test-tagged vmmd build")
+	}
+	faultPassed := stringSet(fault["passed_tests"])
+	checkpoint := map[string]bool{}
+	for _, test := range CheckpointScenarios() {
+		checkpoint[test] = true
+	}
+	for _, test := range RequiredScenarios() {
+		switch {
+		case checkpoint[test] && !faultPassed[test]:
+			return fmt.Errorf("native acceptance fault-injection pass is missing checkpoint scenario %s", test)
+		case !checkpoint[test] && !release[test]:
+			return fmt.Errorf("native acceptance is missing required scenario %s on the release binaries", test)
+		case strings.HasPrefix(test, "TestSourceNativeRecoveryMetal/") && !faultPassed[test]:
+			return fmt.Errorf("native acceptance fault-injection pass is missing scenario %s", test)
+		}
+	}
+	if err := requireExits(evidence, "native_recovery", "leakcheck_before", "leakcheck_after", "fault_injection"); err != nil {
+		return err
+	}
+	total := splitNativeReleaseRuns + 9 + 7.0
+	if err := requireCoverage(evidence, coverage{runs: map[string]float64{"total_customer_runs": total, "native_recovery_customer_runs": splitNativeReleaseRuns, "template_cohort_customer_runs": 9, "warm_oom_customer_runs": 7}, receipts: total, teardownLeakchecks: 3}); err != nil {
+		return err
+	}
+	if err := requireCoverage(fault, coverage{runs: map[string]float64{"total_customer_runs": splitFaultRuns, "customer_runs": splitFaultRuns}, receipts: splitFaultRuns, crashLeakchecks: 5, teardownLeakchecks: 1}); err != nil {
+		return fmt.Errorf("fault-injection pass: %w", err)
+	}
+	return nil
+}
+
+type coverage struct {
+	runs                                          map[string]float64
+	receipts, crashLeakchecks, teardownLeakchecks float64
+}
+
+func requireCoverage(evidence map[string]any, want coverage) error {
+	ledger, _ := evidence["execution_ledger_assertions"].(map[string]any)
+	for key, n := range want.runs {
+		if ledger[key] != n {
+			return errors.New("native acceptance ledger coverage is incomplete")
+		}
+	}
+	for key, n := range map[string]float64{"usage_entries_per_customer_run": 1, "retained_payload_rows": 0, "template_account_runs": 0} {
+		if ledger[key] != n {
+			return errors.New("native acceptance ledger coverage is incomplete")
+		}
+	}
+	if evidence["native_kvm_only_device_receipts"] != want.receipts || evidence["post_capture_crash_leakchecks"] != want.crashLeakchecks || evidence["pre_teardown_leakchecks"] != want.teardownLeakchecks {
+		return errors.New("native device or within-fixture cleanup coverage is incomplete")
+	}
+	return nil
+}
+
+func requireExits(evidence map[string]any, names ...string) error {
 	exits, _ := evidence["process_exits"].(map[string]any)
-	for _, name := range []string{"native_recovery", "leakcheck_before", "leakcheck_after"} {
+	for _, name := range names {
 		if exits[name] != float64(0) {
 			return errors.New("native acceptance requires successful process and leak exits")
 		}
 	}
-	ledger, _ := evidence["execution_ledger_assertions"].(map[string]any)
-	for key, want := range map[string]float64{"total_customer_runs": 27, "native_recovery_customer_runs": 11, "template_cohort_customer_runs": 9, "warm_oom_customer_runs": 7, "usage_entries_per_customer_run": 1, "retained_payload_rows": 0, "template_account_runs": 0} {
-		if ledger[key] != want {
-			return errors.New("native acceptance ledger coverage is incomplete")
+	return nil
+}
+
+func stringSet(raw any) map[string]bool {
+	list, _ := raw.([]any)
+	set := map[string]bool{}
+	for _, v := range list {
+		if s, ok := v.(string); ok {
+			set[s] = true
 		}
 	}
-	if evidence["native_kvm_only_device_receipts"] != float64(27) || evidence["post_capture_crash_leakchecks"] != float64(5) || evidence["pre_teardown_leakchecks"] != float64(3) {
-		return errors.New("native device or within-fixture cleanup coverage is incomplete")
+	return set
+}
+
+func isHexDigest(s string) bool {
+	if len(s) != 64 {
+		return false
 	}
-	return nil
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// CheckpointScenarios are the required scenarios that stop a capture at a
+// test-only checkpoint; only they may come from the fault-injection build.
+func CheckpointScenarios() []string {
+	var tests []string
+	for _, name := range []string{"crash_before_boot", "crash_after_pristine_ack", "crash_after_pause", "crash_during_publication", "crash_after_capture", "schedd_crash_during_capture"} {
+		tests = append(tests, "TestSourceNativeRecoveryMetal/"+name)
+	}
+	return tests
 }
 
 // RequiredScenarios is deliberately explicit: an aggregate count cannot stand

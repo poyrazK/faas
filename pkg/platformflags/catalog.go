@@ -65,6 +65,15 @@ const (
 	// (ADR-20261201151132): `gregale postgres migrate` and the app task
 	// SQL built-in that runs a script with one migration credential.
 	PostgresSchemaRuns = "postgres_schema_runs"
+	// PostgresMigrationTunnels releases migration tunnels (ADR-20261201151132
+	// amendment 1): the app task built-in that relays PostgreSQL connections
+	// with one migration credential kept in the task VM, which `gregale
+	// data-api move` and `data-api import` use.
+	PostgresMigrationTunnels = "postgres_migration_tunnels"
+	// PostgresDatabaseTasks releases database tasks (ADR-20261204214006):
+	// SQL on a managed database that no app is bound to, run in a task VM
+	// that belongs to the database.
+	PostgresDatabaseTasks = "postgres_database_tasks"
 	// PostgresChanges releases database-change workers (ADR-20261112140000):
 	// the postgres-changes API and the manifest block that captures Postgres
 	// row changes into a worker's queue.
@@ -183,6 +192,10 @@ const (
 	// a protected project environment for an owner's or admin's approval
 	// (ADR-20261205155648).
 	ProtectedEnvironmentApprovals = "protected_environment_approvals"
+	// ProductControl releases Gregale Product Control (ADR-1701) to the
+	// accounts that own the apps selling through it (ADR-20261215133653). It
+	// replaces the FAAS_PRODUCT_CONTROL_ENABLED startup switch.
+	ProductControl = "product_control"
 )
 
 // EdgeFeatures are the edge rule features apid refuses to configure and
@@ -451,6 +464,25 @@ var catalog = []Spec{
 		Label:       "Postgres schema runs",
 		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
 		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresMigrationTunnels,
+		Label:       "Postgres migration tunnels",
+		Description: "Relay PostgreSQL connections to a managed database with an app's migration credential, kept in a schema app task VM (gregale data-api move and data-api import). Turn on only after every compute node runs a runtime release whose guest-init has the tunnel built-in. Off, apid refuses the tunnel built-in as an invalid app task request, as before.",
+		ADR:         "ADR-20261201151132",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+	},
+	{
+		Key:         PostgresDatabaseTasks,
+		Capability:  "postgres-database-tasks",
+		Label:       "Postgres database tasks",
+		Description: "Run SQL on a managed database that no app is bound to, as a database task in a task VM that belongs to the database (POST /v1/postgres/databases/{id}/tasks). Off, the task routes answer 404 and the CLI keeps needing a bound app, as before.",
+		ADR:         "ADR-20261204214006",
 		Consumers:   []string{"apid"},
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
@@ -845,6 +877,19 @@ var catalog = []Spec{
 		Consumers:  []string{"apid"},
 		Attributes: []Attribute{AttributeOrg},
 		RetireBy:   "2027-06-30",
+	},
+	{
+		Key:        ProductControl,
+		Capability: "product-control",
+		Label:      "Product Control",
+		Description: "Release Product Control (the owner console and API, the customer portal, product starts, its emails, trial and overdue " +
+			"handling, and its billing runs and invoices) to the accounts that own the apps. Decided by the app owner's account only, " +
+			"because its workers know nothing else, so plan and org rules are refused. While it reaches no account its routes answer 404 " +
+			"before authentication and its workers pause; turned off for one account, that account's apps keep their Product Control " +
+			"data but its routes answer 404, its starts and emails stop and its billing-run items are held.",
+		ADR:       "ADR-20261215133653",
+		Consumers: []string{"apid"},
+		LegacyEnv: []string{"FAAS_PRODUCT_CONTROL_ENABLED"},
 	},
 }
 

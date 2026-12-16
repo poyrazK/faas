@@ -43,3 +43,32 @@ SELECT * FROM environment_changes
 WHERE deployment_id = $1
 ORDER BY created_at DESC
 LIMIT 1;
+
+-- name: ChangePolicy :one
+-- An environment's own expiry and notification channels for held changes.
+SELECT change_ttl_seconds, change_notify_channel_ids FROM project_environments WHERE id = $1;
+
+-- name: SetChangePolicy :one
+UPDATE project_environments e
+SET change_ttl_seconds = sqlc.narg(ttl_seconds)::integer,
+    change_notify_channel_ids = sqlc.arg(channel_ids)::uuid[], updated_at = now()
+FROM projects p
+WHERE p.id = e.project_id AND p.account_id = sqlc.arg(account_id)::uuid
+  AND e.project_id = sqlc.arg(project_id)::uuid AND e.slug = sqlc.arg(slug)::text
+RETURNING e.change_ttl_seconds, e.change_notify_channel_ids;
+
+-- name: ClaimExpiredChanges :many
+-- Claims pending changes that expired after not_before and whose expiry was
+-- not announced yet, oldest first, so each is announced once. Older
+-- expiries (from before announcements existed, or a long outage) stay quiet.
+UPDATE environment_changes
+SET expiry_notified_at = sqlc.arg(now)::timestamptz
+WHERE id IN (
+    SELECT c.id FROM environment_changes c
+    WHERE c.state = 'pending' AND c.expires_at <= sqlc.arg(now)::timestamptz AND c.expiry_notified_at IS NULL
+      AND c.expires_at > sqlc.arg(not_before)::timestamptz
+    ORDER BY c.expires_at
+    LIMIT sqlc.arg(row_limit)::integer
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING *;

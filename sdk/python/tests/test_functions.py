@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk import function
+from gregale import function
 
 
 def test_function_decorator_returns_handler_unchanged():

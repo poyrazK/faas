@@ -5,8 +5,11 @@ import "time"
 // ProductEmailPreferences belong to the signed-in person in one workspace.
 // Email addresses and recipient grants are never part of this API.
 type ProductEmailPreferences struct {
-	WorkOutcomes          bool       `json:"work_outcomes"`
-	HelpReplies           bool       `json:"help_replies"`
+	WorkOutcomes bool `json:"work_outcomes"`
+	HelpReplies  bool `json:"help_replies"`
+	// BillingNotices are trial reminders and outcomes, for members who can
+	// manage billing (ADR-20261022180921 amendment 1).
+	BillingNotices        bool       `json:"billing_notices"`
 	Version               int64      `json:"version"`
 	ExpiresAt             *time.Time `json:"expires_at,omitempty"`
 	Mode                  string     `json:"mode"`
@@ -19,8 +22,11 @@ type ProductEmailPreferences struct {
 }
 
 type ProductEmailUpdate struct {
-	WorkOutcomes    *bool  `json:"work_outcomes"`
-	HelpReplies     *bool  `json:"help_replies"`
+	WorkOutcomes *bool `json:"work_outcomes"`
+	HelpReplies  *bool `json:"help_replies"`
+	// BillingNotices is optional: omitted keeps the current choice, so a
+	// client that predates the category cannot clear it.
+	BillingNotices  *bool  `json:"billing_notices,omitempty"`
 	ExpectedVersion *int64 `json:"expected_version"`
 }
 

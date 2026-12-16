@@ -113,7 +113,7 @@ without a webhook receiver
 | `gregale.builds` | `build.succeeded`, `build.failed` | A build finishes | `app_id`, `deployment_id`, `build_id`, `status`; `failure_class` on failure |
 | `gregale.apps` | `app.parked`, `app.woken` | An app finishes parking or waking | `app_id`, `transition_id` |
 | `gregale.jobs` | `job.run_finished` | A job run reaches `succeeded`, `failed`, `cancelled` or `dead_letter` | `job_id`, `run_id`, `status`, `tasks_succeeded`, `tasks_failed`, `tasks_cancelled` |
-| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply |
+| `gregale.issues` | `issue.created`, `issue.regressed`, `issue.resolved`, `issue.reopened`, `issue.ignored`, `issue.assigned` | An issue opens, regresses, changes state or is assigned | `app_id`, `issue_id`, `environment`; `regression_count`, `state`, `fixed_deployment_id`, `assignee_account_id` or `assignee_team_id` where they apply; on `issue.resolved`, `linked_customers` (each linked customer's tenant `id` and `external_ref`, and `auth_app_id` and `auth_org_id` when the customer is an Auth organization) when the issue has any |
 | `gregale.product` | `product.customer.created`, `product.customer.plan_changed`, `product.customer.trial_converted`, `product.customer.trial_fell_back` | A Product Control customer is added, changes plan, or their trial ends | `app_id`, `tenant_id`, `plan`; `previous_plan`, `revision`, `trial` where they apply |
 | `gregale.product` | `product.customer.payment_method_saved`, `product.customer.payment_method_removed`, `product.customer.suspended`, `product.customer.unsuspended` | A customer's payment method or suspension changes | `app_id`, `tenant_id` |
 | `gregale.product` | `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | An overdue invoice blocks a customer, or the block lifts | `app_id`, `tenant_id`, `document_id`; `due_at` when blocked |
@@ -121,6 +121,10 @@ without a webhook receiver
 | `gregale.budgets` | `budget.threshold_crossed`, `budget.stopped` | A financial budget crosses a threshold, or stops work | `policy_id`, `revision`, `period_start`; `threshold_millicents`, or `period_end` and `resume_rule` |
 | `gregale.postgres` | `postgres.ready`, `postgres.failed`, `postgres.deleted` | A managed database becomes ready (after it is created, and again after each change such as a resize; `previous_state` tells them apart), fails or is deleted | `database_id`, `state`, `previous_state`; `error_code` on failure |
 | `gregale.domains` | `domain.verified`, `domain.certificate_issued`, `domain.certificate_failed` | A custom domain verifies, or its certificate is issued or fails | `app_id`, `domain`; `cert_expires_at` when issued |
+| `gregale.email` | `email.delivered`, `email.bounced`, `email.complained`, `email.deferred`, `email.expired`, `email.suppressed` | A recipient of a message sent with [Gregale email](email.md) is accepted by the receiving server, bounces, complains, is deferred for a retry, expires undelivered or is skipped as suppressed | `message_id`, `recipient_id`, `domain`; `code` (a machine code such as `dsn_5.1.1` or `smtp_450`) when there is one |
+| `gregale.sandboxes` | `sandbox.ready`, `sandbox.paused`, `sandbox.resumed`, `sandbox.ended` | A sandbox first becomes ready (a fork too), pauses, resumes, or closes, expires or fails. The idle freeze between calls publishes nothing | `sandbox_id`, `labels`; `kind`, `preset`, `forked_from`, or `state` and `outcome_code` when it ends |
+| `gregale.sandboxes` | `sandbox.job.finished`, `sandbox.action.finished`, `sandbox.recording.finished` | A sandbox job succeeds, fails or is cancelled; an action finishes; a browser recording finishes | `sandbox_id`, `labels`; `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`; `action_id`, `kind`, `exit_code`; or `recording_id` |
+| `gregale.ai` | `ai.customer_limit_threshold`, `ai.customer_limit_reached` | A customer's AI gateway use first reaches 80% of a daily limit, or its first call of the UTC day is refused by one. Each at most once per integration, customer, day and limit | `integration_id`, `tenant_id`, `usage_date`, `limit` (`tokens` or `cost`); `percent` on the threshold |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -148,6 +152,9 @@ Platform events follow three rules:
   custom domain's hostname), the new state and short codes, never people's
   names, email or postal addresses, or text a person wrote such as issue
   titles or alert rule names. Read the rest from the API with the IDs.
+  The one exception is `gregale.sandboxes`: its events carry the sandbox's
+  `labels`, so a receiver can route by them without a lookup. Keep secrets
+  and personal data out of sandbox labels.
 
 Each transition is a new event with its own `id`: a deployment that goes live
 again after a rollback publishes a second `deployment.live`. You cannot publish
@@ -156,7 +163,7 @@ unchanged.
 
 ### Start from a starter
 
-Five stored workflow starters react to platform events without handler code.
+Six stored workflow starters react to platform events without handler code.
 Each step calls the provider through an
 [outbound integration](outbound-integrations.md):
 
@@ -172,6 +179,7 @@ gregale workflow stored init --template deploy-failed-slack
 | `alert-incident-io` | `gregale.alerts` `alert.*` | incident.io HTTP alert source: fire on `alert.opened`, resolve on `alert.resolved` |
 | `budget-stop-incident-io` | `gregale.budgets` `budget.stopped` | incident.io HTTP alert source |
 | `customer-lifecycle-slack` | `gregale.product` `product.customer.*` | Slack `chat.postMessage` |
+| `issue-resolved-notify-customers` | `gregale.issues` `issue.resolved` | Your Auth app: mail each linked customer organization's owners and admins ([customer updates](application-auth.md#customer-updates)) |
 
 Each starter's README covers the integration setup, and its scenarios simulate
 sample events before you publish

@@ -39,6 +39,10 @@ import (
 //     published port through a preview URL, and keep pulled images across a
 //     persistent session's pause and resume (ADR-20261207161113; skipped
 //     where Docker is off);
+//   - checkpoint a running session and start two sessions from it with its
+//     memory and disk; share a named volume from one writer with readers,
+//     copy it from a version and fork a reader (ADR-20261209094558;
+//     skipped where checkpoints or named volumes are off);
 //   - close the session and see its data-plane token stop working.
 //
 // It skips when sandbox sessions are not released to the account or are
@@ -101,6 +105,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("exec_as_user_and_root", j.execUserAndRoot)
 	s.check("background_command", j.background)
 	s.check("workspace_files", j.files)
+	s.check("usage_and_live_stats", j.usageAndStats)
 	s.check("registries_egress", j.egress)
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)
@@ -116,13 +121,17 @@ func TestSandboxes(t *testing.T) {
 	s.check("docker_run_and_port", j.keepingMainAlive(j.docker))
 	s.check("docker_persistent_images", j.keepingMainAlive(j.dockerPersistent))
 	s.check("docker_job", j.keepingMainAlive(j.dockerJob))
+	s.check("checkpoint_volume_gating", j.storageGating)
+	s.check("checkpoint_and_start", j.keepingMainAlive(j.checkpoints))
+	s.check("named_volumes", j.keepingMainAlive(j.namedVolumes))
+	s.check("checkpoints_and_volumes_cli", j.keepingMainAlive(j.checkpointsCLI))
 	s.step("close_session", j.close)
 }
 
 // create opens the journey's session, or skips where sessions are not
 // offered. The session is closed when the test ends, whatever happened.
 func (j *sandboxJourney) create(t *testing.T) {
-	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write")
+	j.key, _ = j.tg.scopedKeyWithID(t, j.cleanupOwner(t), "sandbox", "deploy:write", "sandboxes:write")
 	j.id = j.createSessionOwned(t, j.cleanupOwner(t), map[string]any{})
 }
 

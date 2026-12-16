@@ -159,6 +159,21 @@ class CommandTest(unittest.TestCase):
             de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-text", 2.0, None)
             config = json.loads((Path(d) / "mcp.json").read_text())
         self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-text"])
+        with tempfile.TemporaryDirectory() as d:
+            de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "no-choose-file", 2.0, None)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+        self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-no-choose-file"])
+
+    def test_typed_credentials_go_to_the_server_in_a_private_file(self):
+        typed = [{"name": "crm-password", "value": "fixture-value", "sites": ["127.0.0.1"]}]
+        with tempfile.TemporaryDirectory() as d:
+            cmd = de.claude_command("p", Path(d), "/bin/mcp", de.Docker(), "gde-1", "tree", 2.0, None, typed)
+            config = json.loads((Path(d) / "mcp.json").read_text())
+            path = Path(d) / "typed-credentials.json"
+            self.assertEqual(config["mcpServers"]["desktop"]["args"], ["-sandbox", "gde-1", "-typed-credentials", str(path)])
+            self.assertEqual(json.loads(path.read_text()), typed)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("fixture-value", " ".join(cmd))
 
 
 class HostedTest(unittest.TestCase):

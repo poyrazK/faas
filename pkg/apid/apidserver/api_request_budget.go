@@ -73,13 +73,23 @@ func (b *apiRequestBudget) take(accountID string, capacity int) (time.Duration, 
 // requireAPIRequestBudget refuses a request past the account's plan budget.
 func (s *server) requireAPIRequestBudget(next accountHandler) accountHandler {
 	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		limits, ok := api.LimitsFor(acct.Plan)
-		if ok {
-			if wait, allowed := s.apiRequests.take(acct.ID, limits.APIRequestsPerMinute); !allowed {
-				api.WriteProblem(w, api.ErrAPIRateLimited(limits.APIRequestsPerMinute, int(math.Ceil(wait.Seconds()))))
-				return
-			}
+		if problem := s.takeAPIRequestBudget(acct); problem != nil {
+			api.WriteProblem(w, problem)
+			return
 		}
 		next(w, r, acct)
 	}
+}
+
+// takeAPIRequestBudget takes one request from acct's per-minute budget, or
+// returns the 429 to answer with.
+func (s *server) takeAPIRequestBudget(acct state.Account) *api.Problem {
+	limits, ok := api.LimitsFor(acct.Plan)
+	if !ok {
+		return nil
+	}
+	if wait, allowed := s.apiRequests.take(acct.ID, limits.APIRequestsPerMinute); !allowed {
+		return api.ErrAPIRateLimited(limits.APIRequestsPerMinute, int(math.Ceil(wait.Seconds())))
+	}
+	return nil
 }

@@ -437,6 +437,35 @@ func (q *Queries) NodeBuildsDeployment(ctx context.Context, db DBTX, arg NodeBui
 	return builds, err
 }
 
+const nodePreparesAccountImage = `-- name: NodePreparesAccountImage :one
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = $1::uuid
+       AND p.node_name = $2::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > $3::timestamptz
+) AS preparing
+`
+
+type NodePreparesAccountImageParams struct {
+	AppID    pgtype.UUID
+	NodeName string
+	Since    pgtype.Timestamptz
+}
+
+// An unfinished image preparation held by the node of a deployment of any
+// app in the app's account: imaged reuses a layer across the account's apps
+// and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+func (q *Queries) NodePreparesAccountImage(ctx context.Context, db DBTX, arg NodePreparesAccountImageParams) (bool, error) {
+	row := db.QueryRow(ctx, nodePreparesAccountImage, arg.AppID, arg.NodeName, arg.Since)
+	var preparing bool
+	err := row.Scan(&preparing)
+	return preparing, err
+}
+
 const nodePreparesAppImage = `-- name: NodePreparesAppImage :one
 SELECT EXISTS (
     SELECT 1 FROM deployment_image_preparations p

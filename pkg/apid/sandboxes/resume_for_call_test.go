@@ -285,3 +285,25 @@ func TestResumeForPlacementSignsNoToken(t *testing.T) {
 		t.Fatalf("ResumeForPlacement = %+v, %v", got, err)
 	}
 }
+
+// TestResumeForCallNeverAcceptsAnOlderVolumeVersion: a call's implicit
+// resume refused for a named volume's lost newer copy keeps the session
+// paused without an error, never takes the accepting path, and is not asked
+// again on the next poll (ADR-20261209094558 amendment 1).
+func TestResumeForCallNeverAcceptsAnOlderVolumeVersion(t *testing.T) {
+	f := newFixture(t)
+	sb, s := persistentSession(t, f)
+	now := f.now
+	s.State, s.PausedAt = agentstore.SandboxPaused, &now
+	f.store.resumeErr = agentstore.ErrSandboxVolumeVersionBehind
+	f.now = f.now.Add(time.Second)
+	cs, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f))
+	if err != nil || cs.State != agentstore.SandboxPaused {
+		t.Fatalf("refused implicit resume = %+v, %v", cs, err)
+	}
+	f.store.resumeErr = nil
+	f.now = f.now.Add(500 * time.Millisecond)
+	if _, err := f.h.ResumeForCall(context.Background(), pro(), sb.ID, farExpiry(f)); err != nil || s.ResumeRequestedAt != nil || f.store.acceptedResumes != 0 {
+		t.Fatalf("next poll: %v, requested %v, accepted %d", err, s.ResumeRequestedAt, f.store.acceptedResumes)
+	}
+}

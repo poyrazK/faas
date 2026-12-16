@@ -222,6 +222,8 @@ tags:
       `org_role_forbidden` — never 404, to keep the IDOR-safe wire shape.
   - name: audit
     description: Customer-facing security event timeline. Append-only; read-only.
+  - name: email
+    description: Preview transactional email from the account's verified domains.
   - name: secrets
     description: Per-app sealed secrets, injected into authorized app VMs at wake.
   - name: registry
@@ -1501,6 +1503,47 @@ paths:
         '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
         '404': {$ref: '#/components/responses/NotFound'}
         '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-usage/customers:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose per-customer AI usage is being read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAICustomerUsage
+      summary: Read one UTC day of AI gateway usage by customer.
+      description: >-
+        Requires MFA and read scope. Customers are the platform tenants apps name with the X-Gregale-AI-Customer header; rows are kept for 90 days and listed by cost, then tokens.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
+          schema: {type: string, format: date}
+        - name: customer
+          in: query
+          required: false
+          description: Read only this customer, named by platform tenant UUID or ref:EXTERNAL_REF.
+          schema: {type: string, maxLength: 260}
+        - name: limit
+          in: query
+          required: false
+          description: Customer rows to return, 1 to 1000; defaults to 1000.
+          schema: {type: integer, minimum: 1, maximum: 1000}
+      responses:
+        '200':
+          description: Per-customer AI usage for the selected day.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAICustomerUsageResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/outbound/integrations/{integration}/ai-usage/users/export:
     parameters:
       - name: integration
@@ -1770,6 +1813,83 @@ paths:
               schema: {$ref: '#/components/schemas/OutboundAITagUsageExportRow'}
             text/csv:
               schema: {type: string}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-customer-limits:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limits are read.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [outbound]
+      operationId: listOutboundAICustomerLimits
+      summary: List an AI integration's per-customer daily limits.
+      description: >-
+        Requires MFA and read scope. Returns the customers with limits of their own, at most 1000, and the integration's per-customer defaults they replace.
+      responses:
+        '200':
+          description: The integration's per-customer limits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAICustomerLimits'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limit changes.
+        schema: {type: string, format: uuid}
+      - name: customer
+        in: path
+        required: true
+        description: The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+        schema: {type: string, maxLength: 260}
+    put:
+      tags: [outbound]
+      operationId: setOutboundAICustomerLimit
+      summary: Set one customer's own daily AI limits.
+      description: >-
+        Requires MFA and deploy-write scope and AI handling on the integration. A call that names the customer with X-Gregale-AI-Customer is refused with 429 outbound_ai_customer_limit, carrying limit, observed and docs_url, once the customer's settled UTC-day use reaches a limit, before the provider. An integration gives at most 1000 customers limits of their own; one more answers 409 outbound_ai_customer_limits_full.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutOutboundAICustomerLimitRequest'}
+      responses:
+        '200':
+          description: The customer's limits as stored.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OutboundAICustomerLimit'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
+        '403': {$ref: '#/components/responses/AIGatewayUnavailable'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The integration already gives 1000 customers limits of their own.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAICustomerLimit
+      summary: Remove one customer's own daily AI limits.
+      description: Requires MFA and deploy-write scope. The integration's per-customer limits apply to the customer again.
+      responses:
+        '204': {description: The customer's limits were removed.}
         '400': {$ref: '#/components/responses/ValidationFailed'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '402': {$ref: '#/components/responses/AIGatewayPlanGated'}
@@ -10467,6 +10587,1167 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/issue-events/otlp/{signal}:
+    post:
+      operationId: ingestIssueOTLP
+      tags: [apps]
+      summary: Ingest OTLP JSON exception events
+      description: Accepts bounded OTLP trace exception events or exception log records using a deployment-bound issue token. Unrelated telemetry is ignored. Deterministic event IDs permit safe retry after partial delivery. Protobuf encoding is not supported.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: slug
+          description: Application slug owning the issue reporting scope.
+          in: path
+          required: true
+          schema: {type: string}
+        - name: signal
+          description: OTLP JSON signal, either traces or logs.
+          in: path
+          required: true
+          schema: {type: string, enum: [traces, logs]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '200':
+          description: Exceptions accepted, including exact retries. Partial success reports permanently rejected logs or spans.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  partialSuccess:
+                    type: object
+                    properties:
+                      rejectedLogRecords: {type: string, description: Decimal count of rejected log records.}
+                      rejectedSpans: {type: string, description: Decimal count of rejected spans.}
+                      errorMessage: {type: string}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-events:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: ingestIssueEvent
+      summary: Capture an exception using a deployment-bound issue ingest token.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueEvent'}
+      responses:
+        '202':
+          description: Occurrence accepted or exact retry acknowledged.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueEventResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-lifecycle-alert-policy:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getIssueLifecycleAlertPolicy
+      summary: Read native new-issue and regression alert filters.
+      description: Unconfigured apps return revision zero, all environments and zero cooldown.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Current lifecycle alert policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueLifecycleAlertPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: setIssueLifecycleAlertPolicy
+      summary: Replace native new-issue and regression alert filters.
+      description: >-
+        Requires deploy-write and session MFA. Empty environments means all exact environments. The cooldown is shared across created/regressed native Slack alerts per canonical issue, across channels and teams. Zero disables throttling. Only queue admission consumes it; missing routes, capacity failures and previews do not. Edits preserve receipts and affect future events only; queued messages are unchanged. Merge uses the latest member receipt. No events are replayed. Lifecycle audit webhooks, impact/frequency alerts, reminders and tracker notifications retain their independent policies. Stale revisions return 409.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateIssueLifecycleAlertPolicyRequest'}
+      responses:
+        '200':
+          description: Updated policy; identical writes preserve its revision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueLifecycleAlertPolicy'}
+        '409':
+          description: Lifecycle alert policy revision changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-lifecycle-alert-policy/preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: previewIssueLifecycleAlert
+      summary: Preview a draft lifecycle alert filter without sending.
+      description: >-
+        Requires app read access and Issues entitlement. Evaluates the supplied draft's environment filter and shared cooldown for a hypothetical created/regressed event, resolving merged aliases. Reads one database snapshot and returns the saved policy revision at that snapshot. Does not save, reserve cooldown, mutate lifecycle or contact Slack. Allowed means this policy permits the event; actual delivery separately applies native event subscription, ignore/response state, eligible routing, capacity and sender gates.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreviewIssueLifecycleAlertRequest'}
+      responses:
+        '200':
+          description: Draft policy eligibility at the preview snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueLifecycleAlertPreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-compound-alert-policy:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getIssueCompoundAlertPolicy
+      summary: Read application issue event-compound rules.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Current compound policy; an unconfigured app has revision zero and no AND rules.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueCompoundAlertPolicy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: setIssueCompoundAlertPolicy
+      summary: Replace application issue event-compound rules.
+      description: >-
+        Replaces up to ten named AND rules using expected_revision. Both event count and verified distinct customer count must meet their thresholds in the same (now-window, now] retained-event window, optionally scoped to one environment. Active ignores and snoozes suppress admission. Only a new accepted capture inside the window triggers evaluation; retries, configuration changes and expiry alone do not notify. Cooldowns are per rule and canonical issue, survive enable toggles, and reset for changed conditions or timing. Activity, webhook issue.compound_threshold_reached and native Slack admission commit with the capture. Delivery requires an enabled subscription or eligible team destination. Frequency and fixed-window customer-impact policies remain independent.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateIssueCompoundAlertPolicyRequest'}
+      responses:
+        '200':
+          description: Saved compound AND rules and their resulting revision.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueCompoundAlertPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409':
+          description: Compound rules changed since the supplied revision; reload and review before retrying.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-compound-alert-policy/preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: previewIssueCompoundAlert
+      summary: Preview an unsaved compound alert rule against retained issue evidence.
+      description: >-
+        Evaluates every draft predicate in one read-only snapshot and resolves merged aliases. Reports current retained counts and cooldown eligibility without a hypothetical new capture, saving, queue admission, receipt mutation or Slack requests. Allowed means rule eligibility only; routing, subscriptions and queue/sender checks still govern delivery.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PreviewIssueCompoundAlertRequest'}
+      responses:
+        '200':
+          description: Draft rule conditions at the observation time.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueCompoundAlertPreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-frequency-alert-policy:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getIssueFrequencyAlertPolicy
+      summary: Read application issue event-frequency rules.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Current policy. Unconfigured apps return revision zero and no rules.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueFrequencyAlertPolicy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: setIssueFrequencyAlertPolicy
+      summary: Replace application issue event-frequency rules.
+      description: >-
+        Requires the current revision (zero initially). Replaces up to ten named rules; an empty array removes all rules. Stale writes return 409. Counts retained accepted occurrences per canonical issue in (now-window, now]. Only a new capture inside the window evaluates a rule. At or above threshold, the first eligible capture after cooldown alerts again. Active ignore periods suppress alerts while collection continues. Configuration edits do not send notifications. Changing a rule's environment, threshold, window or cooldown starts a fresh cycle on the next capture; unchanged rules and disable/re-enable retain cooldowns. Webhook event is issue.frequency_threshold_reached. This policy does not alter customer-impact alerts.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateIssueFrequencyAlertPolicyRequest'}
+      responses:
+        '200':
+          description: Updated policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueFrequencyAlertPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409':
+          description: Policy revision changed. Read the current policy and retry.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-impact-alert-policy:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getIssueImpactAlertPolicy
+      summary: Read the app's customer-impact alert policy.
+      description: Returns the threshold for verified distinct customers in a rolling 24-hour window. A zero threshold disables the policy.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The current policy; disabled apps report minimum_customers as zero.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueImpactAlertPolicy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: setIssueImpactAlertPolicy
+      summary: Configure or disable customer-impact alerts for an app.
+      description: Setting minimum_customers to zero disables the policy. Policy changes apply prospectively; they do not backfill alerts for issues already above the threshold.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateIssueImpactAlertPolicyRequest'}
+      responses:
+        '200':
+          description: The updated policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueImpactAlertPolicy'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-ownership-rules:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getIssueOwnershipRules
+      summary: Read the app's automatic issue ownership rules.
+      description: Rules are ordered and only apply when Gregale creates a new issue group. Every populated matcher on a rule must match; route prefixes respect path-segment boundaries.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The current ordered policy; apps without rules return an empty list.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueOwnershipRules'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: setIssueOwnershipRules
+      summary: Replace the app's automatic issue ownership rules.
+      description: Replaces the complete ordered policy and applies prospectively to new issue groups. Existing assignments are unchanged, and later manual assignments remain authoritative. Each target must be the app owner or an active organization member.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueOwnershipRules'}
+      responses:
+        '200':
+          description: The updated ordered policy.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueOwnershipRules'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/deployments/{deployment_id}/issue-source-maps:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: deployment_id
+        description: Deployment UUID whose source-map publication is being managed.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    put:
+      tags: [apps]
+      operationId: publishIssueSourceMaps
+      summary: Publish immutable deployment-local source-map artifacts.
+      description: Requires deploy-write permission and session MFA. Source contents and extensions are discarded. Matching canonical manifests are idempotent; a different manifest for the deployment conflicts, including after retirement.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PublishIssueSourceMapsRequest'}
+      responses:
+        '200':
+          description: Artifact readiness and immutable identity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSourceMapsMetadata'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {description: Immutable manifest conflict or active artifact quota exceeded.}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    get:
+      tags: [apps]
+      operationId: getIssueSourceMaps
+      summary: Inspect deployment source-map readiness without downloading mapping artifacts.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Read-only artifact metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSourceMapsMetadata'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: retireIssueSourceMaps
+      summary: Retire mapping blobs while preserving their immutable deployment identity.
+      description: Requires deploy-write permission and session MFA. New symbolicated captures require the same manifest to be restored; retained exact event retries remain idempotent.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Retired metadata, including the preserved manifest digest.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSourceMapsMetadata'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-saved-views:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listIssueSavedViews
+      summary: List the app's shared named issue inbox filters.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Up to 20 shared saved views, ordered by name and key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListIssueSavedViewsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-saved-views/{view_key}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: view_key
+        description: Stable key of the shared issue query to read, replace or delete.
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,47}$', maxLength: 48}
+    get:
+      tags: [apps]
+      operationId: getIssueSavedView
+      summary: Read the latest shared view definition.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Named filters; me remains relative to the eventual authenticated reader.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSavedView'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: putIssueSavedView
+      summary: Save or replace a shared named issue inbox view.
+      description: Requires deploy-write permission and session MFA. Existing keys replace their definition; new keys consume the 20-view app quota. Filters are bounded known fields, not executable queries. UUID assignees must be currently eligible app owners or active organization members. Views confer no additional read permission.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutIssueSavedViewRequest'}
+      responses:
+        '200':
+          description: Saved definition and editor metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSavedView'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {description: Shared view quota reached.}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: deleteIssueSavedView
+      summary: Delete a shared view without changing any issues.
+      description: Requires deploy-write permission and session MFA.
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Shared view deleted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-teams:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listIssueTeams
+      summary: List app-scoped teams and their members.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Up to 20 teams, ordered by name and key.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListIssueTeamsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-teams/{team_key}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: team_key
+        description: Stable application team key used to manage its identity and membership.
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,47}$', maxLength: 48}
+    get:
+      tags: [apps]
+      operationId: getIssueTeam
+      summary: Get a team by its stable key.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Team identity, name, member roster and editor metadata.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueTeam'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    put:
+      tags: [apps]
+      operationId: putIssueTeam
+      summary: Create or replace a team name and complete membership roster.
+      description: Membership grants no app access. Members must already be eligible app owners or active organization members. Mutations require deploy-write permission and session MFA. Teams referenced by issue assignments or routing rules cannot be deleted.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PutIssueTeamRequest'}
+      responses:
+        '200':
+          description: Team identity and complete member roster.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueTeam'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {description: Team quota reached.}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: deleteIssueTeam
+      summary: Delete an unused team.
+      description: Deletes the unused application team after checking that no issue assignments or routing rules reference it. Requires deploy-write permission and session MFA.
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Team deleted.}
+        '409': {description: Team still owns issues or routing rules.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-release-comparison:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: compareIssueReleases
+      summary: Compare observed release request health and issue signals over the last 24 hours.
+      description: Request counts expand telemetry row weights and span all traffic for each deployment. Issue signals use the selected environment. These are independent retained observations, not complete traffic, crash-free sessions, or a controlled experiment. Unknown request rates and deltas are null.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: baseline
+          description: Baseline deployment UUID for the issue health comparison.
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: candidate
+          description: Candidate deployment UUID compared with the selected baseline.
+          in: query
+          required: true
+          schema: {type: string, format: uuid}
+        - name: environment
+          description: Issue environment included in both deployment health observations.
+          in: query
+          schema: {type: string, default: application, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+      responses:
+        '200':
+          description: Both deployment observations from one consistent database snapshot.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueReleaseComparison'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/bulk-actions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: bulkActOnIssues
+      summary: Atomically assign, resolve, ignore, or reopen selected issue groups.
+      description: Requires deploy-write permission and session MFA. Up to 50 distinct issue UUIDs; merged aliases are acted on once and return one canonical issue. Any missing issue or invalid action rolls back the entire batch. Regrouping is excluded. Supports the standard Idempotency-Key header.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BulkIssueActionRequest'}
+      responses:
+        '200':
+          description: Canonical issue groups after the complete batch commits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BulkIssueActionResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {description: Idempotency conflict.}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: listIssues
+      summary: List durable grouped application issues.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: state
+          description: Filter by open, resolved, or ignored lifecycle state.
+          in: query
+          schema: {type: string}
+        - name: environment
+          description: Exact issue environment namespace.
+          in: query
+          schema: {type: string}
+        - name: team
+          description: Shared inbox for a team UUID in this app. Mutually exclusive with assignee.
+          in: query
+          schema: {type: string, format: uuid}
+        - name: assignee
+          description: Filter by me, unassigned, or an owner account UUID.
+          in: query
+          schema: {type: string}
+        - name: sort
+          description: Issue ordering; impact ranks by verified distinct customers in the fixed 24-hour window.
+          in: query
+          schema: {type: string, enum: [recent, impact], default: recent}
+        - name: tag
+          description: Exact allowed operational key=value match on retained occurrences in the fixed 24-hour window.
+          in: query
+          schema: {type: string}
+        - name: min_customers
+          description: Return issues affecting at least this many verified distinct customers in the fixed 24-hour window.
+          in: query
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: cursor
+          description: Opaque next_cursor from the previous issue page.
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: A bounded page of issues for this application.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListIssuesResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: UUID of the durable issue within this app.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    get:
+      tags: [apps]
+      operationId: getIssue
+      summary: Read sanitized evidence, release history, activity, and observed customer impact.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: since
+          description: RFC3339 impact-window start, clamped to plan retention.
+          in: query
+          schema: {type: string}
+        - name: event_cursor
+          description: Opaque next_event_cursor for earlier occurrences.
+          in: query
+          schema: {type: string}
+        - name: release_cursor
+          description: Opaque next_release_cursor for earlier deployment history.
+          in: query
+          schema: {type: string}
+        - name: activity_cursor
+          description: Opaque next_activity_cursor for earlier actions.
+          in: query
+          schema: {type: string}
+      responses:
+        '200':
+          description: Issue evidence, verified impact, and paginated history.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueDetail'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: deleteIssue
+      summary: Permanently delete a standalone issue and its retained history.
+      description: Split linked groups and remove derived branches first. A later occurrence may create a new issue.
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: abandon_unconfirmed_tickets
+          in: query
+          description: Explicitly abandon expired unconfirmed ticket dispatches. The provider may still have created a ticket, and deleting the issue removes its recovery receipt. Confirmed unattached tickets still block deletion.
+          schema: {type: boolean, default: false}
+      responses:
+        '204': {description: Issue and its dependent history deleted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}/split-preview:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: Original fingerprint identity within this app, including a linked member.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [apps]
+      operationId: previewIssueSplit
+      summary: Preview exact occurrence matches without changing grouping.
+      description: Read-only snapshot of all retained evidence for one original identity. Missing lifetime evidence remains unclassified. Every populated matcher must equal the sanitized stored value.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueSplitMatcher'}
+      responses:
+        '200':
+          description: Retained match counts, unavailable history, and bounded matching IDs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSplitPreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}/split-rules:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: UUID of the original fingerprint source; derived branches cannot have nested rules.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [apps]
+      operationId: createIssueSplitRule
+      summary: Split retained matches and route future matching captures.
+      description: Creates an immutable ordered rule and an open branch with the source canonical owner. Repeating the same source and matcher returns the existing rule without replaying evidence. At most eight rules, including disabled rules, per source. Branches count toward issue storage limits.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueSplitMatcher'}
+      responses:
+        '200':
+          description: Rule and branch created with actor-attributed activity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSplitRule'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}/split-rules/{rule_id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: UUID of the original source owning the routing rule whose enabled state should change.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: rule_id
+        description: Immutable rule UUID belonging to the source issue.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    patch:
+      tags: [apps]
+      operationId: updateIssueSplitRule
+      summary: Enable or disable an existing occurrence routing rule.
+      description: Changes future routing only. Existing evidence, prior retry destinations, matcher, and priority remain unchanged.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueSplitRuleUpdate'}
+      responses:
+        '200':
+          description: Rule state returned; changes append actor-attributed activity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSplitRule'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}/split-rules/{rule_id}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: Original source issue UUID owning the rule to undo.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: rule_id
+        description: Rule UUID to disable and combine with its reviewed source group.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [apps]
+      operationId: undoIssueSplitRule
+      summary: Disable a split rule and merge its isolated branch atomically.
+      description: Requires the reviewed canonical source ID. Rejects changed destinations and unrelated branch links. Destination owner and lifecycle win. Existing occurrence provenance and original counters remain intact. Other enabled rules continue routing by priority. A repeated completed undo is a no-op.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueSplitRuleUndoRequest'}
+      responses:
+        '200':
+          description: Disabled rule; its branch is combined with the reviewed source group.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueSplitRule'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issues/{issue_id}/actions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: issue_id
+        description: UUID of the issue whose ownership or lifecycle should change.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    post:
+      tags: [apps]
+      operationId: actOnIssue
+      summary: Assign, resolve in a deployment, reopen, or ignore an issue.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/IssueActionRequest'}
+      responses:
+        '200':
+          description: Issue state or ownership updated with audited activity.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Issue'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-ingest-tokens:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: createIssueIngestToken
+      summary: Create a reporting-only credential bound to one app and deployment.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateIssueIngestTokenRequest'}
+      responses:
+        '201':
+          description: Reporting credential created; the secret is shown once.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/IssueIngestToken'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+    get:
+      tags: [apps]
+      operationId: listIssueIngestTokens
+      summary: List issue ingest credential metadata.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Reporting credential metadata without bearer secrets.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ListIssueIngestTokensResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/issue-ingest-tokens/{token_id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: token_id
+        description: UUID of the reporting credential to revoke.
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+    delete:
+      tags: [apps]
+      operationId: revokeIssueIngestToken
+      summary: Revoke an issue ingest credential.
+      security: [{bearerAuth: []}]
+      responses:
+        '204':
+          description: Reporting credential revoked for subsequent ingestion.
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402': {$ref: '#/components/responses/PlanFeatureGated'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/AppNotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/errors/summary:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppErrorsSummary
+      summary: Per-app customer-facing automatic error grouping summary.
+      description: |
+        Sentry-style grouped error view scoped to a customer's
+        app. One row per `(account_id, app_id, fingerprint)` over
+        the requested `[since, until]` window, sorted by `count
+        DESC, last_seen_at DESC, fingerprint ASC`. Distinct from
+        `GET /v1/apps/{slug}/slo` which is
+        the closed-set SLO summary (`1h` / `24h` / `7d`) — the
+        errors summary uses a continuous `[since, until]` window
+        with an explicit RFC3339Nano stamp instead.
+
+        The window is clamped to `AppErrorsWindowMaxHours` (168h).
+        When the clamp fires, `window_clamped` is true so the
+        dashboard can render a "you widened the window past the
+        cap" tile. The endpoint returns 200 with `items: []`
+        when no fingerprints are present in the window — never
+        404. Cross-account slug is a 404 (IDOR-safe; the error
+        is byte-identical to a real "no such app" 404).
+
+        Fingerprints are derived at write time as
+        `sha256(route_template || "\x1f" || http_status ||
+        "\x1f" || error_class)`. The route is the matched
+        template (e.g. `/users/{id}`), NEVER the expanded URL —
+        this is the load-bearing cardinality fix that keeps the
+        top-N bounded.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: {type: [string, 'null'], format: date-time}
+          description: "RFC3339Nano UTC window start. Defaults to `until - 24h`."
+        - name: until
+          in: query
+          required: false
+          schema: {type: [string, 'null'], format: date-time}
+          description: "RFC3339Nano UTC window end. Defaults to `now()`."
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Opaque pagination cursor from the previous response's `next_cursor`. Empty for the first page."
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, default: 20, minimum: 1, maximum: 100}
+          description: "Page size. Default `AppErrorsSummaryDefaultLimit=20`, capped at `AppErrorsSummaryMaxLimit=100`."
+      responses:
+        '200':
+          description: The grouped error summary.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppErrorsSummaryResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '402':
+          description: |
+            Plan does not unlock the per-app error surfacing. Free
+            plan — Hobby or above required. The gate runs BEFORE
+            `loadApp` so a Free customer probing a slug never gets
+            a 404 (slug-leak guard).
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+              example:
+                type: "https://gregale.dev/docs/errors/plan_app_errors_not_allowed"
+                title: "Per-app errors unavailable on this plan"
+                status: 402
+                code: "plan_app_errors_not_allowed"
+                detail: "the free plan does not include per-app errors; upgrade to Hobby or above."
+                docs_url: "https://gregale.dev/docs/plans"
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/errors/{fingerprint}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: fingerprint
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+        description: "64-hex-char SHA-256 fingerprint of the error group; sha256(route_template || 0x1f || status || 0x1f || error_class)."
+    get:
+      tags: [apps]
+      operationId: listAppErrorRequests
+      summary: Per-fingerprint drill-down rows.
+      description: |
+        Cursor-paginated drill-down over the request rows that
+        landed on this fingerprint. Returns 404 when the
+        fingerprint has been purged by the retention cron or
+        never existed; the cross-account slug case is also 404
+        (IDOR-safe byte-identical to a real "no such app" 404).
+      parameters:
+        - name: cursor
+          in: query
+          required: false
+          schema: {type: [string, 'null']}
+          description: "Opaque pagination cursor (received_at, request_id compound). Empty for the first page."
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, default: 20, minimum: 1, maximum: 100}
+          description: "Page size. Default `AppErrorsSummaryDefaultLimit=20`."
+      responses:
+        '200':
+          description: The drill-down rows (newest-first).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppErrorRequestsResponse'
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/errors/{fingerprint}/first:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: fingerprint
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+        description: "64-hex-char SHA-256 fingerprint to inspect; the oldest request row for this group is returned with its redacted headers."
+    get:
+      tags: [apps]
+      operationId: getAppErrorSample
+      summary: Single oldest sample row + redacted headers.
+      description: |
+        Returns the OLDEST request row for the fingerprint plus
+        the redacted `headers_sample` (jsonb-decoded) and the
+        list of `redactions_applied` pattern names so the
+        dashboard can render a "we redacted X / Y / Z" badge.
+        Returns 404 when the fingerprint has been purged.
+      responses:
+        '200':
+          description: The sample row.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppErrorSampleResponse'
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
   /v1/apps/{slug}/debug/coverage:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -13978,6 +15259,11 @@ paths:
           required: false
           schema: {type: boolean, default: false}
           description: "When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default."
+        - name: resources
+          in: query
+          required: false
+          schema: {type: boolean, default: false}
+          description: Include recent workload resource samples on active instances when available.
       responses:
         '200':
           description: Current instances, or the bounded retained history when `history=true`.
@@ -21542,6 +22828,41 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment keeps the purged history.
+        schema: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$'}
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose shared secret's history is purged.
+        schema: {type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$'}
+      - $ref: '#/components/parameters/SecretKey'
+    delete:
+      tags: [projects]
+      operationId: purgeProjectEnvironmentSecretHistory
+      summary: Destroy a shared project secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of a secret shared by a project
+        environment and keeps its current value, so a leaked value can be
+        destroyed after a rotation without removing the key the
+        environment's services still read. A key already removed still has
+        its retained values purged. Services are not restarted and no
+        configuration changes. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the shared secret were destroyed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SecretHistoryPurgeResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
   /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate:
     parameters:
       - name: slug
@@ -28369,6 +29690,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/AgentActivityBefore'
         - $ref: '#/components/parameters/AgentActivityLimit'
+        - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the calling agent's write requests, newest first.
@@ -28444,6 +29766,112 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AgentBudgetResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/self/limits:
+    get:
+      tags: [keys]
+      operationId: agentConnectionSelfLimits
+      summary: Read the calling agent's own limits.
+      description: |
+        The runaway guardrails that apply to the calling agent key: open
+        sandboxes, open sandboxes per keyless CI run, writes a minute, the
+        failure breaker and any pause. Only an agent key can call it.
+      responses:
+        '200':
+          description: The calling agent's limits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionLimitsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/{id}/limits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose limits to read or set.
+        schema: {type: string}
+    get:
+      tags: [keys]
+      operationId: agentConnectionLimits
+      summary: Read a connected agent's limits.
+      description: |
+        The runaway guardrails that apply to one of the account's agents:
+        the values in force, the plan's defaults and ceilings, the agent's
+        own settings and any pause. Past a limit, the agent's request answers
+        429. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's limits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionLimitsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionLimits
+      summary: Set a connected agent's limits or resume it.
+      description: |
+        Changes the agent's limits within the plan's ceilings. A field left
+        out keeps its setting; null returns it to the plan's default; default
+        returns every limit to the defaults; resume ends a pause the failure
+        breaker started. Needs an admin credential; an agent cannot change its
+        own limits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentConnectionLimitsRequest'}
+      responses:
+        '200':
+          description: The agent's limits after the change.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentConnectionLimitsResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/agent-connections/{id}/github-actions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the agent key connection.
+        schema: {type: string}
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionGitHubActions
+      summary: Let a GitHub Actions workflow run as a connected agent without a stored key.
+      description: |
+        Keyless CI. Runs of one repository's workflow on
+        one branch may exchange their GitHub Actions OIDC token (audience
+        `gregale`) at `POST /v1/auth/oidc/exchange` with capability `agent`
+        and this connection's id for an hour's `fp_run_` token. That token
+        acts as the connection's agent key: its scopes, approvals, budget and
+        activity apply, and revoking the connection stops it. Pull request
+        runs are refused. Replaces the connection's previous trust. Needs an
+        admin credential; only an agent key connection takes one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentGitHubActionsTrustRequest'}
+      responses:
+        '200':
+          description: The connection's trust.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentGitHubActionsTrustResponse'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
@@ -28717,6 +30145,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/AgentActivityBefore'
         - $ref: '#/components/parameters/AgentActivityLimit'
+        - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the connected agent's write requests, newest first.
@@ -28943,6 +30372,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/AgentActivityBefore'
         - $ref: '#/components/parameters/AgentActivityLimit'
+        - $ref: '#/components/parameters/AgentActivityRunFilter'
       responses:
         '200':
           description: One page of the organization agent's write requests, newest first.
@@ -36184,6 +37614,11 @@ components:
       in: header
       name: X-Gregale-Operation-Job-Capability
       description: Private capability derived from the current host task lease; injected into the single Job task by the scheduler.
+    jobTaskCapability:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: "A prefix run task's capability, bound to the task's current attempt; the scheduler injects it as AWS_CONTAINER_AUTHORIZATION_TOKEN. Sent raw, as AWS SDKs do, or as a Bearer token."
     dataAPIConnectionsWorkloadIdentity:
       type: http
       scheme: bearer
@@ -36348,6 +37783,12 @@ components:
       required: false
       description: Activity rows per page, 1 to 200. Default 50.
       schema: {type: integer, minimum: 1, maximum: 200}
+    AgentActivityRunFilter:
+      name: run
+      in: query
+      required: false
+      description: "Only the requests of this keyless CI run: its GitHub Actions run ID, every attempt included."
+      schema: {type: integer, format: int64, minimum: 1}
     OrgProjectOrganization:
       name: organization
       in: path
@@ -41752,6 +43193,20 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: UTC-day cost limit for each end user named by X-Gregale-AI-User.
+        ai_customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when unlimited.
+        ai_customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when unlimited.
         ai_online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -41872,6 +43327,25 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it. Requires ai_provider.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it. Requires ai_provider.
+        customer_limits_set:
+          type: boolean
+          default: false
+          description: >-
+            Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one is cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them does not clear them.
         online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -42226,6 +43700,67 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/OutboundAIUserUsageItem'}
+    OutboundAICustomerUsageItem:
+      type: object
+      description: >-
+        One customer's UTC-day AI usage on an integration; tokens is input plus output. external_ref and name are empty for a customer deleted since.
+      required: [platform_tenant_id, external_ref, name, requests, error_requests, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, tokens, cost_millicents]
+      properties:
+        platform_tenant_id: {type: string, format: uuid}
+        external_ref: {type: string, maxLength: 256}
+        name: {type: string, maxLength: 128}
+        requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        input_tokens: {type: integer, format: int64, minimum: 0}
+        output_tokens: {type: integer, format: int64, minimum: 0}
+        cached_input_tokens: {type: integer, format: int64, minimum: 0, description: Part of input_tokens read from the provider's prompt cache.}
+        cache_write_tokens: {type: integer, format: int64, minimum: 0, description: Part of input_tokens written to the provider's prompt cache.}
+        tokens: {type: integer, format: int64, minimum: 0}
+        cost_millicents: {type: integer, format: int64, minimum: 0}
+    OutboundAICustomerUsageResponse:
+      type: object
+      description: One UTC day of per-customer AI usage, most expensive first.
+      required: [usage_date, tracked_customers, items]
+      properties:
+        usage_date: {type: string, format: date}
+        tracked_customers: {type: integer, format: int64, minimum: 0, description: Customers with AI usage on the day.}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/OutboundAICustomerUsageItem'}
+    OutboundAICustomerLimit:
+      type: object
+      description: One customer's own UTC-day AI limits on an integration; a null limit keeps the integration's for that kind.
+      required: [platform_tenant_id, external_ref, name, daily_token_limit, daily_cost_limit_millicents, updated_at]
+      properties:
+        platform_tenant_id: {type: string, format: uuid}
+        external_ref: {type: string, maxLength: 256}
+        name: {type: string, maxLength: 256}
+        daily_token_limit: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000}
+        daily_cost_limit_millicents: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000}
+        updated_at: {type: string, format: date-time}
+    OutboundAICustomerLimits:
+      type: object
+      description: An integration's per-customer AI limits by customer name, with the defaults they replace.
+      required: [customer_daily_token_limit, customer_daily_cost_limit_millicents, limits]
+      properties:
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's token limit for customers without their own; null when unlimited.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's cost limit for customers without their own; null when unlimited.
+        limits:
+          type: array
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/OutboundAICustomerLimit'}
+    PutOutboundAICustomerLimitRequest:
+      type: object
+      description: One customer's own UTC-day AI limits; at least one is required, and a null one keeps the integration's.
+      properties:
+        daily_token_limit: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000}
+        daily_cost_limit_millicents: {type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000}
     OutboundAITagUsageItem:
       type: object
       description: >-
@@ -45185,8 +46720,14 @@ components:
       type: object
       required: [project_id, root_dir, ignored_paths, preview_enabled, preview_ttl_hours, preview_service_policy, production_trigger]
       properties:
+        native_preview_required:
+          type: boolean
+          description: Require an exact native response receipt for this app's GitHub preview check.
         ci_gate: {$ref: '#/components/schemas/GitHubCIGate'}
         project_id: {type: string, format: uuid}
+        workload_root_dir:
+          type: string
+          description: Repository-relative directory of this app's workload. An explicit workload directory takes precedence over the project root.
         root_dir:
           type: string
           maxLength: 255
@@ -45258,6 +46799,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        native_preview_required:
+          type: boolean
+          description: Set or clear this app's exact-release native check requirement.
         ci_gate: {$ref: '#/components/schemas/GitHubCIGate'}
         root_dir: {type: string, maxLength: 255}
         ignored_paths:
@@ -45619,6 +47163,10 @@ components:
       properties:
         id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
         email: {type: string, format: email}
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: {type: boolean}
         display_name: {type: string, maxLength: 80, description: "Optional display name; absent when unset."}
         email_verification_grace_ends_at:
@@ -46409,6 +47957,10 @@ components:
         id: {type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef"}
         slug: {type: string, pattern: '^[a-z0-9]([a-z0-9-]{1,38})[a-z0-9]$', example: "hello-world"}
         type: {type: string, enum: [app, function], example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth for the app the account runs for Gregale Auth outside its plan's deployed apps. Omitted for every other app."
         project_id:
           type: string
           format: uuid
@@ -47172,6 +48724,10 @@ components:
           example: "hello-world"
           description: The tag- prefix is reserved for stable deployment-alias hostnames.
         type: {type: string, enum: [app, function], example: "app"}
+        managed_kind:
+          type: string
+          enum: [auth]
+          description: "auth creates the app for Gregale Auth (gregale auth create). One such app per account runs outside the plan's deployed apps and deploys only with a ready auth database binding; a further one is created as a plain app. Requires Gregale Auth on the account."
         visibility: {type: string, enum: [public, internal], default: public, description: "Ingress exposure for the new app. Choose internal to make it service-only; available on every plan."}
         allowed_service_callers:
           type: array
@@ -49800,6 +51356,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -50885,6 +52443,7 @@ components:
         service: {type: string}
         app_id: {type: string}
         deployment_id: {type: string}
+        kind: {type: string, enum: [image], description: "Absent for a dependency that must serve. image (build gates only): the build reads that deployment's built image and waits only for its build to succeed."}
     DeploymentHostingVerification:
       type: object
       description: >-
@@ -54465,7 +56024,7 @@ components:
           items: {$ref: '#/components/schemas/WorkflowScheduleFirePreview'}
         catch_up: {$ref: '#/components/schemas/WorkflowScheduleCatchUpPreview'}
     WorkflowCodeSpec:
-      description: "A code-first workflow's entry handler. Exactly one of run or path. Gregale POSTs the run's journal to it at every durable boundary; the SDKs (@gregale/sdk-node/workflows, faas_sdk.workflows) answer with the operations the code reaches next. A code workflow has an empty steps list."
+      description: "A code-first workflow's entry handler. Exactly one of run or path. Gregale POSTs the run's journal to it at every durable boundary; the SDKs (@gregale/sdk-node/workflows, gregale.workflows) answer with the operations the code reaches next. A code workflow has an empty steps list."
       type: object
       additionalProperties: false
       properties:
@@ -58133,6 +59692,7 @@ components:
         state: {type: string}
         host_ip: {type: [string, "null"]}
         ram_mb: {type: integer, example: 256}
+        resources: {$ref: '#/components/schemas/AppInstanceResources'}
         resident:
           type: boolean
           description: "True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false."
@@ -58170,6 +59730,15 @@ components:
           enum: [startup_fail, readiness_fail, liveness_fail, crash_loop, oom, clean_exit, error_exit, null]
           description: "Reason for the most recent terminal transition. null when still running."
           example: null
+    AppInstanceResources:
+      description: Recent app cgroup resource usage. Omitted on instances without a fresh sample.
+      type: object
+      required: [sampled_at, memory_mb]
+      properties:
+        sampled_at: {type: string, format: date-time}
+        memory_mb: {type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB.}
+        memory_limit_mb: {type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb.}
+        cpu_peak_cores: {type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores.}
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.
       type: object
@@ -58634,6 +60203,7 @@ components:
       type: object
       required: [name, image_ref, command]
       properties:
+        input_prefix: {$ref: '#/components/schemas/JobPrefixInput'}
         name: {type: string, minLength: 3, maxLength: 40, pattern: '^[a-z0-9][a-z0-9-]*[a-z0-9]$', example: "nightly-export"}
         kind: {type: string, enum: [batch, recurring], default: batch}
         schedule: {type: string, description: "Optional five-field cron expression. When present, the job becomes recurring and the scheduler creates one single-task run per occurrence.", example: "0 3 * * *"}
@@ -58674,6 +60244,9 @@ components:
         timezone: {type: string, description: "Replace the schedule IANA timezone."}
         schedule_policy: {$ref: '#/components/schemas/SchedulePolicy'}
         failure_rules: {$ref: '#/components/schemas/FailureRules'}
+        input_prefix: {$ref: '#/components/schemas/JobPrefixInput'}
+        clear_input_prefix: {type: boolean, description: "Remove the job's stored input prefix."}
+        reset_checkpoint: {type: boolean, description: "Make an incremental job's next run list the whole prefix."}
     CreateJobRunRequest:
       description: |
         Atomic fan-out into indexed task records; supply `tasks`, an ordered
@@ -58700,6 +60273,9 @@ components:
           type: string
           pattern: '^sha256:[0-9a-f]{64}$'
           description: "SHA-256 of the external manifest's exact bytes; required with input_manifest_uri."
+        input_prefix:
+          $ref: '#/components/schemas/JobPrefixInput'
+          description: "Run over the objects under a bucket prefix (preview job-object-prefix-runs). Excludes tasks, inputs and an input manifest. The run is accepted queued, with input_listing.status listing; tasks exist once the listing finishes. A run without tasks, inputs or manifest uses the job's stored prefix."
         execution_class: {type: string, enum: [standard, flexible], default: standard}
         failure_policy: {type: string, enum: [continue, fail_fast], default: continue}
         eligible_at: {type: string, format: date-time, description: "Earliest admission time for flexible tasks; defaults to now."}
@@ -58733,6 +60309,7 @@ components:
         kind: {type: string, enum: [batch, recurring, image_run]}
         schedule: {type: string, description: "Recurring five-field cron expression, when configured."}
         timezone: {type: string, description: "IANA timezone used to evaluate the recurring schedule."}
+        input_prefix: {$ref: '#/components/schemas/JobPrefixInput'}
         last_scheduled_at: {type: string, format: date-time, description: "Most recent scheduled occurrence that created a run."}
         schedule_policy: {$ref: '#/components/schemas/SchedulePolicy'}
         failure_rules: {$ref: '#/components/schemas/FailureRules'}
@@ -58793,7 +60370,8 @@ components:
           type: object
           additionalProperties: {type: string}
         source_run_id: {type: string, format: uuid}
-        aggregate_status: {type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter]}
+        aggregate_status: {type: string, enum: [queued, running, succeeded, failed, cancelled, dead_letter], description: "A prefix run still listing is queued, with input_listing.status listing; it has no tasks until the listing finishes."}
+        input_listing: {$ref: '#/components/schemas/JobRunInputListing'}
         tasks_succeeded: {type: integer}
         tasks_failed: {type: integer}
         tasks_cancelled: {type: integer}
@@ -58802,6 +60380,42 @@ components:
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time}
         created_at: {type: string, format: date-time}
+    JobPrefixInput:
+      description: "A bucket prefix a run, or a job's runs, list."
+      type: object
+      required: [uri]
+      properties:
+        uri: {type: string, description: "obj://<app-id>/<bucket-id>/<prefix>; the prefix may be empty."}
+        include:
+          type: array
+          maxItems: 32
+          description: "Key globs relative to the prefix; * and ? stay within a segment, ** crosses segments. An object is selected when any glob matches."
+          items: {type: string}
+        min_size: {type: integer, format: int64, minimum: 0}
+        max_size: {type: integer, format: int64, minimum: 0}
+        modified_after: {type: string, format: date-time}
+        skip_if_exists: {type: string, description: "Output key template ({key} {dir} {name} {stem} {ext}) with a literal prefix; an object whose output exists gets no task."}
+        per_task: {type: integer, minimum: 1, maximum: 1000, default: 1}
+        output_prefix: {type: string, description: "The only key prefix the run's credential may write. Without it the credential is read-only."}
+        presign: {type: boolean, description: "Add presigned GET URLs to each task's object list."}
+        incremental: {type: boolean, description: "On a job only: runs list objects modified since the job's last successful prefix run."}
+    JobRunInputListing:
+      description: "A prefix run's listing."
+      type: object
+      required: [uri, status, listed, selected, skipped_existing, tasks, per_task, versioned]
+      properties:
+        uri: {type: string}
+        status: {type: string, enum: [listing, listed, empty, failed, cancelled]}
+        listed: {type: integer}
+        selected: {type: integer}
+        skipped_existing: {type: integer}
+        tasks: {type: integer}
+        per_task: {type: integer}
+        versioned: {type: boolean, description: "Objects are pinned to the version listed."}
+        incremental: {type: boolean}
+        listed_at: {type: string, format: date-time}
+        error_code: {type: string, enum: [job_prefix_too_large, job_prefix_too_many_tasks, input_listing_failed, job_prefix_unavailable]}
+        error_detail: {type: string}
     JobTaskResponse:
       description: "Wire projection of state.JobTask. LeaseToken is intentionally omitted (internal dispatch primitive)."
       type: object
@@ -59500,6 +61114,12 @@ components:
         group:
           type: string
           description: Secret group of a group key; absent for an app key.
+        project:
+          type: string
+          description: Project of a shared project environment secret; absent otherwise.
+        environment:
+          type: string
+          description: Project environment of a shared project environment secret; absent otherwise.
         purged:
           type: integer
           format: int64
@@ -59509,7 +61129,8 @@ components:
           description: |
             The app's project environment when it also shares the key. Its
             earlier values are retained apart and this purge does not reach
-            them; absent otherwise.
+            them (purge them with purgeProjectEnvironmentSecretHistory);
+            absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -60684,6 +62305,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -60846,6 +62536,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -62703,6 +64395,11 @@ components:
           description: CRS attack categories of a kind=waf detection (sqli, xss, lfi, ...).
           items: {type: string}
         waf_score: {type: integer, minimum: 0, maximum: 10000, description: CRS inbound anomaly score of a kind=waf detection.}
+        waf_locations:
+          type: array
+          maxItems: 8
+          description: Where in the request a kind=waf detection or a Gregale emergency rule matched, as VARIABLE or VARIABLE:key (ARGS:q, REQUEST_HEADERS:x-api-version, REQUEST_BODY). Never the matched value; a key that may hold it is left off.
+          items: {type: string}
     EdgeWAFEmergencyAppResponse:
       description: The Gregale WAF emergency rules that check an app's requests, and the ones it excludes.
       type: object
@@ -63374,7 +65071,11 @@ components:
           minLength: 1
           maxLength: 128
           pattern: '^[^\s]{1,128}$'
-          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest.
+          description: Optional verified custom JWT claim name whose exact value resolves to a platform tenant external_ref in the app owner's account. Supports namespaced claims. When set, unknown, suspended, or unavailable tenants are rejected before the request reaches the guest, unless platform_tenant_unresolved is pass.
+        platform_tenant_unresolved:
+          type: string
+          enum: [reject, pass]
+          description: What a verified token whose platform_tenant_external_ref_claim is absent or names no tenant does. reject (the default) answers 403 platform_tenant_identity_rejected; pass lets it through unattributed, for a customer whose tenant is still being created. A suspended tenant is rejected either way. Needs platform_tenant_external_ref_claim.
         require_exp:
           type: boolean
           description: 'Reject tokens that carry no `exp` claim. Defaults to true when omitted, because a token minted without `exp` never expires; set false to accept such tokens (`exp` is then validated only when present). Rules saved before this default keep their saved value, and responses show the field only when it is true.'
@@ -64872,6 +66573,30 @@ components:
         approval_categories: {type: array, items: {type: string}, description: "Kinds of action a person must approve, the organization's floor included."}
         source: {type: string, enum: [connection, account, default], description: "Where the setting comes from."}
         floor: {type: array, items: {type: string}, description: "The organization's minimum, when it set one."}
+    AgentGitHubActionsTrustRequest:
+      description: The GitHub Actions workflow and branch whose runs may act as an agent key connection.
+      type: object
+      required: [repository, repository_id, repository_owner_id, branch]
+      properties:
+        repository: {type: string, description: 'OWNER/NAME.', example: acme/api}
+        repository_id: {type: integer, format: int64, minimum: 1, description: "GitHub's immutable repository id."}
+        repository_owner_id: {type: integer, format: int64, minimum: 1, description: "GitHub's immutable id of the repository's owner."}
+        workflow_path: {type: string, description: 'The workflow file. Default `.github/workflows/gregale-agent.yml`.'}
+        branch: {type: string, description: 'The branch the workflow runs on, without `refs/heads/`.', example: main}
+    AgentGitHubActionsTrustResponse:
+      description: The GitHub Actions trust of a keyless agent connection.
+      type: object
+      required: [connection_id, repository, repository_id, repository_owner_id, workflow_path, ref, audience, created_at, updated_at]
+      properties:
+        connection_id: {type: string}
+        repository: {type: string}
+        repository_id: {type: integer, format: int64}
+        repository_owner_id: {type: integer, format: int64}
+        workflow_path: {type: string}
+        ref: {type: string, description: 'refs/heads/<branch>.'}
+        audience: {type: string, description: 'The aud the workflow requests its OIDC token for.'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
     AgentBudgetRequest:
       description: "Sets an agent connection's budget: exactly one of monthly_cents, unlimited or default."
       type: object
@@ -64880,6 +66605,48 @@ components:
         monthly_cents: {type: integer, format: int64, minimum: 0, maximum: 100000000, description: "A monthly budget in cents."}
         unlimited: {type: boolean, description: "No budget of its own; the organization's ceiling still applies."}
         default: {type: boolean, description: "Return to the plan's default budget."}
+    AgentLimitValue:
+      description: One of an agent connection's limits.
+      type: object
+      required: [value, default, max]
+      properties:
+        value: {type: integer, description: "The limit in force."}
+        default: {type: integer, description: "The plan's default."}
+        max: {type: integer, description: "The most a person may set on this plan."}
+        own: {type: integer, description: "The connection's own setting; absent when it uses the default."}
+    AgentConnectionPauseView:
+      description: A pause the failure breaker started. It names the last failed write, never its body.
+      type: object
+      required: [paused_at, paused_until, failures, last_method, last_path, last_status]
+      properties:
+        paused_at: {type: string, format: date-time}
+        paused_until: {type: string, format: date-time}
+        failures: {type: integer, description: "Failed writes in a row that started the pause."}
+        last_method: {type: string}
+        last_path: {type: string}
+        last_status: {type: integer}
+    AgentConnectionLimitsResponse:
+      description: "An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause."
+      type: object
+      required: [key_id, sandboxes, run_sandboxes, writes_per_minute, failure_threshold, pause_seconds]
+      properties:
+        key_id: {type: string}
+        sandboxes: {$ref: '#/components/schemas/AgentLimitValue'}
+        run_sandboxes: {$ref: '#/components/schemas/AgentLimitValue'}
+        writes_per_minute: {$ref: '#/components/schemas/AgentLimitValue'}
+        failure_threshold: {type: integer, description: "Failed writes in a row that pause the connection's writes."}
+        pause_seconds: {type: integer, description: "How long such a pause lasts."}
+        pause: {$ref: '#/components/schemas/AgentConnectionPauseView'}
+    AgentConnectionLimitsRequest:
+      description: "Changes an agent connection's limits: a field left out keeps its setting, null returns it to the plan's default."
+      type: object
+      additionalProperties: false
+      properties:
+        sandboxes: {type: [integer, "null"], minimum: 0, description: "Open sandbox sessions the agent may hold."}
+        run_sandboxes: {type: [integer, "null"], minimum: 0, description: "Open sandbox sessions one keyless CI run may hold; at most sandboxes."}
+        writes_per_minute: {type: [integer, "null"], minimum: 1, description: "Writes (POST, PUT, PATCH, DELETE) a minute."}
+        default: {type: boolean, description: "Return every limit to the plan's default; send no limit with it."}
+        resume: {type: boolean, description: "End a pause the failure breaker started."}
     OrgAgentPolicyRequest:
       description: Whether agents may act in the organization, and the capabilities they may get.
       type: object
@@ -64988,6 +66755,20 @@ components:
           maxLength: 280
           description: "What the agent said this write was for (its Gregale-Agent-Reason header), if it said. Untrusted agent text."
         created_at: {type: string, format: date-time}
+        run:
+          $ref: '#/components/schemas/AgentActivityRun'
+    AgentActivityRun:
+      type: object
+      description: "The keyless CI run that made the request, from the GitHub Actions OIDC token it exchanged. Absent for requests made with the agent's key itself."
+      required: [repository, workflow_ref, ref, sha, run_id, run_attempt, url]
+      properties:
+        repository: {type: string, description: "The run's repository, owner/name."}
+        workflow_ref: {type: string, description: "The workflow file and ref the run used."}
+        ref: {type: string, description: "The branch the run ran on."}
+        sha: {type: string, description: "The commit the run ran."}
+        run_id: {type: integer, format: int64, description: "The GitHub Actions run ID."}
+        run_attempt: {type: integer, format: int64, description: "The run's attempt, from 1."}
+        url: {type: string, format: uri, description: "The run attempt on GitHub."}
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object
@@ -68866,6 +70647,136 @@ components:
           type: array
           description: "Why requests in the series window may be missing. Empty or absent when the window is complete."
           items: {$ref: '#/components/schemas/RequestAnalyticsTelemetryGap'}
+    AppErrorsSummaryResponse:
+      description: |
+        Grouped error summary returned by `GET /v1/apps/{slug}/errors/summary`. One row per fingerprint over the
+        requested `[since, until]` window. Distinct from
+        `AppSLOResponse` which is the closed-set SLO
+        summary — the errors summary uses a continuous window
+        with explicit RFC3339Nano stamps.
+
+        Empty result returns 200 with `items: []` and the
+        window echo set. `window_clamped` is true when the
+        requested span was clamped to `AppErrorsWindowMaxHours`
+        (168h). `next_cursor` is empty when the page is the
+        last one.
+      type: object
+      required: [generated_at, app_id, app_slug, window_start, window_end, window_clamped, items, limit]
+      properties:
+        generated_at: {type: string, format: date-time, description: "RFC3339Nano UTC stamp at which the summary was assembled."}
+        app_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        app_slug: {type: string}
+        window_start: {type: string, format: date-time, description: "Echoed (clamped) window start, RFC3339Nano UTC."}
+        window_end: {type: string, format: date-time, description: "Echoed (clamped) window end, RFC3339Nano UTC."}
+        window_clamped: {type: boolean, description: "True when the requested span was clamped to AppErrorsWindowMaxHours (168h)."}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/AppErrorSummaryItem'}
+        next_cursor: {type: [string, 'null'], description: "Opaque base64 cursor for the next page. Empty when the current page is the last."}
+        limit: {type: integer, description: "Echoed limit applied (post-clamp to AppErrorsSummaryMaxLimit=100)."}
+      x-since: "2026-08"
+      x-issue: "ADR-096"
+    AppErrorSummaryItem:
+      description: One row of the errors summary.
+      type: object
+      required: [fingerprint, error_class, route, http_status, count, request_count, first_seen_at, last_seen_at, sample_message]
+      properties:
+        fingerprint: {type: string, pattern: '^[a-f0-9]{64}$', description: "64-hex-char SHA-256 fingerprint identifying this error group; stable across requests with the same (route, status, error_class)."}
+        error_class:
+          type: string
+          enum: [db_timeout, stripe_timeout, null_pointer, invalid_json, wake_failed, upstream_5xx, unhandled, client_error]
+          description: "Closed-vocabulary error class. 'unhandled' is collapsed under 'Other' in the UI; the DB stores the precise class."
+        route: {type: string, description: "Matched route template (e.g. `/users/{id}`), NEVER the expanded URL."}
+        http_status: {type: integer, format: int32, minimum: 400, maximum: 599}
+        count: {type: integer, format: int64, description: "Issue count (deduped within AppErrorsDedupeWindowSeconds=3600)."}
+        request_count: {type: integer, format: int64, description: "Total distinct request rows for this fingerprint."}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        sample_message: {type: string, description: "PII-redacted sample message (already-redacted at write time; ≤AppErrorsSampleMessageCapBytes=512 bytes)."}
+        last_instance_id: {type: string, description: "Most recent platform instance that produced this fingerprint."}
+        last_node_id: {type: string, description: "Most recent compute node that produced this fingerprint."}
+        last_region: {type: string}
+        last_commit_sha: {type: string}
+        last_deployment_tag: {type: string}
+        last_deployment_created_at: {type: string}
+        last_image_digest: {type: string}
+      x-since: "2026-08"
+      x-issue: "ADR-096"
+    AppErrorRequestsResponse:
+      description: |
+        Drill-down page returned by `GET /v1/apps/{slug}/errors/{fingerprint}`. The header fields (fingerprint,
+        error_class, route, http_status) are denormalised from the
+        parent summary row so the dashboard renders the page header
+        without a second round-trip. Does NOT include
+        `headers_sample` or `redactions` — those are on the
+        `/first` endpoint only.
+      type: object
+      required: [fingerprint, error_class, route, http_status, requests]
+      properties:
+        fingerprint: {type: string, pattern: '^[a-f0-9]{64}$'}
+        error_class: {type: string}
+        route: {type: string}
+        http_status: {type: integer, format: int32}
+        requests:
+          type: array
+          items: {$ref: '#/components/schemas/AppErrorRequestItem'}
+        next_cursor: {type: [string, 'null']}
+      x-since: "2026-08"
+      x-issue: "ADR-096"
+    AppErrorRequestItem:
+      description: One row of the drill-down page.
+      type: object
+      required: [request_id, received_at, route, http_status, error_class, sample_message]
+      properties:
+        request_id: {type: string, pattern: '^[a-f0-9]{32}$', description: "Public x-faas-request-id of the failed request; GET /v1/apps/{slug}/debug/requests/{request_id}/evidence opens its debugger evidence while the request is retained."}
+        received_at: {type: string, format: date-time}
+        route: {type: string}
+        http_status: {type: integer, format: int32}
+        error_class: {type: string}
+        sample_message: {type: string}
+        deployment_id: {type: [string, 'null'], pattern: '^[a-f0-9]{32}$', description: "Nullable — the FK is ON DELETE SET NULL so an evicted deployment leaves the drill-down row intact."}
+        instance_id: {type: string}
+        node_id: {type: string}
+        region: {type: string}
+        commit_sha: {type: string}
+        deployment_tag: {type: string}
+        deployment_created_at: {type: string}
+        image_digest: {type: string}
+      x-since: "2026-08"
+      x-issue: "ADR-096"
+    AppErrorSampleResponse:
+      description: |
+        Single sample row returned by `GET /v1/apps/{slug}/errors/{fingerprint}/first`. Embeds `AppErrorRequestItem` plus the
+        redacted `headers_sample` (jsonb-decoded to map) and the
+        `redactions_applied` pattern names so the dashboard can
+        render a "we redacted X / Y / Z" badge.
+      type: object
+      required: [request_id, received_at, route, http_status, error_class, sample_message, headers_sample, redactions_applied]
+      properties:
+        request_id: {type: string, pattern: '^[a-f0-9]{32}$'}
+        received_at: {type: string, format: date-time}
+        route: {type: string}
+        http_status: {type: integer, format: int32}
+        error_class: {type: string}
+        sample_message: {type: string}
+        deployment_id: {type: [string, 'null'], pattern: '^[a-f0-9]{32}$'}
+        instance_id: {type: string}
+        node_id: {type: string}
+        region: {type: string}
+        commit_sha: {type: string}
+        deployment_tag: {type: string}
+        deployment_created_at: {type: string}
+        image_digest: {type: string}
+        headers_sample:
+          type: object
+          additionalProperties: {type: string}
+          description: "PII-redacted request headers (≤8 keys)."
+        redactions_applied:
+          type: array
+          items: {type: string}
+          description: "Names of the redactor patterns that fired (e.g. `email`, `card`, `bearer`)."
+      x-since: "2026-08"
+      x-issue: "ADR-096"
     DailyUsagePoint:
       description: "One day in the account's trailing 30 UTC calendar day usage trend."
       type: object
@@ -70142,8 +72053,19 @@ components:
           description: "Optional app slug for audit attribution. Empty skips the audit app attribution."
         capability:
           type: string
-          enum: [environment-preflight, preview-read, preview-verify, preview-browser-check, production-smoke, staged-deployment-check]
-          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer.
+          enum: [environment-preflight, preview-read, preview-verify, preview-browser-check, production-smoke, staged-deployment-check, agent]
+          description: Optional closed OIDC capability profile. Omitting it requests a deploy bearer. `agent` exchanges a GitHub Actions token for an hour's `fp_run_` token acting as the agent connection named by `connection`.
+        connection:
+          type: string
+          format: uuid
+          description: The agent connection (its API key id) the `agent` capability exchanges for. Only with capability `agent`.
+        scopes:
+          type: array
+          maxItems: 64
+          items:
+            type: string
+            maxLength: 64
+          description: Narrows the `agent` run token to these of the connection's scopes. Each must be one the connection has; the token always keeps `agent` and `apps:read`. Omit to keep all of the connection's scopes. Only with capability `agent`.
         browser_check:
           $ref: '#/components/schemas/PreviewBrowserCheckRequest'
         production_smoke:
@@ -70182,7 +72104,7 @@ components:
       properties:
         bearer:
           type: string
-          description: "Opaque bearer, format `fp_oidc_<48 hex>`. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile."
+          description: "Opaque bearer, format `fp_oidc_<48 hex>`, or `fp_run_<48 hex>` for the `agent` capability. Use in `Authorization: Bearer …` on routes allowed by the returned scope profile, or, for a run token, as its agent key."
         expires_in:
           type: integer
           description: "Seconds until the bearer expires (300 today)."
@@ -70193,7 +72115,7 @@ components:
         scopes:
           type: array
           items: {type: string}
-          description: "The fixed scopes granted to this bearer."
+          description: "The scopes granted to this bearer. For an `agent` run token, the connection's scopes its requests may use."
     OAuthTokenExchangeRequest:
       description: |
         RFC 8693 form-encoded request profile for the OIDC exchange endpoint.
@@ -71351,6 +73273,20 @@ components:
         error_why: {type: string}
         error_fix: {type: string}
         relevant_logs: {type: array, items: {type: string}}
+      additionalProperties: true
+    AgentConnectionPausedWebhookPayload:
+      type: object
+      description: "Delivered with agent.connection.paused: an agent connection's failure breaker paused its writes, at most once per connection an hour. It never carries a request or response body."
+      required: [key_id, agent_name, failures, last_method, last_path, last_status, paused_until]
+      properties:
+        key_id: {type: string, format: uuid, description: The paused agent key.}
+        org_id: {type: string, format: uuid, description: "The paused key's organization, if it acts in one."}
+        agent_name: {type: string, description: The connection's label.}
+        failures: {type: integer, description: Failed writes in a row that paused it.}
+        last_method: {type: string, description: HTTP method of the last failed write.}
+        last_path: {type: string, description: Path of the last failed write.}
+        last_status: {type: integer, description: Status the last failed write answered.}
+        paused_until: {type: string, format: date-time, description: When its writes resume by themselves.}
       additionalProperties: true
     AgentApprovalWebhookPayload:
       type: object
@@ -72550,9 +74486,9 @@ components:
         event_filter:
           type: array
           minItems: 1
-          maxItems: 12
+          maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
         retry_policy: {type: string, enum: [default, aggressive, none], default: default}
         delivery_format: {type: string, enum: [json, cloudevents], default: json}
         enabled: {type: boolean, default: true}
@@ -72699,9 +74635,9 @@ components:
         event_filter:
           type: array
           minItems: 1
-          maxItems: 12
+          maxItems: 24
           uniqueItems: true
-          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished"]}
+          items: {type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"]}
         retry_policy: {type: string, enum: [default, aggressive, none]}
         delivery_format: {type: string, enum: [json, cloudevents]}
         enabled: {type: boolean}
@@ -73800,6 +75736,699 @@ components:
         name: {type: string}
         type: {type: string}
         data: {description: Handler-supplied business event data.}
+    IssueFrame:
+      description: "A sanitized stack frame. Grouping excludes line numbers; in_app selects application evidence."
+      type: object
+      required: [file, function, in_app]
+      properties:
+        file: {type: string}
+        function: {type: string}
+        line: {type: integer}
+        column: {type: integer, minimum: 0, maximum: 2147483647, description: One-based generated or original column; omitted when unknown. Excluded from grouping identity.}
+        in_app: {type: boolean}
+    IssueCause:
+      description: "One sanitized linear cause, ordered immediate to deepest; bounds are UTF-8 bytes."
+      type: object
+      required: [exception_type, message]
+      properties:
+        exception_type: {type: string, maxLength: 256}
+        message: {type: string, maxLength: 2048}
+        error_code: {type: string, maxLength: 256}
+        frames: {type: array, maxItems: 32, items: {$ref: '#/components/schemas/IssueFrame'}}
+        frame_order: {type: string, enum: [newest-first, oldest-first]}
+    IssueSourceMapArtifact:
+      description: "One generated bundle and its bounded source-map metadata, without embedded source contents."
+      type: object
+      required: [generatedFile, sha256, payload]
+      properties:
+        generatedFile: {type: string, maxLength: 512, description: Portable relative bundle path from the Node build manifest.}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: Producer-supplied bundle digest; the server does not retrieve bundle bytes to independently verify it.}
+        payload: {type: string, maxLength: 524288, description: Flat Source Map v3 JSON; byte and decoded limits are enforced before persistence.}
+    IssueSourceMapManifest:
+      description: "Portable source-map manifest with exact generated-bundle digests and original source locations."
+      type: object
+      required: [version, artifacts]
+      properties:
+        version: {type: integer, enum: [1]}
+        artifacts: {type: array, minItems: 1, maxItems: 32, items: {$ref: '#/components/schemas/IssueSourceMapArtifact'}}
+    PublishIssueSourceMapsRequest:
+      description: "Deployment source-map publication request containing the deployed directory and portable manifest."
+      type: object
+      required: [directory, manifest]
+      properties:
+        directory: {type: string, maxLength: 512, description: Absolute deployed directory corresponding to the manifest scan root.}
+        manifest: {$ref: '#/components/schemas/IssueSourceMapManifest'}
+    IssueSourceMapsMetadata:
+      description: "Read-only publication status, manifest digest and retained map count for one deployment."
+      type: object
+      required: [deployment_id, manifest_sha256, map_count, ready, created_at]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        manifest_sha256: {type: string}
+        map_count: {type: integer}
+        ready: {type: boolean}
+        created_at: {type: string, format: date-time}
+        retired_at: {type: string, format: date-time}
+    IssueSymbolicationResult:
+      description: "Symbolication outcome and mapped frames for one reported exception in its deployment."
+      type: object
+      readOnly: true
+      required: [manifest_sha256, mapped_frames, unmapped_frames]
+      properties:
+        manifest_sha256: {type: string}
+        mapped_frames: {type: integer}
+        unmapped_frames: {type: integer}
+    IssueBreadcrumb:
+      description: "Bounded sanitized event context recorded before an issue occurrence."
+      type: object
+      required: [occurred_at, category, level, message]
+      properties:
+        occurred_at: {type: string, format: date-time}
+        category: {type: string, enum: [http, db, cache, workflow, log, custom]}
+        level: {type: string, enum: [debug, info, warning, error]}
+        message: {type: string, description: Sanitized and bounded to 256 UTF-8 bytes.}
+    IssueEvent:
+      description: "Structured exception evidence; credential-derived account and deployment identity cannot be overridden."
+      type: object
+      required: [event_id, occurred_at, exception_type, message]
+      properties:
+        breadcrumbs: {type: array, maxItems: 16, items: {$ref: '#/components/schemas/IssueBreadcrumb'}}
+        breadcrumbs_dropped: {type: integer, minimum: 0, maximum: 2147483647}
+        tags:
+          type: object
+          maxProperties: 16
+          additionalProperties: {type: string}
+          description: Sanitized operational dimensions; unknown keys are discarded. Allowed keys are component, operation, feature_flag, feature_variant, dependency, region, job_type, workflow, state, error_class, release_channel, runtime.
+        symbolication_strategy: {type: string, enum: [deployment-source-maps-v1], description: Opt-in server mapping against this credential's deployment artifacts; requires failure-site-v1 or cause-chain-v1.}
+        symbolication: {$ref: '#/components/schemas/IssueSymbolicationResult'}
+        causes: {type: array, maxItems: 8, items: {$ref: '#/components/schemas/IssueCause'}}
+        causes_incomplete: {type: boolean, description: "Incomplete or ambiguous chain; version 3 uses outer evidence instead of a partial cause."}
+        event_id: {type: string, format: uuid}
+        occurred_at: {type: string, format: date-time}
+        exception_type: {type: string}
+        message: {type: string}
+        stack_trace: {type: string}
+        frames: {type: array, items: {$ref: '#/components/schemas/IssueFrame'}}
+        fingerprint_override: {type: string}
+        grouping_strategy:
+          type: string
+          enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1]
+          description: "Defaults to unchanged version 1. failure-site-v1 selects version 2 and creates separate groups without migrating existing history. cause-chain-v1 selects version 3 using the deepest complete reported cause. http-status-v1 selects version 4 for HTTP 5xx occurrences only: one group per status and error class across routes and methods."
+        frame_order:
+          type: string
+          enum: [newest-first, oldest-first]
+          description: "For failure-site-v1, structured frames default to newest-first. Parsed Node/Python stacks infer order when omitted."
+        error_code:
+          type: string
+          maxLength: 256
+          description: "Stable application error code, bounded to 256 UTF-8 bytes and sanitized. In failure-site-v1 it replaces the normalized message discriminator; ignored by legacy grouping."
+        trace_id: {type: string}
+        span_id: {type: string}
+        request_id: {type: string, description: "Bounded opaque gateway request ID, sanitized before persistence."}
+        invocation_id: {type: string, format: uuid}
+        route: {type: string}
+        http_status: {type: integer}
+        source_kind: {type: string}
+        redactions: {type: array, items: {type: string}}
+    Issue:
+      description: "Durable failure group across releases in one app and environment."
+      type: object
+      required: [id, app_id, environment, fingerprint, grouping_version, title, state, first_seen_at, last_seen_at, event_count, regression_count]
+      properties:
+        split_source_issue_id: {type: string, format: uuid, readOnly: true, description: Original fingerprint source for a branch created by an occurrence split rule.}
+        id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        environment: {type: string}
+        fingerprint: {type: string}
+        grouping_version: {type: integer}
+        title: {type: string}
+        state: {type: string, enum: [open, resolved, ignored]}
+        assignee_account_id: {type: string, format: uuid}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+        event_count: {type: integer}
+        regression_count: {type: integer}
+        impact_24h: {$ref: '#/components/schemas/IssueImpactSummary'}
+        resolved_at: {type: string, format: date-time}
+        fixed_deployment_id: {type: string, format: uuid}
+        fixed_deployment_created_at: {type: string, format: date-time}
+        ignored_until: {type: string, format: date-time}
+        assignee_team_id: {type: string, format: uuid, description: "Current team assignment within this app, mutually exclusive with the account assignee."}
+    IssueImpactSummary:
+      description: "Observed retained occurrences, verified distinct customers, and unattributed events from the previous 24 hours."
+      type: object
+      required: [identified_customers, observed_events, unattributed_events]
+      properties:
+        identified_customers: {type: integer}
+        identified_users: {type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers, by JWT sub digest, from audited requests and exact trace samples; a lower bound."}
+        observed_events: {type: integer}
+        unattributed_events: {type: integer}
+        unknown_http_batches: {type: integer, format: int64, minimum: 0, description: Legacy HTTP records with unknown folded weights; observed event counts are lower bounds.}
+    IssueGroupingFrame:
+      description: "Canonical file and function used in identity, with a zero-based index into selected cause frames when cause_index is present, otherwise occurrence frames. Line numbers are excluded."
+      type: object
+      required: [frame_index, file, function]
+      properties:
+        frame_index: {type: integer, minimum: 0}
+        file: {type: string}
+        function: {type: string}
+    IssueGroupingExplanation:
+      description: "Read-only evidence reconstructed from a retained sanitized occurrence using the saved group version. Present only when its identity reproduces the saved fingerprint. Unsupported versions or mismatches omit the explanation."
+      type: object
+      required: [grouping_version, strategy, basis, source_kind, exception_type, discriminator_kind]
+      properties:
+        cause_index: {type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception."}
+        grouping_version: {type: integer}
+        strategy: {type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1]}
+        basis: {type: string, enum: [override, application-frames, failure-site, fallback, http-status]}
+        source_kind: {type: string}
+        exception_type: {type: string}
+        frames: {type: array, items: {$ref: '#/components/schemas/IssueGroupingFrame'}}
+        route: {type: string}
+        http_status: {type: integer}
+        discriminator_kind: {type: string, enum: [none, override, error-code, message, http-status]}
+        discriminator_value: {type: string, description: "Selected sanitized override, stable error code, normalized message, or HTTP status. May be empty for an empty message."}
+    IssueOccurrence:
+      description: "Retained sanitized occurrence with verified platform attribution and optional debugger correlation."
+      allOf:
+        - $ref: '#/components/schemas/IssueEvent'
+        - type: object
+          required: [deployment_id, received_at, attribution]
+          properties:
+            id: {type: string, format: uuid}
+            original_issue_id: {type: string, format: uuid, readOnly: true, description: Original fingerprint provenance retained through occurrence-level splits and manual merges.}
+            occurrence_count: {type: integer, format: int64, minimum: 1, readOnly: true, description: Number of failures represented by this record; customer identity applies to the sampled request only.}
+            occurrence_count_exact: {type: boolean, readOnly: true, description: False when an older writer did not preserve the folded HTTP weight.}
+            deployment_id: {type: string, format: uuid}
+            received_at: {type: string, format: date-time}
+            verified_consumer_id: {type: string, format: uuid}
+            verified_platform_tenant_id: {type: string, format: uuid}
+            debug_request_id: {type: string, format: uuid}
+            attribution: {type: string}
+            grouping_explanation: {$ref: '#/components/schemas/IssueGroupingExplanation'}
+    IssueRelease:
+      description: "Immutable deployment metadata and aggregate observations for one issue."
+      type: object
+      required: [deployment_id, event_count, first_seen_at, last_seen_at]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        commit_sha: {type: string}
+        image_digest: {type: string}
+        event_count: {type: integer}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+    IssueActivity:
+      description: "An audited issue lifecycle, ownership, or manual regrouping transition."
+      type: object
+      required: [id, action, created_at, details]
+      properties:
+        id: {type: string, format: uuid}
+        action: {type: string}
+        original_issue_id: {type: string, format: uuid, readOnly: true}
+        actor_account_id: {type: string, format: uuid}
+        created_at: {type: string, format: date-time}
+        details: {type: object, additionalProperties: {type: string}}
+    IssueImpact:
+      description: "Observed retained customer impact within an explicit time window; unknown identity remains unattributed."
+      type: object
+      required: [window_start, window_end, identified_customers, observed_events, unattributed_events, coverage]
+      properties:
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        identified_customers: {type: integer}
+        identified_users: {type: integer, format: int64, minimum: 0, description: "Distinct end users of verified customers in this window (window_start to window_end), by JWT sub digest, from audited requests and exact trace samples; a lower bound."}
+        observed_events: {type: integer}
+        unattributed_events: {type: integer}
+        unknown_http_batches: {type: integer, format: int64, minimum: 0, description: Legacy HTTP batches in this impact window have unknown folded weights; observed events are a lower bound.}
+        coverage: {type: string}
+    IssueLifecycleAlertPolicy:
+      description: "Native new-issue/regression environment filter and shared per-group cooldown."
+      type: object
+      additionalProperties: false
+      required: [revision, environments, cooldown_seconds]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        environments:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: Environments permitted by the saved policy; an empty array means all.
+          items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', maxLength: 63}
+        cooldown_seconds: {type: integer, format: int64, minimum: 0, maximum: 604800}
+    UpdateIssueLifecycleAlertPolicyRequest:
+      description: "Revision-guarded replacement lifecycle alert policy."
+      type: object
+      additionalProperties: false
+      required: [expected_revision, environments, cooldown_seconds]
+      properties:
+        expected_revision: {type: integer, format: int64, minimum: 0}
+        environments:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: Replacement allowlist of exact names; an empty array removes the environment filter.
+          items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', maxLength: 63}
+        cooldown_seconds: {type: integer, format: int64, minimum: 0, maximum: 604800}
+    PreviewIssueLifecycleAlertRequest:
+      description: "Draft policy and hypothetical lifecycle event for an existing issue."
+      type: object
+      additionalProperties: false
+      required: [issue_id, event, environments, cooldown_seconds]
+      properties:
+        issue_id: {type: string, format: uuid}
+        event: {type: string, enum: [created, regressed]}
+        environments:
+          type: array
+          maxItems: 20
+          uniqueItems: true
+          description: Draft environment allowlist used only for this preview; an empty array matches all.
+          items: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', maxLength: 63}
+        cooldown_seconds: {type: integer, format: int64, minimum: 0, maximum: 604800}
+    IssueLifecycleAlertPreview:
+      description: "Policy-only eligibility; actual Slack delivery has additional subscription, routing and sender gates."
+      type: object
+      additionalProperties: false
+      required: [issue_id, event, environment, policy_revision, allowed, reason]
+      properties:
+        issue_id: {type: string, format: uuid}
+        event: {type: string, enum: [created, regressed]}
+        environment: {type: string}
+        policy_revision: {type: integer, format: int64, minimum: 0}
+        allowed: {type: boolean}
+        reason: {type: string, enum: [eligible, environment_excluded, cooldown]}
+        next_eligible_at: {type: string, format: date-time}
+    IssueCompoundAlertRule:
+      description: "Named AND rule requiring event frequency and verified customer impact in one shared window."
+      type: object
+      additionalProperties: false
+      required: [key, enabled, environment, minimum_events, minimum_customers, window_seconds, cooldown_seconds]
+      properties:
+        key: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,47}$', maxLength: 48}
+        enabled: {type: boolean}
+        environment:
+          type: string
+          maxLength: 63
+          description: Compound-rule environment selector; leave empty to evaluate every issue environment.
+        minimum_events: {type: integer, format: int64, minimum: 1, maximum: 100000}
+        minimum_customers: {type: integer, format: int64, minimum: 0, maximum: 10000}
+        window_seconds: {type: integer, format: int64, minimum: 60, maximum: 86400}
+        cooldown_seconds: {type: integer, format: int64, minimum: 60, maximum: 604800}
+    IssueCompoundAlertPolicy:
+      description: "Current revision and complete ordered set of application compound-alert rules."
+      type: object
+      additionalProperties: false
+      required: [revision, rules]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        rules:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/IssueCompoundAlertRule'}
+    UpdateIssueCompoundAlertPolicyRequest:
+      description: "Replacement compound-alert rules guarded by the expected policy revision."
+      type: object
+      additionalProperties: false
+      required: [expected_revision, rules]
+      properties:
+        expected_revision: {type: integer, format: int64, minimum: 0}
+        rules:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/IssueCompoundAlertRule'}
+    PreviewIssueCompoundAlertRequest:
+      description: An unsaved compound rule and an existing issue to evaluate without notification side effects.
+      type: object
+      additionalProperties: false
+      required: [issue_id, rule]
+      properties:
+        issue_id: {type: string, format: uuid}
+        rule: {$ref: '#/components/schemas/IssueCompoundAlertRule'}
+    IssueCompoundAlertPreview:
+      description: Predicate results and retained shared-window counts from a read-only compound-rule evaluation.
+      type: object
+      additionalProperties: false
+      required: [issue_id, rule_key, environment, policy_revision, window_start, window_end, observed_events, identified_customers, enabled, environment_matches, events_matched, customers_matched, suppressed, cooldown_ready, allowed, reason]
+      properties:
+        issue_id: {type: string, format: uuid}
+        rule_key: {type: string}
+        environment: {type: string}
+        policy_revision: {type: integer, format: int64, minimum: 0}
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        observed_events: {type: integer, format: int64, minimum: 0}
+        identified_customers: {type: integer, format: int64, minimum: 0}
+        enabled: {type: boolean}
+        environment_matches: {type: boolean}
+        events_matched: {type: boolean}
+        customers_matched: {type: boolean}
+        suppressed: {type: boolean}
+        cooldown_ready: {type: boolean}
+        allowed: {type: boolean}
+        reason: {type: string, enum: [disabled, environment_excluded, suppressed, event_threshold, customer_threshold, cooldown, eligible]}
+        next_eligible_at: {type: string, format: date-time}
+    IssueFrequencyAlertRule:
+      description: "Named event-frequency threshold with a bounded observation window, cooldown and optional filters."
+      type: object
+      additionalProperties: false
+      required: [key, enabled, environment, minimum_events, window_seconds, cooldown_seconds]
+      properties:
+        key: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,47}$', maxLength: 48}
+        enabled: {type: boolean}
+        environment:
+          type: string
+          maxLength: 63
+          description: Exact issue environment. Empty string matches all environments.
+        minimum_events: {type: integer, format: int64, minimum: 1, maximum: 100000}
+        window_seconds: {type: integer, format: int64, minimum: 60, maximum: 86400}
+        cooldown_seconds: {type: integer, format: int64, minimum: 60, maximum: 604800}
+    IssueFrequencyAlertPolicy:
+      description: "Current revision and complete ordered set of application frequency-alert rules."
+      type: object
+      additionalProperties: false
+      required: [revision, rules]
+      properties:
+        revision: {type: integer, format: int64, minimum: 0}
+        rules:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/IssueFrequencyAlertRule'}
+    UpdateIssueFrequencyAlertPolicyRequest:
+      description: "Replacement frequency-alert rules guarded by the expected policy revision."
+      type: object
+      additionalProperties: false
+      required: [expected_revision, rules]
+      properties:
+        expected_revision: {type: integer, format: int64, minimum: 0}
+        rules:
+          type: array
+          maxItems: 10
+          items: {$ref: '#/components/schemas/IssueFrequencyAlertRule'}
+    IssueImpactAlertPolicy:
+      description: "App-level customer-impact threshold measured using verified distinct customers in a rolling 24-hour window."
+      type: object
+      required: [enabled, minimum_customers, window_seconds]
+      properties:
+        enabled: {type: boolean}
+        minimum_customers: {type: integer, minimum: 0, maximum: 10000}
+        window_seconds: {type: integer, const: 86400}
+    UpdateIssueImpactAlertPolicyRequest:
+      description: "Set the minimum verified distinct customer count; zero disables the policy."
+      type: object
+      required: [minimum_customers]
+      additionalProperties: false
+      properties:
+        minimum_customers: {type: integer, minimum: 0, maximum: 10000}
+    IssueTeam:
+      description: "Application-scoped team identity, display name, complete member roster and editor metadata."
+      type: object
+      required: [id, key, name, member_account_ids, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        key: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,47}$'}
+        name: {type: string, minLength: 1, maxLength: 64}
+        member_account_ids: {type: array, maxItems: 50, uniqueItems: true, items: {type: string, format: uuid}}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        updated_by_account_id: {type: string, format: uuid}
+    PutIssueTeamRequest:
+      description: "Replacement team display name and eligible account membership roster."
+      type: object
+      additionalProperties: false
+      required: [name, member_account_ids]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64, description: Maximum 64 UTF-8 bytes without control characters.}
+        member_account_ids: {type: array, minItems: 1, maxItems: 50, uniqueItems: true, items: {type: string, format: uuid}}
+    ListIssueTeamsResponse:
+      description: "Teams available for issue assignment and response routing within an application."
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/IssueTeam'}}
+    IssueSavedViewFilters:
+      description: "Supported query filters retained by a shared application issue view."
+      type: object
+      additionalProperties: false
+      properties:
+        state: {type: string, enum: [open, resolved, ignored], description: Omit to include every state.}
+        environment: {type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$', description: Omit to include every issue environment.}
+        assignee: {type: string, description: 'me, unassigned, or an eligible account UUID. Omit for all owners. me resolves for each authenticated viewer.'}
+        sort: {type: string, enum: [recent, impact], default: recent}
+        min_customers: {type: integer, format: int64, minimum: 0, default: 0}
+        tag: {type: string, maxLength: 193, description: Exact allowlisted operational key=value in retained occurrences over 24h; value is limited to 128 UTF-8 bytes.}
+        team: {type: string, format: uuid, description: App-scoped team inbox; mutually exclusive with assignee.}
+    PutIssueSavedViewRequest:
+      description: "Shared issue-view display name and validated replacement filter set."
+      type: object
+      additionalProperties: false
+      required: [name, filters]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64, description: "Trimmed display name, limited to 64 UTF-8 bytes without control characters."}
+        filters: {$ref: '#/components/schemas/IssueSavedViewFilters'}
+    IssueSavedView:
+      description: "Named shared issue query with its stable key and creation and editor metadata."
+      type: object
+      required: [key, name, filters, created_at, updated_at]
+      properties:
+        key: {type: string, maxLength: 48, pattern: '^[a-z0-9][a-z0-9-]{0,47}$'}
+        name: {type: string, maxLength: 64}
+        filters: {$ref: '#/components/schemas/IssueSavedViewFilters'}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        updated_by_account_id: {type: string, format: uuid}
+    ListIssueSavedViewsResponse:
+      description: "Shared saved issue queries available within the selected application."
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 20
+          items: {$ref: '#/components/schemas/IssueSavedView'}
+    IssueOwnershipRule:
+      description: "Provide at least one matcher. All populated matchers are ANDed; the first matching rule assigns a new issue to one eligible account or team. Exactly one assignment target is required."
+      type: object
+      additionalProperties: false
+      properties:
+        assignee_account_id: {type: string, format: uuid}
+        exception_type: {type: string, minLength: 1, maxLength: 256, description: Exact exception type match.}
+        source_kind: {type: string, enum: [exception, http, runtime, worker]}
+        route_prefix: {type: string, pattern: '^/', maxLength: 256, description: Path prefix; matches only at a path-segment boundary.}
+        source_path_prefix: {type: string, minLength: 1, maxLength: 256, description: 'Local source path prefix (256 UTF-8 bytes); matches any application frame in the exception or its causes at a path-segment boundary. Backslashes and dot segments normalize; parent traversal, URLs, queries, and fragments are rejected. No glob or filesystem access.'}
+        tag: {type: string, maxLength: 193, description: 'Exact allowlisted operational key=value matcher against sanitized reported tags; value <=128 UTF-8 bytes. Missing keys do not match an empty value.'}
+        assignee_team_id: {type: string, format: uuid, description: "Team selected by this ownership rule; cannot be combined with an account assignment."}
+    IssueOwnershipRules:
+      description: "Complete ordered app-level ownership policy. An empty rules list disables automatic assignment."
+      type: object
+      additionalProperties: false
+      required: [rules]
+      properties:
+        rules: {type: array, maxItems: 50, items: {$ref: '#/components/schemas/IssueOwnershipRule'}}
+    IssueDetail:
+      description: "Canonical issue metadata and independently paginated combined history. Linked IDs resolve to their current canonical issue; original identities and counters appear in group_members."
+      type: object
+      required: [issue, events, releases, activity, impact]
+      properties:
+        split_rules: {type: array, maxItems: 256, description: Routing rules associated with the displayed original identities or derived branches; lower priority wins per source., items: {$ref: '#/components/schemas/IssueSplitRule'}}
+        issue: {$ref: '#/components/schemas/Issue'}
+        group_members: {type: array, minItems: 2, maxItems: 32, description: Original fingerprint identities with their own lifetime counters., items: {$ref: '#/components/schemas/Issue'}}
+        events: {type: array, items: {$ref: '#/components/schemas/IssueOccurrence'}}
+        releases: {type: array, items: {$ref: '#/components/schemas/IssueRelease'}}
+        activity: {type: array, items: {$ref: '#/components/schemas/IssueActivity'}}
+        impact: {$ref: '#/components/schemas/IssueImpact'}
+        routes: {type: array, maxItems: 20, description: "Retained occurrences per route in the window, busiest first. An HTTP issue spans every route that returned its status.", items: {$ref: '#/components/schemas/IssueRouteCount'}}
+        next_event_cursor: {type: string}
+        next_release_cursor: {type: string}
+        next_activity_cursor: {type: string}
+    IssueRouteCount:
+      description: "One route's share of an issue's retained occurrences in the window."
+      type: object
+      required: [route, events]
+      properties:
+        route: {type: string}
+        events: {type: integer, format: int64}
+    ListIssuesResponse:
+      description: "A bounded page of grouped issues with an opaque continuation cursor."
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Issue'}}
+        next_cursor: {type: string}
+    IssueEventResponse:
+      description: "Receipt acknowledging an accepted or exact duplicate occurrence."
+      type: object
+      required: [issue_id, event_id, duplicate, regressed]
+      properties:
+        issue_id: {type: string, format: uuid}
+        event_id: {type: string, format: uuid}
+        duplicate: {type: boolean}
+        regressed: {type: boolean}
+    IssueSplitMatcher:
+      description: Exact equality against sanitized stored evidence; every populated field must match. At least one nonempty selector is required. Empty fields are wildcards.
+      type: object
+      additionalProperties: false
+      properties:
+        exception_type: {type: string, maxLength: 256}
+        error_code: {type: string, maxLength: 256}
+        route: {type: string, maxLength: 256}
+        source_kind: {type: string, enum: ['', exception, http, runtime, worker]}
+    IssueSplitPreview:
+      description: Read-only counts for one original fingerprint, across all retained evidence. Unavailable lifetime history cannot be classified; no split or routing change is performed.
+      type: object
+      required: [original_issue_id, canonical_issue_id, matcher, lifetime_event_count, retained_event_count, matching_event_count, nonmatching_event_count, unavailable_history_event_count, matching_event_ids]
+      properties:
+        eligible_event_count: {type: integer, format: int64, minimum: 0, readOnly: true, description: Current retained matches a new rule would move; zero when application_status is not new-rule.}
+        shadowed_event_count: {type: integer, format: int64, minimum: 0, readOnly: true, description: Retained selector matches claimed by already enabled rules.}
+        eligible_event_ids: {type: array, maxItems: 10, readOnly: true, items: {type: string, format: uuid}, description: Newest eligible occurrence IDs after rule priority exclusions.}
+        application_status: {type: string, enum: [new-rule, existing-rule, derived-branch, rule-limit], readOnly: true, description: Whether this matcher can create a new rule in the current snapshot; plan capacity is checked during application.}
+        existing_rule_id: {type: string, format: uuid, readOnly: true, description: Existing exact matcher returned by repeat creation without replay or re-enable.}
+        existing_target_issue_id: {type: string, format: uuid, readOnly: true, description: Stable branch of the existing exact matcher.}
+        original_issue_id: {type: string, format: uuid}
+        canonical_issue_id: {type: string, format: uuid}
+        matcher: {$ref: '#/components/schemas/IssueSplitMatcher'}
+        lifetime_event_count: {type: integer, format: int64, minimum: 0}
+        retained_event_count: {type: integer, format: int64, minimum: 0}
+        matching_event_count: {type: integer, format: int64, minimum: 0}
+        nonmatching_event_count: {type: integer, format: int64, minimum: 0}
+        unavailable_history_event_count: {type: integer, format: int64, minimum: 0}
+        matching_event_ids: {type: array, maxItems: 10, description: "Newest matching occurrence IDs, bounded independently of total matches.", items: {type: string, format: uuid}}
+    IssueSplitRule:
+      description: Immutable exact-match routing rule. Creating it moves eligible retained matches still assigned to the original source into an open branch. Earlier enabled rules take priority. Expired history remains on the source. Toggling affects future captures only; retries retain their existing routing identity.
+      type: object
+      required: [id, source_issue_id, target_issue_id, priority, matcher, enabled, initial_moved_event_count, unavailable_history_event_count, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        source_issue_id: {type: string, format: uuid}
+        target_issue_id: {type: string, format: uuid}
+        priority: {type: integer, minimum: 1, maximum: 8}
+        matcher: {$ref: '#/components/schemas/IssueSplitMatcher'}
+        enabled: {type: boolean}
+        initial_moved_event_count: {type: integer, format: int64, minimum: 0}
+        unavailable_history_event_count: {type: integer, format: int64, minimum: 0}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    IssueSplitRuleUndoRequest:
+      description: Reviewed canonical destination required for atomic split-rule undo; a changed destination rejects the operation without disabling the rule.
+      type: object
+      additionalProperties: false
+      required: [canonical_source_issue_id]
+      properties:
+        canonical_source_issue_id: {type: string, format: uuid}
+    IssueSplitRuleUpdate:
+      description: Enable or disable routing for future captures without moving existing occurrences or changing the immutable rule definition.
+      type: object
+      additionalProperties: false
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    IssueReleaseHealth:
+      description: "Observed issue and occurrence counts for one deployment within the requested environment."
+      type: object
+      required: [deployment_id, commit_sha, created_at, observed_requests, http_5xx_requests, http_5xx_rate, request_coverage, observed_issue_events, observed_issue_groups, new_issue_groups, regressed_issue_groups, identified_customers, unattributed_events]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        commit_sha: {type: string}
+        created_at: {type: string, format: date-time}
+        observed_requests: {type: integer, format: int64, minimum: 0}
+        http_5xx_requests: {type: integer, format: int64, minimum: 0}
+        http_5xx_rate: {type: [number, 'null'], format: double, minimum: 0, maximum: 1}
+        request_coverage: {type: string, enum: [observed, unknown]}
+        observed_issue_events: {type: integer, format: int64, minimum: 0}
+        observed_issue_groups: {type: integer, format: int64, minimum: 0}
+        new_issue_groups: {type: integer, format: int64, minimum: 0}
+        regressed_issue_groups: {type: integer, format: int64, minimum: 0}
+        identified_customers: {type: integer, format: int64, minimum: 0}
+        unattributed_events: {type: integer, format: int64, minimum: 0}
+        unknown_http_batches: {type: integer, format: int64, minimum: 0, description: Legacy HTTP batches in this release have unknown folded weights; release event counts are lower bounds.}
+    IssueReleaseComparison:
+      description: "Baseline and candidate deployment health with newly observed, recurring and resolved issue groups."
+      type: object
+      required: [window_start, window_end, environment, baseline, candidate, http_5xx_rate_delta]
+      properties:
+        window_start: {type: string, format: date-time}
+        window_end: {type: string, format: date-time}
+        environment: {type: string}
+        baseline: {$ref: '#/components/schemas/IssueReleaseHealth'}
+        candidate: {$ref: '#/components/schemas/IssueReleaseHealth'}
+        http_5xx_rate_delta:
+          type: [number, 'null']
+          format: double
+          minimum: -1
+          maximum: 1
+          description: Candidate minus baseline observed HTTP 5xx rate, expressed as a fraction. Null if either has no observed requests.
+    BulkIssueLifecycleAction:
+      description: "Lifecycle or assignment action applied atomically to the selected canonical issue groups."
+      type: object
+      additionalProperties: false
+      required: [action]
+      properties:
+        action: {type: string, enum: [assign, resolve, ignore, reopen]}
+        assignee_account_id: {type: string, format: uuid, description: Only for assign; omit both assignment targets to unassign.}
+        fixed_deployment_id: {type: string, format: uuid, description: Required only for resolve.}
+        ignored_until: {type: string, format: date-time, description: Required only for ignore; future and within 90 days.}
+        assignee_team_id: {type: string, format: uuid, description: Only for assign; mutually exclusive with assignee_account_id.}
+    BulkIssueActionRequest:
+      description: "Bounded issue selection and one lifecycle or assignment operation to apply atomically."
+      type: object
+      additionalProperties: false
+      required: [issue_ids, action]
+      properties:
+        issue_ids:
+          type: array
+          minItems: 1
+          maxItems: 50
+          uniqueItems: true
+          items: {type: string, format: uuid}
+        action:
+          $ref: '#/components/schemas/BulkIssueLifecycleAction'
+    BulkIssueActionResponse:
+      description: "Canonical issue groups updated by the completed atomic bulk action."
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: '#/components/schemas/Issue'}
+    IssueActionRequest:
+      description: "Desired ownership, lifecycle, or reversible regrouping action within the app. Merge adopts the destination owner/state; split opens one linked original group. Merge/split responses identify the remaining canonical issue."
+      type: object
+      required: [action]
+      properties:
+        action: {type: string, enum: [assign, resolve, reopen, ignore, merge, split]}
+        target_issue_id: {type: string, format: uuid, description: Required only for merge; destination in the same app and environment.}
+        member_issue_id: {type: string, format: uuid, description: Required only for split; linked original identity to detach.}
+        assignee_account_id: {type: string, format: uuid}
+        fixed_deployment_id: {type: string, format: uuid}
+        ignored_until: {type: string, format: date-time}
+        assignee_team_id: {type: string, format: uuid, description: "Target team for this assignment action; clear the account assignee when selecting a team."}
+    CreateIssueIngestTokenRequest:
+      description: "Create a short-lived reporting credential for one existing deployment and environment."
+      type: object
+      required: [deployment_id, name, expires_at]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        environment: {type: string}
+        name: {type: string}
+        expires_at: {type: string, format: date-time}
+    IssueIngestToken:
+      description: "Reporting credential metadata; the bearer secret appears only on initial creation."
+      type: object
+      required: [id, name, app_id, deployment_id, environment, expires_at]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        app_id: {type: string, format: uuid}
+        deployment_id: {type: string, format: uuid}
+        environment: {type: string}
+        expires_at: {type: string, format: date-time}
+        revoked_at: {type: string, format: date-time}
+        token: {type: string}
+    ListIssueIngestTokensResponse:
+      description: "A collection of scoped reporting credentials; secret values are never included."
+      type: object
+      required: [items]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/IssueIngestToken'}}
     ProfileRouteRegression:
       type: object
       description: Retained advisory route-associated sampled CPU/request observation. Missing attribution, sparse requests or inadequate capture coverage produces insufficient_data. No rollout decision is changed.

@@ -57,7 +57,8 @@ func TestMCPOAuthConsumerEnrollment(t *testing.T) {
 			t.Fatalf("handled=%v consumer=%q body=%s", handled, authenticatedFrom(r.Context()).ConsumerID, w.Body)
 		}
 	}
-	if enroller.calls != 1 || enroller.issuer != "https://issuer.example" || enroller.subject != "u1" || enroller.email != (apidgrpc.OAuthEmail{Address: "ada@example.com", Verified: true}) {
+	if enroller.calls != 1 || enroller.issuer != "https://issuer.example" || enroller.subject != "u1" || enroller.email != (apidgrpc.OAuthEmail{Address: "ada@example.com"}) {
+		// The seller-run issuer's email_verified is not trusted (ADR-20261209184217 §5).
 		t.Fatalf("enroller = %+v; want one cached call", enroller)
 	}
 

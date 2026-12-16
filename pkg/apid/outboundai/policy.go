@@ -61,7 +61,9 @@ func (s *Service) PutPolicy(w http.ResponseWriter, r *http.Request, acct state.A
 		DailyCostLimit: req.DailyCostLimitMillicents, MonthlyCostLimit: req.MonthlyCostLimitMillicents,
 		RequestLogEnabled: req.RequestLogEnabled, UserDailyTokenLimit: req.UserDailyTokenLimit,
 		UserDailyCostLimit: req.UserDailyCostLimitMillicents, RequestLogContent: req.RequestLogContent,
-		LogExport: req.LogExport, AllowUnmetered: req.AllowUnmetered, AutoPromptCache: req.AutoPromptCache,
+		CustomerDailyTokenLimit: req.CustomerDailyTokenLimit, CustomerDailyCostLimit: req.CustomerDailyCostLimitMillicents,
+		KeepCustomerLimits: !req.CustomerLimitsSet && req.CustomerDailyTokenLimit == nil && req.CustomerDailyCostLimitMillicents == nil,
+		LogExport:          req.LogExport, AllowUnmetered: req.AllowUnmetered, AutoPromptCache: req.AutoPromptCache,
 		TraceMaxCalls: req.TraceMaxCalls, TraceMaxCost: req.TraceMaxCostMillicents, TraceMaxRepeatedToolCalls: req.TraceMaxRepeatedToolCalls,
 		QualityAlerts: req.QualityAlerts, SemanticCache: req.SemanticCache,
 	}

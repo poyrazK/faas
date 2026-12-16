@@ -325,7 +325,7 @@ func parseOperatorDeploymentStatuses(raw string) ([]state.DeploymentStatus, *api
 		}
 		switch status {
 		case state.DeployPending, state.DeployBuilding, state.DeployImaging, state.DeploySnapshotting,
-			state.DeployLive, state.DeployFailed, state.DeploySuperseded, state.DeployCancelled:
+			state.DeployLive, state.DeployFailed, state.DeploySuperseded, state.DeployCancelled, state.DeployBuilt:
 		default:
 			return nil, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 				"invalid status", "status must be a comma-separated deployment status or all")

@@ -19,6 +19,23 @@ sandbox_*
 browser_*
 desktop_profile_*
 
+# Customer email (preview, ADR-20261209094951; docs/email.md is unpublished until beta).
+# Listed one by one: the account codes email_missing, email_not_verified and
+# email_verification_required are published.
+email_allowance_reached
+email_batch_size
+email_binding_missing
+email_daily_ramp
+email_held
+email_not_found
+email_paused
+email_rate_limited
+email_refused
+email_suppression_protected
+email_test_limit
+email_test_recipient
+email_unavailable
+
 # API monetization, API consumers, tenant surfaces and platform tenants
 # (internal, or preview with unpublished docs).
 consumer_*
@@ -64,13 +81,19 @@ older_*
 invalid_older_than
 plan_limit_object_storage
 
-# Operations, issues, customer support, labels and SLOs (preview; docs
+# Operations, customer support, labels and SLOs (preview; docs
 # unpublished).
 operation_*
-issue_*
 support_*
 labels_changed
 slo_*
+
+# Issue tracker integrations: Slack, GitHub and Linear (issue-trackers stays
+# preview, ADR-20261207194149). The rest of Issues is beta and published.
+issue_tracker_*
+issue_slack_*
+issue_application_*
+issue_ticket_pending
 
 # AI access tokens and agent runs (preview; docs unpublished). The AI
 # gateway's codes are published with its page (ADR-20261208115402), and
@@ -200,3 +223,9 @@ public_source_fetch_rate_limited
 
 # Private gateway candidate-start reply translated by the customer API.
 cache_preflight_plan_changed
+
+# ADR-20261204214006 database tasks: preview, dark behind postgres_database_tasks.
+postgres_database_bound
+postgres_database_task_active
+postgres_database_not_ready
+postgres_database_task_unsupported

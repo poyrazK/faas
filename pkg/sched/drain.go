@@ -865,7 +865,7 @@ func (d *Drain) dispatchOne(ctx context.Context, inv state.Invocation) {
 	// ADR-20261023115741: a capability switched off for the account holds
 	// its work. The row is deferred without spending its delivery budget, so
 	// it resumes intact when the flag is on again.
-	if capability := invocationCapability(inv.Source); !d.engine.appCapabilityAllowed(ctx, app, capability) {
+	if capability := invocationCapability(inv); !d.engine.appCapabilityAllowed(ctx, app, capability) {
 		_ = d.store.FailInvocation(ctx, inv.ID, "capability "+capability+" is not released", capabilityDeferral, 0)
 		d.log.Debug("drain: capability off; deferred", "inv", inv.ID, "app_id", app.ID, "capability", capability)
 		return
@@ -1644,8 +1644,10 @@ func invocationRetryPolicy(inv state.Invocation, app *state.App) dispatch.RetryP
 // a budget held back, retries, manual runs) to reach the app, and a run
 // queued before a path change was delivered to the old path (crons audit
 // 2026-11-05). A read error other than not-found delivers the run as queued.
+// A replay of a cron run is held to the same cron (ADR-20261026201726
+// amendment 2026-12-10).
 func (d *Drain) cronRunTarget(ctx context.Context, inv state.Invocation) (path string, stopped bool) {
-	if inv.Source != state.InvocationCron {
+	if inv.Source != state.InvocationCron && !state.IsCronReplay(inv) {
 		return "", false
 	}
 	if inv.CronID == nil {

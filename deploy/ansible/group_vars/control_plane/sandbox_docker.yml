@@ -1,0 +1,8 @@
+# ADR-20261207161113 §1, rollout order (§ rollout): turn on only after every
+# vmmd, schedd and agentd carries the docker field (sessions and jobs) and the
+# agent and Ubuntu bases with the Docker Engine are published, and after
+# faas_vmmd_sandbox_registry_cache is on for every compute node (anonymous
+# Docker Hub pulls from shared egress IPs hit its rate limit). Off, docker:
+# true is sandbox_unsupported. Applies to every account and plan that has
+# sandbox sessions; there is no per-account gate.
+faas_sandbox_docker: true

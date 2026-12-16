@@ -44,7 +44,7 @@ func TestCmdStoredWorkflowsInitListShowsTriggers(t *testing.T) {
 		t.Fatalf("list exit=%d", code)
 	}
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 9 {
+	if len(lines) != 10 {
 		t.Fatalf("list lines: %q", lines)
 	}
 	for _, want := range []string{"alert-incident-io", "event gregale.alerts/alert.*", "scheduled-report", "schedule 0 9 * * 1-5"} {
@@ -68,7 +68,7 @@ func TestCmdStoredWorkflowsInitJSONAndDiscovery(t *testing.T) {
 			Trigger string `json:"trigger"`
 		} `json:"starters"`
 	}
-	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Templates) != 9 || len(list.Starters) != 9 {
+	if err := json.Unmarshal(output.Bytes(), &list); err != nil || len(list.Templates) != 10 || len(list.Starters) != 10 {
 		t.Fatalf("list=%s err=%v", output.String(), err)
 	}
 	triggers := map[string]string{}

@@ -713,6 +713,11 @@ func injectConfigFiles(staging string, files []api.ConfigFile) error {
 		return fmt.Errorf("rootfs: %w", err)
 	}
 	for _, file := range files {
+		if file.Environment != "" {
+			// guest-init writes it from the variable at start
+			// (ADR-20261213183620).
+			continue
+		}
 		if _, err := writeStagingFile(staging, file.Target, file.Content, os.FileMode(file.EffectiveMode())); err != nil {
 			return fmt.Errorf("rootfs: write config %s: %w", file.Target, err)
 		}

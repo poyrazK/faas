@@ -62,8 +62,9 @@ type Host interface {
 	// ClientIP is the request's client address behind the trusted proxy.
 	ClientIP(r *http.Request) string
 	// ServerStatusReleased reports whether the mcp_server_status flag
-	// releases server status to the account (ADR-20261209184217).
-	ServerStatusReleased(ctx context.Context, accountID string) bool
+	// releases server status to the account (ADR-20261209184217). An
+	// account that cannot be read is an error, never a quiet no.
+	ServerStatusReleased(ctx context.Context, accountID string) (bool, error)
 }
 
 // Service serves sign-up settings, the public sign-up API and page, and

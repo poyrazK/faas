@@ -133,13 +133,21 @@ How it is stored and checked:
   replaces its row and leaves the column alone. Turning it on needs the
   `mcp_server_status` release; turning it off never does.
 - The gateway sends the token's `email_verified` claim with every
-  enrollment and link (`email_verified` on the two RPCs). apid keeps it on
+  enrollment and link (`email_verified` on the two RPCs), but only when a
+  provider Gregale trusts verified it: the token's issuer is on a fixed list
+  (Google, Apple) and the seller's JWT rule checks it against that
+  provider's own JWKS. The seller configures its rule's issuer and keys, so
+  a claim from any other rule is the seller's word and is sent as false;
+  otherwise a seller could mint tokens naming anyone's address and have
+  Gregale mail them (review of PR #8870). apid keeps it on
   `api_consumer_identities.email_verified`. Only a verified address
   replaces the stored one, so an unverified sign-in, or a gateway older
   than the field (which sends false), never downgrades or swaps it.
 - The unsubscribe link is `/v1/consumer-email/{slug}/unsubscribe?t=…`, a
   token signed with the upgrade-link key (prefix `ceu1`, valid a year,
-  `api.ConsumerEmailUnsubscribeTTL`) naming app and consumer. GET shows a
+  `api.ConsumerEmailUnsubscribeTTL`) naming app and consumer. The app is
+  found by the token's app ID, so the link survives a rename; the slug is
+  only for reading. GET shows a
   button and changes nothing, so mail scanners do not unsubscribe anyone;
   POST (the button, or a mail client's RFC 8058 one-click) records the
   opt-out. It sits outside the monetization gate so a link keeps working

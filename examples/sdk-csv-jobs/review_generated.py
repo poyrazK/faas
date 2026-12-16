@@ -2,7 +2,7 @@
 # ruff: noqa: F401
 import json
 from typing import Literal, NotRequired, TypeAlias, TypedDict
-from faas_sdk.job_runtime import JobContract
+from gregale.job_runtime import JobContract
 Input_source_scope = TypedDict("Input_source_scope", {"base_url": str, "app_slug": str, "bucket": str})
 Input_source = TypedDict("Input_source", {"version": Literal[1], "scope": Input_source_scope, "owner_id": str, "key": str, "version_id": NotRequired[str], "size_bytes": int, "sha256": str})
 Input_rows_item_value = TypedDict("Input_rows_item_value", {"row": int, "email": str, "fail_once": NotRequired[bool]})

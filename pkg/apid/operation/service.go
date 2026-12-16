@@ -43,8 +43,12 @@ type Host interface {
 // Service is the operations surface. apid configures Preview and
 // WorkloadVerifier at boot and ArtifactStorage via WithOperationArtifactStorage.
 type Service struct {
-	ProductControlEnabled bool
-	Host                  Host
+	// ProductControlEnabled releases product starts to every account (tests);
+	// ProductControlReleased decides them per app owner account, from the
+	// product_control platform flag (ADR-20261215133653).
+	ProductControlEnabled  bool
+	ProductControlReleased func(accountID string) bool
+	Host                   Host
 
 	// AdmissionEnabled is the private fixture fallback; startup always
 	// installs the scoped Preview gate.

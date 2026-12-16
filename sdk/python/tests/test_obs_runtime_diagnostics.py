@@ -2,8 +2,8 @@ import datetime as dt
 
 import pytest
 
-from faas_sdk.preview.api.admin import get_obs_runtime_builds
-from faas_sdk.preview.models import ObsRuntimeBuilds, ObsRuntimeDiagnostics
+from gregale.preview.api.admin import get_obs_runtime_builds
+from gregale.preview.models import ObsRuntimeBuilds, ObsRuntimeDiagnostics
 
 GROUPS = ("builder_health", "handoff_health", "build_recovery_health", "app_task_health", "command_cron_health", "command_cron_outcomes", "http_cron_delivery", "delayed_task_dispatch", "command_cron_timing", "app_task_results", "app_task_operations", "post_capture_health", "snapshot_prime_health", "preparation_health")
 

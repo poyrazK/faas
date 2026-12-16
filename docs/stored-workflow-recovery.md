@@ -5,192 +5,39 @@ after a terminal failure, recover missed scheduled starts, and set up
 recovery plans and policies that do it for you. Watching runs and alerting
 on failures is covered in [Run and monitor stored workflows](stored-workflow-operations.md).
 
+## Guides
+
+- [Diagnose a failed stored workflow run](stored-workflows-diagnose-run.md)
+- [Resume or cancel a failed stored workflow run](stored-workflows-resume-run.md)
+- [Recover missed and skipped scheduled starts](stored-workflows-missed-schedules.md)
+- [Recover many failed stored workflow runs after an outage](stored-workflows-outage-recovery.md)
+- [Get alerted when stored workflows fail or back up](stored-workflows-failure-alerts.md)
+
 ## Diagnose and recover a dashboard run
 
-Open a run from **Recent runs** to see its observed queue/wait reason, next wake,
-expired worker lease, deployment pin, and step kinds. Select a step to inspect
-its attempt states, HTTP statuses and timing. Attempt errors and managed-operation
-effect records are excluded from this page. Failed diagnostics or history reads
-are reported as unavailable, rather than as an eligible or empty result.
-
-The **Recovery preview** lists steps to reopen, steps to preserve and current
-blockers. When eligible, review that list, confirm that reopened steps may perform
-real actions again, and choose **Resume failed run**. The existing API rechecks
-eligibility, admission requirements and the preview's continuation count.
-Concurrent or stale requests cannot admit a second continuation. Repeating the
-same submitted form replays its original result through API idempotency.
-An unsuccessful action requires refreshing the run and confirming again.
-
-**Recovery history** shows continuation numbers, previous states, reopened step
-names and timestamps. It omits historical errors and account identifiers.
-Successful results and prior attempts remain retained by the workflow runtime;
-resuming keeps the captured definition, inputs and deployment routing rules.
-
-For an active run, expand **Cancel this run**, confirm, and choose **Cancel run**.
-Cancellation applies to that run's current state, including a continuation that
-may have been admitted since the page was loaded. Completed actions are not
-undone, and active work may need time to stop. A completed run is left unchanged
-by the existing cancellation API. Cancellation does not require the execution
-runtime to be enabled. Resume and cancellation require write permission,
-verified email, the app-bound CSRF envelope and a separate action confirmation.
-The run's app and stored workflow identity are checked before requesting diagnostics,
-history, attempts or a mutation. These dashboard controls do not open native
-Customer Workflow Operations admission or establish KVM qualification.
+Open a run from **Recent runs** to see why it is queued or waiting, its lease,
+deployment pin and step attempts. The **Recovery preview** lists the steps a
+resume would reopen and keep, and anything blocking it. **Resume failed run**
+and **Cancel run** each need a separate confirmation, write access and a
+verified email. See [Diagnose a failed stored workflow
+run](stored-workflows-diagnose-run.md) and [Resume or cancel a failed stored
+workflow run](stored-workflows-resume-run.md).
 
 ## Resume after a terminal failure
 
-Find runs for an existing stored workflow without knowing a run ID:
+`gregale workflow stored runs` finds a stored workflow's failed and dead runs.
+`gregale workflow stored diagnose`, or `GET /v1/workflows/runs/{id}/diagnostics`,
+shows whether a run can be resumed, which steps would reopen, and blocker
+codes such as `unsafe_mutation` or `active_run_quota`. Diagnosis only reads.
+See [Diagnose a failed stored workflow run](stored-workflows-diagnose-run.md).
 
-```sh
-gregale workflow stored runs --app billing --name approval-flow --status failed
-gregale workflow stored runs --app billing --name approval-flow --status awaiting_event \
-  --created-after 2026-10-01T00:00:00Z --limit 25 --offset 0
-gregale workflow stored diagnose --app billing --name approval-flow \
-  --run 00000000-0000-4000-8000-000000000001
-```
-
-Run history uses the exact stored workflow name and the app's workflow history.
-Supported statuses are `pending`, `running`, `awaiting_event`, `succeeded`,
-`failed`, and `dead`. Omit `--status` for all statuses, including cancelled
-runs as represented by the existing workflow status model. `--created-after`
-and `--created-before` accept inclusive RFC3339 timestamps. Page size is 1..100
-(default 50), with a nonnegative offset. The JSON report contains app/name,
-total matching runs, limit/offset, and metadata summaries; it omits input,
-output, tenant identifiers, and raw error text. Human output shows run IDs,
-statuses, pinned deployment IDs, and creation times. Use `--status dead` as well
-as `--status failed` when investigating terminal failures.
-
-Diagnosis resolves the app and stored workflow, checks the run's app identity and
-workflow name, then fetches its read-only diagnostics. A run from another app
-or stored workflow is rejected before requesting diagnostics. The JSON report wraps
-the diagnostics snapshot with the selected app and name. Human output shows
-queue/wait reasons, lease state, step status, resume eligibility and blockers,
-and an eligible resume command. This command does not retry, resume or cancel
-the run. Both commands require read access to the app, stored workflow, and workflow
-history; normal server permissions apply to every request. The stored workflow must
-still exist. Historical runs of a deleted stored workflow remain inspectable through
-the existing `workflows` commands with appropriate access.
-
-The human `workflow stored health` report includes a run-history command using its
-exact returned creation-time window, with fractional seconds preserved. It also
-offers `--status failed` and `--status dead` commands when those failures appear
-in the report, plus a scoped diagnosis command for the latest failure when its
-run ID is valid. Copy these commands to inspect the runs behind the reliability
-metrics. Printing health performs no additional history or diagnosis requests;
-the commands remain read-only when you execute them. Healthy windows still
-include a general history command. Health JSON retains its existing API format.
-
-Inspect a run and preview its continuation before changing it:
-
-```sh
-gregale workflow diagnose 00000000-0000-4000-8000-000000000001
-gregale --json workflows diagnose 00000000-0000-4000-8000-000000000001
-```
-
-`GET /v1/workflows/runs/{id}/diagnostics` returns the same read-only snapshot.
-It shows the durable queue reason, future wake, due age, expired worker lease,
-original code pin and step status/kind. Step kinds distinguish timer, event,
-callback and condition waits. `ready` means dispatch admission is open; it does
-not guarantee an available worker or immediate execution.
-
-The `resume` object reports `eligible`, the observed `expected_resume_count`,
-sorted `reopened_steps` and `preserved_steps`, and `blockers` with a stable `code`,
-fixed `message` and optional `step_name`. Preserved names include successful
-actions and branches whose persisted state remains unchanged. A structurally
-valid plan can have temporary admission blockers, such as maintenance or a full
-active-run quota; its proposed reopened names remain visible.
-
-When the snapshot is eligible and has no blockers, the human CLI output includes
-a copyable `gregale workflow resume RUN_ID --expected-resume-count N` command
-using the observed resume count. Review the reopened steps before executing it.
-Diagnosis remains read-only and does not run the command. Blocked or ineligible
-snapshots do not offer a resume command, and JSON retains the existing snapshot
-format. The eventual resume request still rechecks eligibility and generation.
-
-| Code | Meaning |
-| --- | --- |
-| `run_not_failed` | The run is still active or has succeeded |
-| `handler_executed` | A failure/timeout handler or its continuation already executed |
-| `unsafe_mutation` | An attempted external mutation lacks declared provider idempotency |
-| `failed_control_step` | A failed wait or join cannot be reopened |
-| `failure_before_dispatch` | No executor attempt exists for the failure |
-| `active_step` / `active_attempt` | A call or wait is still active |
-| `tenant_unavailable` | The tenant is inactive or its app link was removed |
-| `pinned_deployment_unavailable` | The original handler code cannot be served |
-| `integration_unavailable` | A current credential or permitted integration binding is unavailable |
-| `active_run_quota` | Other active runs fill the app's admission quota (runs waiting on an event count only beyond the plan's parked allowance) |
-| `runtime_disabled` | Execution is disabled on the responding API server |
-
-The planner reports its first deterministic blocker plus independent admission
-blockers. The snapshot omits inputs, outputs, error text, credentials and tenant
-identity; use authorized run/step inspection for payloads and error details.
-Reads do not execute actions or reserve capacity. Resume rechecks the gates and
-generation, so an eligible preview can become stale before submission. Read-only
-API keys can preview; resume still requires write permission. Tenant-bound read
-tokens use `GET /v1/platform-tenant-self/workflows/runs/{id}/diagnostics`, restricted
-to their own runs and current app links. Both routes use `Cache-Control: no-store`.
-Go `GetWorkflowRunDiagnostics`, Node `WorkflowsService.getWorkflowRunDiagnostics`
-and Python `workflows.get_workflow_run_diagnostics` expose the account route,
-with corresponding tenant-self methods.
-
-After resolving a provider outage or integration configuration issue, inspect
-`GET /v1/workflows/runs/{id}` and send its current `resume_count`:
-
-```http
-POST /v1/workflows/runs/{id}/resume
-Idempotency-Key: invoice-batch-resume-1
-Content-Type: application/json
-
-{"expected_resume_count":0}
-```
-
-The response is the queued run with `resume_count: 1`. Use the same request
-idempotency key to retry this request after a lost response. A new continuation
-must send the latest count; concurrent requests with the same count have one
-winner. Each run permits up to 16 resumptions and uses the normal active-run
-quota. Resume requires a live default deployment, an eligible account/app,
-valid integration bindings and the workflow runtime to be enabled.
-
-The CLI exposes the same recovery flow. `workflows status` displays the current
-resume count; pass that value to `workflows resume`. Keep the count and key the
-same if you repeat a request after a timeout, and use `workflows resumes` to
-inspect the continuation audit history:
-
-```sh
-gregale workflow status 00000000-0000-4000-8000-000000000001
-gregale workflow resume 00000000-0000-4000-8000-000000000001 --expected-resume-count 0 --idempotency-key invoice-batch-resume-1
-gregale workflow resumes 00000000-0000-4000-8000-000000000001
-```
-
-Successful actions and batch items retain their results. Failed actions receive
-a fresh configured retry budget; attempt numbers continue increasing. A failed
-batch resumes at its failed item and processes the remaining snapshotted items
-in order. The original workflow definition, inputs and guard decisions remain
-unchanged. Publishing a new definition does not change this run. App actions
-retain the original handler deployment across retries and resumptions. Legacy
-unpinned runs retain their existing best-effort routing; diagnostics label them
-explicitly. Start a new run to use newly deployed code.
-
-The same logical action Idempotency-Key is reused. App handlers must deduplicate
-it across the full retry/resume period. Managed mutations must declare actual
-provider idempotency support whose deduplication window covers that period.
-GET/HEAD actions may be repeated. Previously attempted mutations without this
-support are rejected, even if they returned an HTTP error.
-
-Cancelled runs, active calls or waits, already executed failure/timeout handlers,
-failed control steps and failures before dispatch cannot be resumed. This first
-version does not override inputs, replace the definition or select an arbitrary
-step. Correct a bad definition and start a new run when those changes are needed.
-
-`GET /v1/workflows/runs/{id}/resumes` returns the requesting account, previous
-failure, reopened step names, timestamp and resume number. The existing step
-attempts endpoint retains all previous attempts. Step inspection exposes
-`retry_base`, the attempt number at the last continuation; later attempts consume
-the current retry budget. Resume history is retained for as long as the run.
-
-Apply migration `20261003180000001_workflow_resume.sql` and update/drain scheduler
-workers before customers use the endpoint. Drain or cancel resumed runs before
-downgrading; export resume history before rolling the migration back.
+Resume with `POST /v1/workflows/runs/{id}/resume` or `gregale workflow resume`,
+sending the run's current `expected_resume_count` and an `Idempotency-Key`.
+Successful actions keep their results, failed actions get a fresh retry
+budget, and the run keeps its definition, inputs and handler deployment. A run
+can be resumed up to 16 times. App handlers must deduplicate each action's
+idempotency key across retries and resumes. See [Resume or cancel a failed
+stored workflow run](stored-workflows-resume-run.md).
 
 ## Recover paused and missed work
 
@@ -201,309 +48,72 @@ resume are described in
 
 ### Recovering missed scheduled starts
 
-Schedules skip missed fires by default. For reports or reconciliation jobs that
-should recover after downtime, opt into the latest eligible missed fire:
+Schedules skip missed fires by default. Set `catch_up: latest` and an optional
+`catch_up_window` (default one hour, from one minute to 24 hours) to start
+only the latest missed fire inside the window; overlap and the run quota still
+apply. See [Recover missed and skipped scheduled
+starts](stored-workflows-missed-schedules.md).
 
-```yaml
-trigger:
-  type: schedule
-  schedule: '0 7 * * *'
-  timezone: Europe/Istanbul
-  catch_up: latest
-  catch_up_window: 2h
-```
-
-`catch_up` accepts `skip` (the default) or `latest`. The recovery window defaults
-to one hour and accepts duration strings between one minute and 24 hours. A
-7:00 job observed again at 7:20 starts once with a nominal fire time of 7:00.
-If several fires were missed, only the latest one inside the window is selected;
-if the current minute is due, it takes precedence. Older missed fires are
-discarded. No historical runs start on the first observation or after re-arming
-for a deployment, trigger change, tenant cadence update, or stored workflow resume.
-
-Recovery still observes overlap and the shared run quota. A rejected occurrence
-is recorded as skipped and consumed, including the older coalesced interval;
-freeing a slot does not replay it. History exposes `scheduled_for` and
-`evaluated_at` so the original fire and recovery time remain visible. Coalesced
-and expired fires are not backfilled into history.
-
-The policy also applies to gaps caused by maintenance, runtime gates, or an
-unavailable tenant link. Tenant schedules inherit the owner's recovery policy
-while applying their own saved cadence and timezone. Tenants cannot change the
-policy or window. `gregale workflow schedules --app reports` and the schedule
-inspection APIs show the effective policy and window.
-
-Update validators and scheduler workers before publishing catch-up options.
-Remove the options and drain or cancel affected snapshot runs before downgrading
-to a runtime that does not understand them.
-
-Existing alert rules accept five notification-only workflow metrics:
-
-| Metric | Observation |
-| --- | --- |
-| `workflow_failures` | Failed or dead runs completed in the selected window; excludes cancellation |
-| `workflow_schedule_quota_skips` | Due schedule occurrences skipped for app quota in the selected window |
-| `workflow_pending_age_seconds` | Age of the oldest eligible pending run since it became eligible; excludes future retries; zero if none |
-| `workflow_waiting_age_seconds` | Age of the oldest currently awaiting step, zero if none |
-| `workflow_due_age_seconds` | Age since the oldest pending run, elapsed parked wake or expired lease became due; excludes future waits and live running claims; zero if none |
-
-Scope an alert to one app or the authenticated account. Age signals describe
-current state rather than a window average. Waiting age includes intentional
-timers, callbacks, conditions, and event waits, so choose thresholds suitable
-for the workflow. These metrics support webhook notifications only.
+The five workflow alert metrics (`workflow_failures`,
+`workflow_schedule_quota_skips`, `workflow_pending_age_seconds`,
+`workflow_waiting_age_seconds` and `workflow_due_age_seconds`) are described
+in [Workflow metrics for custom
+alerts](stored-workflows-failure-alerts.md#workflow-metrics-for-custom-alerts).
 
 ### Replay a skipped scheduled occurrence
 
-Run a skipped occurrence from [schedule history](stored-workflow-operations.md#admission-history-and-reliability-alerts) with a preview followed by an explicit
-replay:
-
-```sh
-gregale workflow schedule history replay-preview --app reports \
-  --occurrence-id 00000000-0000-4000-8000-000000000001
-gregale workflow schedule replay --app reports \
-  --occurrence-id 00000000-0000-4000-8000-000000000001
-```
-
-Repeat `--occurrence-id` to select up to 20 occurrences; the service processes
-them in scheduled order. Preview reports eligibility against the current live
-deployment, definition, tenant settings, overlap state, and quota. It reserves
-nothing, so replay rechecks all conditions. A replay uses the original nominal
-`scheduled_for` time and current trigger input. It is blocked if the deployment
-or definition changed, the schedule is disabled, a tenant link is no longer
-active, overlap is active, or the app quota is full. History displays the
-resulting replay run ID, and retries of the same occurrence return that ID
-without creating another run. Legacy history without a definition fingerprint
-cannot be replayed.
+Preview a skipped occurrence from schedule history with
+`gregale workflow schedule history replay-preview`, then start it with
+`gregale workflow schedule replay`, for up to 20 occurrences. A replay uses
+the original `scheduled_for` time and is blocked if the deployment or
+definition changed. See [Replay a skipped
+start](stored-workflows-missed-schedules.md#replay-a-skipped-start).
 
 ### Unified recovery preview
 
-Inspect recovery candidates without clearing a pause, admitting events, moving
-schedule cursors or resuming runs:
-
-```sh
-gregale workflow stored recovery-preview --app billing --name paid-invoice \
-  --from 2026-10-01T00:00:00Z --until 2026-10-02T00:00:00Z
-gregale --json stored workflows recovery-preview --app billing --name paid-invoice \
-  --from 2026-10-01T00:00:00Z --until 2026-10-02T00:00:00Z --limit 10
-```
-
-The report combines current admission intent and failure-pause generation with
-separate failed/dead run pages. Each run includes its server-observed status,
-resume eligibility, expected resume count, blocker codes, and steps that would
-be reopened or preserved. Run inputs, outputs, errors and tenant identities are
-omitted. Failed/dead pages cover retained history regardless of creation time;
-`--from` and `--until` apply only to event acceptance and schedule evaluation.
-
-For a published event trigger, the report includes captured retained event
-metadata, per-event admission reasons, existing admissions, potential admissions,
-retention coverage and an
-opaque continuation cursor. Potential admission is advisory: pauses, routing,
-quotas, retention and current execution gates still apply. A retained-event
-count does not guarantee that every event will produce a run.
-
-For a published schedule trigger, it includes the existing schedule policy
-preview from `--from` through the evaluation time `--until`. A failure-pause
-resume **re-arms without catch-up**, even if the schedule's ordinary policy is
-`latest`; the report explicitly labels this distinction. Disabled schedules
-may report `disabled` rather than a count of missed fires. Other trigger types
-have no retained trigger-work preview, but still show failed/dead run recovery.
-
-The default limit is 10 and the maximum is 25 per run status and event scan
-page. The command performs one page request per failed/dead status, one
-metadata-only diagnostic request per returned run, and one applicable trigger
-preview. Use `--run-offset` for additional run pages and `--event-after` for an
-additional event scan page; preserve the same explicit `--from` and `--until`
-when continuing events. `--until` defaults to the current time.
-
-All requests use existing authenticated read APIs. Any required read failure
-or scope mismatch fails the command instead of emitting a partial report.
-`started_at`, `completed_at` and per-run observation times describe the multiple
-reads; this is not an atomic snapshot, a complete archive, or a reservation.
-Recovery actions recheck their own eligibility and generation fences.
+`gregale workflow stored recovery-preview` lists failed and dead runs with
+their resume eligibility, plus the trigger's recoverable work, without
+changing anything. For a published event trigger it also includes retained
+event metadata and potential admissions, paged with `--event-after`; potential
+admission is advisory, and a retained event doesn't guarantee a run. See
+[Review what can be
+recovered](stored-workflows-outage-recovery.md#review-what-can-be-recovered).
 
 ### Controlled recovery of selected runs
 
-Use the run IDs and `expected_resume_count` values from recovery-preview to
-resume a bounded explicit selection:
+`gregale workflow stored recover` resumes up to 25 reviewed runs, each with
+the resume count you reviewed and a stable batch key, and reports `resumed`,
+`blocked`, `changed` or `failed` for each. After a lost response, retry with
+the same runs, counts and key. See [Resume a
+selection](stored-workflows-outage-recovery.md#resume-a-selection).
 
-```sh
-gregale workflow stored recover --app billing --name paid-invoice \
-  --run aaaaaaaa-0000-4000-8000-000000000001:2 \
-  --run bbbbbbbb-0000-4000-8000-000000000001:5 \
-  --idempotency-key invoice-outage-batch-1
-```
+The failure pause policy is read and set with `GET` and
+`PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy`, and resumed with
+`POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume`. Reads
+need app read scope; configuration and resume need deploy write scope.
 
-Repeat `--run UUID:COUNT` for at most 25 distinct runs. The count is required
-and must be the original count reviewed for that run. The batch key is required;
-keep it with the selection if the command may need to be retried. The CLI derives
-an independent stable request key from the batch key, app identity, stored workflow,
-run ID and original count, so reordering the selection preserves those keys.
+The opt-in `stored_workflow_failures` and `stored_workflow_backlog` alert
+presets (Hobby or higher) send a signed webhook when runs fail or work has
+been due for five minutes. See [Get alerted when stored workflows fail or back
+up](stored-workflows-failure-alerts.md).
 
-Before its first write, the command verifies that every selected run belongs to
-the chosen app and stored workflow. It then reads each run and its diagnostics again,
-checks the original count and failed/dead state, and submits only eligible runs
-to the existing resume API. The server rechecks admission and continuation safety
-when committing. Completed steps and captured definitions retain the existing
-resume semantics; the CLI does not construct a replacement run or workflow.
-
-Each run commits independently. The command continues after an individual
-blocked, changed or failed outcome and emits a human or `--json` report with:
-
-- `resumed`: the API accepted the continuation with the next resume count.
-- `blocked`: diagnostics or the resume API rejected safety, quota, plan or deployment gates.
-- `changed`: run status or count changed, or the server rejected a stale count.
-- `failed`: a required read, scope check, or resume request could not be confirmed.
-
-Exit status is 0 only when every selected run reports `resumed`; mixed outcomes
-return 1 after writing the report. A scope/read failure during the initial full
-selection check exits before any write. Reports include metadata and blocker
-codes, not run inputs, outputs, error details or tenant identities. Status and
-resume count are the last observations, rather than a final execution result.
-
-A `resume_unconfirmed` or `resume_response_unconfirmed` result can mean the
-server committed but its response was lost or unusable. Retry the **same run
-IDs, original counts and batch key**. The CLI never refreshes an expected count
-to make an interrupted request pass. If the previous request advanced the run,
-the retry reports `changed` and does not issue another resume for it. A changed
-run might have been resumed by another operator; inspect `gregale workflows
-resumes RUN_ID` for the recorded actor and continuation history. To request a
-later intentional continuation, inspect a fresh preview and select its new
-count with a new batch key.
-
-This action does not clear manual/failure pauses, replay events, change schedule
-cursors or replay missed schedule fires. Existing run continuations use their
-own diagnostics and server admission checks independently of automatic starts.
-
-The API provides `GET` and `PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy`
-and `POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume`. Reads require
-app read scope; configuration and resume require deploy write scope. Apply
-migration `20261010071515271_automation_failure_pauses.sql` and update all
-scheduler, admission and API replicas before enabling policies. Rollback
-requires explicitly resuming every failure pause and removes policies, guard
-state and guard history. Committed webhook events remain deliverable.
-
-For terminal failures, enable the opt-in `stored_workflow_failures` preset for an
-app on Hobby or higher. It sends a signed webhook when at least one run has
-failed or died in the last five minutes, with a 30-minute default cooldown:
-
-```sh
-printf '%s\n' "$ALERT_SECRET" | gregale alert preset enable stored_workflow_failures \
-  --app billing --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
-```
-
-This policy covers all workflows in the app. Cancellations, successful runs,
-and intermediate retry attempts do not count. Evaluation occurs on the next
-alert evaluator tick; repeated ticks during cooldown do not create duplicate
-deliveries. The same failure leaves the observation window after five minutes.
-A later failure can notify again once cooldown has elapsed. Clearing a breach
-returns the rule to `ok` without a separate recovery webhook. Customize the
-threshold, observation window and cooldown using the existing alert rule API or
-`gregale alert update`. This is an aggregate notification policy rather than
-one notification for every failed run.
-
-App-scoped workflow notifications include `app_id`, `workflow_runs_path`, and
-`stored_workflows_path`. Failure notifications also include
-`workflow_dead_runs_path`; the two run links separately select `failed` and
-`dead` runs. These are authenticated API paths relative to your Gregale endpoint,
-not public links. They show current run lists, not a snapshot restricted to the
-alert window: a long-running workflow can finish inside the window despite
-being created earlier. Retrieve a run's diagnostics using
-`GET /v1/workflows/runs/{id}/diagnostics`. Notifications do not copy run inputs,
-outputs, error messages, or tenant identities. Account-wide rules omit app links;
-app lookup failures omit links without suppressing the notification.
-
-Apply migration `20261010071621984_automation_failure_alert.sql` to expose the
-failure preset. Updating the alert evaluator adds the investigation paths to
-all five workflow metrics. Existing rules and notification delivery history
-remain intact; no new alert is enabled automatically. Disabling the rule stops
-future evaluation. Rolling back removes the preset from the catalog while rules
-already created from it continue to use the existing `workflow_failures` signal.
-
-For sustained backlog, enable the opt-in `stored_workflow_backlog` preset for an
-app on Hobby or higher. It sends a signed webhook when a stored workflow has been
-due for at least five minutes, with a 30-minute default cooldown:
-
-```sh
-printf '%s\n' "$ALERT_SECRET" | gregale alert preset enable stored_workflow_backlog \
-  --app billing --webhook-url https://example.com/hooks/gregale --webhook-secret-stdin
-```
-
-The preset covers all stored workflows in the selected app. Its age signal matches
-queue health, including work blocked by concurrency limits, overdue timers and
-event/callback timeouts, and expired worker leases. Intentional future waits and
-retry backoff do not count. `window_spec` does not average or restrict this
-current-state age. The next evaluator tick observes a threshold breach; a
-sustained breach can notify again after cooldown. A cleared backlog returns
-the rule to `ok` without a separate recovery webhook.
-
-To choose a different threshold, create a custom alert using
-`workflow_due_age_seconds`, comparison `gte`, and a threshold in seconds.
-After a notification, inspect `gregale workflow stored health --app billing --name
-STORED WORKFLOW` for waiting reasons and `gregale workflows list --app billing` for
-the runs. Notifications contain aggregate values rather than run payloads or
-tenant identities. Apply the backlog-alert migration and update all evaluators
-before enabling this preset. Remove its rules before downgrading.
-
-App-handler steps retry HTTP 408, 425, and 429 using the configured attempt
-budget. A downstream `Retry-After` (seconds or HTTP date) extends ordinary
-backoff, capped at one hour, and survives scheduler restarts. Ordinary 4xx
-validation/authorization errors remain terminal. All attempts retain the
-same step idempotency key; app handlers must deduplicate their side effects.
-Unsafe outbound actions keep their existing no-retry policy.
-
-Workflow dispatch uses up to 32 execution slots per scheduler. Every tick
-offers four, and one more while every slot is busy, so capacity grows with
-load; each slot drains at most eight runs. A slot waiting on a handler does not
-hold up other slots' bookkeeping. Eligible applications
-and tenant scopes within an application take turns according to their persisted
-last claim; older due work wins within a scope. A large backlog cannot keep an
-eligible scope behind all its older runs.
-
-At most two unexpired running stored workflow claims belong to one app, and at most
-one belongs to one tenant within that app, across upgraded scheduler workers.
-An app may queue runs while dispatch slots are idle, because these caps reserve
-capacity for other apps.
-Timers, callbacks, condition waits and pending retries release dispatch capacity
-while parked. These dispatch caps are separate from the plan's active-run quota,
-`max_concurrent_runs`, handler invocation limits and foreach parallelism. A wait
-may still consume the workflow definition's concurrency budget.
-
-Fair selection survives worker restarts and history pruning. Executing handlers
-finish or time out before their slots become available; dispatch does not
-preempt them or guarantee latency when all slots are busy. Apply the database
-migration before upgrading workers; all workers must be upgraded for the new
-dispatch caps and fairness to apply consistently.
+App handler steps retry HTTP 408, 425 and 429 and honor `Retry-After` up to
+one hour; see [How a step retries before it
+fails](stored-workflows-resume-run.md#how-a-step-retries-before-it-fails).
+Dispatch lets at most two runs of one app, and one per tenant, hold a running
+claim at a time; see [Why a ready run can still
+wait](stored-workflows-diagnose-run.md#why-a-ready-run-can-still-wait).
 
 ## Recovery plans and policies
 
 ### Saved run recovery plans
 
-Save an explicit reviewed selection without resuming any runs:
-
-```sh
-gregale workflow stored recover --app billing --name paid-invoice \
-  --run RUN_UUID:2 --idempotency-key outage-batch-1 --plan-out recovery.json
-gregale workflow stored recovery run --plan recovery.json --journal attempt-1.jsonl
-```
-
-The versioned JSON plan pins the app identity, stored workflow, original resume counts,
-run IDs and stable batch key. Creation checks current scope and run state. Review
-this file before execution; it contains no run inputs, outputs or error details.
-Execution checks every run's scope before any resume, then rechecks eligibility
-and counts immediately before each independently committed request.
-
-Plan and journal paths must be new files; both use owner-only permissions. The
-journal syncs a start record, an attempted record before each run, its result,
-and a completion record. Failure to persist stops further attempts. An attempt
-without a result may have committed; a completion record means all selections
-were processed, not that all resumed or that their workflows completed.
-
-Retry an interrupted batch with the same plan and a **new** journal path. Original
-counts and keys remain fixed, including after a lost response. Advanced runs are
-reported as changed and never automatically resumed at a newer count. A changed
-result does not establish who resumed the run; inspect its resume history.
-Plans are limited to 25 runs and 64 KiB. Each execution has a two-minute timeout.
-The journal is local recovery evidence, not a server-side transaction or audit log.
+Add `--plan-out` to `gregale workflow stored recover` to save a reviewed
+selection without resuming it, then run it with
+`gregale workflow stored recovery run --plan recovery.json --journal attempt-1.jsonl`.
+Retry an interrupted batch with the same plan and a new journal path. Plans
+hold up to 25 runs and 64 KiB. See [Save the selection as a
+plan](stored-workflows-outage-recovery.md#save-the-selection-as-a-plan).
 
 ### Reviewed recovery of stored workflow event routing
 

@@ -22,7 +22,7 @@ WITH onboardings AS (
  FROM product_control_receipts r
  WHERE r.account_id=$6 AND r.app_id=$7 AND r.tenant_id=$8
 ), documents AS (
- SELECT d.id, d.account_id, d.app_id, d.tenant_id, d.period, d.kind, d.currency, d.amount_millicents, d.statement_id, d.operation_id, d.reason, d.snapshot, d.created_at,jsonb_build_object('id',d.id,'kind',d.kind,'tenant_id',d.tenant_id,'period',d.period,'currency',d.currency,
+ SELECT d.id, d.account_id, d.app_id, d.tenant_id, d.period, d.kind, d.currency, d.amount_millicents, d.statement_id, d.operation_id, d.reason, d.snapshot, d.created_at, d.credit_target,jsonb_build_object('id',d.id,'kind',d.kind,'tenant_id',d.tenant_id,'period',d.period,'currency',d.currency,
   'amount_millicents',d.amount_millicents,'statement_id',d.statement_id,'operation_id',d.operation_id,
   'reason',d.reason,'created_at',d.created_at) AS document
  FROM product_control_billing_documents d

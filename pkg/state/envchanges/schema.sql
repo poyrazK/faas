@@ -17,5 +17,21 @@ CREATE TABLE environment_changes (
     decision_comment text NOT NULL DEFAULT '',
     expires_at timestamptz NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
-    decided_at timestamptz
+    decided_at timestamptz,
+    expiry_notified_at timestamptz
+);
+
+CREATE TABLE projects (
+    id uuid PRIMARY KEY,
+    account_id uuid NOT NULL
+);
+
+CREATE TABLE project_environments (
+    id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    project_id uuid NOT NULL,
+    slug text NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    change_ttl_seconds integer,
+    change_notify_channel_ids uuid[] NOT NULL DEFAULT '{}'
 );

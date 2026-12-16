@@ -101,6 +101,8 @@ func TestFlagsAndExperiments(t *testing.T) {
 	s.check("funnel_and_retention", j.funnelAndRetention)
 	s.check("cohort_targets_rule", j.cohortTargetsRule)
 	s.check("ingest_key_and_export", j.ingestAndExport)
+	s.check("export_to_bucket", j.exportToBucket)
+	s.check("export_to_webhook", j.exportToWebhook)
 }
 
 // skipFlagsUnreleased skips the journey when the account cannot use Flags.

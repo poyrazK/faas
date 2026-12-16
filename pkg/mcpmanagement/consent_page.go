@@ -59,6 +59,11 @@ func consentPage(v consentView) string {
 		if v.Native {
 			w(`<label><input type="checkbox" name="capability" value="usage:read" form="gregale-connect" checked> Read usage and billing costs</label>`)
 		}
+		if v.Native && v.OfferSandboxes {
+			// Unticked: sandboxes stay opt-in, like the sandbox toolset
+			// (ADR-20261208082038 amendments 1 and 2).
+			w(`<label><input type="checkbox" name="capability" value="sandboxes:write" form="gregale-connect"> Start sandboxes to run code, billed by use, even without deploy access</label>`)
+		}
 		w(`</details>`)
 	}
 	if v.ClientHost != "" {
@@ -94,6 +99,13 @@ func consentPage(v consentView) string {
 		}
 		if v.Invocations {
 			w(`<p><label><input type="checkbox" name="allow_tool_invocation" value="yes" required checked> Allow calls to open published tools that the owner explicitly grants to this connection. Calls can change external data and incur compute costs.</label></p>`)
+		}
+		if v.Sandboxes {
+			w(`<p class="fine">Sandboxes belong to the account: the agent can start them only with access to all apps`)
+			if v.Org != "" {
+				w(` in your personal account; in an organization it cannot`)
+			}
+			w(`.</p>`)
 		}
 		w("\n", `<fieldset><legend>Apps this agent may access</legend><label><input type="radio" name="app_access" value="all" required checked> All apps in this account, including future apps</label><br><label><input type="radio" name="app_access" value="selected" required> Only selected apps</label>`)
 		for _, app := range v.Apps {

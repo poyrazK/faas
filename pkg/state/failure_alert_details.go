@@ -184,7 +184,7 @@ func (m *MemStore) CountFailedCronInvocations(_ context.Context, accountID, appI
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return int64(m.countFailedInvocationsLocked(accountID, appID, since, func(inv Invocation) bool {
-		return inv.EnvironmentID == environmentID && inv.Source == InvocationCron && inv.CronID != nil && *inv.CronID == cronID
+		return inv.EnvironmentID == environmentID && (inv.Source == InvocationCron || inv.Source == InvocationReplay) && inv.CronID != nil && *inv.CronID == cronID
 	})), nil
 }
 

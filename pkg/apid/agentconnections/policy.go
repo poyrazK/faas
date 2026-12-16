@@ -78,13 +78,13 @@ func ExceedsPolicy(policy state.OrgAgentPolicy, scopes []string) bool {
 }
 
 // policyAllows reports whether a policy lets an agent hold scope. A policy
-// lists only grantable hosted MCP scopes; sandboxes:write follows
-// deploy:write, which reached the sandbox write routes before it existed
-// (ADR-20261208082038 §3), so a policy that withholds deploy authority
-// withholds sandbox writes too.
+// lists only grantable hosted MCP scopes. sandboxes:write is allowed when
+// listed, and also by deploy:write, which reached the sandbox write routes
+// before it existed (ADR-20261208082038 §3, amendment 2), so a policy saved
+// before it was grantable keeps its sandbox writes.
 func policyAllows(policy state.OrgAgentPolicy, scope string) bool {
-	if scope == api.ScopeSandboxesWrite {
-		scope = api.ScopeDeployWrite
+	if scope == api.ScopeSandboxesWrite && slices.Contains(policy.AllowedScopes, api.ScopeDeployWrite) {
+		return true
 	}
 	return !slices.Contains(api.MCPGrantableScopes, scope) || slices.Contains(policy.AllowedScopes, scope)
 }

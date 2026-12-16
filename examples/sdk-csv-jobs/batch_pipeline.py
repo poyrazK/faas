@@ -1,7 +1,7 @@
 """Typed parent of reusable reviewed CSV imports. Serve both definitions."""
 
 from batch_generated import Input, Output, Output_children_item, contract
-from faas_sdk.preview import (
+from gregale.preview import (
     JobPipeline,
     JobPipelineContext,
     PipelineChild,
@@ -36,7 +36,7 @@ def csv_batch_pipeline(
     )
 
     async def run(value: Input, wf: JobPipelineContext) -> Output:
-        from faas_sdk import JobInput
+        from gregale import JobInput
 
         result = await wf.children(
             "imports",

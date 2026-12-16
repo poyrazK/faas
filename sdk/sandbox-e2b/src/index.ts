@@ -1,13 +1,15 @@
 export { Sandbox, SandboxPaginator } from './sandbox.js';
+export { Volume } from './volume.js';
+export type { VolumeCreateOpts, VolumeInfo, VolumeVersionInfo } from './volume.js';
 export { Desktop, DesktopStream, DESKTOP_VIEW_ONLY_PORT, DESKTOP_VIEW_PORT } from './desktop.js';
 export type { DesktopOpts, MouseButton, ScreenshotFormat, ScrollDirection, StreamUrlOpts } from './desktop.js';
-export type { ConnectionOpts, SandboxConnectOpts, SandboxInfo, SandboxCredential, SandboxListOpts, SandboxOpts, SandboxState } from './sandbox.js';
+export type { CheckpointInfo, ConnectionOpts, SandboxConnectOpts, SandboxCredential, SandboxInfo, SandboxListOpts, SandboxMetrics, SandboxNetworkUpdate, SandboxOpts, SandboxState, VolumeAttach } from './sandbox.js';
 export { CommandHandle, Commands, Pty } from './commands.js';
 export { Execution, Result } from './code.js';
 export type { Context, ExecutionError, Logs, OutputMessage, RunCodeOpts } from './code.js';
 export type { CommandRequestOpts, CommandResult, CommandStartOpts, ProcessInfo, PtyCreateOpts, PtySize, Username } from './commands.js';
-export { FileType, Filesystem, OUTSIDE_MAX_BYTES, WORKSPACE } from './filesystem.js';
-export type { EntryInfo, FilesystemListOpts, FilesystemRequestOpts, WriteData, WriteEntry, WriteInfo } from './filesystem.js';
+export { FileType, Filesystem, FilesystemEventType, OUTSIDE_MAX_BYTES, WORKSPACE } from './filesystem.js';
+export type { EntryInfo, FilesystemEvent, FilesystemListOpts, FilesystemRequestOpts, WatchHandle, WatchOpts, WriteData, WriteEntry, WriteInfo } from './filesystem.js';
 export {
   AuthenticationError,
   CommandExitError,
@@ -18,6 +20,9 @@ export {
   SandboxNotFoundError,
   TimeoutError,
   UnsupportedError,
+  VolumeVersionBehindError,
 } from './errors.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
+export { BROWSER_CDP_PORT, STORAGE_STATE_MAX_BYTES } from './browser.js';
+export type { BrowserAction, BrowserEndpoint, BrowserExtractOpts, BrowserPdf, BrowserPdfOpts, BrowserRequestRules } from './browser.js';
 export { Sandbox as default } from './sandbox.js';

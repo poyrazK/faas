@@ -73,7 +73,8 @@ const integrationPolicySQL = `
 	       ARRAY(SELECT tag_limit.daily_cost_limit_millicents FROM outbound_ai_tag_limits tag_limit
 	              WHERE tag_limit.integration_id = integration.id ORDER BY tag_limit.tag),
 	       COALESCE(integration.ai_trace_max_calls, 0), COALESCE(integration.ai_trace_max_cost_millicents, 0),
-	       COALESCE(integration.ai_trace_max_repeated_tool_calls, 0), COALESCE(integration.ai_online_eval_percent, 0)
+	       COALESCE(integration.ai_trace_max_repeated_tool_calls, 0), COALESCE(integration.ai_online_eval_percent, 0),
+	       COALESCE(integration.ai_customer_daily_token_limit, 0), COALESCE(integration.ai_customer_daily_cost_limit_millicents, 0)
 	  FROM outbound_integrations integration
 	  JOIN accounts account ON account.id = integration.account_id
 	 WHERE integration.id = $1`
@@ -138,6 +139,7 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 	var aiRequestLogEnabled, aiRequestLogContent, aiLogExport, aiAllowUnmetered, aiAutoPromptCache bool
 	var contentPolicy api.OutboundAIContentPolicy
 	var aiUserTokenLimitValue, aiUserCostLimitValue int64
+	var aiCustomerTokenLimitValue, aiCustomerCostLimitValue int64
 	var tagLimitTags []string
 	var tagLimitCosts []int64
 	var traceLimits aiTraceLimits
@@ -155,7 +157,8 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 			&aiAutoPromptCache, &semanticCache,
 			&contentPolicy.Response.Email, &contentPolicy.Response.PaymentCard, &contentPolicy.Response.IBAN,
 			&contentPolicy.Response.Secret, &contentPolicy.Response.BlockedTerms, &contentPolicy.Response.Moderation,
-			&tagLimitTags, &tagLimitCosts, &traceLimits.calls, &traceLimits.cost, &traceLimits.repeats, &onlineEvalPercent)
+			&tagLimitTags, &tagLimitCosts, &traceLimits.calls, &traceLimits.cost, &traceLimits.repeats, &onlineEvalPercent,
+			&aiCustomerTokenLimitValue, &aiCustomerCostLimitValue)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Integration{}, ErrIntegrationNotFound
@@ -291,8 +294,10 @@ func scanIntegration(id string, results pgx.BatchResults) (Integration, error) {
 		AISemanticCache:   resolvedSemanticCache(semanticCache, api.Plan(plan), aiProvider, responseCacheTTLSeconds),
 		DailyAITokenLimit: positiveLimit(aiDailyTokenLimitValue), DailyAICostLimit: positiveLimit(aiDailyCostLimitValue),
 		MonthlyAICostLimit: positiveLimit(aiMonthlyCostLimitValue), AIUserDailyTokenLimit: positiveLimit(aiUserTokenLimitValue),
-		AIUserDailyCostLimit: positiveLimit(aiUserCostLimitValue),
-		AITraceMaxCalls:      positiveLimit(traceLimits.calls), AITraceMaxCostMillicents: positiveLimit(traceLimits.cost),
+		AIUserDailyCostLimit:      positiveLimit(aiUserCostLimitValue),
+		AICustomerDailyTokenLimit: positiveLimit(aiCustomerTokenLimitValue),
+		AICustomerDailyCostLimit:  positiveLimit(aiCustomerCostLimitValue),
+		AITraceMaxCalls:           positiveLimit(traceLimits.calls), AITraceMaxCostMillicents: positiveLimit(traceLimits.cost),
 		AITraceMaxRepeatedToolCalls: positiveLimit(traceLimits.repeats), AIOnlineEvalPercent: onlineEvalPercent}
 	// ADR-1436: the integration's tag limits.
 	for index, tag := range tagLimitTags {

@@ -44,8 +44,8 @@ const (
 	layerMount         = "/overlay"
 	newRoot            = "/overlay/merged"
 	builderPATH        = "/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.7.6"
-	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.7.6"
+	railpackMiseSource = "/usr/local/lib/faas/mise/mise-2026.12.3"
+	railpackMiseTarget = "/tmp/railpack/mise/mise-2026.12.3"
 
 	// Sidecar roots are mounted read-only; /tmp is their only platform-owned
 	// writable filesystem. Keep inherited sidecars bounded even when their
@@ -198,6 +198,7 @@ func boot() error {
 	}
 	guestStage("pivot")
 	prepareGuestRuntime(slog.Default())
+	configureTenantIPv6(slog.Default())
 	if _, markerErr := fullRootfsMarkerPresent("/"); markerErr != nil {
 		return fmt.Errorf("inspect full-rootfs marker after pivot: %w", markerErr)
 	}
@@ -693,6 +694,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	if m.EffectivePort() != api.ProfileBridgePort() {
 		// Collectors would poll the app's own port where the bridge belongs.
@@ -791,6 +793,17 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// that sets them and execs it, under the same pid.
 	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
 		return fmt.Errorf("run app: ulimits: %w", err)
+	}
+	// Compose sysctls, shm_size and tmpfs are in place before it starts,
+	// and cap_add/cap_drop shape its capabilities (ADR-20261213183620).
+	if err := prepareContainerOptions(m.ContainerOptions, ramMB, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
+	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
+		return fmt.Errorf("run app: capabilities: %w", err)
+	}
+	if err := writeEnvironmentConfigFiles(m.ConfigFiles, cmd.Env, secrets, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
 	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
@@ -1065,8 +1078,9 @@ func hasNameserver(data []byte) bool {
 }
 
 // ensureRailpackMise seeds Railpack's tmpfs-backed cache with the musl mise
-// binary shipped in the builder image. Railpack 0.31.1 downloads the glibc
-// linux-x64 asset by default, which cannot execute in the Alpine rootfs.
+// binary shipped in the builder image. The name must be the mise version
+// Railpack pins (core/mise/version.txt); on a mismatch Railpack downloads its
+// own copy on every build, beside this one in the same tmpfs.
 func ensureRailpackMise() error {
 	return stageExecutable(railpackMiseSource, railpackMiseTarget)
 }
@@ -1251,6 +1265,10 @@ func runBuildOnce(m api.BuildManifest) error {
 		// Staged local build contexts (ADR-20261209090000) leave the build
 		// context first, so flattening and the main context ignore them.
 		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
+		// Images of other services (ADR-20261209221722) staged by builderd.
+		if err := unpackServiceContexts(m, api.DockerfileBuildServiceContextsDir); err != nil {
 			return writeAndPoweroff(m, err, "")
 		}
 		// The legacy packer wraps a self-contained source directory in one
@@ -2103,7 +2121,7 @@ func seedBuildEntropy() error {
 // images/builder-base.Dockerfile. Pin the multi-architecture index so the
 // builder's plan generator and BuildKit frontend cannot drift independently
 // when upstream moves the latest tag.
-const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.38.0@sha256:b66c90368efcf6f2966cfa504cdbde93af7ba6092d676e0c7604cbc5ddf3acec"
+const railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v0.46.1@sha256:b496b103f716c43992c61bb525411f505942136811c336b30329421a038a59ef"
 
 // buildArgv constructs the build-engine argv for one BuildManifest. The
 // Dockerfile framework uses buildctl directly. Railpack first prepares its

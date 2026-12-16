@@ -69,15 +69,26 @@ func cmdEnvironmentChangeList(args []string) int {
 }
 
 func cmdEnvironmentChangeGet(args []string) int {
-	if len(args) != 3 || !validEnvironmentChangeTarget(args[0], args[1]) || strings.TrimSpace(args[2]) == "" {
-		PrintUsage(os.Stderr, "usage: gregale environment change get <project-slug> <environment-slug> <change-id>", "projects environments")
+	flags, positional := splitArgsForFlags(args, "wait")
+	fs := newFlagSet("environment-change-get", flag.ContinueOnError)
+	wait := fs.Bool("wait", false, "wait until the change is decided or expires")
+	timeout := fs.Duration("timeout", 0, "with --wait, stop waiting after this long (default: until the change expires)")
+	if err := fs.Parse(flags); err != nil || len(positional) != 3 || !validEnvironmentChangeTarget(positional[0], positional[1]) || strings.TrimSpace(positional[2]) == "" {
+		PrintUsage(os.Stderr, "usage: gregale environment change get <project-slug> <environment-slug> <change-id> [--wait [--timeout D]]", "projects environments")
 		return 1
+	}
+	if *timeout != 0 && !*wait {
+		return printErr("Invalid flags", fmt.Errorf("--timeout needs --wait"))
 	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	c, err := client.GetEnvironmentChange(context.Background(), args[0], args[1], args[2])
+	ctx := context.Background()
+	c, err := client.GetEnvironmentChange(ctx, positional[0], positional[1], positional[2])
+	if err == nil && *wait {
+		c, err = waitEnvironmentChange(ctx, client, c, *timeout, environmentChangePollInterval)
+	}
 	if err != nil {
 		return printErr("Could not read the held change", err)
 	}
@@ -85,7 +96,35 @@ func cmdEnvironmentChangeGet(args []string) int {
 		return jsonOut(writeJSON(c))
 	}
 	printEnvironmentChange(c)
+	if *wait && c.State == api.EnvironmentChangePending {
+		return 3
+	}
 	return 0
+}
+
+// environmentChangePollInterval is how often --wait reads a held change.
+var environmentChangePollInterval = 5 * time.Second
+
+// waitEnvironmentChange polls c until it is no longer pending, it expires,
+// or timeout passes (0 waits until it expires). The pending change is
+// returned when the wait times out.
+func waitEnvironmentChange(ctx context.Context, client *Client, c api.EnvironmentChange, timeout, every time.Duration) (api.EnvironmentChange, error) {
+	deadline := c.ExpiresAt
+	if timeout > 0 && time.Now().Add(timeout).Before(deadline) {
+		deadline = time.Now().Add(timeout)
+	}
+	if !jsonOutput && c.State == api.EnvironmentChangePending {
+		PrintProgress(osStderr, "waiting for an owner or admin to decide change %s (until %s)", c.ID, deadline.Local().Format(time.DateTime))
+	}
+	for c.State == api.EnvironmentChangePending && time.Now().Before(deadline) {
+		time.Sleep(min(every, time.Until(deadline)))
+		next, err := client.GetEnvironmentChange(ctx, c.Project, c.Environment, c.ID)
+		if err != nil {
+			return c, err
+		}
+		c = next
+	}
+	return c, nil
 }
 
 func printEnvironmentChange(c api.EnvironmentChange) {
@@ -201,5 +240,6 @@ func renderHeldChange(dep api.DeploymentResponse) bool {
 		PrintProgress(osStdout, "review: %s", held.URL)
 	}
 	PrintProgress(osStdout, "approve: gregale environment change approve %s %s %s", held.Project, held.Environment, held.ID)
+	PrintProgress(osStdout, "wait for the decision: gregale environment change get %s %s %s --wait", held.Project, held.Environment, held.ID)
 	return true
 }

@@ -302,9 +302,10 @@ def _error_envelope(message, invocation_id):
 
 def _gregale_context(request):
     # The SDK's request context (release, signed deadline, time left) when
-    # the handler imported faas_sdk; its transports read it on service calls
-    # (ADR-20261102082606 amendment 2). Without the SDK, nothing changes.
-    module = sys.modules.get("faas_sdk.release_context")
+    # the handler imported gregale (or its old name faas_sdk); its transports
+    # read it on service calls (ADR-20261102082606 amendment 2). Without the
+    # SDK, nothing changes.
+    module = sys.modules.get("gregale.release_context") or sys.modules.get("faas_sdk.release_context")
     enter = getattr(module, "with_gregale_request_context", None)
     headers = request.get("headers") if isinstance(request, dict) else None
     if enter is None or not isinstance(headers, dict):

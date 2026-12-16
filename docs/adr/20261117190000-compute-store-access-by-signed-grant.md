@@ -52,7 +52,7 @@ Owner decisions (2026-11-17):
    |---|---|
    | `base/…`, `kernel/…`, `scans/<base name>.scan.json` | platform: any node may read, create, or replace the object it read (ETag/generation-conditioned) (amendment 1) |
    | `sigs/<key>.sig` | the subject of `<key>` |
-   | `sboms/<build>.cdx.json` | build output: the node that ran the build creates it |
+   | `sboms/<build>.cdx.json` | build output: the node that ran the build creates it; a node preparing an image may also create its deployment's and read a reused layer's (amendment 2) |
    | `snap/<deployment>/…`, `apps/<slug>/<deployment>[-<sidecar>].ext4`, `layers/<deployment>.ext4` | deployment |
    | `snap/sandbox[-template]-<account>/captures/…`, `sandbox-screenshots/<account>/…`, `sandbox-pdfs/<account>/…` | sandbox account |
    | `jobs/<job>[__<artifact>].ext4` | job |
@@ -174,6 +174,32 @@ the nested-KVM test host, but it kept `snap/`, `base/`, `kernel/`,
 `layers/` and `scans/` on node disk. The lane now sets
 `FAAS_STORAGE_LOCAL_PREFIXES=none` and `FAAS_REQUIRE_SHARED_ARTIFACTS=1`,
 as production compute does, and fails on any secretd refusal.
+
+## Amendment 2 (2026-12-10): image preparers and build outputs
+
+The second grants lane run, with a compute-only schedd on grants as well,
+passed source deploy → park → wake end to end but logged four refusals:
+`build_output` reads with "the caller did not run the object's build".
+When imaged reuses an app layer (`pkg/imaged/layer_reuse.go`) it copies the
+reused layer's SBOM, `sboms/<earlier build>.cdx.json`, to the new
+deployment's `sboms/<new build>.cdx.json`. The earlier build ran elsewhere
+or long ago, and on a multi-node fleet the new build need not have run on
+the preparing node either, so both halves were refused and the reused layer
+shipped with no SBOM.
+
+A node that did not run the build is now also admitted to a build output
+while it holds an unfinished image preparation (`deployment_image_preparations`,
+the window registry fetches already use):
+
+- **create** the SBOM of a build of the app whose image it prepares;
+- **read** the SBOM of a build of any app in the same account, because
+  layer reuse is account-scoped (`layerReuseRecord.AccountID`).
+
+Build outputs stay create-only, and every grant is still recorded in
+`storage_grant_audit` and counted against the node's distinct-app budget
+under the build's app. A node preparing no image of the account gets
+nothing, so a compromised node still reads only SBOMs of tenants it was
+asked to serve.
 
 ## Slices
 

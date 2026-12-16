@@ -37,13 +37,22 @@ type Service struct {
 	EmailReady         func() bool
 	EmailWebhookSecret string
 	Host               Host
-	Enabled            bool
-	StartOperation     func(http.ResponseWriter, *http.Request, state.Account, api.ProductStartRequest)
-	AuthOrigin         func(context.Context, state.Account, string) (state.App, string, error)
-	AuthClient         *http.Client
-	OwnerSessions      func() *session.Manager
-	OwnerRender        func(http.ResponseWriter, *http.Request, state.Account, dashboard.ProductControlData)
-	OperationDoctor    func(context.Context, state.Account, state.OperationDefinition, state.PlatformTenant) (api.OperationDoctorResponse, error)
+	// Enabled releases Product Control to every account (tests). Production
+	// leaves it false and decides by Released (ADR-20261215133653).
+	Enabled bool
+	// Released decides Product Control for the account that owns an app: the
+	// product_control platform flag. Nil releases no account beyond Enabled.
+	Released func(accountID string) bool
+	// ReleasedAnywhere reports whether the flag can release any account.
+	// While it cannot, routes answer 404 before authentication and workers
+	// pause.
+	ReleasedAnywhere func() bool
+	StartOperation   func(http.ResponseWriter, *http.Request, state.Account, api.ProductStartRequest)
+	AuthOrigin       func(context.Context, state.Account, string) (state.App, string, error)
+	AuthClient       *http.Client
+	OwnerSessions    func() *session.Manager
+	OwnerRender      func(http.ResponseWriter, *http.Request, state.Account, dashboard.ProductControlData)
+	OperationDoctor  func(context.Context, state.Account, state.OperationDefinition, state.PlatformTenant) (api.OperationDoctorResponse, error)
 	// ExportInvoice and InvoiceExport reach statement invoice exports
 	// (ADR-20261018212918): document, provider and customer, or document.
 	ExportInvoice               func(context.Context, state.Account, state.ProductBillingScope, string, string, string) (api.StatementInvoiceExportResponse, *api.Problem)
@@ -63,6 +72,12 @@ type Service struct {
 	// DocumentInvoice reads a scoped statement's export by account and
 	// document, nil before one starts.
 	DocumentInvoice func(context.Context, string, string) (*api.StatementInvoiceExportResponse, error)
+	// ExportCreditNote and CreditNoteExport issue and read a credit note's
+	// Stripe credit note; DocumentCreditNote reads it for the document list
+	// and the handoff guard, nil before one starts (ADR-20261215162338).
+	ExportCreditNote   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, bool, *api.Problem)
+	CreditNoteExport   func(context.Context, state.Account, state.ProductBillingScope, string) (api.ProductCreditNoteExport, *api.Problem)
+	DocumentCreditNote func(context.Context, string, string) (*api.ProductCreditNoteExport, error)
 	// Now pins the overdue recomputation clock in tests.
 	Now func() time.Time
 	// signIns limits failed portal sign-ins per product and email.
@@ -149,22 +164,46 @@ func (s *Service) resolveStart(w http.ResponseWriter, r *http.Request, acct stat
 	return req, true
 }
 
+// On reports whether Product Control is released to any account.
+func (s *Service) On() bool {
+	return s.Enabled || s.ReleasedAnywhere != nil && s.ReleasedAnywhere()
+}
+
+// OnFor reports whether Product Control is released to the account that owns
+// an app (ADR-20261215133653).
+func (s *Service) OnFor(accountID string) bool {
+	return s.Enabled || s.Released != nil && s.Released(accountID)
+}
+
 // Gate wraps authentication too, keeping the entire internal surface absent
-// while disabled. It does not enable Operations preview admission.
+// while no account has Product Control. Each request is then decided for the
+// app owner's account where its app is resolved. It does not enable
+// Operations preview admission.
 func (s *Service) Gate(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if !s.Enabled {
-			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the requested resource is unavailable"))
+		if !s.On() {
+			writeUnreleased(w)
 			return
 		}
 		next(w, r)
 	}
 }
 
+// writeUnreleased answers like a missing resource, so an account outside the
+// release cannot tell Product Control exists.
+func writeUnreleased(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "the requested resource is unavailable"))
+}
+
 func (s *Service) owned(w http.ResponseWriter, r *http.Request, acct state.Account) (state.ProductControlStore, state.App, bool) {
 	app, ok := s.Host.LoadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
+		return nil, state.App{}, false
+	}
+	if !s.OnFor(app.AccountID) {
+		writeUnreleased(w)
 		return nil, state.App{}, false
 	}
 	store, ok := s.Host.Store().(state.ProductControlStore)

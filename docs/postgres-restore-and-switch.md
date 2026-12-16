@@ -82,7 +82,7 @@ The delete can be undone for 7 days. See
 | Situation | Recovery |
 |---|---|
 | Bad data or a mistaken write | `gregale postgres restore --switch` |
-| A bad migration | `gregale rollback --restore-databases`; see [Rollbacks that restore the database](releases.md#rollbacks-that-restore-the-database) |
+| A bad migration | `gregale rollback --restore-databases`; see [Undo a bad migration](rollback-with-database.md) |
 | A database deleted by mistake | `gregale postgres recover`, within 7 days |
 | You only want to look at old data | `gregale postgres restore` without `--switch`; see [Restore to a point in time](postgres-point-in-time-restore.md) |
 

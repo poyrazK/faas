@@ -24,12 +24,18 @@ type productMemory struct {
 	planChanges       map[string]productMemoryPlanChange
 	help              map[string]productHelpRow
 	notificationReads map[string]productNotificationRead
+	// trialOutcomes are resolved trials' outcomes by app/tenant
+	// (ADR-20261022180921 amendment 1).
+	trialOutcomes map[string]string
 	// overduePolicies are keyed by app, overdueHolds by app/tenant.
 	overduePolicies map[string]ProductOverduePolicy
 	overdueHolds    map[string]ProductOverdueHold
 	// planHistory is each customer's assignments by app/tenant, oldest
 	// first (ADR-20261021154511).
 	planHistory map[string][]productMemoryPlanEntry
+	// creditNoteExports are credit notes issued in Stripe by document
+	// (ADR-20261215162338).
+	creditNoteExports map[string]ProductCreditNoteExport
 }
 
 type productMemoryPlanEntry struct {

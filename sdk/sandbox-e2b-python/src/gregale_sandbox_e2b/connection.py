@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Any, Dict, Mapping, Optional, Tuple
 
 from .api import Api, ApiError, Response, to_sandbox_error
-from .errors import SandboxNotFoundException, TimeoutException
+from .errors import SandboxException, SandboxNotFoundException, TimeoutException, VolumeVersionBehindException
 
 #: The states of a persistent session that has no running VM (ADR-20261122132055).
 PAUSED = {"pausing", "paused", "resuming"}
@@ -54,6 +54,8 @@ class Connection:
         self.sandbox_id = sandbox_id
         self.envs = dict(envs or {})
         self.ready_timeout = ready_timeout
+        #: Set once a resume was asked for, so a refusal ends the wait.
+        self.resume_asked = False
         self._token: Optional[Tuple[str, float]] = None
 
     @property
@@ -87,6 +89,14 @@ class Connection:
                 raise SandboxNotFoundException(f"sandbox {self.sandbox_id} is {'closing' if closing else view.get('state')}{code}")
             if view.get("state") in states and self._token:
                 return view
+            outcome = view.get("outcome") or {}
+            if self.resume_asked and view.get("state") == "paused" and not view.get("resume_requested_at") and outcome.get("code"):
+                # The resume was refused and the session is back to paused,
+                # saying why (ADR-20261209094558 amendment 1).
+                why = f"sandbox {self.sandbox_id} did not resume: {outcome['code']}" + (f" ({outcome['message']})" if outcome.get("message") else "")
+                if outcome["code"] == "sandbox_volume_version_behind":
+                    raise VolumeVersionBehindException(why)
+                raise SandboxException(why)
             if time.monotonic() >= deadline:
                 raise TimeoutException(f"sandbox {self.sandbox_id} did not start within {self.ready_timeout:g} s")
             time.sleep(delay)

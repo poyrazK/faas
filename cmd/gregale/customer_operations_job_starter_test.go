@@ -146,9 +146,9 @@ func TestCustomerOperationJobExportExampleMatchesEmbeddedStarter(t *testing.T) {
 	}
 }
 
-// The starter needs @gregale/sdk-node, which is not on npm yet, so it stays
-// out of the catalog and completions but scaffolds by name (prod hunt r47).
-// When the SDK is published, list it again and restore the catalog check.
+// The starter stays out of the catalog and completions while Operations is in
+// preview, but scaffolds by name. List it again, and restore the catalog check,
+// when Operations reaches beta (ADR-20261017102231, Stage C).
 func TestCustomerOperationJobExportDiscovery(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := runCmdInitList(&stdout); code != 0 || strings.Contains(stdout.String(), customerJobStarter) {

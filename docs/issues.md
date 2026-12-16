@@ -32,40 +32,8 @@ the instance's own identity, which names the deployment it runs. Events are
 filed under the right release after every deploy and rollback, and there is
 nothing to store, rotate or renew.
 
-Node:
-
-```ts
-import { createIssueReporter } from '@gregale/sdk-node/preview';
-
-const issues = createIssueReporter({
-  baseURL: process.env.GREGALE_API_URL!,
-  app: 'exports',
-});
-try {
-  await generateExport();
-} catch (error) {
-  issues.captureException(error, { request_id: requestID, trace_id: traceID });
-  throw error;
-}
-// During graceful shutdown:
-await issues.close();
-```
-
-Python:
-
-```python
-from faas_sdk.preview import IssueReporter
-
-issues = IssueReporter(api_url, "exports")
-try:
-    generate_export()
-except Exception as error:
-    issues.capture_exception(error, request_id=request_id, trace_id=trace_id)
-    raise
-issues.close()
-```
-
-Go:
+Go (`go get github.com/gregale-dev/gregale-go@v0.1.1` or later; the reporter is in
+package `github.com/gregale-dev/gregale-go/preview`):
 
 ```go
 issues, err := preview.NewIssueReporter(preview.IssueReporterOptions{
@@ -89,6 +57,39 @@ if err := generateExport(); err != nil {
 
 For Go worker panics, `defer issues.RecoverAndRepanic(preview.IssueContext{SourceKind: "worker", InvocationID: invocationID})`
 records the panic and re-panics with the original value.
+
+Node (`npm install @gregale/sdk-node`, 0.1.2 or later):
+
+```ts
+import { createIssueReporter } from '@gregale/sdk-node/preview';
+
+const issues = createIssueReporter({
+  baseURL: process.env.GREGALE_API_URL!,
+  app: 'exports',
+});
+try {
+  await generateExport();
+} catch (error) {
+  issues.captureException(error, { request_id: requestID, trace_id: traceID });
+  throw error;
+}
+// During graceful shutdown:
+await issues.close();
+```
+
+Python (`pip install gregale-sdk`, 0.1.2 or later):
+
+```python
+from gregale.preview import IssueReporter
+
+issues = IssueReporter(api_url, "exports")
+try:
+    generate_export()
+except Exception as error:
+    issues.capture_exception(error, request_id=request_id, trace_id=trace_id)
+    raise
+issues.close()
+```
 
 Pass the request ID (and trace ID, if you have one) with each capture. It links
 the occurrence to the request in `gregale debug request`, lets Gregale count the
@@ -122,7 +123,7 @@ event ID with a different payload returns 409. See the
 [reference](issues-reference.md#connect-exception-reporting) and the OpenAPI
 description for every field.
 
-## Send exceptions with OpenTelemetry
+## Report exceptions over OTLP
 
 Point an OTLP/HTTP exporter at
 `https://api.gregale.dev/v1/apps/{slug}/issue-events/otlp/traces` (or
@@ -290,9 +291,16 @@ thresholds never fire. Use event-count alerts instead.
 Counts cover the occurrences Gregale received and still retains. Failures your
 code never reported, or that have expired, are not counted.
 
+When a JWT edge rule verifies a customer, impact also reports
+`identified_users`: the distinct end users (the token's `sub`) behind those
+occurrences. Gregale never stores a `sub`, only a digest private to your
+account. A user is counted when the occurrence's request was kept by exact
+request collection or as an exact debugger sample of its trace; requests
+folded into a telemetry summary name no user, so the number is a lower bound.
+
 ## Alerts
 
-Every alert can go to an app webhook, and most can also go to Slack.
+Every alert can go to an app webhook. Slack delivery is a preview (see below).
 
 | Alert | Fires when | Set up with |
 |---|---|---|
@@ -319,13 +327,18 @@ gregale debug issue frequency set --app exports --rules-file frequency.json
 Webhook deliveries are signed and retried at least once; deduplicate them by
 delivery ID.
 
-**Slack.** Choose **Connect Slack** on the Issues page, pick a channel per team,
+**Slack (preview).** Slack alerts belong to the `issue-trackers` preview and
+appear only for accounts in it. Choose **Connect Slack** on the Issues page, pick a channel per team,
 and select which alerts to send. Slack messages carry the alert and a link to
 the issue, never stack traces or titles. Responders can acknowledge or snooze an
 issue from Slack; unacknowledged issues can send reminders and escalate to a
 backup team. See [Slack alerts](issues-reference.md#slack-alerts).
 
 ## GitHub and Linear
+
+> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> (`issue-trackers`) and appear only for accounts in it. App webhooks carry
+> every Issues alert.
 
 Link an issue to an existing GitHub or Linear ticket, create one from Gregale,
 and optionally keep their open/resolved state in sync:

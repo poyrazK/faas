@@ -9,7 +9,9 @@ import (
 
 // TestSealDomainCDContract pins how CD hands the seal-domain keys (ADR
 // 20261022111812) to the seal_domains role: the control-plane converges and
-// the compute join both stage them from SEAL_DOMAIN_* secrets.
+// the compute join both stage them from SEAL_DOMAIN_* secrets. The consumer
+// domain (ADR-20261206150000) must reach the converges too, or apid never
+// gets its recipient and consumer credentials answer 503.
 func TestSealDomainCDContract(t *testing.T) {
 	t.Parallel()
 	repoRoot := filepath.Join("..", "..")
@@ -32,7 +34,7 @@ func TestSealDomainCDContract(t *testing.T) {
 	}{
 		{
 			workflow: ".github/workflows/cd-controlplane.yml",
-			tokens:   secrets("OUTBOUND", "SOURCE", "ALERTING", "STORAGE", "CONTROL", "DELIVERY", "ACCOUNT", "RUNTIME", "BUILD", "EDGE", "EDGE_TLS"),
+			tokens:   secrets("OUTBOUND", "SOURCE", "ALERTING", "STORAGE", "CONTROL", "DELIVERY", "ACCOUNT", "NEON", "CONSUMER", "RUNTIME", "BUILD", "EDGE", "EDGE_TLS"),
 			// The full converge and the host-configuration lane.
 			call:  `scripts/ci/seal_domain_vars.sh control-plane "$work/seal-domains" "$work/vars.yml"`,
 			count: 2,

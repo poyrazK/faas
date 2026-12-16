@@ -8,14 +8,14 @@ from typing import Any
 
 from event_generated import Input as EventInput
 from event_generated import contract as event_contract
-from faas_sdk.preview import (
+from gregale.preview import (
     EventPipeline,
     EventPipelineAction,
     EventPipelineDelivery,
     EventPipelineStore,
     PipelineScope,
 )
-from faas_sdk.preview.event_consumer_transactions import EventConsumerRequest
+from gregale.preview.event_consumer_transactions import EventConsumerRequest
 from reviewed_pipeline_generated import Input, Output, contract
 
 
@@ -37,7 +37,7 @@ def csv_event_pipeline(
     authorize_owner: Callable[[str, str, EventPipelineAction], Awaitable[bool]],
     **httpx_args: Any,
 ) -> EventPipeline[EventInput, Input, Output, str]:
-    from faas_sdk.preview import PipelineEvent
+    from gregale.preview import PipelineEvent
 
     async def authorize(
         event: PipelineEvent[EventInput], access: str, action: EventPipelineAction

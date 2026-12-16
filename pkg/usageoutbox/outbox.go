@@ -60,6 +60,9 @@ type Event struct {
 	// journaled by older gateways.
 	StatusOutcome string `json:"status_outcome,omitempty"`
 	LatencyMS     int    `json:"latency_ms,omitempty"`
+	// SubjectHash is hex SHA-256 of a verified JWT sub that attributed the
+	// request to PlatformTenantID; never the sub itself (ADR-20261209093623).
+	SubjectHash string `json:"subject_hash,omitempty"`
 }
 
 // AuditEvidence is opt-in request metadata attached to the same fsynced

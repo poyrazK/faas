@@ -33,7 +33,7 @@ func NewTelemetry() *Telemetry {
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "gregale_management_mcp_request_duration_seconds", Help: "Bridge handler duration including admission, validation and customer API reads.", Buckets: []float64{.005, .025, .1, .5, 1, 5, 15, 30, 60, 120}}, []string{"operation", "tool"}),
 		active:   prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "gregale_management_mcp_active", Help: "Process aggregate reserved bridge capacity by fixed kind."}, []string{"kind"}),
 		updates:  prometheus.NewCounter(prometheus.CounterOpts{Name: "gregale_management_mcp_resource_updates_total", Help: "URI invalidations successfully sent to individual subscription recipients."}),
-		consent:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gregale_management_mcp_consent_total", Help: "Agent connection consent steps reached: started, sign_in_started, signed_in, approved, denied (ADR-20261028205920)."}, []string{"step"})}
+		consent:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gregale_management_mcp_consent_total", Help: "Agent connection consent steps reached: started, sign_in_started, signed_in, approved, denied; sandboxes_unavailable when apid refused a ticked sandbox capability and sign-in went on without it (ADR-20261028205920, ADR-20261208082038 amendment 2)."}, []string{"step"})}
 	t.registry.MustRegister(t.requests, t.duration, t.active, t.updates, t.consent, connectionCollector{t})
 	for _, kind := range []string{"short_requests", "rollout_watches", "listen_streams", "resource_slots"} {
 		t.active.WithLabelValues(kind).Set(0)
@@ -45,7 +45,7 @@ func NewTelemetry() *Telemetry {
 }
 
 // consentSteps are the funnel an agent connection passes through.
-var consentSteps = []string{"started", "sign_in_started", "signed_in", "approved", "denied"}
+var consentSteps = []string{"started", "sign_in_started", "signed_in", "approved", "denied", "sandboxes_unavailable"}
 
 // consentStep counts one flow reaching step.
 func (t *Telemetry) consentStep(step string) {

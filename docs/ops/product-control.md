@@ -1,13 +1,21 @@
 # Gregale Product Control
 
-**Status: internal.** All Product Control endpoints, owner console and portal assets return 404
-unless the operator enables `FAAS_PRODUCT_CONTROL_ENABLED=1` (or
-`product_control_enabled = true` in apid.toml). The environment variable wins;
-any nonempty override other than `1` disables it. The CLI is under advanced help.
-This implementation does not change Operations' separate preview qualification.
-Restart apid after changing this startup flag.
+**Status: internal.** The `product_control` platform flag releases Product
+Control to accounts (ADR-20261215133653): `gregalectl flags` can turn it on for
+chosen accounts, a rollout or self-serve, with no deploy or restart. It is decided by the
+account that owns the app; plan and org rules are refused. While the flag reaches
+no account, every Product Control endpoint, owner console page and portal asset
+returns 404 before authentication. For an account outside it, its owner routes,
+its customers' portal and sign-in, its product starts and its emails answer 404
+or pause, and its billing-run items are held; its data stays. The CLI is under
+advanced help. This does not change Operations' separate preview qualification.
 
-With the flag off, the dashboard omits Product Control navigation, and every
+The retired startup switch `FAAS_PRODUCT_CONTROL_ENABLED=1` (or
+`product_control_enabled = true` in apid.toml; the variable wins) only seeds the
+flag at boot: on for every account, or off. The first operator write to the flag
+decides from then on.
+
+With the flag off for an account, the dashboard omits Product Control navigation, and every
 Product Control API, portal page, script and stylesheet returns 404 with
 `Cache-Control: no-store`, including unsupported methods and unknown paths
 within its namespaces. The Product Control email worker does not start.
@@ -147,7 +155,7 @@ event and changes no memberships, prices or customer assignments.
 For the internal pilot, upgrade the Application Auth template with its appended
 `sql/0010_reviewed_team_actions.sql`, run its normal release migration, and
 explicitly set **`AUTH_PRODUCT_CONTROL_TEAM_ENABLED=1` on that Auth app**. Keep
-the existing default-off **`FAAS_PRODUCT_CONTROL_ENABLED=1` apid gate** separate.
+the **`product_control` platform flag** (default off) separate.
 Restart/redeploy the affected service after changing its startup flag. An older
 or disabled Auth boundary returns `product_team_unavailable` through Product
 Control. Enabling the apid flag alone grants no team authority. Existing Auth
@@ -714,8 +722,8 @@ A plan can charge a monthly fee besides its run prices
   whose month owes a fee gets a statement without runs, and billing runs bill
   such customers too. The invoice item reads "Monthly fee for plan pro", with
   ", prorated from 2026-10-21" when partial.
-- **Credits.** Credit notes still credit runs only. Refund a fee in your billing
-  provider.
+- **Credits.** A credit note can credit the month's fee with `statements credit
+  --fee` (below): any amount up to the fees the statement charged.
 - **Release gate.** Plan fees need the same `product_control_plan_pricing_enabled`
   setting as included starts, because an earlier apid would finalize statements
   without them.
@@ -857,6 +865,16 @@ file ([ADR-20261022180921](../adr/20261022180921-product-control-trial-conversio
   awaiting a card sees why new runs wait. The plan comparison and the owner's
   plan review name the requirement and the fallback. Customers show
   `payment_method_at` and `trial_resolved_at`.
+- **Reminders** (amendment 1). Members whose role grants `billing:manage` get
+  workspace updates (`trial/<tenant id>`):
+  - `trial_ends_soon` from 3 days before such a trial ends;
+  - `trial_ends_tomorrow` from 1 day before;
+  - `trial_converted` or `trial_fell_back` once the trial is resolved.
+
+  Each phase shows as unread again. A person who opts in to **Billing notices**
+  in the portal's email preferences (`billing_notices`, off by default) gets
+  each phase by email once. A trial whose plan changed after it ended gets no
+  outcome update.
 - **Paddle and Lago.** No payment method is recorded for them, so a customer the
   owner places on such a plan always falls back.
 
@@ -1031,7 +1049,7 @@ returns 409. No recipient address or actor/tenant selector is accepted. History
 is personal, permission-filtered, bounded to 25 records and retained for 30 days.
 
 Email delivery defaults off separately from the Product Control feature. For a
-local fixture, use `FAAS_PRODUCT_CONTROL_ENABLED=1`,
+local fixture, use `FAAS_PRODUCT_CONTROL_ENABLED=1` (or release the flag),
 `FAAS_PRODUCT_CONTROL_EMAIL_MODE=local` and an absolute
 `FAAS_PRODUCT_CONTROL_EMAIL_SINK_DIR` pointing to a private 0700 directory.
 The existing host age identity seals recipient capabilities; tests generate
@@ -1510,9 +1528,19 @@ gregale product statements handoff-status --app exports --tenant TENANT_UUID --p
   --document DOCUMENT_UUID --json
 ```
 
-Credit notes are separate documents with negative amounts. Their cumulative
-amount cannot exceed the target run's original charge, including concurrent
-requests. They never rewrite a finalized statement. A repeated credit UUID must
+To credit the month's plan fee instead of a run, pass `--fee` and no
+`--operation` (API: `"target": "fee"`;
+[ADR-20261215162338 amendment 1](../adr/20261215162338-product-control-stripe-credit-notes.md)):
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --fee --amount-millicents 1450000 --reason 'Half the September fee: outage'
+```
+
+Credit notes are separate documents with negative amounts. A run credit's
+cumulative amount cannot exceed the target run's original charge, and a
+statement's fee credits cannot exceed the plan fees it charged, including
+concurrent requests. Documents show `credit_target` (`run` or `fee`). They never rewrite a finalized statement. A repeated credit UUID must
 retain its original customer, period, operation, amount and reason; otherwise it
 conflicts. Credit reasons are visible to the customer and must contain no secrets.
 
@@ -1561,8 +1589,10 @@ with `{"tenant_id","provider","customer"}` and the matching `GET` with `tenant_i
 - A retry with the same provider resumes the same invoice; another provider
   conflicts. The export row exists before any provider call, so a lost
   response never creates a second invoice.
-- Credit notes are not exported. Record them with `statements handoff` after
-  issuing the credit in the provider. Paddle and Lago reject negative documents.
+- Credit notes are not part of a statement's export. For a statement exported
+  to Stripe, issue each one with `statements export-credit` (below); otherwise
+  record it with `statements handoff` after issuing the credit in the provider.
+  Paddle and Lago reject negative documents.
 - `export-status` and `GET /v1/account/statement-invoices` show the provider's
   payment status, amount remaining, due date and hosted invoice link, synced by
   the existing payment-status worker
@@ -1574,6 +1604,43 @@ collection mode asks them to. Paddle exports stay drafts unless the Paddle
 connection uses collection `send`
 ([ADR-20261019100333](../adr/20261019100333-paddle-send-collection.md)), which
 bills them once the customer has a billing address.
+
+#### Issue a credit note in Stripe
+
+A credit note whose statement was exported to Stripe can be issued as a Stripe
+credit note on that invoice
+([ADR-20261215162338](../adr/20261215162338-product-control-stripe-credit-notes.md)).
+
+```sh
+gregale product statements export-credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document CREDIT_NOTE_UUID
+gregale product statements export-credit-status --app exports --tenant TENANT_UUID --period 2026-09 \
+  --document CREDIT_NOTE_UUID --json
+```
+
+The owner API is `POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note?period=YYYY-MM`
+with `{"tenant_id"}` and the matching `GET` with `tenant_id`.
+
+- **Stripe invoices only.** The statement must have a completed Stripe export,
+  and its invoice must be sent or finalized (`open` or `paid`). A draft, a void or
+  uncollectible invoice, a Paddle or Lago export, or a statement handed off by
+  hand answers 409; hand those credits off by hand.
+- **It credits the run's invoice line** (the line for the run's feature, plan and
+  price; for a fee credit, the plan-fee line), so the line's tax treatment applies; the amount is the credit rounded
+  half up to the currency's smallest unit, before tax. A credit that rounds to
+  zero answers 422.
+- **Nothing is refunded.** Up to the invoice's amount remaining, the credit lowers
+  what the customer owes. Any part they already paid goes to their Stripe customer
+  balance, which Stripe applies to their next invoice. Refund by hand in Stripe if
+  you need to.
+- **Retries resume it.** The export is recorded before Stripe is called and the
+  Stripe credit note carries the document UUID in its metadata, so a lost
+  response never issues a second one.
+- **It becomes the handoff.** The Stripe credit note ID is the credit note's
+  handoff: a credit note is either handed off by hand or issued in Stripe, never
+  both. `statements list --json` shows it under `credit_note` for owners, with the
+  amount (`amount_minor`, before tax), the credit note's total and the part
+  credited to the customer's balance.
 
 #### Customer billing details
 
@@ -1671,7 +1738,7 @@ past due) and `GET /v1/apps/{slug}/product/billing/overdue-holds`.
   CLI or API; the console does not edit it. The customer portal explains the
   hold with the due date and a **View and pay invoice** link, disables new runs,
   and its usage guidance marks features `invoice_overdue`.
-- **Rollback.** With `FAAS_PRODUCT_CONTROL_ENABLED` off, holds are not
+- **Rollback.** With the `product_control` flag reaching no account, holds are not
   recomputed or enforced, because no new Product Control starts are admitted.
 
 ### Bill every customer in a billing run
@@ -2001,8 +2068,8 @@ capability or message content. There is no owner or CLI resume action. History
 cascades with source delivery retention and is bounded by the existing delivery
 cap; an opt-out is never rejected merely because a separate receipt quota is full.
 
-Everything remains gated by `FAAS_PRODUCT_CONTROL_ENABLED=1`; its default remains
-off. While Product Control is enabled, unsubscribe works even if email mode is
+Everything remains gated by the `product_control` platform flag; its default remains
+off. While the flag reaches any account, unsubscribe works even if email mode is
 disabled, Auth is down or a sealing key has been retired. Mail sending still has
 its independent existing switches. Real provider/mailbox qualification includes
 DKIM signing of the two unsubscribe headers, link/tracking behavior, proxy log
@@ -2045,7 +2112,7 @@ waiver reasons, handoff references, work prices or billing snapshots. Help and
 plan history additionally check the recorded organization; work/billing follow
 the currently mapped tenant's existing reader permissions.
 
-Everything remains behind the default-off `FAAS_PRODUCT_CONTROL_ENABLED` flag.
+Everything remains behind the default-off `product_control` platform flag.
 No provider credentials, deployment, migration, extra worker or email enablement
 are required. Owners retain their existing console activity view and
 `gregale product customers activity --app exports --tenant CUSTOMER_UUID`.
@@ -2057,7 +2124,7 @@ See [ADR-1725](../adr/1725-product-control-workspace-activity.md).
 `GET /v1/product-control/customer/{slug}/operations/{operation}/details` and a
 Run details panel in Recent work. Work entries in Updates → Workspace activity
 open the same panel. Both the read API and `portal-run.js` require the existing
-`FAAS_PRODUCT_CONTROL_ENABLED` switch, which remains off by default.
+`product_control` platform flag, which remains off by default.
 
 Use the live customer session and `X-Product-Organization` workspace selection.
 The API accepts no query selectors. View work is mandatory; View billing alone

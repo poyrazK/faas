@@ -2,8 +2,8 @@
 
 import httpx
 
-from faas_sdk import FaaSClient
-from faas_sdk.preview.api.queues import list_queue_bindings
+from gregale import FaaSClient
+from gregale.preview.api.queues import list_queue_bindings
 
 
 def test_retained_queue_recovery_history() -> None:

@@ -22,8 +22,19 @@ const (
 	BrowserChallengeSkipped = "skipped"
 )
 
+// Challenge kinds, as the table's check has them: a browser's CAPTCHA, or
+// a desktop agent's help request (ADR-20261124075005 amendment 27 §1).
+const (
+	ChallengeKindCaptcha     = "captcha"
+	ChallengeKindDesktopHelp = "desktop_help"
+)
+
 // BrowserChallenge is a challenge waiting to be delivered.
 type BrowserChallenge struct {
+	// Kind is ChallengeKindCaptcha or ChallengeKindDesktopHelp; Reason is a
+	// help request's reason word.
+	Kind       string
+	Reason     string
 	ID         string
 	AccountID  string
 	SandboxID  string
@@ -50,6 +61,19 @@ func (s *Store) RecordSandboxBrowserChallenge(ctx context.Context, sandboxID, to
 	return n == 1, nil
 }
 
+// RecordSandboxDesktopHelp records that a desktop session's agent asked a
+// person for help (ADR-20261124075005 amendment 27 §1), under the session's
+// lease. It reports false when the session already asked within interval,
+// or its lease is gone.
+func (s *Store) RecordSandboxDesktopHelp(ctx context.Context, sandboxID, token, reason, pageOrigin string, interval time.Duration) (bool, error) {
+	n, err := s.q.RecordSandboxDesktopHelp(ctx, s.pool, sqlc.RecordSandboxDesktopHelpParams{PageOrigin: pageOrigin, Reason: reason,
+		SandboxID: sandboxID, LeaseToken: token, IntervalSec: int32(interval / time.Second)})
+	if err != nil {
+		return false, fmt.Errorf("record sandbox desktop help: %w", err)
+	}
+	return n == 1, nil
+}
+
 // ClaimSandboxBrowserChallenges leases up to limit due challenges for lease.
 func (s *Store) ClaimSandboxBrowserChallenges(ctx context.Context, limit int, lease time.Duration) ([]BrowserChallenge, error) {
 	rows, err := s.q.ClaimSandboxBrowserChallenges(ctx, s.pool, sqlc.ClaimSandboxBrowserChallengesParams{
@@ -59,7 +83,7 @@ func (s *Store) ClaimSandboxBrowserChallenges(ctx context.Context, limit int, le
 	}
 	out := make([]BrowserChallenge, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, BrowserChallenge{ID: r.ID, AccountID: r.AccountID, SandboxID: r.SandboxID, Provider: r.Provider,
+		out = append(out, BrowserChallenge{Kind: r.Kind, Reason: r.Reason, ID: r.ID, AccountID: r.AccountID, SandboxID: r.SandboxID, Provider: r.Provider,
 			PageOrigin: r.PageOrigin, Attempts: int(r.Attempts), CreatedAt: r.CreatedAt.Time, ChannelsNotified: r.ChannelsNotified,
 			ChannelsDelivered: r.ChannelsDelivered})
 	}

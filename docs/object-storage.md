@@ -1394,6 +1394,12 @@ bindings, the defaults belong to the first; name the bucket on the second's
   `gregale app binding object-storage convert my-api assets BINDING_ID --wait`.
   Instances roll onto the new variables, and the old key stops when the
   refresh finishes. To go back, bind again without `--keyless`.
+- To find the bindings that still hold a stored key, run
+  `gregale app binding object-storage audit` (every app you can see) or
+  `gregale app binding object-storage audit my-api`. To switch all of one
+  app's, run `gregale app binding object-storage convert my-api --all --wait`:
+  it asks once (or pass `--yes`), switches each binding, keeps going past a
+  refusal and exits 1 if any binding did not finish.
 - A keyless binding has no key to rotate: `rotate` answers
   `409 object_storage_binding_keyless`.
 - In one environment, an app cannot hold keyless bindings on two buckets with

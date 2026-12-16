@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/githubscope"
@@ -108,7 +109,11 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 		if err != nil {
 			return previewSetCheck{}, err
 		}
-		workloadChecks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, store, candidate, members, githubd.PlatformDomain())
+		required, err := state.GitHubNativePreviewRequirements(ctx, store, candidate, members)
+		if err != nil {
+			return previewSetCheck{}, fmt.Errorf("githubd: read the required native preview policy: %w", err)
+		}
+		workloadChecks, err := state.ReadNativePRPreviewWorkloadVerifications(ctx, store, candidate, members, previewVerificationDashboardHost(), required)
 		if err != nil {
 			return previewSetCheck{}, fmt.Errorf("githubd: load preview workload responses: %w", err)
 		}
@@ -117,7 +122,7 @@ func loadPRPreviewSetCheck(ctx context.Context, pool *pgxpool.Pool, installation
 		if candidate.BranchFallback == "" && len(members) == 1 && members[0].AppID == candidate.RootAppID {
 			check.FeedbackDeploymentID = members[0].DeploymentID
 		}
-		proof, err := state.ReadNativePRPreviewVerification(ctx, store, candidate, members, githubd.PlatformDomain())
+		proof, err := state.ReadNativePRPreviewVerification(ctx, store, candidate, members, previewVerificationDashboardHost())
 		if err != nil {
 			return previewSetCheck{}, fmt.Errorf("githubd: load preview response: %w", err)
 		}
@@ -387,6 +392,15 @@ func combinePreviewSetChecks(prNumber int, results []previewPRResult) previewSet
 	return check
 }
 
+func previewVerificationDashboardHost() string {
+	return "api." + githubd.PlatformDomain()
+}
+
+func previewVerificationLogsURL(slug, deployment string) string {
+	review := api.PreviewDeploymentReviewURL(previewVerificationDashboardHost(), slug, deployment)
+	return strings.TrimSuffix(review, "#preview-response")
+}
+
 func withPreviewVerification(check previewSetCheck, rootAppID, head string, members []previewMemberStatus, proof api.PreviewVerificationResponse) previewSetCheck {
 	if check.Phase != githubdgrpc.CheckPhaseLive && (check.Phase != githubdgrpc.CheckPhaseFailed || proof.Verified) {
 		return check
@@ -398,19 +412,24 @@ func withPreviewVerification(check previewSetCheck, rootAppID, head string, memb
 		check.Verified = proof.Verified
 		if check.Verified {
 			check.Summary += fmt.Sprintf("\n\nApplication response verified (HTTP %d).", proof.HTTPStatus)
-			if reviewURL := api.PreviewDeploymentReviewURL(githubd.PlatformDomain(), proof.RootSlug, proof.DeploymentID); reviewURL != "" {
+			host := previewVerificationDashboardHost()
+			reviewURL := api.PreviewDeploymentReviewURL(host, proof.RootSlug, proof.DeploymentID)
+			if recorded, err := url.Parse(proof.ReviewURL); err == nil && api.PreviewVerificationReviewHead(recorded.RawQuery) == head {
+				reviewURL = api.PreviewVerificationReviewURL(host, proof.RootSlug, proof.DeploymentID, head)
+			}
+			if reviewURL != "" {
 				check.Summary += " [Open verified deployment](" + reviewURL + ")."
 			}
 		} else {
 			check.Summary += fmt.Sprintf("\n\nApplication response check returned HTTP %d.", proof.HTTPStatus)
 			if proof.Diagnostics != nil {
-				if link := api.PreviewFailureDiagnosticsURL(githubd.PlatformDomain(), proof.RootSlug, proof.DeploymentID); link != "" {
+				if link := api.PreviewFailureDiagnosticsURL(previewVerificationDashboardHost(), proof.RootSlug, proof.DeploymentID); link != "" {
 					check.Summary += " [Diagnose failed request](" + link + ")."
 				}
 			}
 		}
 		check.Summary += fmt.Sprintf(" [Deployment and logs](%s) for commit `%s`.",
-			githubd.DashboardDeploymentURL(proof.RootSlug, proof.DeploymentID), head)
+			previewVerificationLogsURL(proof.RootSlug, proof.DeploymentID), head)
 		return check
 	}
 	if check.Phase == githubdgrpc.CheckPhaseLive {
@@ -433,7 +452,7 @@ func withPreviewWorkloadVerifications(check previewSetCheck, workloads []api.Pre
 			case proof.Diagnostics != nil:
 				fmt.Fprintf(&lines, " [Diagnose failed request](%s).", proof.Diagnostics.URL)
 			default:
-				fmt.Fprintf(&lines, " [Deployment and logs](%s).", githubd.DashboardDeploymentURL(workload.Preview, workload.DeploymentID))
+				fmt.Fprintf(&lines, " [Deployment and logs](%s).", previewVerificationLogsURL(workload.Preview, workload.DeploymentID))
 			}
 		} else {
 			lines.WriteString(".")
