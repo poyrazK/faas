@@ -3,7 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * One UTC calendar month of sandbox session running time (ADR-20261214155209 amendment 1).
+ * One UTC calendar month of sandbox session running time.
  */
 export type SandboxUsageSummaryResponse = {
   /**

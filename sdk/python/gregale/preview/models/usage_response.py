@@ -26,8 +26,7 @@ class UsageResponse:
     app_slug: str | Unset = UNSET
     """The app's slug, kept for an app deleted since; absent when the app row is gone."""
     kind: UsageResponseKind | Unset = UNSET
-    """sandbox when the row is a sandbox session's running time and app_id is the session's id (ADR-20261214155209
-    amendment 1); absent for apps."""
+    """sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps."""
     cpu_usec: int | Unset = UNSET
     """Cumulative host cgroup CPU-µs (informational; not billed)."""
     tx_bytes: int | Unset = UNSET

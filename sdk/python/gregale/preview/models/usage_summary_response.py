@@ -65,7 +65,7 @@ class UsageSummaryResponse:
     """Account-level usage roll-up for terminal disposable executions in one UTC calendar month. Payload cleanup
     does not remove these ledger-backed facts."""
     sandboxes: SandboxUsageSummaryResponse | Unset = UNSET
-    """One UTC calendar month of sandbox session running time (ADR-20261214155209 amendment 1)."""
+    """One UTC calendar month of sandbox session running time."""
     daily: list[DailyUsagePoint] | Unset = UNSET
     """Trailing 30 UTC calendar days, oldest first, grouped across the account. Empty when no daily rollup rows
     exist."""

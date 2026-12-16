@@ -16,7 +16,7 @@ T = TypeVar("T", bound="SandboxUsageSummaryResponse")
 
 @_attrs_define
 class SandboxUsageSummaryResponse:
-    """One UTC calendar month of sandbox session running time (ADR-20261214155209 amendment 1)."""
+    """One UTC calendar month of sandbox session running time."""
 
     billing_mode: SandboxUsageSummaryResponseBillingMode
     """The platform's sandbox billing mode now."""

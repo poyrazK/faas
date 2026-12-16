@@ -12,7 +12,7 @@ export type UsageResponse = {
    */
   app_slug?: string;
   /**
-   * sandbox when the row is a sandbox session's running time and app_id is the session's id (ADR-20261214155209 amendment 1); absent for apps.
+   * sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps.
    */
   kind?: 'sandbox';
   mb_seconds: number;
