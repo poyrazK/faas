@@ -7399,6 +7399,8 @@ type Querier interface {
 	ProductBillingDocument(ctx context.Context, db DBTX, arg ProductBillingDocumentParams) (ProductControlBillingDocument, error)
 	ProductBillingDocuments(ctx context.Context, db DBTX, arg ProductBillingDocumentsParams) ([]ProductControlBillingDocument, error)
 	ProductBillingExportInvoice(ctx context.Context, db DBTX, arg ProductBillingExportInvoiceParams) (string, error)
+	// ADR-20261215162338 amendment 1: what a statement's plan fee was already credited.
+	ProductBillingFeeCredited(ctx context.Context, db DBTX, statementID pgtype.UUID) (int64, error)
 	ProductBillingGetHandoff(ctx context.Context, db DBTX, arg ProductBillingGetHandoffParams) (ProductBillingGetHandoffRow, error)
 	ProductBillingInsertDocument(ctx context.Context, db DBTX, arg ProductBillingInsertDocumentParams) error
 	ProductBillingInsertHandoff(ctx context.Context, db DBTX, arg ProductBillingInsertHandoffParams) error

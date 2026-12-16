@@ -176,6 +176,13 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 		return outcome, errors.New("reviewed version disappeared before its deletion was journaled")
 	}
 
+	var etag string
+	if present && deletion.VersionID == s3backup.NullVersionID {
+		etag, err = j.verifyNullVersion(ctx, deletion.Key, digest, size)
+		if err != nil {
+			return outcome, fmt.Errorf("verify %q version %q: %w", deletion.Key, deletion.VersionID, err)
+		}
+	}
 	if err := j.checkGuard(ctx); err != nil {
 		return outcome, err
 	}
@@ -186,7 +193,12 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 				return outcome, err
 			}
 		}
-		deleteErr := j.deleteReviewedVersion(ctx, deletion, digest, size)
+		var deleteErr error
+		if etag != "" {
+			deleteErr = j.store.DeleteNullVersionMatch(ctx, deletion.Key, etag)
+		} else {
+			deleteErr = j.store.DeleteVersion(ctx, deletion.Key, deletion.VersionID)
+		}
 		if errors.Is(deleteErr, s3backup.ErrVersionDeleteRejected) {
 			return outcome, fmt.Errorf("delete %q version %q: %w", deletion.Key, deletion.VersionID, deleteErr)
 		}
@@ -202,17 +214,12 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 	return outcome, saveExactVersionCleanupRecord(ctx, j.store, j.outcomeKey(deletion), outcome)
 }
 
-// A null version is not immutable across bucket versioning changes. Confirm
-// its bytes against the manifest and protect the delete with the exact ETag.
-func (j bucketBackupVersionCleanupJournal) deleteReviewedVersion(ctx context.Context, deletion bucketBackupVersionDeletion,
-	digest string, size int64,
-) error {
-	if deletion.VersionID != s3backup.NullVersionID {
-		return j.store.DeleteVersion(ctx, deletion.Key, deletion.VersionID)
-	}
-	body, etag, err := j.store.OpenNullVersion(ctx, deletion.Key)
+// S3 can reuse a null version ID when versioning is suspended. Verify its
+// bytes before journaling the request, and return the ETag for the condition.
+func (j bucketBackupVersionCleanupJournal) verifyNullVersion(ctx context.Context, key, digest string, size int64) (string, error) {
+	body, etag, err := j.store.OpenNullVersion(ctx, key)
 	if err != nil {
-		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
+		return "", err
 	}
 	defer closeBucketResource(body)
 	limit := size
@@ -222,15 +229,12 @@ func (j bucketBackupVersionCleanupJournal) deleteReviewedVersion(ctx context.Con
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(body, limit+1))
 	if err != nil {
-		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
+		return "", err
 	}
 	if n > limit || size >= 0 && n != size || hex.EncodeToString(hash.Sum(nil)) != digest {
-		return errors.Join(s3backup.ErrVersionDeleteRejected, errors.New("null backup version differs from the reviewed checksum or size"))
+		return "", errors.New("null backup version differs from the reviewed checksum or size")
 	}
-	if err := j.checkGuard(ctx); err != nil {
-		return errors.Join(s3backup.ErrVersionDeleteRejected, err)
-	}
-	return j.store.DeleteNullVersionMatch(ctx, deletion.Key, etag)
+	return etag, nil
 }
 
 func (j bucketBackupVersionCleanupJournal) outcomeKey(deletion bucketBackupVersionDeletion) string {

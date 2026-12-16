@@ -44,6 +44,7 @@ type volumeView struct {
 // a process the source started (ADR-20261209094558 §1). Skips where
 // checkpoints are off or the plan has none.
 func (j *sandboxJourney) checkpoints(t *testing.T) {
+	j.skipStorageHidden(t, sandboxCheckpointsCapability)
 	src := j.createSession(t, map[string]any{})
 	token := j.waitReady(t, src)
 	j.mustRunIn(t, src, token, "echo kept > /tmp/kept.txt")
@@ -146,6 +147,7 @@ func (j *sandboxJourney) waitCheckpoint(t *testing.T, id string) checkpointView 
 //
 // Skips where named volumes are off or the plan has none.
 func (j *sandboxJourney) namedVolumes(t *testing.T) {
+	j.skipStorageHidden(t, sandboxNamedVolumesCapability)
 	data := j.createVolume(t, j.label+"-data", nil)
 	if data.ID == "" {
 		return

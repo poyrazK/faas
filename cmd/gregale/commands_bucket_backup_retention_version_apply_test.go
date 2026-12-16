@@ -259,6 +259,16 @@ func TestBucketBackupVersionedApplyRetiresLegacyNullVersions(t *testing.T) {
 		fixture.backupDeletes[retentionVersionDelete{expired, "null"}] != 0 {
 		t.Fatalf("legacy cleanup accepted bytes that differ from the manifest: %d %s", code, stderr)
 	}
+	journal := policy + "cleanup/" + hex.EncodeToString(digest[:]) + "/requests/"
+	requests := 0
+	for key := range data.entries {
+		if strings.HasPrefix(key, journal) {
+			requests++
+		}
+	}
+	if requests != 1 {
+		t.Fatalf("expected only the verified manifest deletion request, got %d requests", requests)
+	}
 	data.entries[expired], versions[expired][0].body = payload, payload
 	if code, _, stderr := runCLI(t, apply...); code != 0 {
 		t.Fatalf("could not finish the reviewed legacy cleanup: %d %s", code, stderr)

@@ -50,6 +50,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// operator names its published image.
 		UbuntuImage: strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_IMAGE")),
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
+		// Hosted repair runs in Ubuntu sessions, behind its own switch.
+		Repair: strings.TrimSpace(getenv("FAAS_SANDBOX_REPAIR")) == "1",
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
 		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
