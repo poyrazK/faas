@@ -103,7 +103,7 @@ def repeating_api(first, then):
 
 @pytest.mark.parametrize("attempt, cancels", [(1, False), (25, True)])
 async def test_an_attempt_waits_at_most_attempt_seconds(monkeypatch, attempt, cancels):
-    clock = iter(range(0, 1000, 3))
+    clock = iter(range(0, 1000, 1))
     monkeypatch.setattr("gregale.workflow_desktop.time.monotonic", lambda: next(clock))
     client, seen = repeating_api({"id": "run_4", "state": "queued"}, {"id": "run_4", "state": "running"})
     tool = desktop_tool("sbx_1", attempt_seconds=10, http_client=client, **BASE)
@@ -113,7 +113,7 @@ async def test_an_attempt_waits_at_most_attempt_seconds(monkeypatch, attempt, ca
     assert isinstance(caught.value, NonRetryableError) is cancels
     assert all(int(r.url.params.get("wait", "1")) <= 8 for r in seen)
     assert (str(seen[-1].url).endswith("/runs/run_4/cancel")) is cancels
-    assert tool.retry.max_attempts == 25
+    assert tool.retry.max_attempts == 25 and tool.retry.backoff == "exponential"
 
 
 async def test_a_callers_client_gets_the_long_poll_timeout():
@@ -125,7 +125,7 @@ async def test_a_callers_client_gets_the_long_poll_timeout():
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     assert await desktop_tool("sbx_1", http_client=client, **BASE).run({"goal": "x"}, CTX) == "ok"
-    assert timeouts == [40]
+    assert timeouts == [15.0]
 
 
 def test_the_desktop_module_imports_first():
@@ -135,3 +135,17 @@ def test_the_desktop_module_imports_first():
     code = "import gregale.workflow_desktop; from gregale.workflows import desktop_tool; print(desktop_tool.__name__)"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
     assert out.stdout.strip() == "desktop_tool", out.stderr
+
+
+async def test_a_run_active_on_the_desktop_is_retried_not_failed():
+    client, _ = fake_api((409, {"code": "sandbox_desktop_run_active", "detail": "run run_9 is active"}))
+    with pytest.raises(RuntimeError, match="409") as caught:
+        await desktop_tool("sbx_1", http_client=client, **BASE).run({"goal": "x"}, CTX)
+    assert not isinstance(caught.value, NonRetryableError)
+
+
+async def test_the_last_attempt_does_not_retry_a_start_that_failed():
+    client, _ = fake_api((503, {}))
+    ctx = StepContext(attempt=25, idempotency_key=CTX.idempotency_key)
+    with pytest.raises(NonRetryableError, match="did not start within the tool's 25 attempts"):
+        await desktop_tool("sbx_1", http_client=client, **BASE).run({"goal": "x"}, ctx)

@@ -72,7 +72,7 @@ test('desktopTool refuses an empty goal and missing options', async () => {
 for (const [attempt, cancels] of [[1, false], [25, true]] as const) {
   test(`an attempt waits at most attemptSeconds (attempt ${attempt})`, async (t) => {
     let now = 0;
-    t.mock.method(Date, 'now', () => (now += 3000));
+    t.mock.method(Date, 'now', () => (now += 1000));
     const seen: string[] = [];
     const fetcher = (async (input: URL | string) => {
       seen.push(String(input));
@@ -83,6 +83,18 @@ for (const [attempt, cancels] of [[1, false], [25, true]] as const) {
       (err: Error) => (err instanceof NonRetryableError) === cancels && (cancels ? /cancelled/ : /still running/).test(err.message));
     assert.ok(seen.slice(1).every((url) => url.endsWith('/cancel') || Number(new URL(url).searchParams.get('wait')) <= 8));
     assert.equal(seen.at(-1)!.endsWith('/runs/run_4/cancel'), cancels);
-    assert.equal(tool.retry?.maxAttempts, 25);
+    assert.deepEqual(tool.retry, { maxAttempts: 25, backoff: 'exponential' });
   });
 }
+
+test('a run active on the desktop is retried, not failed', async () => {
+  const { fetcher } = fakeAPI([{ status: 409, body: { code: 'sandbox_desktop_run_active', detail: 'run run_9 is active' } }]);
+  await assert.rejects(desktopTool({ ...base, fetch: fetcher }).run({ goal: 'x' }, context) as Promise<unknown>,
+    (err: Error) => !(err instanceof NonRetryableError) && /409/.test(err.message));
+});
+
+test('the last attempt does not retry a start that failed', async () => {
+  const { fetcher } = fakeAPI([{ status: 503, body: {} }]);
+  await assert.rejects(desktopTool({ ...base, fetch: fetcher }).run({ goal: 'x' }, { ...context, attempt: 25 }) as Promise<unknown>,
+    (err: Error) => err instanceof NonRetryableError && /did not start within the tool's 25 attempts/.test(err.message));
+});

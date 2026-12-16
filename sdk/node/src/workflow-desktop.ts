@@ -22,7 +22,15 @@ import type { Tool } from './workflow-agents.js';
 const DEFAULT_API_URL = 'https://api.gregale.dev';
 const ENDED = new Set(['succeeded', 'failed', 'cancelled']);
 const POLL_SECONDS = 25;
-const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 25, backoff: 'fixed' };
+// Exponential back-off (1 s doubling to 256 s between attempts) spreads 25
+// attempts over about 75 minutes, which covers a run waiting the 30 minutes a
+// person has to answer a help request; a run that ends between attempts is
+// noticed at the next one.
+const DEFAULT_RETRY: RetryPolicy = { maxAttempts: 25, backoff: 'exponential' };
+const RUN_ACTIVE = 'sandbox_desktop_run_active';
+const START_TIMEOUT_MS = 15_000;
+const CANCEL_RESERVE_MS = 4_000;
+const POLL_SLACK_MS = 2_000;
 const DEFAULT_ATTEMPT_SECONDS = 20;
 
 export interface DesktopToolOptions {
@@ -41,14 +49,14 @@ export interface DesktopToolOptions {
   /** The tool does not run until a person approves the call. */
   requiresApproval?: boolean;
   /**
-   * Attempts of the tool's step (default 25, fixed back-off). Every attempt
-   * waits on the same run, so attempts x attemptSeconds bound how long the
-   * tool waits for it.
+   * Attempts of the tool's step (default 25, exponential back-off: about 75
+   * minutes in all). Every attempt waits on the same run, and the last one
+   * cancels it if it is still going.
    */
   retry?: RetryPolicy;
   /**
-   * How long one attempt waits on the run (default 20). Keep it a few
-   * seconds under the workflow's code.timeout; raise both for long goals.
+   * How long one attempt may take, its requests included (default 20). Keep
+   * it a few seconds under the workflow's code.timeout.
    */
   attemptSeconds?: number;
   /** An API key with sandboxes:write. Defaults to GREGALE_API_KEY. */
@@ -73,8 +81,8 @@ export function desktopTool(options: DesktopToolOptions): Tool<{ goal: string }>
   if (!options.sandboxId || !options.integrationId || !options.model) {
     throw new Error('desktopTool needs sandboxId, integrationId and model');
   }
-  if (options.attemptSeconds !== undefined && !(options.attemptSeconds >= 5)) {
-    throw new Error('desktopTool attemptSeconds must be at least 5');
+  if (options.attemptSeconds !== undefined && !(options.attemptSeconds >= 10)) {
+    throw new Error('desktopTool attemptSeconds must be at least 10');
   }
   const retry = options.retry ?? DEFAULT_RETRY;
   return {
@@ -97,20 +105,27 @@ export function desktopTool(options: DesktopToolOptions): Tool<{ goal: string }>
 }
 
 async function runDesktopGoal(options: DesktopToolOptions, retry: RetryPolicy, goal: string, context: StepContext): Promise<string> {
+  // The attempt's clock starts now, before any request, and every request
+  // ends before it runs out, so the attempt fits one call of the handler.
+  const deadline = Date.now() + (options.attemptSeconds ?? DEFAULT_ATTEMPT_SECONDS) * 1000;
+  const last = context.attempt >= retry.maxAttempts;
   if (!goal.trim()) throw new NonRetryableError('use_desktop needs a goal');
   const apiKey = options.apiKey ?? env('GREGALE_API_KEY');
   if (!apiKey) throw new NonRetryableError('desktopTool needs an API key with sandboxes:write (apiKey or GREGALE_API_KEY)');
   const base = new URL(options.apiURL ?? env('GREGALE_API_URL') ?? DEFAULT_API_URL);
   const fetcher = options.fetch ?? fetch;
   const runs = new URL(`/v1/sandboxes/${encodeURIComponent(options.sandboxId)}/runs`, base);
-  const call = async (method: string, url: URL, body?: unknown, key?: string): Promise<RunView> => {
+  const call = async (method: string, url: URL, timeoutMs: number, body?: unknown, key?: string): Promise<RunView> => {
     const headers: Record<string, string> = { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (key) headers['Idempotency-Key'] = key;
-    const response = await fetcher(url, { method, headers, signal: AbortSignal.timeout((POLL_SECONDS + 15) * 1000), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    const response = await fetcher(url, { method, headers, signal: AbortSignal.timeout(Math.max(timeoutMs, 1000)), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) {
       const text = (await response.text()).slice(0, 500);
       const message = `desktop run API returned ${response.status}: ${text}`;
+      // Another run holds the desktop (a parallel call, another workflow):
+      // the next attempt tries again once it may have ended.
+      if (response.status === 409 && text.includes(RUN_ACTIVE)) throw new Error(message);
       if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) {
         throw new NonRetryableError(message);
       }
@@ -118,26 +133,33 @@ async function runDesktopGoal(options: DesktopToolOptions, retry: RetryPolicy, g
     }
     return (await response.json()) as RunView;
   };
-  let run = await call('POST', runs, {
-    goal,
-    integration_id: options.integrationId,
-    model: options.model,
-    ...(options.schema ? { schema: options.schema } : {}),
-    ...(options.maxSteps ? { max_steps: options.maxSteps } : {}),
-  }, context.idempotencyKey);
-  const deadline = Date.now() + (options.attemptSeconds ?? DEFAULT_ATTEMPT_SECONDS) * 1000;
+  const left = () => deadline - Date.now();
+  let run: RunView;
+  try {
+    run = await call('POST', runs, Math.min(START_TIMEOUT_MS, left() - CANCEL_RESERVE_MS), {
+      goal,
+      integration_id: options.integrationId,
+      model: options.model,
+      ...(options.schema ? { schema: options.schema } : {}),
+      ...(options.maxSteps ? { max_steps: options.maxSteps } : {}),
+    }, context.idempotencyKey);
+  } catch (error) {
+    if (last && !(error instanceof NonRetryableError)) throw new NonRetryableError(`the desktop run did not start within the tool's ${retry.maxAttempts} attempts: ${(error as Error).message}`);
+    throw error;
+  }
   const runURL = (suffix = '') => new URL(`${runs.pathname}/${encodeURIComponent(run.id)}${suffix}`, base);
   while (!ENDED.has(run.state)) {
-    const left = Math.floor((deadline - Date.now()) / 1000) - 2;
-    if (left < 1) {
-      if (context.attempt < retry.maxAttempts) throw new Error(`the desktop run ${run.id} is still ${run.state}; the next attempt waits on it again`);
-      await call('POST', runURL('/cancel')).catch(() => undefined);
+    // Keep room to cancel the run on the last attempt.
+    const wait = Math.floor((left() - CANCEL_RESERVE_MS - POLL_SLACK_MS) / 1000);
+    if (wait < 1) {
+      if (!last) throw new Error(`the desktop run ${run.id} is still ${run.state}; the next attempt waits on it again`);
+      await call('POST', runURL('/cancel'), CANCEL_RESERVE_MS).catch(() => undefined);
       throw new NonRetryableError(`the desktop run ${run.id} did not finish within the tool's ${retry.maxAttempts} attempts and was cancelled`);
     }
     const url = runURL();
-    url.searchParams.set('wait', String(Math.min(POLL_SECONDS, left)));
+    url.searchParams.set('wait', String(Math.min(POLL_SECONDS, wait)));
     url.searchParams.set('state', run.state);
-    run = await call('GET', url);
+    run = await call('GET', url, Math.min(POLL_SECONDS, wait) * 1000 + POLL_SLACK_MS);
   }
   if (run.state === 'succeeded') {
     return run.data !== undefined ? JSON.stringify(run.data) : (run.answer ?? '');
