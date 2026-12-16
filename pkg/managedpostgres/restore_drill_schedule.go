@@ -188,11 +188,12 @@ func (s *Service) PreviewRestoreDrillScheduleUpdate(ctx context.Context, account
 	if err != nil {
 		return out, err
 	}
-	out.UpdatePreview = previewRestoreDrillScheduleUpdate(out, checks, req, s.now().UTC().Truncate(time.Microsecond))
+	subjectChanged := current.subject != PolicySubject(ctx, accountID)
+	out.UpdatePreview = previewRestoreDrillScheduleUpdate(out, checks, req, s.now().UTC().Truncate(time.Microsecond), subjectChanged)
 	return out, nil
 }
 
-func previewRestoreDrillScheduleUpdate(current api.ManagedPostgresRestoreDrillSchedule, checks []api.ManagedPostgresRestoreDrillRowCheck, req api.UpdateManagedPostgresRestoreDrillScheduleRequest, at time.Time) *api.ManagedPostgresRestoreDrillScheduleUpdatePreview {
+func previewRestoreDrillScheduleUpdate(current api.ManagedPostgresRestoreDrillSchedule, checks []api.ManagedPostgresRestoreDrillRowCheck, req api.UpdateManagedPostgresRestoreDrillScheduleRequest, at time.Time, subjectChanged bool) *api.ManagedPostgresRestoreDrillScheduleUpdatePreview {
 	preview := &api.ManagedPostgresRestoreDrillScheduleUpdatePreview{
 		EverySeconds: current.EverySeconds, NextDueAt: *current.NextDueAt,
 		CheckNames: append([]string{}, current.CheckNames...), StrictEvidence: "unchanged",
@@ -213,7 +214,7 @@ func previewRestoreDrillScheduleUpdate(current api.ManagedPostgresRestoreDrillSc
 		preview.ReviewDigest = req.ChecksReviewDigest(current.SourceDatabaseID, current.ScheduleRevision)
 		checksChanged = !slices.Equal(checks, req.Checks)
 	}
-	preview.ChangesRevision = preview.EverySeconds != current.EverySeconds || checksChanged
+	preview.ChangesRevision = preview.EverySeconds != current.EverySeconds || checksChanged || subjectChanged
 	if preview.ChangesRevision {
 		preview.NextDueAt = at.Add(time.Duration(preview.EverySeconds) * time.Second)
 		switch {
@@ -289,14 +290,16 @@ func (s *Service) UpdateRestoreDrillSchedule(ctx context.Context, accountID, sou
 	if err != nil {
 		return out, err
 	}
-	preview := previewRestoreDrillScheduleUpdate(out, checks, req, at)
+	subject := PolicySubject(ctx, accountID)
+	preview := previewRestoreDrillScheduleUpdate(out, checks, req, at, current.subject != subject)
 	if !preview.ChangesRevision {
 		return out, nil
 	}
-	if err := s.admitScheduledRestoreDrill(ctx, PolicySubject(ctx, accountID), source); err != nil {
+	if err := s.admitScheduledRestoreDrill(ctx, subject, source); err != nil {
 		return out, err
 	}
 	edited := current
+	edited.subject = subject
 	edited.id, edited.everySeconds = uuid.NewString(), preview.EverySeconds
 	edited.nextDue, edited.revisionStartedAt = preview.NextDueAt, at
 	edited.checkDefinitions = nil

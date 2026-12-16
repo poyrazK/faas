@@ -52,6 +52,7 @@ func (s *PostgresStore) setRestoreDrillSchedule(ctx context.Context, schedule re
 func (s *PostgresStore) updateRestoreDrillSchedule(ctx context.Context, revision string, schedule restoreDrillSchedule, clearChecks bool) (restoreDrillSchedule, error) {
 	row, err := sqlc.New().UpdateManagedPostgresRestoreDrillSchedule(ctx, s.catalog, sqlc.UpdateManagedPostgresRestoreDrillScheduleParams{
 		SourceDatabaseID: databaseNullableUUID(schedule.sourceID), AccountID: databaseNullableUUID(schedule.account), OrgID: databaseNullableUUID(schedule.org),
+		PolicySubjectID:  databaseNullableUUID(schedule.subject),
 		ExpectedRevision: databaseNullableUUID(revision), NewRevision: databaseNullableUUID(schedule.id), EverySeconds: int32(schedule.everySeconds),
 		NextDueAt: databaseNullableTime(schedule.nextDue), RevisionStartedAt: databaseNullableTime(schedule.revisionStartedAt), ClearChecks: clearChecks,
 		CheckDefinitions: schedule.checkDefinitions,

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestPostgresRestoreDrillScheduleReservations(t *testing.T) {
@@ -638,5 +639,70 @@ func TestPostgresRestoreDrillSchedulePartialUpdate(t *testing.T) {
 	if err != nil || cleared.ScheduleRevision == replaced.ScheduleRevision || len(cleared.CheckNames) != 0 ||
 		cleared.ExpectTable != schedule.ExpectTable || cleared.EverySeconds != every {
 		t.Fatalf("explicit clear lost unrelated configuration: %+v %v", cleared, err)
+	}
+}
+
+func TestPostgresRestoreDrillScheduleUpdateAfterBillingAdoption(t *testing.T) {
+	store, pool, ctx, account := postgresStoreFixture(t)
+	owners := state.NewPgStore(pool)
+	org, err := owners.CreateOrg(ctx, state.Org{Slug: "schedule-adoption", Name: "Schedule Adoption", Plan: api.PlanPro})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &restoreDrillTestProvider{fakeProvider: fakeProvider{
+		capabilities: testCapabilities(), provisionStatus: ProviderStatusReady, deleteDone: true,
+	}}
+	clock := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	service, err := NewService(testRegistry(t, provider, nil), store, ServiceOptions{
+		Now: func() time.Time { return clock }, ProvisioningEnabled: func() bool { return true },
+		MaxBranchesPerAccount: func(context.Context, string) (int, error) { return 1, nil },
+		AdmitScheduledRestoreDrill: func(ctx context.Context, subject string, source Database) error {
+			owner, err := state.AppResourceAccount(ctx, owners, state.App{AccountID: source.AccountID, OrgID: source.OrgID})
+			if err != nil {
+				return err
+			}
+			if subject != owner.ResourceOwnerID() {
+				return ErrNotInPlan
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCtx := WithOwnership(ctx, org.ID, account)
+	source, err := service.Create(legacyCtx, CreateRequest{AccountID: account, Name: "schedule-adoption", Spec: testSpec()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(time.Minute)
+	const cadence = 3600
+	schedule, err := service.SetRestoreDrillSchedule(legacyCtx, account, source.ID, api.SetManagedPostgresRestoreDrillScheduleRequest{
+		EverySeconds: cadence, ExpectTable: "public.orders",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE orgs SET resource_ownership_enabled=true WHERE id=$1", org.ID); err != nil {
+		t.Fatal(err)
+	}
+	adoptedCtx := WithOwnership(ctx, org.ID, org.ID)
+	every := cadence
+	req := api.UpdateManagedPostgresRestoreDrillScheduleRequest{EverySeconds: &every}
+	preview, err := service.PreviewRestoreDrillScheduleUpdate(adoptedCtx, account, source.ID, req)
+	if err != nil || preview.UpdatePreview == nil || !preview.UpdatePreview.ChangesRevision {
+		t.Fatalf("preview did not recognize the changed billing identity: %+v %v", preview, err)
+	}
+	req.ScheduleRevision = schedule.ScheduleRevision
+	updated, err := service.UpdateRestoreDrillSchedule(adoptedCtx, account, source.ID, req)
+	if err != nil || updated.ScheduleRevision == schedule.ScheduleRevision ||
+		updated.EverySeconds != cadence || updated.ExpectTable != schedule.ExpectTable {
+		t.Fatalf("update did not refresh the billing identity and preserve configuration: %+v %v", updated, err)
+	}
+	run, created, err := service.RunRestoreDrillSchedule(adoptedCtx, account, source.ID, api.RunManagedPostgresRestoreDrillScheduleRequest{
+		RequestID: uuid.NewString(), ScheduleRevision: updated.ScheduleRevision,
+	})
+	if err != nil || !created || run.ScheduleRevision != updated.ScheduleRevision {
+		t.Fatalf("run-now could not use the updated billing identity: %+v %t %v", run, created, err)
 	}
 }

@@ -1110,9 +1110,10 @@ refresh the preview before applying.
 A cadence update preserves the saved row checks and expected table. Use
 `--clear-checks` explicitly to remove the row checks. Strict recovery then
 requires row checks to be configured again. An edit that changes the
-cadence or clears existing checks starts a new revision and resets the
-next slot. An identical request against the active revision preserves
-the revision and next slot.
+cadence or clears existing checks starts a new revision and resets the next
+slot. The first edit after organization billing adoption also starts a new
+revision under the organization's billing identity. Otherwise, an identical
+request against the active revision preserves the revision and next slot.
 
 #### Replace the row checks on an active schedule
 
@@ -1134,8 +1135,8 @@ credential. The apply command checks both the active revision and the
 digest of the reviewed database, revision, cadence option and manifest
 contents. Whitespace and JSON object property order can change between
 review and apply. Replacing the checks preserves the expected table and,
-unless supplied, the cadence. An identical replacement preserves the
-revision, due time and evidence.
+unless supplied, the cadence. With the same billing identity, an identical
+replacement preserves the revision, due time and evidence.
 
 A changed replacement starts a new revision and needs fresh evidence.
 Use `update_verification.run_now_command_args` to run that revision
@@ -1621,7 +1622,8 @@ planner exits 1 and identifies the affected database. Incomplete inventory
 or an environment with no applicable databases yields no draft policy.
 
 Add `--pin-bindings` to the planner to have CI check the reviewed
-environment identity and binding snapshot before checking receipts.
+environment identity and binding snapshot before checking receipts and again
+before returning a passing verdict.
 The policy's `scope` carries that review to the CLI and GitHub Action.
 A changed database list or rebound database blocks the gate. Rerun the
 planner and review the new scope before updating the policy.

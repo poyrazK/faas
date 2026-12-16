@@ -35,6 +35,15 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      - name: Validate the verification artifact ID
+        shell: bash
+        env:
+          VERIFICATION_ARTIFACT_ID: ${{ inputs.verification-artifact-id }}
+        run: |
+          if [[ -n "$VERIFICATION_ARTIFACT_ID" && ! "$VERIFICATION_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::verification-artifact-id must be a single decimal artifact ID"
+            exit 1
+          fi
       - name: Download the reviewed verification receipt
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:

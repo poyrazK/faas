@@ -25134,7 +25134,8 @@ WITH source AS MATERIALIZED (
     FOR SHARE OF d
 )
 UPDATE managed_postgres_restore_drill_schedules s
-SET schedule_id=sqlc.arg(new_revision)::uuid, every_seconds=sqlc.arg(every_seconds)::integer,
+SET policy_subject_id=sqlc.arg(policy_subject_id)::uuid,
+    schedule_id=sqlc.arg(new_revision)::uuid, every_seconds=sqlc.arg(every_seconds)::integer,
     check_definitions=CASE WHEN sqlc.arg(clear_checks)::boolean THEN NULL ELSE COALESCE(sqlc.narg(check_definitions)::jsonb, s.check_definitions) END,
     next_due_at=sqlc.arg(next_due_at)::timestamptz, retry_at=sqlc.arg(next_due_at)::timestamptz,
     revision_started_at=sqlc.arg(revision_started_at)::timestamptz, code='', next_action='',

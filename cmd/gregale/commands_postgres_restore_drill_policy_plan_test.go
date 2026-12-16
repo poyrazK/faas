@@ -116,6 +116,7 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 			})
 		case databaseRoute + orders + "/restore-drill-runs/check":
 			evidenceReads.Add(1)
+			mode.CompareAndSwap(6, 2) // Rebind after the initial coverage check.
 			write(evidence)
 		default:
 			t.Errorf("unexpected request %s %s", req.Method, req.URL)
@@ -204,6 +205,16 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 			t.Fatalf("coverage drift did not block before evidence reads: %d %v %s %s", exit, evidenceReads.Load(), &stdout, stderr)
 		}
 	}
+	mode.Store(6)
+	stdout.Reset()
+	stderr, restore := main.CaptureStderr(t)
+	exit := main.Run(gate)
+	restore()
+	var problem api.Problem
+	if exit != 1 || json.Unmarshal([]byte(stderr.String()), &problem) != nil ||
+		problem.Code != "restore_drill_policy_bindings_changed" || stdout.Len() != 0 || evidenceReads.Load() != 2 {
+		t.Fatalf("binding change during evidence reads did not block the gate: %d %d %s %s", exit, evidenceReads.Load(), &stdout, stderr)
+	}
 	mode.Store(3)
 	if got := plan(true, 1); got.Complete || got.Policy != nil || got.Code != "restore_drill_policy_inventory_incomplete" {
 		t.Fatalf("incomplete inventory emitted a draft: %s", &stdout)
@@ -215,7 +226,7 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 			t.Fatalf("planner hid a missing or unreadable schedule: %s", &stdout)
 		}
 	}
-	if inventoryReads.Load() != 9 {
-		t.Errorf("want one inventory read per operation, got %d", inventoryReads.Load())
+	if inventoryReads.Load() != 12 {
+		t.Errorf("want an additional inventory read before each otherwise passing verdict, got %d total reads", inventoryReads.Load())
 	}
 }

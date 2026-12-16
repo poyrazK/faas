@@ -94,6 +94,24 @@ function firstAttempt(runProducer) {
   return checkpoint;
 }
 
+test('the release gate accepts only a single verification artifact ID', () => {
+  const workflow = readFileSync(new URL('../../examples/postgres-restore-drill-gate/github-actions.yml', import.meta.url), 'utf8');
+  const steps = workflow.split(/^      - /m);
+  const validation = steps.findIndex(step => step.startsWith('name: Validate the verification artifact ID'));
+  const download = steps.findIndex(step => step.includes('artifact-ids:'));
+  assert.ok(validation >= 0 && validation < download);
+  const script = steps[validation].split(/^        run: \|\n/m)[1];
+  assert.ok(script);
+  for (const [artifactID, expectedStatus] of [['', 0], ['1234567890123456789', 0], ['12,34', 1], [' 12', 1], ['12\n34', 1]]) {
+    const result = spawnSync('bash', ['-c', script], {
+      env: { ...process.env, VERIFICATION_ARTIFACT_ID: artifactID }, encoding: 'utf8',
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, expectedStatus, JSON.stringify(artifactID));
+    if (expectedStatus) assert.match(result.stdout, /must be a single decimal artifact ID/);
+  }
+});
+
 test('a fresh runner resumes the lost admission and the release gate consumes its receipts', t => {
   const { runner, readRemote } = fixture(t);
   const checkpoint = firstAttempt(runner(1));

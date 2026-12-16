@@ -123848,26 +123848,28 @@ func (q *Queries) UpdateInstanceStateIf(ctx context.Context, db DBTX, arg Update
 const updateManagedPostgresRestoreDrillSchedule = `-- name: UpdateManagedPostgresRestoreDrillSchedule :one
 WITH source AS MATERIALIZED (
     SELECT d.id, d.account_id, d.org_id FROM managed_postgres_databases d
-    WHERE d.id=$8 AND d.account_id=$9
-      AND d.org_id IS NOT DISTINCT FROM $10::uuid
+    WHERE d.id=$9 AND d.account_id=$10
+      AND d.org_id IS NOT DISTINCT FROM $11::uuid
       AND d.state NOT IN ('deleting','deleted')
     FOR SHARE OF d
 )
 UPDATE managed_postgres_restore_drill_schedules s
-SET schedule_id=$1::uuid, every_seconds=$2::integer,
-    check_definitions=CASE WHEN $3::boolean THEN NULL ELSE COALESCE($4::jsonb, s.check_definitions) END,
-    next_due_at=$5::timestamptz, retry_at=$5::timestamptz,
-    revision_started_at=$6::timestamptz, code='', next_action='',
-    last_run_id=CASE WHEN s.check_definitions IS NULL AND $4::jsonb IS NULL THEN s.last_run_id END,
+SET policy_subject_id=$1::uuid,
+    schedule_id=$2::uuid, every_seconds=$3::integer,
+    check_definitions=CASE WHEN $4::boolean THEN NULL ELSE COALESCE($5::jsonb, s.check_definitions) END,
+    next_due_at=$6::timestamptz, retry_at=$6::timestamptz,
+    revision_started_at=$7::timestamptz, code='', next_action='',
+    last_run_id=CASE WHEN s.check_definitions IS NULL AND $5::jsonb IS NULL THEN s.last_run_id END,
     checked_run_id=NULL
 FROM source
 WHERE s.source_database_id=source.id AND s.account_id=source.account_id
   AND s.org_id IS NOT DISTINCT FROM source.org_id
-  AND s.schedule_id=$7::uuid
+  AND s.schedule_id=$8::uuid
 RETURNING s.source_database_id, s.account_id, s.org_id, s.policy_subject_id, s.schedule_id, s.every_seconds, s.expect_table, s.next_due_at, s.retry_at, s.last_run_id, s.code, s.next_action, s.check_definitions, s.checked_run_id, s.revision_started_at
 `
 
 type UpdateManagedPostgresRestoreDrillScheduleParams struct {
+	PolicySubjectID   pgtype.UUID
 	NewRevision       pgtype.UUID
 	EverySeconds      int32
 	ClearChecks       bool
@@ -123882,6 +123884,7 @@ type UpdateManagedPostgresRestoreDrillScheduleParams struct {
 
 func (q *Queries) UpdateManagedPostgresRestoreDrillSchedule(ctx context.Context, db DBTX, arg UpdateManagedPostgresRestoreDrillScheduleParams) (ManagedPostgresRestoreDrillSchedule, error) {
 	row := db.QueryRow(ctx, updateManagedPostgresRestoreDrillSchedule,
+		arg.PolicySubjectID,
 		arg.NewRevision,
 		arg.EverySeconds,
 		arg.ClearChecks,

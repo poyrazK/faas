@@ -93,6 +93,10 @@ func cmdPostgresRestoreDrillPolicy(path string) int {
 	}
 	if passedCount != len(report.Databases) {
 		report.Status, report.Code, report.Passed = "blocked", "restore_drill_policy_blocked", false
+	} else if policy.Scope != nil {
+		if err := checkRestoreDrillPolicyScope(context.Background(), client, policy); err != nil {
+			return printErr("Could not confirm restore drill policy coverage", err)
+		}
 	}
 	if jsonOutput {
 		if code := jsonOut(writeJSON(report)); code != 0 {
