@@ -261,6 +261,8 @@
       - --domain
       - build
       - --recipient-only
+      - --writes
+      - "{{ faas_seal_domain_build_writes }}"
       - --db-env
       - "{{ faas_seal_domain_db_env }}"
       - --json
