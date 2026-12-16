@@ -138,7 +138,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			fixture.backupDeletes, versions[archiveKey], data.entries[retirementKey])
 	}
 
-	if data.entries[policy+"cleanup/reclaimed-runs.json"] != nil {
+	if data.entries[policy+"cleanup/reclaimed-pages/000000000001/runs.json"] != nil {
 		t.Fatal("cleanup indexed an archive whose optional version listing failed")
 	}
 	fixture.blocked = payload
@@ -147,7 +147,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		t.Fatalf("resume should finish retirement and stop at the denied payload delete: %d %s %+v", code, stderr, fixture.backupDeletes)
 	}
 	var index map[string]json.RawMessage
-	if err := json.Unmarshal(data.entries[policy+"cleanup/reclaimed-runs.json"], &index); err != nil || index[cold.RunID] == nil {
+	if err := json.Unmarshal(data.entries[policy+"cleanup/reclaimed-pages/000000000001/runs.json"], &index); err != nil || index[cold.RunID] == nil {
 		t.Fatalf("guarded apply did not index the empty historical archive: %v", err)
 	}
 	coldReads := fixture.reads[coldReceiptKey]

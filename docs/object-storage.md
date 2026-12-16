@@ -1260,8 +1260,8 @@ incomplete. A full preview is bounded to 4,096 active runs and 512,000
 distinct payload proofs. A payload reused by several manifests counts once
 when its key, version, size, and checksum agree. Cleanup planning checks all
 live references to the selected backup's payload keys and inventories those
-keys. A policy with too much distinct evidence for a full preview can still
-plan cleanup for an individual eligible run. The preview uses destination
+keys. A policy that exceeds the active-run or distinct-evidence limit for a
+full preview can still plan cleanup for an individual eligible run. The preview uses destination
 reads only and estimates payloads visible in the inventory. Versions,
 delete markers, and provider retention policies affect the bytes that a
 cleanup can reclaim.

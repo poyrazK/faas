@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,11 +65,21 @@ func (s *cleanupRetryStore) OpenNullVersionRange(_ context.Context, _, etag stri
 	return io.NopCloser(bytes.NewReader(s.payload[offset:end])), s.etag, nil
 }
 
-func (s *cleanupRetryStore) ListVersions(_ context.Context, prefix, _ string, _ s3backup.VersionCursor) (s3backup.VersionPage, error) {
+func (s *cleanupRetryStore) ListVersions(_ context.Context, prefix, delimiter string, _ s3backup.VersionCursor) (s3backup.VersionPage, error) {
 	if s.blocked[prefix] {
 		return s3backup.VersionPage{}, errors.New("test archive listing denied")
 	}
-	return s3backup.VersionPage{}, nil
+	var page s3backup.VersionPage
+	if delimiter == "/" {
+		for key := range s.records {
+			tail, found := strings.CutPrefix(key, prefix)
+			directory, _, grouped := strings.Cut(tail, "/")
+			if found && grouped {
+				page.Prefixes = append(page.Prefixes, prefix+directory+"/")
+			}
+		}
+	}
+	return page, nil
 }
 
 func newCleanupRetryJournal(t *testing.T) (*cleanupRetryStore, bucketBackupVersionCleanupJournal) {
@@ -162,5 +173,57 @@ func TestBucketBackupArchiveIndexMovesPastDeniedListings(t *testing.T) {
 	index, err = readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
 	if err != nil || len(index.runs) != 1 || index.runs[last.RunID] != last {
 		t.Fatalf("second batch did not reach the empty archive: %v %v", index.runs, err)
+	}
+}
+
+func TestBucketBackupArchiveIndexRollsOverWhileReadingLegacyRecords(t *testing.T) {
+	store, journal := newCleanupRetryJournal(t)
+	run := func(i int) bucketBackupRetentionRun {
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", i)
+		return bucketBackupRetentionRun{
+			RunID: id, BackupID: bucketBackupPolicyID(journal.policy, id), State: "retired",
+			CapturedAt: time.Unix(1, 0).UTC(), ManifestSHA256: bucketBackupDigest(nil),
+			ManifestVersionID: "original", ArchiveVersionID: "archived",
+		}
+	}
+	legacy := run(1)
+	raw, err := json.Marshal(map[string]bucketBackupRetentionRun{legacy.RunID: legacy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyKey := bucketBackupRetiredIndexKey(journal.policy)
+	store.records[legacyKey] = raw
+	index, err := readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+	if err != nil || index.runs[legacy.RunID] != legacy {
+		t.Fatalf("missing legacy index record: %v", err)
+	}
+
+	first := make([]bucketBackupRetentionRun, bucketBackupRetiredIndexPageRuns-1)
+	for i := range first {
+		first[i] = run(i + 2)
+	}
+	if err := journal.saveRetiredIndex(t.Context(), index, first); err != nil {
+		t.Fatal(err)
+	}
+	index, err = readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+	if err != nil || index.lastPage != 1 {
+		t.Fatalf("missing first page: %v", err)
+	}
+	added := []bucketBackupRetentionRun{run(len(first) + 2), run(len(first) + 3)}
+	if err := journal.saveRetiredIndex(t.Context(), index, append([]bucketBackupRetentionRun{legacy, first[0]}, added...)); err != nil {
+		t.Fatal(err)
+	}
+	index, err = readBucketBackupRetiredIndex(t.Context(), store, journal.policy)
+	if err != nil || index.lastPage != 2 || len(index.runs) != len(first)+len(added)+1 ||
+		index.runs[legacy.RunID] != legacy || index.runs[added[1].RunID] != added[1] || !bytes.Equal(store.records[legacyKey], raw) {
+		t.Fatalf("rollover lost records or rewrote the legacy index: page %d, runs %d (%v)", index.lastPage, len(index.runs), err)
+	}
+	key := bucketBackupRetiredPageKey(journal.policy, 1)
+	fullPage := bytes.Clone(store.records[key])
+	if err := journal.saveRetiredIndex(t.Context(), index, []bucketBackupRetentionRun{run(len(first) + 4)}); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(store.records[key], fullPage) {
+		t.Fatal("appending to the tail rewrote a full index page")
 	}
 }

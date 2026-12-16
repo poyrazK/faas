@@ -18,6 +18,7 @@ import (
 type archivedBackupTestStore struct {
 	largeBackupStore
 	runPrefixes []string
+	payloads    map[string][]s3backup.ListedObject
 }
 
 func (store archivedBackupTestStore) List(_ context.Context, prefix, delimiter, cursor string) (s3backup.ListPage, error) {
@@ -36,7 +37,15 @@ func (store archivedBackupTestStore) List(_ context.Context, prefix, delimiter, 
 	if !strings.HasSuffix(prefix, "/objects/") {
 		return s3backup.ListPage{}, fmt.Errorf("unexpected list prefix %q", prefix)
 	}
-	return s3backup.ListPage{}, nil
+	return s3backup.ListPage{Objects: store.payloads[prefix]}, nil
+}
+
+func (store archivedBackupTestStore) Head(_ context.Context, key string) (s3backup.ObjectIdentity, error) {
+	raw, found := store.current[key]
+	if !found {
+		return s3backup.ObjectIdentity{}, s3backup.ErrMissing
+	}
+	return s3backup.ObjectIdentity{ETag: cleanupRetryETag(raw), SizeBytes: int64(len(raw))}, nil
 }
 
 func TestBucketBackupRetentionDoesNotExhaustBudgetOnRetiredHistory(t *testing.T) {
@@ -111,5 +120,88 @@ func TestBucketBackupRetentionDoesNotExhaustBudgetOnRetiredHistory(t *testing.T)
 	}
 	if !maps.Equal(states, map[string]int{"retired": bucketBackupRetentionMaxRuns + 1, "retained": 1}) {
 		t.Fatalf("unexpected retention states: %v", states)
+	}
+}
+
+func TestBucketBackupRetentionPlansAbovePreviewRunLimit(t *testing.T) {
+	const name = "large-policy"
+	now := time.Now().UTC()
+	policy := bucketBackupPolicy{
+		Version: bucketBackupVersion, APIBase: "https://api.example.com",
+		App: "demo", Bucket: uuid.NewString(), Prefix: "docs/",
+	}
+	store := archivedBackupTestStore{
+		largeBackupStore: largeBackupStore{current: map[string][]byte{}},
+		payloads:         make(map[string][]s3backup.ListedObject),
+	}
+	save := func(key string, value any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.current[key] = raw
+		return raw
+	}
+	policyKey := bucketBackupPolicyKey(name)
+	save(policyKey+"policy.json", policy)
+
+	const oldestRunID = "00000000-0000-4000-8000-000000000001"
+	oldestID := bucketBackupPolicyID(name, oldestRunID)
+	exclusive := bucketBackupObject{
+		Key: "docs/exclusive", Source: bucketSyncRemoteObject{ETag: `"exclusive"`, SizeBytes: 1},
+		SHA256: bucketBackupDigest([]byte("x")),
+	}
+	shared := bucketBackupObject{
+		Key: "docs/shared", Source: bucketSyncRemoteObject{ETag: `"shared"`, SizeBytes: 1},
+		SHA256: bucketBackupDigest([]byte("y")),
+	}
+	for i, object := range []bucketBackupObject{exclusive, shared} {
+		key := bucketBackupPayloadKey(oldestID, object)
+		prefix := bucketBackupNamespace + oldestID + "/objects/"
+		store.current[key] = []byte{"xy"[i]}
+		store.payloads[prefix] = append(store.payloads[prefix], s3backup.ListedObject{Key: key, SizeBytes: 1})
+	}
+
+	for i := range bucketBackupRetentionMaxRuns + 1 {
+		runID := fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+		id := bucketBackupPolicyID(name, runID)
+		manifest := bucketBackupManifest{
+			Version: bucketBackupVersion, ID: id, App: policy.App, Bucket: policy.Bucket, Prefix: policy.Prefix,
+			PlanSHA256: bucketBackupDigest([]byte(runID)), Objects: []bucketBackupObject{},
+		}
+		if i == 0 {
+			manifest.Objects = []bucketBackupObject{exclusive, shared}
+		} else if i == bucketBackupRetentionMaxRuns {
+			// The reference is deliberately in the run beyond the old cap.
+			borrowed := shared
+			borrowed.PayloadBackupID = oldestID
+			manifest.Version, manifest.Incremental = bucketBackupIncrementalVersion, true
+			manifest.Objects = []bucketBackupObject{borrowed}
+		}
+		key := bucketBackupManifestKey(id)
+		raw := save(key, manifest)
+		receipt := bucketBackupVerifiedRun{
+			bucketBackupReceipt: bucketBackupReceipt{
+				ID: id, ManifestKey: key, ManifestSHA256: bucketBackupDigest(raw), ObjectCount: len(manifest.Objects),
+			},
+			RunID: runID, CapturedAt: now.Add(time.Duration(i-bucketBackupRetentionMaxRuns) * time.Second),
+			VerifiedAt: now, Transfer: transferStatsForBucketBackup(manifest),
+		}
+		runPrefix := policyKey + "runs/" + runID + "/"
+		store.runPrefixes = append(store.runPrefixes, runPrefix)
+		save(runPrefix+"verified.json", receipt)
+		if i == bucketBackupRetentionMaxRuns {
+			save(policyKey+"latest.json", receipt)
+		}
+	}
+
+	report, err := previewBucketBackupRetention(t.Context(), store, name, 1, 0, now, bucketBackupRetentionScanOptions{})
+	if err != nil || report.Complete || len(report.Runs) != bucketBackupRetentionMaxRuns {
+		t.Fatalf("whole-policy preview should preserve its run budget: %v %v", report.Issues, err)
+	}
+	plan, err := planBucketBackupCleanup(t.Context(), store, bucketBackupDestination{}, name, oldestID, 1, 0, bucketBackupRetentionScanOptions{})
+	if err != nil || len(plan.Payloads) != 1 || plan.Payloads[0].Key != bucketBackupPayloadKey(oldestID, exclusive) {
+		t.Fatalf("expected only the unshared payload in the cleanup plan: %+v (%v)", plan, err)
 	}
 }

@@ -206,9 +206,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 	}
 	if scan.Versioned && policy.Guarded {
 		// The index only avoids redundant reads of already reclaimed archives.
-		indexCtx, cancel := bucketBackupRetiredIndexContext(ctx)
-		report.archiveIndex, _ = readBucketBackupRetiredIndex(indexCtx, target, name)
-		cancel()
+		report.archiveIndex, _ = readBucketBackupRetiredIndex(ctx, target, name)
 	}
 	runIDs, inventoryErr := listBucketBackupRetentionRuns(ctx, target, base, scan.Versioned)
 	report.observe("run inventory", inventoryErr)

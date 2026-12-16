@@ -250,7 +250,9 @@ scan:
 			if run == nil {
 				break scan
 			}
-			if run.State != "retired" && run.State != "abandoned" {
+			// A whole-policy preview has a run budget. For selected cleanup,
+			// inspect every live run after filtering to the reviewed keys.
+			if scope == nil && run.State != "retired" && run.State != "abandoned" {
 				activeRuns++
 				if activeRuns > bucketBackupRetentionMaxRuns {
 					report.observe("backup run inventory", fmt.Errorf("inventory exceeds the limit of %d active runs", bucketBackupRetentionMaxRuns))

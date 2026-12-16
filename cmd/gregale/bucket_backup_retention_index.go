@@ -9,47 +9,137 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/s3backup"
 )
 
-const bucketBackupRetiredIndexMax = 16 << 20
+const (
+	bucketBackupRetiredIndexMax      = 16 << 20
+	bucketBackupRetiredIndexPageRuns = 512
+	bucketBackupRetiredIndexStepTime = 2 * time.Second
+	bucketBackupRetiredIndexReadTime = 20 * time.Second
+)
 
 type bucketBackupRetiredIndex struct {
-	runs map[string]bucketBackupRetentionRun
-	etag string
+	runs        map[string]bucketBackupRetentionRun
+	lastPage    int
+	pagesListed bool
 }
 
 func bucketBackupRetiredIndexKey(name string) string {
 	return bucketBackupPolicyKey(name) + "cleanup/reclaimed-runs.json"
 }
 
-func readBucketBackupRetiredIndex(ctx context.Context, target bucketBackupRecordReader, name string) (bucketBackupRetiredIndex, error) {
-	runs, etag, err := readBucketBackupRecord[map[string]bucketBackupRetentionRun](ctx, target,
-		bucketBackupRetiredIndexKey(name), bucketBackupRetiredIndexMax)
+func bucketBackupRetiredPagesPrefix(name string) string {
+	return bucketBackupPolicyKey(name) + "cleanup/reclaimed-pages/"
+}
+
+func bucketBackupRetiredPageDirectory(page int) string {
+	return fmt.Sprintf("%012d/", page)
+}
+
+func bucketBackupRetiredPageKey(name string, page int) string {
+	return bucketBackupRetiredPagesPrefix(name) + bucketBackupRetiredPageDirectory(page) + "runs.json"
+}
+
+// Group versions by page directory so updates to the tail do not add listing rows.
+func listBucketBackupRetiredPages(ctx context.Context, target bucketBackupRetentionReader, name string) ([]int, error) {
+	prefix := bucketBackupRetiredPagesPrefix(name)
+	var pages []int
+	seen := make(map[int]bool)
+	err := walkBucketBackupRetentionVersionPages(ctx, target, prefix, "/", func(page s3backup.VersionPage) error {
+		if len(page.Objects) != 0 {
+			return errors.New("unexpected reclaimed backup index object")
+		}
+		for _, group := range page.Prefixes {
+			directory, ok := strings.CutPrefix(group, prefix)
+			number, err := strconv.Atoi(strings.TrimSuffix(directory, "/"))
+			if !ok || err != nil || number < 1 || directory != bucketBackupRetiredPageDirectory(number) || seen[number] {
+				return errors.New("unexpected or repeated reclaimed backup index page")
+			}
+			pages = append(pages, number)
+			seen[number] = true
+		}
+		return nil
+	})
+	slices.Sort(pages)
+	return pages, err
+}
+
+type bucketBackupRetiredIndexPage struct {
+	runs map[string]bucketBackupRetentionRun
+	etag string
+}
+
+func readBucketBackupRetiredIndexPage(ctx context.Context, target bucketBackupRecordReader, name string, number int) (bucketBackupRetiredIndexPage, error) {
+	key := bucketBackupRetiredIndexKey(name)
+	if number != 0 {
+		key = bucketBackupRetiredPageKey(name, number)
+	}
+	runs, etag, err := readBucketBackupRecord[map[string]bucketBackupRetentionRun](ctx, target, key, bucketBackupRetiredIndexMax)
 	if errors.Is(err, s3backup.ErrMissing) {
-		return bucketBackupRetiredIndex{}, nil
+		return bucketBackupRetiredIndexPage{}, nil
 	}
 	if err != nil {
-		return bucketBackupRetiredIndex{}, fmt.Errorf("read reclaimed backup index: %w", err)
+		return bucketBackupRetiredIndexPage{}, fmt.Errorf("read reclaimed backup index: %w", err)
 	}
 	for id, run := range runs {
 		if !validBucketUploadID(id) || run.RunID != id || run.BackupID != bucketBackupPolicyID(name, id) ||
 			run.State != "retired" || run.CapturedAt.IsZero() || run.SnapshotSHA256 != "" ||
 			!validBucketFileHash(run.ManifestSHA256) || !s3backup.ValidVersionID(run.ManifestVersionID) ||
 			!s3backup.ValidVersionID(run.ArchiveVersionID) {
-			return bucketBackupRetiredIndex{}, errors.New("invalid run in reclaimed backup index")
+			return bucketBackupRetiredIndexPage{}, errors.New("invalid run in reclaimed backup index")
 		}
 	}
-	if runs == nil || !s3backup.ValidExactETag(etag) {
-		return bucketBackupRetiredIndex{}, errors.New("invalid reclaimed backup index")
+	if runs == nil || !s3backup.ValidExactETag(etag) || number != 0 && len(runs) > bucketBackupRetiredIndexPageRuns {
+		return bucketBackupRetiredIndexPage{}, errors.New("invalid reclaimed backup index")
 	}
-	return bucketBackupRetiredIndex{runs: runs, etag: etag}, nil
+	return bucketBackupRetiredIndexPage{runs: runs, etag: etag}, nil
 }
 
-func bucketBackupRetiredIndexContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	budget := 2 * time.Second
+// Keep reading legacy entries during upgrades. A failed page read falls back
+// to the authoritative records for the runs absent from the index.
+func readBucketBackupRetiredIndex(ctx context.Context, target bucketBackupRetentionReader, name string) (bucketBackupRetiredIndex, error) {
+	ctx, cancel := bucketBackupRetiredIndexContext(ctx, bucketBackupRetiredIndexReadTime)
+	defer cancel()
+	listCtx, stopListing := context.WithTimeout(ctx, bucketBackupRetiredIndexStepTime)
+	pages, listErr := listBucketBackupRetiredPages(listCtx, target, name)
+	stopListing()
+	index := bucketBackupRetiredIndex{runs: make(map[string]bucketBackupRetentionRun), pagesListed: listErr == nil}
+	if len(pages) > 0 {
+		index.lastPage = pages[len(pages)-1]
+		slices.Reverse(pages)
+	}
+	type readResult struct {
+		page bucketBackupRetiredIndexPage
+		err  error
+	}
+	errs := []error{listErr}
+	for batch := range slices.Chunk(append(pages, 0), bucketBackupRetentionParallelism) {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
+		batchCtx, stop := context.WithTimeout(ctx, bucketBackupRetiredIndexStepTime)
+		results := readBucketBackupRetentionBatch(batch, func(number int) readResult {
+			page, err := readBucketBackupRetiredIndexPage(batchCtx, target, name, number)
+			return readResult{page: page, err: err}
+		})
+		stop()
+		for _, result := range results {
+			maps.Copy(index.runs, result.page.runs)
+			if result.err != nil {
+				errs = append(errs, result.err)
+			}
+		}
+	}
+	return index, errors.Join(errs...)
+}
+
+func bucketBackupRetiredIndexContext(ctx context.Context, budget time.Duration) (context.Context, context.CancelFunc) {
 	if deadline, ok := ctx.Deadline(); ok {
 		budget = min(budget, time.Until(deadline)/10)
 	}
@@ -62,7 +152,7 @@ func (j bucketBackupVersionCleanupJournal) warmRetiredIndex(ctx context.Context,
 	if len(report.reclaimed) == 0 && len(report.archiveIndexCandidates) == 0 {
 		return
 	}
-	warmCtx, cancel := bucketBackupRetiredIndexContext(ctx)
+	warmCtx, cancel := bucketBackupRetiredIndexContext(ctx, bucketBackupRetiredIndexStepTime)
 	defer cancel()
 	reclaimed := report.reclaimed
 	candidates := j.nextRetiredIndexCandidates(warmCtx, report.archiveIndexCandidates)
@@ -134,26 +224,68 @@ func (j bucketBackupVersionCleanupJournal) saveRetiredIndex(ctx context.Context,
 	if len(reclaimed) == 0 {
 		return nil
 	}
-	runs := make(map[string]bucketBackupRetentionRun, len(index.runs)+len(reclaimed))
-	maps.Copy(runs, index.runs)
-	for _, run := range reclaimed {
-		runs[run.RunID] = run
+	pageNumber := max(1, index.lastPage)
+	if !index.pagesListed {
+		pages, err := listBucketBackupRetiredPages(ctx, j.store, j.policy)
+		if err != nil {
+			return err
+		}
+		if len(pages) > 0 {
+			pageNumber = pages[len(pages)-1]
+		}
 	}
-	raw, err := json.Marshal(runs)
+	page, err := readBucketBackupRetiredIndexPage(ctx, j.store, j.policy, pageNumber)
+	if err != nil {
+		return err
+	}
+
+	pending := make([]bucketBackupRetentionRun, 0, len(reclaimed))
+	added := make(map[string]bool)
+	for _, run := range reclaimed {
+		if _, known := index.runs[run.RunID]; known {
+			continue
+		}
+		if _, known := page.runs[run.RunID]; known || added[run.RunID] {
+			continue
+		}
+		added[run.RunID] = true
+		pending = append(pending, run)
+	}
+	for len(pending) > 0 {
+		count := min(len(pending), bucketBackupRetiredIndexPageRuns-len(page.runs))
+		if count > 0 {
+			if page.runs == nil {
+				page.runs = make(map[string]bucketBackupRetentionRun, count)
+			}
+			for _, run := range pending[:count] {
+				page.runs[run.RunID] = run
+			}
+			if err := j.saveRetiredIndexPage(ctx, pageNumber, page); err != nil {
+				return err
+			}
+			pending = pending[count:]
+		}
+		pageNumber++
+		page = bucketBackupRetiredIndexPage{}
+	}
+	return nil
+}
+
+func (j bucketBackupVersionCleanupJournal) saveRetiredIndexPage(ctx context.Context, number int, page bucketBackupRetiredIndexPage) error {
+	raw, err := json.Marshal(page.runs)
 	if err != nil {
 		return err
 	}
 	if len(raw) > bucketBackupRetiredIndexMax {
-		return nil
+		return errors.New("reclaimed backup index page exceeds its record limit")
 	}
 	if err := j.checkGuard(ctx); err != nil {
 		return err
 	}
-	key := bucketBackupRetiredIndexKey(j.policy)
-	putErr := j.putRecord(ctx, key, index.etag, raw)
-	confirmed, err := readBucketBackupRetiredIndex(ctx, j.store, j.policy)
-	if err != nil || !maps.Equal(confirmed.runs, runs) {
-		return errors.Join(putErr, err, errors.New("could not confirm the reclaimed backup index"))
+	putErr := j.putRecord(ctx, bucketBackupRetiredPageKey(j.policy, number), page.etag, raw)
+	confirmed, err := readBucketBackupRetiredIndexPage(ctx, j.store, j.policy, number)
+	if err != nil || !maps.Equal(confirmed.runs, page.runs) {
+		return errors.Join(putErr, err, errors.New("could not confirm the reclaimed backup index page"))
 	}
 	return nil
 }
