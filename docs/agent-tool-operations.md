@@ -62,7 +62,7 @@ Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
 
-Apply migrations through `20261216172500000_agent_inbox_reply_lifecycle.sql`
+Apply migrations through `20261216174414070_agent_inbox_reply_lifecycle.sql`
 before upgrading API replicas. Once all writers are upgraded, a deferred
 call reserves its result message ID before dispatch. Queue and worker pool
 writes check the same ID before committing. A conflicting batch fails as a

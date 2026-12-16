@@ -1,4 +1,4 @@
--- filename: 20261216144000000_agent_inbox_payloads.sql
+-- filename: 20261216174414013_agent_inbox_payloads.sql
 -- migration-compat: expand
 -- ADR-20261030125501. Realtime history and the trigger ledger carry only
 -- a random reference. The account-domain envelope stays on the control plane.

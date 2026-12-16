@@ -1,4 +1,4 @@
--- filename: 20261216172500000_agent_inbox_reply_lifecycle.sql
+-- filename: 20261216174414070_agent_inbox_reply_lifecycle.sql
 -- migration-compat: expand
 -- Keep a terminal receipt beyond realtime history retention. Pending delivery
 -- links are also the source of ownership for calls accepted before upgrades.

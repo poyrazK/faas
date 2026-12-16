@@ -1,4 +1,4 @@
--- filename: 20261216164000000_agent_inbox_calls.sql
+-- filename: 20261216174414049_agent_inbox_calls.sql
 -- migration-compat: expand
 -- A hosted operation that replies later owns its wire ID before dispatch.
 -- Store the grant's identity and a fingerprint, never the URL or arguments.
