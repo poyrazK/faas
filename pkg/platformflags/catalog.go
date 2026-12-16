@@ -117,6 +117,11 @@ const (
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
 
+	// FlagExperimentAICost releases the ai_cost experiment metric kind and
+	// the AI cost guardrail (ADR-20261215190241 §6). Off, apid refuses both;
+	// experiments that already use them keep running.
+	FlagExperimentAICost = "flag_experiment_ai_cost"
+
 	// EdgeFlags releases gateway-evaluated variant routing of customer flags
 	// (ADR-20261124212701): apid accepts edge routes, the gateway applies
 	// them. Off, the gateway serves requests unchanged.
@@ -587,6 +592,16 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+	},
+	{
+		Key:   FlagExperimentAICost,
+		Label: "Experiment AI cost",
+		Description: "Release the ai_cost experiment metric (mean AI gateway cost per exposed customer, lower is better) and the opt-in AI cost guardrail. " +
+			"Off, creating an experiment with either is refused; running ones keep their metric and guardrail.",
+		ADR:        "ADR-20261215190241",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:   EdgeFlags,

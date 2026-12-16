@@ -769,9 +769,15 @@ on top of its per-run price
   and admitted usage price. Exported invoices get "row units of export on plan
   pro" at the usage price and "included row units of export on plan pro" at 0.
   A run credit can credit the run's whole charge, units included.
-- **Release gate.** Usage features need the same
-  `product_control_plan_pricing_enabled` setting as included starts, because an
-  earlier apid would neither reserve nor bill units.
+- **Release gate.** Usage features need their own
+  `product_control_usage_pricing_enabled` setting as well as
+  `product_control_plan_pricing_enabled`
+  ([amendment 1](../adr/20261216100339-product-control-usage-pricing.md#amendment-1-2026-12-16-a-release-gate-of-its-own)).
+  Without it the publication is refused with 409
+  `product_usage_pricing_unavailable`. Enable it only once every apid replica
+  runs the release that reserves and bills units: an earlier apid would admit
+  such starts at the per-run price only. The plan pricing setting alone is not
+  enough, because it may have been on since plan fees shipped.
 
 ### Free trials
 
