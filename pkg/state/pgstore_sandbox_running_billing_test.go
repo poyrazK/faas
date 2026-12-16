@@ -100,6 +100,20 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 		t.Fatalf("cursor metered %d, shadow %d, billed %d", metered, shadowed, billed)
 	}
 
+	// Use is dated by the frame that reported it, not by the sweep: a frame
+	// from two days ago bills into its own minute.
+	if _, err := pool.Exec(ctx, `UPDATE sandbox_session_usage SET billable_mb_ms=billable_mb_ms+$2, updated_at=now() - interval '2 days'
+		WHERE sandbox_id=$1::uuid`, sessionID, 512*1000); err != nil {
+		t.Fatal(err)
+	}
+	meter(api.SandboxRunningBillingLive)
+	var late int64
+	if err := pool.QueryRow(ctx, `SELECT coalesce(sum(mb_seconds), 0) FROM usage_minutes
+		WHERE sandbox_id=$1::uuid AND minute = (SELECT date_trunc('minute', updated_at) FROM sandbox_session_usage WHERE sandbox_id=$1::uuid)`,
+		sessionID).Scan(&late); err != nil || late != 512 {
+		t.Fatalf("late frame billed %d MB-s in its minute, %v; want 512", late, err)
+	}
+
 	// The account's month usage counts the session under its own subject.
 	usage, err := store.UsageByMonth(ctx, account.ID, time.Now().UTC())
 	if err != nil {
@@ -107,12 +121,12 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 	}
 	var found bool
 	for _, u := range usage {
-		if u.AppID == sessionID && u.MBSeconds == 512*15 {
+		if u.AppID == sessionID && u.MBSeconds >= 512*15 {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("month usage %+v lacks the session's %d MB-s", usage, 512*15)
+		t.Fatalf("month usage %+v lacks the session's %d+ MB-s", usage, 512*15)
 	}
 }
 

@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS sandbox_running_shadow_usage (
 COMMENT ON TABLE sandbox_running_shadow_usage IS
     'ADR-20261214155209 amendment 1: billable sandbox MB-seconds metered while sandbox_running_billing_mode was shadow; never billed. apid is the only writer.';
 
+
+-- Sessions already measured start metered at their current use, so a session
+-- paused before this release is never billed for its past use when it
+-- resumes (whole MB-seconds; the remainder is metered with its next use).
+INSERT INTO sandbox_session_billing (sandbox_id, account_id, metered_mb_ms)
+SELECT sandbox_id, account_id, (billable_mb_ms / 1000) * 1000 FROM sandbox_session_usage
+ON CONFLICT (sandbox_id) DO NOTHING;
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 DROP TABLE IF EXISTS sandbox_running_shadow_usage;

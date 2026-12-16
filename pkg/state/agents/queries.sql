@@ -3397,12 +3397,14 @@ SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_billing'))::boolean A
 -- ADR-20261214155209 amendment 1: meters each session's billable use not yet
 -- metered, in whole MB-seconds (the remainder waits for the next pass), under
 -- the billing mode in effect: off advances the cursor only, shadow adds it to
--- the account's shadow month, live writes it into the current minute's
--- usage_minutes row of meter_kind 'sandbox', scaled by the conversion
--- factor. Use measured under one mode is never metered again under another.
--- Sessions with no frame in the last week were metered before.
+-- the account's shadow month, live writes it into the usage_minutes row of
+-- meter_kind 'sandbox' for the minute of the frame that reported it, scaled
+-- by the conversion factor: use is dated when it was measured, not when the
+-- sweep ran, so it counts in its own month. Use measured under one mode is
+-- never metered again under another. Sessions with no frame in the last
+-- week were metered before (the migration seeded older ones' cursors).
 WITH due AS (
-  SELECT u.sandbox_id, u.account_id,
+  SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
          ((u.billable_mb_ms - coalesce(b.metered_mb_ms, 0)) / 1000) * 1000 AS delta_mb_ms
     FROM sandbox_session_usage u
     LEFT JOIN sandbox_session_billing b ON b.sandbox_id = u.sandbox_id
@@ -3423,15 +3425,15 @@ WITH due AS (
   RETURNING sandbox_id
 ), shadow AS (
   INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
-  SELECT account_id, date_trunc('month', now() AT TIME ZONE 'UTC')::date,
+  SELECT account_id, date_trunc('month', minute AT TIME ZONE 'UTC')::date,
          sum(delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint)::bigint, now()
     FROM due WHERE sqlc.arg(mode)::text = 'shadow'
-   GROUP BY account_id
+   GROUP BY 1, 2
   ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
   RETURNING account_id
 ), billed AS (
   INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
-  SELECT account_id, sandbox_id, date_trunc('minute', now()),
+  SELECT account_id, sandbox_id, minute,
          delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint, 'sandbox', sandbox_id
     FROM due WHERE sqlc.arg(mode)::text = 'live'
   ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
