@@ -205,6 +205,12 @@ type updateSandboxArgs struct {
 	VolumeGB     *int   `json:"volume_gb,omitempty" jsonschema:"Grow a persistent session's volume to this many GB"`
 }
 
+type resumeSandboxArgs struct {
+	SandboxID string `json:"sandbox_id" jsonschema:"Paused persistent session to resume"`
+	// ADR-20261209094558 amendment 1: only the owner accepts losing writes.
+	AcceptOlderVolumeVersions bool `json:"accept_older_volume_versions,omitempty" jsonschema:"Only after a resume was refused with sandbox_volume_version_behind and the user agreed: boot from the named volume's newest stored version without the session's memory, losing what it wrote since"`
+}
+
 type forkSandboxArgs struct {
 	SandboxID string            `json:"sandbox_id" jsonschema:"Running or paused persistent session to fork"`
 	Count     int               `json:"count,omitempty" jsonschema:"Forks to start, 1 (default) to the plan's SandboxForkMax"`
@@ -725,11 +731,11 @@ func (m *management) pauseSandbox(ctx context.Context, a sandboxArgs) (any, erro
 	return projectSandbox(sb), nil
 }
 
-func (m *management) resumeSandbox(ctx context.Context, a sandboxArgs) (any, error) {
+func (m *management) resumeSandbox(ctx context.Context, a resumeSandboxArgs) (any, error) {
 	if err := validateSegment(a.SandboxID, "sandbox_id"); err != nil {
 		return nil, err
 	}
-	sb, err := m.client.ResumeSandbox(ctx, a.SandboxID)
+	sb, err := m.client.ResumeSandboxWith(ctx, a.SandboxID, api.ResumeSandboxRequest{AcceptOlderVolumeVersions: a.AcceptOlderVolumeVersions})
 	if err != nil {
 		return nil, err
 	}

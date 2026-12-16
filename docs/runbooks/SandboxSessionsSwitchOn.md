@@ -218,6 +218,8 @@ to refuse new placements.
   `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
   `ready`, an action with `screenshot: true` keeps a JPEG, and
   `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`

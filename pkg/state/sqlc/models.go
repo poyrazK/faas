@@ -15143,6 +15143,27 @@ type ProductControlBillingDocument struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type ProductControlCreditNoteExport struct {
+	DocumentID           pgtype.UUID
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	TenantID             pgtype.UUID
+	Period               string
+	StatementID          pgtype.UUID
+	Provider             string
+	ProviderInvoiceID    string
+	Livemode             bool
+	Currency             string
+	Status               string
+	ProviderCreditNoteID string
+	InvoiceLineID        string
+	AmountMinor          int64
+	TotalMinor           int64
+	CustomerBalanceMinor int64
+	CreatedAt            pgtype.Timestamptz
+	CompletedAt          pgtype.Timestamptz
+}
+
 type ProductControlCustomer struct {
 	AccountID          pgtype.UUID
 	AppID              pgtype.UUID

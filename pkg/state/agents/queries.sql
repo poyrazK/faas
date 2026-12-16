@@ -3110,6 +3110,17 @@ SELECT a.volume_id::text AS volume_id, v.name, a.mode, coalesce(a.version_id::te
  WHERE a.session_id=sqlc.arg(session_id)::text::uuid
  ORDER BY a.position;
 
+-- name: CountSandboxSessionsVolumeBehind :one
+-- Paused writers whose resume waits for the owner to accept an older named
+-- volume version (ADR-20261209094558 amendment 1): the sessions
+-- SandboxResumeVolumeBehind answers true for, counted for agentd's gauge.
+SELECT count(DISTINCT a.session_id)::bigint AS sessions
+  FROM sandbox_session_volume_attachments a
+  JOIN sandbox_sessions s ON s.id = a.session_id
+ WHERE s.state = 'paused' AND a.mode = 'rw'
+   AND a.pause_version_missing_at <= now() - make_interval(secs => sqlc.arg(wait_seconds)::double precision)
+   AND (a.older_version_accepted_at IS NULL OR a.older_version_accepted_at < a.pause_version_missing_at);
+
 -- name: SandboxResumeVolumeBehind :one
 -- Whether a paused writer's resume would boot without its capture from an
 -- older version than the pause's node holds: a written volume's pauses

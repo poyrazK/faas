@@ -141,10 +141,11 @@ def _is_live(view: Dict[str, Any]) -> bool:
     return view.get("state") in _LIVE and not view.get("close_requested_at")
 
 
-def _resume_if_paused(conn: Connection) -> None:
-    """Asks for a paused persistent session's resume; wait_ready then waits for it."""
+def _resume_if_paused(conn: Connection, accept_older_volume_versions: bool = False) -> None:
+    """Asks for a paused persistent session's resume; wait_ready then waits for it, or raises if it is refused."""
     if conn.read().get("state") in ("paused", "pausing"):
-        conn.control("POST", "/resume")
+        conn.resume_asked = True
+        conn.control("POST", "/resume", json_body={"accept_older_volume_versions": True} if accept_older_volume_versions else {})
 
 
 def _check_id(sandbox_id: str) -> None:
@@ -427,14 +428,20 @@ class Sandbox:
         port_visibility: str = "private",
         ready_timeout: float = 120.0,
         transport: Optional[Transport] = None,
+        accept_older_volume_versions: bool = False,
     ) -> "Sandbox":
         """Connects to a live session; its token is re-minted with your API key.
 
         A paused persistent session is resumed first, as E2B's connect does.
+        Gregale only: accept_older_volume_versions resumes a paused session
+        whose named volume's newer copy was lost with its node from the
+        volume's newest stored version, without its memory; without it that
+        resume raises VolumeVersionBehindException (ADR-20261209094558
+        amendment 1).
         """
         _check_id(sandbox_id)
         conn = Connection(_ApiOpts(api_key, api_base, request_timeout, transport).api(), sandbox_id, envs, ready_timeout)
-        _resume_if_paused(conn)
+        _resume_if_paused(conn, accept_older_volume_versions)
         conn.wait_ready()
         sandbox = cls(_conn=conn, port_visibility=port_visibility)
         for p in sandbox._list_ports():
