@@ -255,7 +255,8 @@ func TenantStatementInvoice(statement state.PlatformTenantStatement, cards ...st
 // waived, failed, cancelled and unresolved runs are never invoiced. Runs
 // admitted at price 0, such as included starts, keep a line of their own,
 // the month's plan fee is its own base fee item, and a statement that
-// charges nothing is not invoiced (ADR-20261021154511).
+// charges nothing is not invoiced (ADR-20261021154511). A usage-priced
+// line's units are items of their own (ADR-20261216100339).
 func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementInvoice, error) {
 	inv := StatementInvoice{Currency: doc.Currency}
 	if doc.Kind != "statement" || doc.Snapshot == nil {
@@ -268,6 +269,9 @@ func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementIn
 	for _, line := range doc.Snapshot.Lines {
 		key := invoiceLineKey{price: line.UnitPriceMillicents, label: fmt.Sprintf("successful %s runs on plan %s", line.Feature, line.Plan)}
 		if err := inv.add(key, line.Succeeded, lines); err != nil {
+			return inv, err
+		}
+		if err := addProductUnitLines(&inv, line, lines); err != nil {
 			return inv, err
 		}
 	}
@@ -287,6 +291,24 @@ func ProductControlStatementInvoice(doc api.ProductBillingDocument) (StatementIn
 		lines[key] = &StatementInvoiceLine{Fee: state.StatementFeeBase, Label: label, AmountMillicents: fee.AmountMillicents}
 	}
 	return finishStatementInvoice(inv, lines, doc.AmountMillicents)
+}
+
+// addProductUnitLines invoices a usage-priced line's units
+// (ADR-20261216100339): those beyond the included ones at the admitted
+// usage price, and the included ones on a zero-price item of their own.
+func addProductUnitLines(inv *StatementInvoice, line api.ProductBillingLine, lines map[invoiceLineKey]*StatementInvoiceLine) error {
+	if line.Unit == "" {
+		return nil
+	}
+	if line.IncludedUnits < 0 || line.IncludedUnits > line.Units {
+		return fmt.Errorf("%w: %d included of %d units", ErrStatementNotInvoiceable, line.IncludedUnits, line.Units)
+	}
+	billed := invoiceLineKey{price: line.UsagePriceMillicents, label: fmt.Sprintf("%s units of %s on plan %s", line.Unit, line.Feature, line.Plan)}
+	if err := inv.add(billed, line.Units-line.IncludedUnits, lines); err != nil {
+		return err
+	}
+	included := invoiceLineKey{label: fmt.Sprintf("included %s units of %s on plan %s", line.Unit, line.Feature, line.Plan)}
+	return inv.add(included, line.IncludedUnits, lines)
 }
 
 func finishStatementInvoice(inv StatementInvoice, lines map[invoiceLineKey]*StatementInvoiceLine, total int64) (StatementInvoice, error) {

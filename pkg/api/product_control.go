@@ -11,6 +11,10 @@ type ProductStartRequest struct {
 	Feature       string          `json:"feature"`
 	DefinitionID  string          `json:"definition_id,omitempty"`
 	Input         json.RawMessage `json:"input"`
+	// MaxUnits is the most units of a usage-priced feature this run may
+	// bill, required for such a feature and refused for any other
+	// (ADR-20261216100339).
+	MaxUnits int64 `json:"max_units,omitempty"`
 }
 
 // ProductCatalogSpec is the internal Product Control commercial contract.
@@ -34,6 +38,17 @@ type ProductFeature struct {
 	Label        string                   `json:"label"`
 	DefinitionID string                   `json:"definition_id,omitempty"`
 	Operation    *ProductOperationBinding `json:"operation,omitempty"`
+	// Usage prices the quantity of work a run reports, on top of its
+	// per-run price (ADR-20261216100339).
+	Usage *ProductUsageMeter `json:"usage,omitempty"`
+}
+
+// ProductUsageMeter names a usage-priced feature's unit, singular, and the
+// top-level integer field of the Operation's typed result that reports how
+// many units a successful run did (ADR-20261216100339).
+type ProductUsageMeter struct {
+	Unit        string `json:"unit"`
+	ResultField string `json:"result_field"`
 }
 
 // ProductOperationBinding follows the named Operation on the sole fully
@@ -79,6 +94,12 @@ type ProductFeatureGrant struct {
 	// (ADR-20261021154511). Omitted when zero, so existing catalog
 	// revisions and quotes hash as before.
 	IncludedStarts int64 `json:"included_starts,omitempty"`
+	// UsagePriceMillicents is the price of each unit a successful run of a
+	// usage-priced feature bills beyond IncludedUnits, free each UTC month;
+	// MonthlyUnits caps the month's units (ADR-20261216100339).
+	UsagePriceMillicents int64 `json:"usage_price_millicents,omitempty"`
+	IncludedUnits        int64 `json:"included_units,omitempty"`
+	MonthlyUnits         int64 `json:"monthly_units,omitempty"`
 }
 
 // CodeProductPlanPricingUnavailable refuses a catalog with included starts
@@ -156,6 +177,10 @@ type ProductUsageLine struct {
 	Starts           int64  `json:"starts"`
 	Succeeded        int64  `json:"succeeded"`
 	AmountMillicents int64  `json:"amount_millicents"`
+	// Units are the units successful runs billed and UsageAmountMillicents
+	// their part of AmountMillicents (ADR-20261216100339).
+	Units                 int64 `json:"units,omitempty"`
+	UsageAmountMillicents int64 `json:"usage_amount_millicents,omitempty"`
 }
 
 type ProductUsage struct {
@@ -166,6 +191,12 @@ type ProductUsage struct {
 	// TrialStarts counts each feature's starts during the customer's trial
 	// in the period, which use no included starts (ADR-20261021195901).
 	TrialStarts map[string]int64 `json:"trial_starts,omitempty"`
+	// UnitsInUse counts each usage-priced feature's units against its
+	// monthly_units: what settled runs billed plus what unsettled runs
+	// reserved; IncludedUnitsUsed the included units they use
+	// (ADR-20261216100339).
+	UnitsInUse        map[string]int64 `json:"units_in_use,omitempty"`
+	IncludedUnitsUsed map[string]int64 `json:"included_units_used,omitempty"`
 }
 
 type ProductPortal struct {
@@ -187,6 +218,10 @@ type ProductPortal struct {
 	// which starts during the trial do not use (ADR-20261021154511,
 	// ADR-20261021195901).
 	IncludedRemaining map[string]int64 `json:"included_remaining,omitempty"`
+	// RemainingUnits and IncludedUnitsRemaining are each usage-priced
+	// grant's units left this month (ADR-20261216100339).
+	RemainingUnits         map[string]int64 `json:"remaining_units,omitempty"`
+	IncludedUnitsRemaining map[string]int64 `json:"included_units_remaining,omitempty"`
 }
 
 // ProductOperationReceipt is immutable admission evidence persisted inside an
@@ -200,6 +235,26 @@ type ProductOperationReceipt struct {
 	Period              string                    `json:"period"`
 	UnitPriceMillicents int64                     `json:"unit_price_millicents"`
 	AdmittedAt          time.Time                 `json:"admitted_at"`
+	// A run of a usage-priced feature (ADR-20261216100339) reserves MaxUnits
+	// of the month and IncludedUnits of its free units at admission, at
+	// UsagePriceMillicents each beyond them (0 during a trial). Units,
+	// UnitsReported, UnitsCapped and UsageAmountMillicents are set when it
+	// succeeds.
+	MaxUnits              int64  `json:"max_units,omitempty"`
+	Unit                  string `json:"unit,omitempty"`
+	ResultField           string `json:"result_field,omitempty"`
+	UsagePriceMillicents  int64  `json:"usage_price_millicents,omitempty"`
+	IncludedUnits         int64  `json:"included_units,omitempty"`
+	Units                 int64  `json:"units,omitempty"`
+	UnitsReported         bool   `json:"units_reported,omitempty"`
+	UnitsCapped           bool   `json:"units_capped,omitempty"`
+	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
+}
+
+// ChargeMillicents is what a run charges once it succeeds: its per-run
+// price and its units (ADR-20261216100339).
+func (r ProductOperationReceipt) ChargeMillicents() int64 {
+	return r.UnitPriceMillicents + r.UsageAmountMillicents
 }
 
 // ProductAdmissionEvidence captures the binding and allowance decision in the

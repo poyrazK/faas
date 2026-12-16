@@ -39,7 +39,8 @@ func (s *PgStore) GetProductRunDetails(ctx context.Context, scope ProductRunDeta
 	if err != nil {
 		return api.ProductRunDetails{}, mapErr(err)
 	}
-	receipt := api.ProductOperationReceipt{Feature: r.Feature, Plan: r.Plan, Period: r.Period, AdmittedAt: r.AdmittedAt.Time, Currency: r.Currency, UnitPriceMillicents: r.UnitPriceMillicents}
+	receipt := api.ProductOperationReceipt{Feature: r.Feature, Plan: r.Plan, Period: r.Period, AdmittedAt: r.AdmittedAt.Time, Currency: r.Currency, UnitPriceMillicents: r.UnitPriceMillicents,
+		Unit: r.UsageUnit, MaxUnits: r.MaxUnits, Units: r.Units, UnitsReported: r.UnitsReported, UnitsCapped: r.UnitsCapped, UsageAmountMillicents: r.UsageAmountMillicents}
 	if len(r.Allowance) > 0 {
 		if err = json.Unmarshal(r.Allowance, &receipt.Admission); err != nil {
 			return api.ProductRunDetails{}, err

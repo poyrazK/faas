@@ -353,10 +353,23 @@ func customerViewWithHistory(parent context.Context, store state.ProductControlS
 	return view, nil
 }
 
+// customerUnitsLeft shows a usage-priced grant's units left this month
+// (ADR-20261216100339).
+func customerUnitsLeft(view *api.ProductPortal, name string, grant api.ProductFeatureGrant, usage api.ProductUsage) {
+	if grant.MonthlyUnits == 0 {
+		return
+	}
+	if view.RemainingUnits == nil {
+		view.RemainingUnits, view.IncludedUnitsRemaining = map[string]int64{}, map[string]int64{}
+	}
+	view.RemainingUnits[name] = max(0, grant.MonthlyUnits-usage.UnitsInUse[name])
+	view.IncludedUnitsRemaining[name] = max(0, grant.IncludedUnits-usage.IncludedUnitsUsed[name])
+}
+
 func populateCustomerView(ctx context.Context, store state.ProductControlStore, view *api.ProductPortal, permissions api.ProductPermissions, period string, observed time.Time, history bool) error {
 	var err error
 	var usage *api.ProductUsage
-	starts, paid := map[string]int64{}, map[string]int64{}
+	starts, paid, includedUnits := map[string]int64{}, map[string]int64{}, map[string]int64{}
 	if permissions.ViewWork && history {
 		view.Operations, err = productHistory(ctx, store, view.AccountID, view.AppID, view.Customer.TenantID, view.Catalog)
 		if err != nil {
@@ -379,8 +392,10 @@ func populateCustomerView(ctx context.Context, store state.ProductControlStore, 
 		for feature, n := range value.TrialStarts {
 			paid[feature] -= n
 		}
+		includedUnits = value.IncludedUnitsUsed
 		for name, grant := range view.Catalog.Spec.Plans[view.Customer.Plan].Features {
 			view.Allowances[name] = max(0, grant.MonthlyStarts-starts[name])
+			customerUnitsLeft(view, name, grant, value)
 			if grant.IncludedStarts > 0 {
 				if view.IncludedRemaining == nil {
 					view.IncludedRemaining = map[string]int64{}
@@ -400,7 +415,7 @@ func populateCustomerView(ctx context.Context, store state.ProductControlStore, 
 			return err
 		}
 		for name := range view.Catalog.Spec.Features {
-			view.Quotes[name] = productcontrol.Quote(view.AccountID, view.AppID, view.Customer.TenantID, name, view.Catalog, view.Customer, period, starts[name]+paid[name], observed)
+			view.Quotes[name] = productcontrol.Quote(view.AccountID, view.AppID, view.Customer.TenantID, name, view.Catalog, view.Customer, period, starts[name]+paid[name], includedUnits[name], observed)
 		}
 	}
 	if period == productcontrol.Period(observed) {
