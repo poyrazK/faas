@@ -5,7 +5,7 @@
 -- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_human_inputs (
+CREATE TABLE IF NOT EXISTS agent_human_inputs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
@@ -34,14 +34,14 @@ CREATE TABLE agent_human_inputs (
     CHECK (state <> 'answered' OR registered)
 );
 
-CREATE INDEX agent_human_input_account ON agent_human_inputs (account_id, created_at);
-CREATE INDEX agent_human_input_pending ON agent_human_inputs (account_id, expires_at) WHERE state = 'pending';
-CREATE INDEX agent_human_input_expire ON agent_human_inputs (expires_at) WHERE state = 'pending';
-CREATE INDEX agent_human_input_due ON agent_human_inputs (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
-CREATE INDEX agent_human_input_gc ON agent_human_inputs (closed_at) WHERE closed_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_human_input_account ON agent_human_inputs (account_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_human_input_pending ON agent_human_inputs (account_id, expires_at) WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS agent_human_input_expire ON agent_human_inputs (expires_at) WHERE state = 'pending';
+CREATE INDEX IF NOT EXISTS agent_human_input_due ON agent_human_inputs (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_human_input_gc ON agent_human_inputs (closed_at) WHERE closed_at IS NOT NULL;
 
 -- Never surface a pending question after a transfer or thread revocation.
-CREATE VIEW agent_live_inputs AS
+CREATE OR REPLACE VIEW agent_live_inputs AS
  SELECT i.id FROM agent_human_inputs i
  JOIN managed_realtime_endpoints e ON e.id=i.endpoint_id AND e.app_id=i.app_id AND e.account_id=i.account_id AND e.enabled
  JOIN apps a ON a.id=i.app_id AND a.account_id=i.account_id AND a.org_id IS NOT DISTINCT FROM i.org_id

@@ -5,7 +5,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_platform_subscriptions (
+CREATE TABLE IF NOT EXISTS agent_platform_subscriptions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
@@ -25,7 +25,7 @@ CREATE TABLE agent_platform_subscriptions (
     UNIQUE (endpoint_id, thread_id, tool_call_id)
 );
 
-CREATE TABLE agent_platform_receipts (
+CREATE TABLE IF NOT EXISTS agent_platform_receipts (
     subscription_id uuid NOT NULL REFERENCES agent_platform_subscriptions(id) ON DELETE CASCADE,
     event_id text NOT NULL,
     event_body bytea NOT NULL,
@@ -36,16 +36,16 @@ CREATE TABLE agent_platform_receipts (
     PRIMARY KEY (subscription_id, event_id)
 );
 
-CREATE INDEX agent_platform_match_idx ON agent_platform_subscriptions
+CREATE INDEX IF NOT EXISTS agent_platform_match_idx ON agent_platform_subscriptions
     (account_id, source, event_type, app_id, expires_at) WHERE cancelled_at IS NULL;
-CREATE INDEX agent_platform_expiry_idx ON agent_platform_subscriptions (expires_at);
-CREATE INDEX agent_platform_due_idx ON agent_platform_receipts (next_attempt_at) WHERE delivered_at IS NULL;
-CREATE INDEX agent_platform_history_idx ON agent_platform_receipts (subscription_id, received_at DESC);
-CREATE INDEX agent_platform_gc_idx ON agent_platform_receipts (received_at);
+CREATE INDEX IF NOT EXISTS agent_platform_expiry_idx ON agent_platform_subscriptions (expires_at);
+CREATE INDEX IF NOT EXISTS agent_platform_due_idx ON agent_platform_receipts (next_attempt_at) WHERE delivered_at IS NULL;
+CREATE INDEX IF NOT EXISTS agent_platform_history_idx ON agent_platform_receipts (subscription_id, received_at DESC);
+CREATE INDEX IF NOT EXISTS agent_platform_gc_idx ON agent_platform_receipts (received_at);
 
 -- Restrict both capture and delivery to live production apps in the
 -- original namespace. Also recheck this scope for list and history reads.
-CREATE VIEW agent_platform_current AS
+CREATE OR REPLACE VIEW agent_platform_current AS
 SELECT s.*, a.slug AS app_slug
 FROM agent_platform_subscriptions s
 JOIN managed_realtime_endpoints e ON e.id = s.endpoint_id AND e.account_id = s.account_id

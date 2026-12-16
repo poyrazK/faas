@@ -7,7 +7,15 @@
 SET lock_timeout = '5s';
 SET statement_timeout = 0;
 
-ALTER TABLE sandbox_actions VALIDATE CONSTRAINT sandbox_actions_kind_v16_check;
+-- +goose StatementBegin
+DO $actions$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='sandbox_actions'::regclass
+                 AND conname='sandbox_actions_kind_v17_check' AND convalidated) THEN
+    ALTER TABLE sandbox_actions VALIDATE CONSTRAINT sandbox_actions_kind_v16_check;
+  END IF;
+END $actions$;
+-- +goose StatementEnd
 
 ALTER TABLE sandbox_actions DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v13_check,
     DROP CONSTRAINT IF EXISTS sandbox_actions_kind_v14_check,

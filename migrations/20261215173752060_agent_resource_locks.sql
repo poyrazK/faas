@@ -4,7 +4,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_resource_locks (
+CREATE TABLE IF NOT EXISTS agent_resource_locks (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     ticket bigint GENERATED ALWAYS AS IDENTITY,
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -37,7 +37,7 @@ CREATE TABLE agent_resource_locks (
     CHECK (expires_at > granted_at AND expires_at <= granted_at + interval '24 hours')
 );
 
-CREATE TABLE agent_lock_calls (
+CREATE TABLE IF NOT EXISTS agent_lock_calls (
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
     thread_id text NOT NULL,
     tool_call_id text NOT NULL,
@@ -49,22 +49,22 @@ CREATE TABLE agent_lock_calls (
     PRIMARY KEY (endpoint_id,thread_id,tool_call_id)
 );
 
-CREATE UNIQUE INDEX agent_resource_lock_holder ON agent_resource_locks (account_id,org_id,resource) NULLS NOT DISTINCT WHERE state='held';
-CREATE INDEX agent_resource_lock_queue ON agent_resource_locks (account_id,org_id,resource,ticket) WHERE state='waiting';
-CREATE INDEX agent_resource_lock_expiry ON agent_resource_locks (expires_at) WHERE state='held';
-CREATE INDEX agent_resource_lock_timeout ON agent_resource_locks (wait_until) WHERE state='waiting';
-CREATE INDEX agent_resource_lock_delivery ON agent_resource_locks (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
-CREATE INDEX agent_resource_lock_gc ON agent_resource_locks (closed_at) WHERE closed_at IS NOT NULL;
-CREATE INDEX agent_lock_calls_account ON agent_lock_calls (account_id,created_at);
-CREATE INDEX agent_lock_calls_gc ON agent_lock_calls (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS agent_resource_lock_holder ON agent_resource_locks (account_id,org_id,resource) NULLS NOT DISTINCT WHERE state='held';
+CREATE INDEX IF NOT EXISTS agent_resource_lock_queue ON agent_resource_locks (account_id,org_id,resource,ticket) WHERE state='waiting';
+CREATE INDEX IF NOT EXISTS agent_resource_lock_expiry ON agent_resource_locks (expires_at) WHERE state='held';
+CREATE INDEX IF NOT EXISTS agent_resource_lock_timeout ON agent_resource_locks (wait_until) WHERE state='waiting';
+CREATE INDEX IF NOT EXISTS agent_resource_lock_delivery ON agent_resource_locks (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_resource_lock_gc ON agent_resource_locks (closed_at) WHERE closed_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_lock_calls_account ON agent_lock_calls (account_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_lock_calls_gc ON agent_lock_calls (created_at);
 
-CREATE VIEW agent_lock_routes AS
+CREATE OR REPLACE VIEW agent_lock_routes AS
  SELECT e.id AS endpoint_id,e.account_id,e.app_id,a.org_id,a.slug AS app_slug
  FROM managed_realtime_endpoints e JOIN apps a ON a.id=e.app_id AND a.account_id=e.account_id
  WHERE e.enabled AND a.status <> 'deleted' AND a.preview_of_slug IS NULL
  AND NOT EXISTS (SELECT 1 FROM scenario_test_action_policies p WHERE p.app_id=a.id);
 
-CREATE VIEW agent_live_locks AS
+CREATE OR REPLACE VIEW agent_live_locks AS
  SELECT l.id FROM agent_resource_locks l JOIN agent_lock_routes r
  ON r.endpoint_id=l.endpoint_id AND r.account_id=l.account_id AND r.app_id=l.app_id AND r.app_slug=l.app_slug
  AND r.org_id IS NOT DISTINCT FROM l.org_id

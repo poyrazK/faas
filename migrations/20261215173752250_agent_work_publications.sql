@@ -4,23 +4,31 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-ALTER TABLE agent_queue_calls
-    DROP CONSTRAINT agent_queue_calls_operation_check,
-    ADD CONSTRAINT agent_queue_calls_operation_check CHECK
-      (operation IN ('enqueue','claim_work','extend_work','complete_work','retry_work',
-                     'checkpoint_work','clear_work_checkpoint','publish_work_artifact')) NOT VALID;
+-- Preserve a later operation set when replaying this expansion.
+DO $operations$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='agent_queue_calls'::regclass
+                 AND conname='agent_queue_calls_operation_check'
+                 AND pg_get_constraintdef(oid) LIKE '%''publish_work_artifact''%') THEN
+    ALTER TABLE agent_queue_calls
+        DROP CONSTRAINT IF EXISTS agent_queue_calls_operation_check,
+        ADD CONSTRAINT agent_queue_calls_operation_check CHECK
+          (operation IN ('enqueue','claim_work','extend_work','complete_work','retry_work',
+                         'checkpoint_work','clear_work_checkpoint','publish_work_artifact')) NOT VALID;
+  END IF;
+END $operations$;
 
 -- Rebind on each hosted claim. Native leases cannot match a stale fingerprint.
 ALTER TABLE agent_work_dependencies
-    ADD COLUMN reader_call_id uuid REFERENCES agent_queue_calls(id) ON DELETE SET NULL,
-    ADD COLUMN issuer_org text NOT NULL DEFAULT '',
-    ADD COLUMN issuer_account text NOT NULL DEFAULT '',
-    ADD COLUMN issuer_revision bigint NOT NULL DEFAULT 0;
-CREATE INDEX agent_work_dependencies_reader_idx ON agent_work_dependencies(reader_call_id);
+    ADD COLUMN IF NOT EXISTS reader_call_id uuid REFERENCES agent_queue_calls(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS issuer_org text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS issuer_account text NOT NULL DEFAULT '',
+    ADD COLUMN IF NOT EXISTS issuer_revision bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS agent_work_dependencies_reader_idx ON agent_work_dependencies(reader_call_id);
 
 -- Historical IDs survive file deletion. Reads require a live file in
 -- agent_ready_artifacts. Both tables expire with the work index.
-CREATE TABLE agent_work_publications (
+CREATE TABLE IF NOT EXISTS agent_work_publications (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     message_id uuid NOT NULL REFERENCES agent_work_items(message_id) ON DELETE CASCADE,
     claim_id uuid NOT NULL,
@@ -31,17 +39,17 @@ CREATE TABLE agent_work_publications (
     UNIQUE (message_id,name),
     UNIQUE (message_id,slot)
 );
-CREATE TABLE agent_work_artifact_uses (
+CREATE TABLE IF NOT EXISTS agent_work_artifact_uses (
     publication_id uuid NOT NULL REFERENCES agent_work_publications(id) ON DELETE CASCADE,
     consumer_id uuid NOT NULL REFERENCES agent_work_items(message_id) ON DELETE CASCADE,
     imported_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (publication_id,consumer_id)
 );
-CREATE INDEX agent_work_artifact_uses_consumer_idx ON agent_work_artifact_uses(consumer_id);
+CREATE INDEX IF NOT EXISTS agent_work_artifact_uses_consumer_idx ON agent_work_artifact_uses(consumer_id);
 
 -- Separate from agent_file_access so ordinary imports cannot bypass
 -- dependency authorization or the record of successful consumption.
-CREATE VIEW agent_dependency_artifacts AS
+CREATE OR REPLACE VIEW agent_dependency_artifacts AS
  SELECT o.id AS publication_id,o.message_id AS producer_id,o.name,o.artifact_id,
    d.message_id,c.id AS claim_id,c.account_id,c.app_id,c.endpoint_id,c.thread_id,c.queue_name,
    d.issuer_org,d.issuer_account,d.issuer_revision,
@@ -82,7 +90,7 @@ CREATE VIEW agent_dependency_artifacts AS
 
 -- The host writes the access ID. A transfer already running may outlast
 -- its lease. Only a successful sandbox write counts as consumption.
-CREATE FUNCTION record_agent_dependency_import() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION record_agent_dependency_import() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO agent_work_artifact_uses(publication_id,consumer_id)
     SELECT o.id,d.message_id FROM agent_work_publications o JOIN agent_work_dependencies d
@@ -93,7 +101,7 @@ BEGIN
     ON CONFLICT DO NOTHING;
     RETURN NEW;
 END $$;
-CREATE TRIGGER record_agent_dependency_import AFTER UPDATE OF state ON sandbox_actions
+CREATE OR REPLACE TRIGGER record_agent_dependency_import AFTER UPDATE OF state ON sandbox_actions
     FOR EACH ROW WHEN (NEW.kind='artifact_import' AND NEW.state='done' AND NEW.exit_code=0
       AND OLD.state='running' AND NEW.args->>'artifact_access_id' LIKE 'dependency:%')
     EXECUTE FUNCTION record_agent_dependency_import();

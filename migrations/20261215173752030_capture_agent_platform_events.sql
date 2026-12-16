@@ -5,7 +5,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE FUNCTION capture_agent_platform_event() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION capture_agent_platform_event() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     details jsonb := NEW.data->'data';
     producer_app text := details->>'app_id';
@@ -56,7 +56,7 @@ $$;
 
 -- PostgreSQL runs same-kind triggers by name. Capture after the release
 -- fence but before events_enqueue_fanout can drop an unreceived event.
-CREATE TRIGGER events_agent_platform_capture BEFORE INSERT ON events
+CREATE OR REPLACE TRIGGER events_agent_platform_capture BEFORE INSERT ON events
 FOR EACH ROW WHEN (NEW.kind = 'event.published' AND
     ((NEW.actor = 'platform' AND NEW.data->>'source' IN
         ('gregale.deployments','gregale.builds','gregale.apps','gregale.issues','gregale.alerts'))

@@ -5,7 +5,7 @@
 -- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_work_items (
+CREATE TABLE IF NOT EXISTS agent_work_items (
     message_id uuid PRIMARY KEY,
     producer_id uuid NOT NULL REFERENCES agent_queue_calls(id) ON DELETE CASCADE,
     position_index integer NOT NULL CHECK (position_index BETWEEN 1 AND 16),
@@ -17,7 +17,7 @@ CREATE TABLE agent_work_items (
 
 -- Results follow their producer's retry window. Parked waits and cancellation
 -- receipts keep the call identity even if the producer record expires.
-CREATE TABLE agent_result_calls (
+CREATE TABLE IF NOT EXISTS agent_result_calls (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
@@ -34,9 +34,9 @@ CREATE TABLE agent_result_calls (
     UNIQUE(endpoint_id,thread_id,tool_call_id),
     CHECK (operation='wait_for_results' OR (wait_until IS NULL AND next_attempt_at IS NULL))
 );
-CREATE INDEX agent_result_calls_due_idx ON agent_result_calls(next_attempt_at,id) WHERE next_attempt_at IS NOT NULL;
-CREATE INDEX agent_result_calls_account_idx ON agent_result_calls(account_id,created_at);
-CREATE INDEX agent_result_calls_cleanup_idx ON agent_result_calls(created_at);
+CREATE INDEX IF NOT EXISTS agent_result_calls_due_idx ON agent_result_calls(next_attempt_at,id) WHERE next_attempt_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_result_calls_account_idx ON agent_result_calls(account_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_result_calls_cleanup_idx ON agent_result_calls(created_at);
 -- +goose StatementEnd
 
 -- +goose Down

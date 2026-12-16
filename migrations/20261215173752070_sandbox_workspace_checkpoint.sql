@@ -7,6 +7,11 @@ SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
 DO $actions$
 BEGIN
+  -- A replay after the artifact migration must not narrow the action set.
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='sandbox_actions'::regclass
+             AND conname='sandbox_actions_kind_v17_check' AND convalidated) THEN
+    RETURN;
+  END IF;
   -- Keep the installed browser actions across v13, v14 and v15 upgrades and rollbacks.
   IF EXISTS (SELECT 1 FROM pg_constraint
              WHERE conrelid='sandbox_actions'::regclass AND conname='sandbox_actions_kind_v15_check'

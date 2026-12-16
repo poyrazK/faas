@@ -5,7 +5,7 @@
 -- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_queue_calls (
+CREATE TABLE IF NOT EXISTS agent_queue_calls (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     app_id uuid NOT NULL,
@@ -27,10 +27,10 @@ CREATE TABLE agent_queue_calls (
     UNIQUE (endpoint_id,thread_id,tool_call_id),
     CHECK (operation='claim_work' OR (wait_until IS NULL AND next_attempt_at IS NULL AND lease_fingerprint IS NULL))
 );
-CREATE INDEX agent_queue_calls_wait_idx ON agent_queue_calls(next_attempt_at,id) WHERE next_attempt_at IS NOT NULL;
-CREATE INDEX agent_queue_calls_account_idx ON agent_queue_calls(account_id,created_at);
-CREATE INDEX agent_queue_calls_binding_idx ON agent_queue_calls(binding_id);
-CREATE INDEX agent_queue_calls_cleanup_idx ON agent_queue_calls(created_at);
+CREATE INDEX IF NOT EXISTS agent_queue_calls_wait_idx ON agent_queue_calls(next_attempt_at,id) WHERE next_attempt_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_queue_calls_account_idx ON agent_queue_calls(account_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_queue_calls_binding_idx ON agent_queue_calls(binding_id);
+CREATE INDEX IF NOT EXISTS agent_queue_calls_cleanup_idx ON agent_queue_calls(created_at);
 -- +goose StatementEnd
 
 -- +goose Down

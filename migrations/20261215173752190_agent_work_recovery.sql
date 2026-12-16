@@ -4,12 +4,20 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-ALTER TABLE agent_result_calls
-    DROP CONSTRAINT agent_result_calls_operation_check,
-    ADD CONSTRAINT agent_result_calls_operation_check CHECK
-      (operation IN ('wait_for_results','cancel_batch','replay_work','replay_failed_batch')) NOT VALID;
+-- Preserve a later operation set when replaying this expansion.
+DO $operations$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='agent_result_calls'::regclass
+                 AND conname='agent_result_calls_operation_check'
+                 AND pg_get_constraintdef(oid) LIKE '%''replay_failed_batch''%') THEN
+    ALTER TABLE agent_result_calls
+        DROP CONSTRAINT IF EXISTS agent_result_calls_operation_check,
+        ADD CONSTRAINT agent_result_calls_operation_check CHECK
+          (operation IN ('wait_for_results','cancel_batch','replay_work','replay_failed_batch')) NOT VALID;
+  END IF;
+END $operations$;
 
-CREATE TABLE agent_work_failures (
+CREATE TABLE IF NOT EXISTS agent_work_failures (
     id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     message_id uuid NOT NULL REFERENCES agent_work_items(message_id) ON DELETE CASCADE,
     replay_generation bigint NOT NULL CHECK (replay_generation>=0),
@@ -18,11 +26,11 @@ CREATE TABLE agent_work_failures (
     reason text NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 64),
     failed_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-CREATE INDEX agent_work_failures_message_idx ON agent_work_failures(message_id,id DESC);
+CREATE INDEX IF NOT EXISTS agent_work_failures_message_idx ON agent_work_failures(message_id,id DESC);
 
 -- Return a finite vocabulary. A native worker's error can contain credentials,
 -- customer data or instructions. Never copy that string into the agent ledger.
-CREATE FUNCTION agent_work_failure_reason(detail text, code text, job_state text)
+CREATE OR REPLACE FUNCTION agent_work_failure_reason(detail text, code text, job_state text)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
  SELECT CASE
     WHEN code='queue_lease_attempts_exhausted' OR detail ~* 'lease.*(expir|laps)' THEN 'lease_expired'
@@ -36,7 +44,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
     ELSE 'worker_failure' END
 $$;
 
-CREATE FUNCTION capture_agent_work_failure() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION capture_agent_work_failure() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO agent_work_failures(message_id,replay_generation,attempt,outcome,reason)
     SELECT NEW.id,NEW.replay_generation,NEW.attempts,
@@ -46,7 +54,7 @@ BEGIN
     FOR KEY SHARE OF w;
     RETURN NEW;
 END $$;
-CREATE TRIGGER capture_agent_work_failure AFTER UPDATE OF state ON invocations
+CREATE OR REPLACE TRIGGER capture_agent_work_failure AFTER UPDATE OF state ON invocations
     FOR EACH ROW WHEN (OLD.source='queue' AND OLD.queue_binding_id IS NOT NULL
       AND OLD.state IN ('dispatching','pending') AND NEW.state IS DISTINCT FROM OLD.state
       AND NEW.state IN ('pending','failed','dead_letter'))

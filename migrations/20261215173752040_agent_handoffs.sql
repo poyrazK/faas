@@ -5,7 +5,7 @@
 -- Account-sealed payloads reserve 1024 bytes for the envelope above the plaintext limit.
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_handoffs (
+CREATE TABLE IF NOT EXISTS agent_handoffs (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     org_id uuid,
@@ -42,10 +42,10 @@ CREATE TABLE agent_handoffs (
     CHECK (state NOT IN ('accepted','completed') OR accepted_at IS NOT NULL)
 );
 
-CREATE INDEX agent_handoffs_account_idx ON agent_handoffs (account_id, created_at);
-CREATE INDEX agent_handoffs_expiry_idx ON agent_handoffs (expires_at) WHERE finished_at IS NULL;
-CREATE INDEX agent_handoffs_delivery_idx ON agent_handoffs (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
-CREATE INDEX agent_handoffs_gc_idx ON agent_handoffs (finished_at) WHERE finished_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_handoffs_account_idx ON agent_handoffs (account_id, created_at);
+CREATE INDEX IF NOT EXISTS agent_handoffs_expiry_idx ON agent_handoffs (expires_at) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS agent_handoffs_delivery_idx ON agent_handoffs (next_attempt_at) WHERE next_attempt_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_handoffs_gc_idx ON agent_handoffs (finished_at) WHERE finished_at IS NOT NULL;
 -- +goose StatementEnd
 
 -- +goose Down

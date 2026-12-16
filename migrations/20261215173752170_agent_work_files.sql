@@ -4,7 +4,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_work_files (
+CREATE TABLE IF NOT EXISTS agent_work_files (
     message_id uuid NOT NULL REFERENCES agent_work_items(message_id) ON DELETE CASCADE,
     artifact_id uuid NOT NULL REFERENCES agent_artifacts(id) ON DELETE CASCADE,
     direction text NOT NULL CHECK (direction IN ('input','output')),
@@ -16,12 +16,12 @@ CREATE TABLE agent_work_files (
     PRIMARY KEY (message_id,direction,artifact_id),
     UNIQUE (message_id,direction,position_index)
 );
-CREATE INDEX agent_work_files_artifact_idx ON agent_work_files(artifact_id);
-CREATE INDEX agent_work_files_reader_idx ON agent_work_files(reader_call_id);
+CREATE INDEX IF NOT EXISTS agent_work_files_artifact_idx ON agent_work_files(artifact_id);
+CREATE INDEX IF NOT EXISTS agent_work_files_reader_idx ON agent_work_files(reader_call_id);
 
 -- A delayed import must use the exact claim or producer call that admitted
 -- it. The empty access ID preserves existing owner and handoff reads.
-CREATE VIEW agent_file_access AS
+CREATE OR REPLACE VIEW agent_file_access AS
  SELECT a.*, ''::text AS access_id, NULL::uuid AS message_id, ''::text AS direction
  FROM agent_artifact_readers a
  UNION ALL

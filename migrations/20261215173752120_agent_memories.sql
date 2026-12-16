@@ -4,7 +4,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 -- +goose StatementBegin
-CREATE TABLE agent_memories (
+CREATE TABLE IF NOT EXISTS agent_memories (
     version uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     account_id uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
     org_id uuid,
@@ -22,13 +22,13 @@ CREATE TABLE agent_memories (
         OR (scope = 'project' AND app_id IS NULL AND endpoint_id IS NULL AND thread_id = '' AND project_id IS NOT NULL AND org_id IS NOT NULL)),
     UNIQUE NULLS NOT DISTINCT (account_id, org_id, scope, app_id, endpoint_id, thread_id, project_id, memory_key)
 );
-CREATE INDEX agent_memories_expiry_idx ON agent_memories(expires_at) WHERE expires_at IS NOT NULL;
-CREATE INDEX agent_memories_app_idx ON agent_memories(app_id) WHERE app_id IS NOT NULL;
-CREATE INDEX agent_memories_endpoint_idx ON agent_memories(endpoint_id) WHERE endpoint_id IS NOT NULL;
-CREATE INDEX agent_memories_project_idx ON agent_memories(project_id) WHERE project_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_memories_expiry_idx ON agent_memories(expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_memories_app_idx ON agent_memories(app_id) WHERE app_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_memories_endpoint_idx ON agent_memories(endpoint_id) WHERE endpoint_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS agent_memories_project_idx ON agent_memories(project_id) WHERE project_id IS NOT NULL;
 
 -- A retry can recover the original mutation receipt without retaining the value.
-CREATE TABLE agent_memory_calls (
+CREATE TABLE IF NOT EXISTS agent_memory_calls (
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
     thread_id text NOT NULL CHECK (char_length(thread_id) BETWEEN 1 AND 64),
     tool_call_id text NOT NULL CHECK (octet_length(tool_call_id) BETWEEN 1 AND 512),
@@ -38,8 +38,8 @@ CREATE TABLE agent_memory_calls (
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (endpoint_id,thread_id,tool_call_id)
 );
-CREATE INDEX agent_memory_calls_account_idx ON agent_memory_calls(account_id,created_at);
-CREATE INDEX agent_memory_calls_expiry_idx ON agent_memory_calls(created_at);
+CREATE INDEX IF NOT EXISTS agent_memory_calls_account_idx ON agent_memory_calls(account_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_memory_calls_expiry_idx ON agent_memory_calls(created_at);
 -- +goose StatementEnd
 
 -- +goose Down
