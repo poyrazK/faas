@@ -74,30 +74,41 @@ func readBucketBackupManifest(ctx context.Context, target bucketBackupReader, id
 }
 
 func readBucketBackupManifestAt(ctx context.Context, target bucketBackupReader, key, id, digest, version string) (bucketBackupManifest, []byte, error) {
-	var manifest bucketBackupManifest
+	wire, data, err := readBucketBackupManifestRoot(ctx, target, key, id, digest, version)
+	if err != nil {
+		return bucketBackupManifest{}, nil, err
+	}
+	manifest, err := wire.expand(ctx, target)
+	return manifest, data, err
+}
+
+// Retention can authenticate an archived index before deciding whether it
+// needs the ownership records on its pages.
+func readBucketBackupManifestRoot(ctx context.Context, target bucketBackupReader,
+	key, id, digest, version string,
+) (bucketBackupManifestWire, []byte, error) {
+	var wire bucketBackupManifestWire
 	body, err := openBucketBackupObject(ctx, target, key, version)
 	if err != nil {
-		return manifest, nil, fmt.Errorf("open verified backup manifest: %w", err)
+		return wire, nil, fmt.Errorf("open verified backup manifest: %w", err)
 	}
 	defer closeBucketResource(body)
 	data, err := io.ReadAll(io.LimitReader(body, bucketBackupManifestMax+1))
 	if err != nil {
-		return manifest, nil, err
+		return wire, nil, err
 	}
 	if len(data) > bucketBackupManifestMax || bucketBackupDigest(data) != digest {
-		return manifest, nil, errors.New("backup manifest does not match the expected SHA-256")
+		return wire, nil, errors.New("backup manifest does not match the expected SHA-256")
 	}
-	var wire bucketBackupManifestWire
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&wire); err != nil {
-		return manifest, nil, err
+		return wire, nil, err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF || wire.ID != id {
-		return manifest, nil, errors.New("backup manifest does not match the selected backup")
+		return wire, nil, errors.New("backup manifest does not match the selected backup")
 	}
-	manifest, err = wire.expand(ctx, target)
-	return manifest, data, err
+	return wire, data, nil
 }
 
 func restoreBucketBackupObject(ctx context.Context, target bucketBackupReader, root *os.Root,

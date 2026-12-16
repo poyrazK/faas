@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -121,13 +123,39 @@ func testBucketBackupIncremental(t *testing.T, versioned bool) {
 
 	targetArgs := []string{"--endpoint", target.URL, "--region", "test", "--destination", "backups"}
 	run := append([]string{"bucket", "backup", "run", "nightly-docs", "demo", bucket, "--prefix", "docs/"}, targetArgs...)
+	t.Setenv("GREGALE_RUN_ID", uuid.NewString())
 	if versioned {
+		code, _, stderr := runCLI(t, run...)
+		writes := saved.count()
+		if code == 0 || !strings.Contains(stderr, "without versioning") || writes != 0 {
+			t.Fatalf("an unpinned scheduled run must reject a versioned destination before writing: %d %s (%d objects)", code, stderr, writes)
+		}
 		run = append(run, "--versioned")
 	}
-	t.Setenv("GREGALE_RUN_ID", uuid.NewString())
 	first := testBucketBackupRunResult(t, run)
 	if first.Objects != 3 || versioned != (first.ManifestVersion != "") {
 		t.Fatalf("expected three objects in the full base backup: %+v", first)
+	}
+	abandon := func(id string) (int, string, string) {
+		return runCLI(t, append([]string{"bucket", "backup", "abandon", "nightly-docs",
+			"--run-id", id, "--confirm"}, targetArgs...)...)
+	}
+	if code, _, stderr := abandon(os.Getenv("GREGALE_RUN_ID")); code == 0 || !strings.Contains(stderr, "verified backup run") {
+		t.Fatalf("abandon must reject verified runs: %d %s", code, stderr)
+	}
+	failed := uuid.NewString()
+	policyPath := "/backups/gregale-backups/policies/nightly-docs/"
+	saved.set(policyPath+"runs/"+failed+"/snapshot.json", []byte(fmt.Sprintf(
+		`{"policy":{"version":1,"source_api":%q,"source_app":"demo","source_bucket_id":%q,"source_prefix":"docs/"},"captured_at":%q,"objects":[]}`,
+		source.URL, bucket, time.Now().UTC().Format(time.RFC3339Nano))))
+	for range 2 {
+		if code, _, stderr := abandon(failed); code != 0 {
+			t.Fatalf("could not idempotently abandon unfinished run: %d %s", code, stderr)
+		}
+	}
+	t.Setenv("GREGALE_RUN_ID", failed)
+	if code, _, stderr := runCLI(t, run...); code == 0 || !strings.Contains(stderr, "has been abandoned") {
+		t.Fatalf("the abandoned run resumed: %d %s", code, stderr)
 	}
 
 	if versioned {

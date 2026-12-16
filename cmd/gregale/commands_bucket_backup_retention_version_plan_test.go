@@ -201,7 +201,8 @@ func TestBucketBackupVersionedCleanupPlanProtectsEveryOtherLiveRun(t *testing.T)
 	}
 	versions[archiveKey] = history
 
-	frozen := policy + "runs/" + uuid.NewString() + "/snapshot.json"
+	frozenRunID := uuid.NewString()
+	frozen := policy + "runs/" + frozenRunID + "/snapshot.json"
 	policyData["cleanup_guard"] = false
 	data.entries[frozen] = marshalRetentionVersionTest(t, map[string]any{
 		"policy": policyData, "captured_at": latest.CapturedAt, "objects": []any{}, "incremental": true, "versioned": true,
@@ -217,8 +218,13 @@ func TestBucketBackupVersionedCleanupPlanProtectsEveryOtherLiveRun(t *testing.T)
 	if _, err := os.Stat(frozenPath); !os.IsNotExist(err) {
 		t.Fatalf("a rejected plan created a file: %v", err)
 	}
-	delete(data.entries, frozen)
-	bumpGuard()
+	data.mu.Lock()
+	data.allowCleanup = true
+	data.mu.Unlock()
+	abandon := append([]string{"bucket", "backup", "abandon", "reports", "--run-id", frozenRunID, "--confirm"}, options...)
+	if code, _, stderr := runCLI(t, abandon...); code != 0 {
+		t.Fatalf("could not abandon the frozen incremental run: %d %s", code, stderr)
+	}
 
 	middlePlan, _ := plan(middle, planPath("middle-after-retirement"))
 	if middlePlan.ReclaimableBytes != 10 || len(middlePlan.Payloads) != 3 ||

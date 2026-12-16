@@ -1050,8 +1050,11 @@ gregale job create nightly-reports --image BACKUP_IMAGE \
 Here `backup-entrypoint` loads credentials and passes its arguments to
 `gregale`. Use a destination that also supports conditional PUT with
 `If-Match`. Grant the writer access to list the backup prefix so it can
-distinguish missing records from access errors, and set a Job timeout and
-scratch space budget for the full transfer. Completed runs print the backup ID
+distinguish missing records from access errors. Grant `s3:GetBucketVersioning`
+so scheduled runs can check the destination before writing. Use `--versioned`
+when versioning is enabled. Without it, the destination must never have had
+versioning enabled and must have no MFA Delete configuration. Set a Job
+timeout and scratch space budget for the full transfer. Completed runs print the backup ID
 and manifest SHA-256 used by `bucket backup restore`.
 
 Run the freshness check on a separate schedule with read-only destination
@@ -1204,6 +1207,22 @@ destination lifecycle rules.
 Keep backup IDs and manifest digests outside the backup provider and run
 periodic restores to verify recovery.
 
+#### Abandon an unfinished scheduled run
+
+If a run has a saved snapshot and can no longer complete, permanently stop
+retries for its run ID and release its frozen base from retention protection.
+Run this after the backup worker has stopped. The policy must use the
+cleanup guard.
+
+```sh
+gregale bucket backup abandon nightly-reports --run-id RUN_UUID --confirm \
+  --endpoint https://s3.example.net --region us-east-1 --destination my-backups
+```
+
+The command records the abandonment in the saved snapshot. Use retention
+workers that support abandoned snapshots. The command leaves partially
+written objects in place. Future backups can use a new run ID.
+
 #### Preview backup retention
 
 Use read-only destination credentials with list and read access under
@@ -1224,18 +1243,20 @@ from the frozen base of a resumable incremental run.
 A missing manifest, incomplete listing, changing run inventory, or
 unverifiable ownership suppresses reclaim candidates. The report shows
 observed unverified bytes separately and exits nonzero when the inventory is
-incomplete. A preview is bounded to 4,096 runs, 512,000 object records across
-the inventory, and 1,000 payloads per older run. It uses destination reads only. The estimate covers current
-payloads visible in the listing. Versions, delete markers, and
-provider retention policies can affect the bytes that a future cleanup could
-actually reclaim.
+incomplete. A preview is bounded to 4,096 active runs and 512,000 records
+of current ownership evidence. Retired runs with no remaining payloads
+or references from a resumable run preserve their archived indexes
+without consuming the object evidence limit. The preview uses destination
+reads only and estimates payloads visible in the inventory. Versions,
+delete markers, and provider retention policies can affect the bytes that
+a future cleanup can reclaim.
 
 #### Resume a large retention scan
 
-Retention scans can inspect up to 4,096 runs per policy. To split a larger
-scan across invocations, give `retention-preview` a private state directory and a
-maximum number of new runs to inspect per batch. The command saves each
-completed observation locally. With `--state`, run the scan while the backup
+To split a scan across invocations, give `bucket backup retention review`
+a private state directory and a maximum number of new runs to inspect per batch.
+Retired and abandoned run records do not count toward the active-run limit.
+The command saves each completed observation locally. With `--state`, run the scan while the backup
 policy guard is idle.
 
 ```sh

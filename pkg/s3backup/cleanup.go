@@ -28,7 +28,7 @@ func (t *Target) RequireUnversioned(ctx context.Context) error {
 		return err
 	}
 	if out.Status != "" || out.MFADelete != "" {
-		return errors.New("backup cleanup requires a bucket without versioning or MFA Delete")
+		return errors.New("backup destination must be a bucket without versioning or MFA Delete")
 	}
 	return nil
 }

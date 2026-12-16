@@ -14,7 +14,7 @@ type bucketBackupVersionInventoryReader interface {
 	ListVersions(context.Context, string, string, s3backup.VersionCursor) (s3backup.VersionPage, error)
 }
 
-func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string,
+func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string, maxPages int,
 	visit func(s3backup.VersionPage) error,
 ) error {
 	reader, ok := target.(bucketBackupVersionInventoryReader)
@@ -23,7 +23,7 @@ func walkBucketBackupRetentionVersionPages(ctx context.Context, target bucketBac
 	}
 	var cursor s3backup.VersionCursor
 	seen := make(map[s3backup.VersionCursor]bool)
-	for range bucketBackupRetentionMaxPages {
+	for n := 0; maxPages == 0 || n < maxPages; n++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -65,7 +65,7 @@ func hasVersionedBucketBackupRun(run *observedBucketBackupRun) bool {
 }
 
 func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBackupRetentionReader, runs []*observedBucketBackupRun,
-	byID map[string]*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string, recheckArchives bool,
+	byID map[string]*observedBucketBackupRun, report *bucketBackupRetentionReport, cleanupID string,
 ) {
 	evidence := bucketBackupVersionEvidence{
 		owned:    make(map[bucketBackupPayloadVersion]bucketBackupPayloadProof),
@@ -110,13 +110,8 @@ func collectBucketBackupRetentionVersions(ctx context.Context, target bucketBack
 		if ctx.Err() != nil {
 			break
 		}
-		if recheckArchives && run.ArchiveVersionID != "" {
-			current := *run
-			_, err := readBucketBackupVersionRetirement(ctx, target, report.Policy, &current)
-			if err == nil && current.ArchiveVersionID != run.ArchiveVersionID {
-				err = errors.New("archived manifest version changed since the checkpoint")
-			}
-			report.observe("recheck archived manifest for "+run.BackupID, err)
+		if run.State == "abandoned" || (run.State == "retired" && run.manifest == nil) {
+			continue
 		}
 		err := evidence.collectRun(ctx, target, run, report)
 		report.observe("version inventory for "+run.BackupID, err)
@@ -154,23 +149,26 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 	seen := make(map[bucketBackupPayloadVersion]bool)
 	latest := make(map[string]bool)
 	reclaimable := run.State == "outside_retention" || run.State == "retired"
-	err := walkBucketBackupRetentionVersionPages(ctx, target, prefix, "", func(page s3backup.VersionPage) error {
+	err := walkBucketBackupRetentionVersionPages(ctx, target, prefix, "", bucketBackupRetentionMaxPages, func(page s3backup.VersionPage) error {
 		if len(page.Prefixes) != 0 {
 			return errors.New("unexpected grouped prefix in payload version inventory")
 		}
 		for _, version := range page.Objects {
 			id := bucketBackupPayloadVersion{version.Key, version.VersionID}
-			if e.observed == bucketBackupRetentionMaxObjects {
-				return errBucketBackupVersionInventoryLimit
-			}
 			if seen[id] || version.Latest && latest[id.key] ||
 				version.SizeBytes < 0 || version.SizeBytes > api.MaxObjectUploadBytes {
 				return errors.New("invalid, repeated or oversized backup version inventory")
 			}
-			e.observed++
 			seen[id] = true
 			if version.Latest {
 				latest[id.key] = true
+			}
+			isPayload := strings.HasPrefix(id.key, prefix+"objects/")
+			if isPayload {
+				if e.observed == bucketBackupRetentionMaxObjects {
+					return errBucketBackupVersionInventoryLimit
+				}
+				e.observed++
 			}
 			if version.DeleteMarker {
 				continue
@@ -178,7 +176,7 @@ func (e *bucketBackupVersionEvidence) collectRun(ctx context.Context, target buc
 			if id.key == manifestKey && id.versionID == run.ManifestVersionID {
 				sawManifest = true
 			}
-			if !strings.HasPrefix(id.key, prefix+"objects/") {
+			if !isPayload {
 				continue
 			}
 			proof, owned := e.owned[id]
@@ -233,27 +231,14 @@ func bucketBackupVersionRetirementKey(name, runID string) string {
 // Called only after the exact original manifest version has disappeared.
 func readBucketBackupVersionRetirement(ctx context.Context, target bucketBackupRetentionReader,
 	name string, run *observedBucketBackupRun,
-) (bucketBackupManifest, error) {
+) (bucketBackupVersionRetirement, error) {
 	retirement, _, err := readBucketBackupRecord[bucketBackupVersionRetirement](ctx, target,
 		bucketBackupVersionRetirementKey(name, run.RunID), bucketBackupPolicyRecordMax)
 	if err != nil {
-		return bucketBackupManifest{}, fmt.Errorf("missing original manifest version and no readable retirement receipt: %w", err)
+		return retirement, fmt.Errorf("missing original manifest version and no readable retirement receipt: %w", err)
 	}
 	if retirement.ManifestVersionID != run.ManifestVersionID || !s3backup.ValidVersionID(retirement.ArchiveVersionID) {
-		return bucketBackupManifest{}, errors.New("retirement receipt differs from the verified manifest version")
+		return retirement, errors.New("retirement receipt differs from the verified manifest version")
 	}
-	manifest, err := readBucketBackupVersionArchive(ctx, target, name, run, retirement.ArchiveVersionID)
-	if err != nil {
-		return bucketBackupManifest{}, err
-	}
-	run.State, run.ArchiveVersionID = "retired", retirement.ArchiveVersionID
-	return manifest, nil
-}
-
-func readBucketBackupVersionArchive(ctx context.Context, target bucketBackupReader,
-	name string, run *observedBucketBackupRun, versionID string,
-) (bucketBackupManifest, error) {
-	manifest, _, err := readBucketBackupManifestAt(ctx, target, bucketBackupRetiredManifestKey(name, run.RunID),
-		run.BackupID, run.ManifestSHA256, versionID)
-	return manifest, err
+	return retirement, nil
 }

@@ -878,6 +878,13 @@ var cliCommands = []cliCommand{
 					{Name: "timeout", Value: "DURATION", Short: "deadline for verifying the entire snapshot (default 15m)"},
 					{Name: "out", Value: "PATH", Short: "save a successful verification receipt to a new private file"},
 				}},
+				{Name: "abandon", Short: "Permanently stop an unfinished scheduled backup run", Positionals: []string{"<policy>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
+					{Name: "run-id", Value: "UUID", Req: true, Short: "run UUID of the unfinished backup"},
+					{Name: "confirm", Bool: true, Req: true, Short: "confirm the run can no longer resume"},
+					{Name: "endpoint", Value: "URL", Req: true, Short: "destination S3 HTTPS endpoint"},
+					{Name: "region", Value: "REGION", Req: true, Short: "destination signing region"},
+					{Name: "destination", Value: "BUCKET", Req: true, Short: "destination S3 bucket"},
+				}},
 				{Name: "restore-drill", Short: "Restore the latest offsite backup into temporary storage and record the result", Positionals: []string{"<policy>"}, FlagsAfterPositionals: true, Flags: []cliFlag{
 					{Name: "endpoint", Value: "URL", Req: true, Short: "destination S3 HTTPS endpoint"},
 					{Name: "region", Value: "REGION", Req: true, Short: "destination signing region"},

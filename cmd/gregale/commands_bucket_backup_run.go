@@ -58,6 +58,7 @@ type bucketBackupSnapshot struct {
 	Incremental      bool                 `json:"incremental,omitempty"`
 	Versioned        bool                 `json:"versioned,omitempty"`
 	Base             bucketBackupBase     `json:"base,omitzero"`
+	Abandoned        bool                 `json:"abandoned,omitempty"`
 }
 
 type bucketBackupVerifiedRun struct {
@@ -142,7 +143,7 @@ func cmdBucketBackupRun(args []string) int {
 func runBucketBackupPolicy(ctx context.Context, source bucketBackupPolicySource, target bucketBackupPolicyStore,
 	policy bucketBackupPolicy, name, runID string, incremental, versioned bool, timeout time.Duration, progress io.Writer,
 ) (result bucketBackupVerifiedRun, err error) {
-	if err := requireVersionedBackupDestination(ctx, target, timeout, versioned); err != nil {
+	if err := requireScheduledBackupDestination(ctx, target, timeout, versioned); err != nil {
 		return result, err
 	}
 	base := bucketBackupPolicyKey(name)
@@ -208,6 +209,22 @@ func runBucketBackupPolicy(ctx context.Context, source bucketBackupPolicySource,
 		return result, errors.New("verified manifest differs from the backup policy or receipt")
 	}
 	return result, publishBucketBackupLatest(verifyCtx, target, name, result)
+}
+
+func requireScheduledBackupDestination(ctx context.Context, target bucketBackupPolicyStore, timeout time.Duration, versioned bool) error {
+	if versioned {
+		return requireVersionedBackupDestination(ctx, target, timeout, true)
+	}
+	reader, ok := target.(interface{ RequireUnversioned(context.Context) error })
+	if !ok {
+		return errors.New("backup destination does not support checking bucket versioning")
+	}
+	setup, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := reader.RequireUnversioned(setup); err != nil {
+		return fmt.Errorf("check destination for an unversioned scheduled backup: %w", err)
+	}
+	return nil
 }
 
 func loadBucketBackupPolicy(ctx context.Context, target bucketBackupPolicyStore, base string, policy bucketBackupPolicy) (bucketBackupPolicy, error) {

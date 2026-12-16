@@ -225,6 +225,7 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 
 	byID := assignBucketBackupRetention(runs, latest, cutoff, &report)
 	report.selected = byID[cleanupID]
+	loadBucketBackupRetiredEvidence(ctx, target, policy, runs, &report, cleanupID, checkpoint != nil)
 	for _, run := range runs {
 		report.Runs = append(report.Runs, run.bucketBackupRetentionRun)
 	}
@@ -232,11 +233,11 @@ func inspectBucketBackupRetention(ctx context.Context, target bucketBackupRetent
 		if guardRevision == "" && slices.ContainsFunc(runs, hasVersionedBucketBackupRun) {
 			report.observe("backup guard", errors.New("versioned backup records exist without a policy guard"))
 		}
-		collectBucketBackupRetentionVersions(ctx, target, runs, byID, &report, cleanupID, checkpoint != nil)
+		collectBucketBackupRetentionVersions(ctx, target, runs, byID, &report, cleanupID)
 	} else {
 		owned, protected := markBucketBackupRetentionPayloads(runs, byID, &report, cleanupID)
 		for _, run := range runs {
-			if (run.State == "outside_retention" || run.State == "retired") && ctx.Err() == nil {
+			if run.manifest != nil && (run.State == "outside_retention" || run.State == "retired") && ctx.Err() == nil {
 				collectBucketBackupRetentionPayloads(ctx, target, run, owned, protected, &report)
 			}
 		}
@@ -344,9 +345,6 @@ func listBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 			if !ok || !ends || !validBucketUploadID(id) || seen[id] {
 				return errors.New("invalid or repeated backup run directory")
 			}
-			if len(ids) == bucketBackupRetentionMaxRuns {
-				return fmt.Errorf("run inventory exceeds the %d-run limit", bucketBackupRetentionMaxRuns)
-			}
 			ids = append(ids, id)
 			seen[id] = true
 		}
@@ -354,11 +352,11 @@ func listBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 	}
 	var err error
 	if versioned {
-		err = walkBucketBackupRetentionVersionPages(ctx, target, prefix, "/", func(page s3backup.VersionPage) error {
+		err = walkBucketBackupRetentionVersionPages(ctx, target, prefix, "/", 0, func(page s3backup.VersionPage) error {
 			return visit(page.Prefixes, len(page.Objects))
 		})
 	} else {
-		err = walkBucketBackupRetentionPages(ctx, target, prefix, "/", func(page s3backup.ListPage) error {
+		err = walkBucketBackupRetentionPages(ctx, target, prefix, "/", 0, func(page s3backup.ListPage) error {
 			return visit(page.Prefixes, len(page.Objects))
 		})
 	}
@@ -366,12 +364,15 @@ func listBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 	return ids, err
 }
 
-func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string,
+func walkBucketBackupRetentionPages(ctx context.Context, target bucketBackupRetentionReader, prefix, delimiter string, maxPages int,
 	visit func(s3backup.ListPage) error,
 ) error {
 	cursor := ""
 	seen := make(map[string]bool)
-	for range bucketBackupRetentionMaxPages {
+	for n := 0; maxPages == 0 || n < maxPages; n++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		page, err := target.List(ctx, prefix, delimiter, cursor)
 		if err != nil {
 			return err
@@ -407,15 +408,19 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 		if !validBucketBackupSnapshotHeader(snapshot, policy) {
 			return run, errors.New("invalid resumable backup snapshot")
 		}
-		if !versioned && (snapshot.Versioned || snapshot.Base.ManifestVersionID != "") {
-			return run, errors.New("version-pinned backups require version-aware retention")
-		}
 		raw, err := json.Marshal(snapshot)
 		if err != nil {
 			return run, err
 		}
-		run.snapshot, run.CapturedAt, run.State = &snapshot, snapshot.CapturedAt, "resumable"
-		run.SnapshotSHA256 = bucketBackupDigest(raw)
+		run.CapturedAt, run.SnapshotSHA256 = snapshot.CapturedAt, bucketBackupDigest(raw)
+		if snapshot.Abandoned {
+			run.State = "abandoned"
+			return run, nil
+		}
+		if !versioned && (snapshot.Versioned || snapshot.Base.ManifestVersionID != "") {
+			return run, errors.New("version-pinned backups require version-aware retention")
+		}
+		run.snapshot, run.State = &snapshot, "resumable"
 		return run, nil
 	}
 	if err != nil {
@@ -431,29 +436,27 @@ func observeBucketBackupRun(ctx context.Context, target bucketBackupRetentionRea
 	run.ManifestVersionID = receipt.ManifestVersionID
 	manifest, err := readBucketBackupManifest(ctx, target, receipt.ID, receipt.ManifestSHA256, receipt.ManifestVersionID)
 	if errors.Is(err, s3backup.ErrMissing) {
-		if receipt.ManifestVersionID != "" {
-			manifest, err = readBucketBackupVersionRetirement(ctx, target, name, run)
-		} else {
-			// Cleanup archives ownership before removing the live manifest.
-			// Only a missing live manifest makes the archive authoritative.
-			manifest, _, err = readBucketBackupManifestAt(ctx, target, bucketBackupRetiredManifestKey(name, id), receipt.ID, receipt.ManifestSHA256, "")
-			if err == nil {
-				run.State = "retired"
-			}
-		}
+		return run, observeBucketBackupRetirement(ctx, target, policy, name, run)
 	}
 	if err != nil {
 		return run, err
 	}
-	if (manifest.Version == bucketBackupPinnedVersion) != (receipt.ManifestVersionID != "") {
-		return run, errors.New("backup manifest version pin differs from the receipt")
-	}
-	if manifest.App != policy.App || manifest.Bucket != policy.Bucket || manifest.Prefix != policy.Prefix ||
-		len(manifest.Objects) != receipt.ObjectCount || transferStatsForBucketBackup(manifest) != receipt.Transfer {
-		return run, errors.New("backup manifest differs from the policy or receipt")
+	if err := validateBucketBackupRetentionManifest(policy, run, manifest); err != nil {
+		return run, err
 	}
 	run.manifest = &manifest
 	return run, nil
+}
+
+func validateBucketBackupRetentionManifest(policy bucketBackupPolicy, run *observedBucketBackupRun, manifest bucketBackupManifest) error {
+	if (manifest.Version == bucketBackupPinnedVersion) != (run.ManifestVersionID != "") {
+		return errors.New("backup manifest version pin differs from the receipt")
+	}
+	if manifest.App != policy.App || manifest.Bucket != policy.Bucket || manifest.Prefix != policy.Prefix ||
+		len(manifest.Objects) != run.receipt.ObjectCount || transferStatsForBucketBackup(manifest) != run.receipt.Transfer {
+		return errors.New("backup manifest differs from the policy or receipt")
+	}
+	return nil
 }
 
 func bucketBackupRetiredManifestKey(name, runID string) string {

@@ -296,8 +296,12 @@ func serveBucketBackupTestStoreMode(t *testing.T, versioned bool) (*httptest.Ser
 		objects.versions = make(map[string]map[string][]byte)
 	}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if versioned && r.Method == http.MethodGet && r.URL.Path == "/backups" && r.URL.Query().Has("versioning") {
-			_, _ = io.WriteString(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+		if r.Method == http.MethodGet && r.URL.Path == "/backups" && r.URL.Query().Has("versioning") {
+			if versioned {
+				_, _ = io.WriteString(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+			} else {
+				_, _ = io.WriteString(w, "<VersioningConfiguration/>")
+			}
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/backups/gregale-backups/") ||
@@ -337,7 +341,8 @@ func serveBucketBackupTestStoreMode(t *testing.T, versioned bool) (*httptest.Ser
 		case http.MethodPut:
 			ifMatch := r.Header.Get("If-Match")
 			if ifMatch == "" && r.Header.Get("If-None-Match") != "*" ||
-				ifMatch != "" && !strings.HasSuffix(r.URL.Path, "/latest.json") && !strings.HasSuffix(r.URL.Path, "/guard.json") {
+				ifMatch != "" && !strings.HasSuffix(r.URL.Path, "/latest.json") && !strings.HasSuffix(r.URL.Path, "/guard.json") &&
+					!strings.HasSuffix(r.URL.Path, "/snapshot.json") {
 				t.Error("backup destination write lacks the correct precondition")
 			}
 			if (ifMatch == "" && found) || (ifMatch != "" && (!found || ifMatch != bucketBackupTestETag(existing))) {

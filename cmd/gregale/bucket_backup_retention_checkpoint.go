@@ -110,7 +110,7 @@ func openBucketBackupRetentionCheckpoint(options bucketBackupRetentionScanOption
 		Latest             *bucketBackupVerifiedRun
 		RunIDs             []string
 		ObservationVersion int
-	}{scope, policy, guardRevision, latest, runIDs, 2})
+	}{scope, policy, guardRevision, latest, runIDs, 3})
 	if err != nil {
 		closeLock()
 		return nil, nil, err
@@ -190,7 +190,7 @@ func scanBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 	runIDs []string, checkpoint *bucketBackupRetentionCheckpoint, batchRuns int, report *bucketBackupRetentionReport,
 ) []*observedBucketBackupRun {
 	runs := make([]*observedBucketBackupRun, 0, len(runIDs))
-	visited, objectCount := 0, 0
+	visited, activeRuns, objectCount := 0, 0, 0
 	for _, runID := range runIDs {
 		if ctx.Err() != nil {
 			break
@@ -210,12 +210,14 @@ func scanBucketBackupRetentionRuns(ctx context.Context, target bucketBackupReten
 			run, err = observeBucketBackupRun(ctx, target, policy, report.Policy, runID, report.Versioned)
 			report.observe("run "+runID, err)
 		}
-		if run.manifest != nil {
-			objectCount += len(run.manifest.Objects)
+		if run.State != "retired" && run.State != "abandoned" {
+			activeRuns++
+			if activeRuns > bucketBackupRetentionMaxRuns {
+				report.observe("backup run inventory", fmt.Errorf("inventory exceeds the limit of %d active runs", bucketBackupRetentionMaxRuns))
+				break
+			}
 		}
-		if run.snapshot != nil {
-			objectCount += len(run.snapshot.Objects)
-		}
+		objectCount += bucketBackupRetentionObjectCount(run)
 		if objectCount > bucketBackupRetentionMaxObjects {
 			report.observe("backup run scan", errors.New("backup inventory exceeds its object evidence limit"))
 			break

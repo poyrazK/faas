@@ -75,31 +75,41 @@ func publishBucketBackupPolicyManifest(ctx context.Context, target bucketBackupS
 	return publishBucketBackupManifestRoot(ctx, target, manifest, root, checkpoints, timeout)
 }
 
-func (index bucketBackupManifestWire) expand(ctx context.Context, target bucketBackupReader) (bucketBackupManifest, error) {
-	manifest := index.bucketBackupManifest
+func (index bucketBackupManifestWire) validateRoot() error {
 	if index.Version != bucketBackupPagedManifestVersion {
 		if index.PayloadFormat != 0 || index.ObjectCount != 0 || index.Pages != nil {
-			return manifest, errors.New("legacy backup manifest contains a page index")
+			return errors.New("legacy backup manifest contains a page index")
 		}
-		if (manifest.Version == bucketBackupIncrementalVersion || manifest.Incremental) && len(manifest.Objects) > bucketBackupLegacyPolicyMaxObjects {
-			return manifest, errors.New("legacy incremental backup manifest exceeds its object limit")
+		if (index.Version == bucketBackupIncrementalVersion || index.Incremental) && len(index.Objects) > bucketBackupLegacyPolicyMaxObjects {
+			return errors.New("legacy incremental backup manifest exceeds its object limit")
 		}
-		return manifest, validateBucketBackupManifest(manifest)
+		return validateBucketBackupManifest(index.bucketBackupManifest)
 	}
 	if index.Objects != nil || index.ObjectCount <= bucketBackupLegacyPolicyMaxObjects || index.ObjectCount > bucketBackupPolicyMaxObjects ||
 		len(index.Pages) != (index.ObjectCount+bucketBackupManifestPageObjects-1)/bucketBackupManifestPageObjects ||
 		(index.PayloadFormat != bucketBackupVersion && index.PayloadFormat != bucketBackupIncrementalVersion && index.PayloadFormat != bucketBackupPinnedVersion) ||
 		!validBucketUploadID(index.ID) {
-		return manifest, errors.New("invalid backup manifest page index")
+		return errors.New("invalid backup manifest page index")
 	}
 	pinned := index.PayloadFormat == bucketBackupPinnedVersion
 	var totalBytes int64
 	for _, page := range index.Pages {
 		if page.Size <= 0 || page.Size > bucketBackupManifestPageMax || page.Size > bucketBackupManifestMax-totalBytes ||
 			!validBucketFileHash(page.SHA256) || pinned && !s3backup.ValidVersionID(page.VersionID) || !pinned && page.VersionID != "" {
-			return manifest, errors.New("invalid backup manifest page reference")
+			return errors.New("invalid backup manifest page reference")
 		}
 		totalBytes += page.Size
+	}
+	return nil
+}
+
+func (index bucketBackupManifestWire) expand(ctx context.Context, target bucketBackupReader) (bucketBackupManifest, error) {
+	manifest := index.bucketBackupManifest
+	if err := index.validateRoot(); err != nil {
+		return manifest, err
+	}
+	if index.Version != bucketBackupPagedManifestVersion {
+		return manifest, nil
 	}
 	manifest.Version = index.PayloadFormat
 	manifest.Objects = make([]bucketBackupObject, 0, index.ObjectCount)

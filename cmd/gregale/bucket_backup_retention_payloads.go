@@ -121,7 +121,7 @@ func collectBucketBackupRetentionPayloads(ctx context.Context, target bucketBack
 	prefix := bucketBackupNamespace + run.BackupID + "/objects/"
 	seen := make(map[string]bool)
 	unknown := false
-	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", func(page s3backup.ListPage) error {
+	err := walkBucketBackupRetentionPages(ctx, target, prefix, "", bucketBackupRetentionMaxPages, func(page s3backup.ListPage) error {
 		if len(page.Prefixes) != 0 {
 			return errors.New("unexpected grouped prefix in payload inventory")
 		}

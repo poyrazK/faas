@@ -58,6 +58,9 @@ func loadBucketBackupSnapshot(ctx context.Context, source bucketSyncLister, targ
 	if err != nil {
 		return snapshot, err
 	}
+	if snapshot.Abandoned {
+		return snapshot, errors.New("backup run has been abandoned; start a new run")
+	}
 	if !validBucketBackupSnapshotHeader(snapshot, policy) {
 		return snapshot, errors.New("invalid saved backup snapshot")
 	}

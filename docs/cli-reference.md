@@ -8635,6 +8635,20 @@ Read and verify every payload in the latest offsite backup
 | `--timeout <DURATION>` | deadline for verifying the entire snapshot (default 15m) |  |
 | `--out <PATH>` | save a successful verification receipt to a new private file |  |
 
+#### bucket backup abandon
+
+Permanently stop an unfinished scheduled backup run
+
+`gregale bucket backup abandon <policy> --run-id <UUID> --confirm --endpoint <URL> --region <REGION> --destination <BUCKET>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--run-id <UUID>` | run UUID of the unfinished backup | required |
+| `--confirm` | confirm the run can no longer resume | required |
+| `--endpoint <URL>` | destination S3 HTTPS endpoint | required |
+| `--region <REGION>` | destination signing region | required |
+| `--destination <BUCKET>` | destination S3 bucket | required |
+
 ### bucket copy-source
 
 Manage copy-only owned source grants
