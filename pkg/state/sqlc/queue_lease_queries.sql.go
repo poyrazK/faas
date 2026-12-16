@@ -145,6 +145,84 @@ func (q *Queries) AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedW
 	return items, nil
 }
 
+const agentInboxReplyExists = `-- name: AgentInboxReplyExists :one
+SELECT EXISTS(SELECT 1 FROM managed_realtime_channel_messages m
+ WHERE m.endpoint_id=$1 AND m.channel=$2 AND (m.target_message_id=$3
+ OR (m.metadata->>'thread_id'=$4::text
+ AND m.metadata->>'message_id'=$5::text)))
+`
+
+type AgentInboxReplyExistsParams struct {
+	EndpointID      pgtype.UUID
+	Channel         string
+	TargetMessageID string
+	Lane            string
+	MessageID       string
+}
+
+func (q *Queries) AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error) {
+	row := db.QueryRow(ctx, agentInboxReplyExists,
+		arg.EndpointID,
+		arg.Channel,
+		arg.TargetMessageID,
+		arg.Lane,
+		arg.MessageID,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const agentInboxReplyWaits = `-- name: AgentInboxReplyWaits :many
+SELECT w.id,w.operation,w.tool_call_id FROM agent_queue_calls w
+ WHERE w.endpoint_id=$1 AND w.thread_id=$2 AND w.wait_until IS NOT NULL
+ AND (w.tool_call_id=$3 OR $4::boolean)
+UNION ALL
+SELECT w.id,w.operation,w.tool_call_id FROM agent_result_calls w
+ WHERE w.endpoint_id=$1 AND w.thread_id=$2 AND w.wait_until IS NOT NULL
+ AND (w.tool_call_id=$3 OR $4::boolean)
+`
+
+type AgentInboxReplyWaitsParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	Suffix     string
+	Digest     bool
+}
+
+type AgentInboxReplyWaitsRow struct {
+	ID         pgtype.UUID
+	Operation  string
+	ToolCallID string
+}
+
+// Ordinary IDs have an indexed exact lookup. The digest form of a long
+// or non-identifier call ID also needs to check aliases on the same thread.
+func (q *Queries) AgentInboxReplyWaits(ctx context.Context, db DBTX, arg AgentInboxReplyWaitsParams) ([]AgentInboxReplyWaitsRow, error) {
+	rows, err := db.Query(ctx, agentInboxReplyWaits,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.Suffix,
+		arg.Digest,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentInboxReplyWaitsRow{}
+	for rows.Next() {
+		var i AgentInboxReplyWaitsRow
+		if err := rows.Scan(&i.ID, &i.Operation, &i.ToolCallID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const agentPoolCallByKey = `-- name: AgentPoolCallByKey :one
 SELECT endpoint_id, thread_id, tool_call_id, pool_id, request_hash, receipt, created_at FROM agent_worker_pool_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3
 `
@@ -1751,6 +1829,23 @@ func (q *Queries) LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAg
 		&i.EnvironmentOwned,
 	)
 	return i, err
+}
+
+const lockAgentInboxReply = `-- name: LockAgentInboxReply :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-inbox:' || $1::uuid::text || ':' || $2::text,0))
+`
+
+type LockAgentInboxReplyParams struct {
+	EndpointID pgtype.UUID
+	ReplyKey   string
+}
+
+// A callback and the first admission of a wait serialize on the actual
+// realtime idempotency key. Read ownership in a separate statement so its
+// READ COMMITTED snapshot includes the previous lock holder's commit.
+func (q *Queries) LockAgentInboxReply(ctx context.Context, db DBTX, arg LockAgentInboxReplyParams) error {
+	_, err := db.Exec(ctx, lockAgentInboxReply, arg.EndpointID, arg.ReplyKey)
+	return err
 }
 
 const lockAgentPool = `-- name: LockAgentPool :one

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -396,5 +397,77 @@ func TestAgentQueueValidationAndExpiry(t *testing.T) {
 	f.sql(t, `UPDATE queue_bindings SET enabled=false WHERE app_id=$1`, eventApp)
 	if msg := f.call(t, "a", "queue_status", "disabled", q); !strings.Contains(msg, "No enabled") {
 		t.Fatal(msg)
+	}
+}
+
+func TestAgentQueueWaitBlocksDirectCallbacks(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	call := strings.Repeat("long-id:", 12)
+	f.parkQueue(t, "worker:one", call)
+	b := submitBatch(t, f, "one", "two")
+	parkResults(t, f, b.BatchID, "results", "any")
+	f.h.Inbox = pg
+	for thread, id := range map[string]string{"worker:one": call, "producer": "results"} {
+		token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+		if code != 201 {
+			t.Fatal(code)
+		}
+		body, _ := json.Marshal(map[string]string{"type": "tool_result", "id": id, "group_id": thread, "text": "different reply"})
+		if code, _ := f.postRaw(t, token, string(body)); code != 409 {
+			t.Fatalf("direct RAP callback got %d", code)
+		}
+		md := agentinbox.MessageID("rap-tool-result-", id)
+		if code, _ := f.post(t, token, toolResult(md, `{"text":"other"}`)); code != 409 {
+			t.Fatalf("direct callback got %d", code)
+		}
+	}
+	// A literal call ID can spell the same wire key as a hashed one.
+	alias := strings.TrimPrefix(agentinbox.MessageID("rap-tool-result-", call), "rap-tool-result-")
+	expectToolCallConflict(t, f, "worker:one", "claim_work", alias, map[string]any{"queue": "jobs", "wait_seconds": 120})
+	f.wakeQueue(t, 1)
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "select count(*) from agent_inbox_payloads").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected only the original claim reply: %d %v", count, err)
+	}
+}
+
+func TestAgentQueueWaitAdmissionAndAppendSerialize(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	ctx := t.Context()
+	for i := range 10 {
+		thread := fmt.Sprintf("test:%d", i)
+		req := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: thread,
+			CallID: "same", Operation: state.AgentClaimWork, Queue: "jobs", Wait: 120, IssuedAt: f.now}
+		park := func() error { _, err := pg.AgentQueue(ctx, req); return err }
+		key := agentinbox.ReplyKey(thread, "same")
+		if i%4 >= 2 {
+			key = ""
+		}
+		appendReply := func() error {
+			_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, eventEndpoint, api.AgentInboxChannel, []byte(`{"text":"direct"}`), false,
+				key, map[string]string{"thread_id": thread, "message_id": "rap-tool-result-same", "kind": "tool_result"})
+			return err
+		}
+		var a, b error
+		switch i {
+		case 0, 2:
+			b = appendReply()
+			a = park()
+		case 1, 3:
+			a = park()
+			b = appendReply()
+		default:
+			start := make(chan struct{})
+			done := make(chan error, 1)
+			go func() { <-start; done <- park() }()
+			close(start)
+			b = appendReply()
+			a = <-done
+		}
+		waitWon := a == nil && errors.Is(b, state.ErrConflict)
+		postWon := b == nil && errors.Is(a, state.ErrAgentQueueCall)
+		if !waitWon && !postWon || i < 4 && (i%2 == 0 && !postWon || i%2 == 1 && !waitWon) {
+			t.Fatalf("round %d: wait=%v callback=%v", i, a, b)
+		}
 	}
 }

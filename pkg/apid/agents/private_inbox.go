@@ -44,18 +44,22 @@ func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, ca
 	if !eventUUID(req.ID) || !eventUUID(req.EndpointID) || !ValidCallbackID(req.ThreadID, api.AgentCallbackThreadIDMaxBytes) ||
 		!ValidCallbackID(req.MessageID, api.AgentCallbackMessageIDMaxBytes) ||
 		(req.Kind != api.AgentCallbackKindToolResult && req.Kind != api.AgentCallbackKindEvent) {
-		http.NotFound(w, r)
+		inboxGone(w, r)
 		return
 	}
 	ep, problem := caller.endpoint(r.Context(), h.Inbox, req.EndpointID)
 	if problem != nil {
+		if problem.Status == http.StatusNotFound {
+			inboxGone(w, r)
+			return
+		}
 		writeCallbackProblem(w, r, problem)
 		return
 	}
 	a := state.AgentInboxAddress{AccountID: caller.Account.ID, AppID: ep.AppID, EndpointID: req.EndpointID, ThreadID: req.ThreadID, MessageID: req.MessageID, Kind: req.Kind}
 	payload, err := store.AgentInboxPayload(r.Context(), a, req.ID)
 	if errors.Is(err, state.ErrNotFound) {
-		http.NotFound(w, r)
+		inboxGone(w, r)
 		return
 	}
 	if err != nil {
@@ -66,7 +70,7 @@ func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, ca
 	_, err = h.liveToolOwner(r.Context(), agentstore.EventOwner{AccountID: a.AccountID, EndpointID: a.EndpointID, ThreadID: a.ThreadID,
 		IssuerOrg: g.IssuerOrg, IssuerAccount: g.IssuerAccount, IssuerRevision: g.IssuerRevision}, g.IssuedAt)
 	if errors.Is(err, agentstore.ErrNotFound) || errors.Is(err, state.ErrNotFound) {
-		http.NotFound(w, r)
+		inboxGone(w, r)
 		return
 	}
 	if err != nil {
@@ -74,4 +78,11 @@ func (h *Handler) ResolveInboxPayload(w http.ResponseWriter, r *http.Request, ca
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, json.RawMessage(payload.Data))
+}
+
+// Distinguish a terminal lookup from a generic 404 during rolling upgrades.
+// Return the same response for unavailable, revoked and mismatched references.
+func inboxGone(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Gregale-Inbox-Status", "gone")
+	http.NotFound(w, r)
 }

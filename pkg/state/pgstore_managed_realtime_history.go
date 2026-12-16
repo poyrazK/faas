@@ -115,6 +115,11 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 		return ManagedRealtimeChannelMessage{}, fmt.Errorf("state: begin realtime history append: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if channel == api.AgentInboxChannel {
+		if err := guardAgentInboxPublication(ctx, tx, endpointID, idempotencyKey, metadata); err != nil {
+			return ManagedRealtimeChannelMessage{}, err
+		}
+	}
 	publisher, _ := ctx.Value(realtimePublisherAppendKey{}).(*realtimePublisherAppend)
 	if publisher != nil {
 		previous, found, err := lockRealtimePublisherAppend(ctx, tx, publisher, endpointID, channel, data)

@@ -185,7 +185,9 @@ func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool str
 	key := toolKey(g, post.MessageID)
 	ctx, span := trace.StartSpan(ctx, "agent.tool.deliver", attribute.String("agent.tool", tool), attribute.String("agent.call_key", key), attribute.Int("agent.reply_bytes", len(post.Data)))
 	defer span.End()
-	_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
+	// Async tool output can include arbitrary files, stdout and job results.
+	// Seal at this shared boundary so new delivery paths inherit it too.
+	_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, g), g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
 	outcome := "published"
 	switch {
 	case errors.Is(err, state.ErrConflict):

@@ -1,6 +1,7 @@
+from copy import deepcopy
 import unittest
 
-from verify import check, INVENTORY, INVOKE, REQUIRED
+from verify import check, INVENTORY, INVOKE, REQUIRED, TYPES
 
 
 class ReleaseInventory(unittest.TestCase):
@@ -11,7 +12,7 @@ class ReleaseInventory(unittest.TestCase):
             "endpoint": self.origin + INVOKE,
             "tools": [{"name": name, "description": "test",
                        "inputSchema": {"type": "object", "required": REQUIRED[name],
-                                       "properties": {k: {} for k in REQUIRED[name]}}}
+                                       "properties": {k: TYPES[name][k] for k in REQUIRED[name]}}}
                       for name in INVENTORY["core"]],
         }
 
@@ -46,13 +47,13 @@ class ReleaseInventory(unittest.TestCase):
     def test_enqueue_contract_matches_publication_profile(self):
         for name in ("gregale_enqueue", "gregale_enqueue_batch", "gregale_enqueue_after"):
             with self.subTest(tool=name):
-                props = {"result_schema": {}, **{k: {} for k in REQUIRED[name]}}
+                props = {"result_schema": {}, **{k: TYPES[name][k] for k in REQUIRED[name]}}
                 self.manifest["tools"].append({"name": name, "description": "enqueue",
                     "inputSchema": {"type": "object", "properties": props, "required": REQUIRED[name]}})
                 self.assertEqual(check(self.manifest, ["queues"], self.origin)["errors"], [])
                 self.assertIn(name + " missing optional required_artifacts",
                               check(self.manifest, None, self.origin)["errors"])
-                props["required_artifacts"] = {"type": "array"}
+                props["required_artifacts"] = TYPES[name]["required_artifacts"]
                 self.assertEqual(check(self.manifest, None, self.origin)["errors"], [])
                 self.assertIn(name + " advertises required_artifacts without publication support",
                               check(self.manifest, ["queues"], self.origin)["errors"])
@@ -61,12 +62,38 @@ class ReleaseInventory(unittest.TestCase):
     def test_every_tool_has_a_contract(self):
         self.assertEqual(set(REQUIRED), {name for group in INVENTORY.values() for name in group})
 
+        self.assertEqual(set(REQUIRED), set(TYPES))
+
+    def test_full_manifest_rejects_type_drift(self):
+        self.manifest["tools"] = [
+            {"name": name, "description": "test", "inputSchema": {
+                "type": "object", "properties": deepcopy(props), "required": REQUIRED[name]}}
+            for name, props in TYPES.items()]
+        self.assertTrue(check(self.manifest, None, self.origin)["ready"])
+        for name, key, wrong in [
+            ("gregale_enqueue", "queue", {"type": "integer"}),
+            ("gregale_enqueue", "queue", {"type": "NOT-A-TYPE"}),
+            ("gregale_enqueue", "queue", {}),
+            ("gregale_enqueue", "payload", {"type": "string"}),
+            ("gregale_enqueue_batch", "items", {"type": "array", "items": {"type": "boolean"}}),
+            ("gregale_sandbox", "env", {"type": "object", "additionalProperties": {"type": "number"}}),
+            ("gregale_ask_human", "fields", {"type": "array", "items": None}),
+        ]:
+            with self.subTest(tool=name, field=key, value=wrong):
+                props = next(t for t in self.manifest["tools"] if t["name"] == name)["inputSchema"]["properties"]
+                props[key] = wrong
+                report = check(self.manifest, None, self.origin)
+                self.assertFalse(report["ready"])
+                self.assertEqual(report["advertised"], len(TYPES))
+                self.assertTrue(any(name in e and key in e for e in report["errors"]))
+                props[key] = TYPES[name][key]
+
     def test_missing_or_weakened_arguments(self):
         for name in ("gregale_enqueue", "gregale_enqueue_after", "gregale_enqueue_batch",
                      "gregale_claim_work", "gregale_ask_human", "gregale_run"):
             for field in REQUIRED[name]:
                 with self.subTest(name=name, field=field):
-                    props = {k: {} for k in REQUIRED[name]}
+                    props = {k: TYPES[name][k] for k in REQUIRED[name]}
                     props["result_schema"] = {}
                     schema = {"type": "object", "properties": props,
                               "required": [k for k in REQUIRED[name] if k != field]}

@@ -660,3 +660,26 @@ WHERE p.id=$1 AND p.account_id=$2 AND p.app_id=$3 AND p.endpoint_id=$4
 DELETE FROM agent_inbox_payloads WHERE id IN (
  SELECT id FROM agent_inbox_payloads WHERE created_at <= statement_timestamp() - interval '48 hours'
  ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED);
+
+-- A callback and the first admission of a wait serialize on the actual
+-- realtime idempotency key. Read ownership in a separate statement so its
+-- READ COMMITTED snapshot includes the previous lock holder's commit.
+-- name: LockAgentInboxReply :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-inbox:' || sqlc.arg(endpoint_id)::uuid::text || ':' || sqlc.arg(reply_key)::text,0));
+
+-- name: AgentInboxReplyExists :one
+SELECT EXISTS(SELECT 1 FROM managed_realtime_channel_messages m
+ WHERE m.endpoint_id=$1 AND m.channel=$2 AND (m.target_message_id=$3
+ OR (m.metadata->>'thread_id'=sqlc.arg(lane)::text
+ AND m.metadata->>'message_id'=sqlc.arg(message_id)::text)));
+
+-- Ordinary IDs have an indexed exact lookup. The digest form of a long
+-- or non-identifier call ID also needs to check aliases on the same thread.
+-- name: AgentInboxReplyWaits :many
+SELECT w.id,w.operation,w.tool_call_id FROM agent_queue_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id) AND w.wait_until IS NOT NULL
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean)
+UNION ALL
+SELECT w.id,w.operation,w.tool_call_id FROM agent_result_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id) AND w.wait_until IS NOT NULL
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean);

@@ -228,7 +228,7 @@ func (h *Handler) deliverSubscriptionEvent(ctx context.Context, sub agentstore.G
 		}
 		return nil
 	}
-	_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
+	_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, grant), grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
 	// Not found: the endpoint went away since the read. A conflict cannot
 	// happen for one delivery and subscription; either way, nothing to retry.

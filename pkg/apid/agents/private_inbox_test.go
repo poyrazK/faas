@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 func TestPrivateAgentInboxAnswer(t *testing.T) {
@@ -53,6 +54,9 @@ func TestPrivateAgentInboxAnswer(t *testing.T) {
 		body, _ := json.Marshal(req)
 		w := httptest.NewRecorder()
 		f.h.ResolveInboxPayload(w, httptest.NewRequest("POST", "/", bytes.NewReader(body)), c)
+		if (w.Header().Get("Gregale-Inbox-Status") == "gone") != (want == 404) {
+			t.Fatalf("wrong terminal signal for status %d", w.Code)
+		}
 		if w.Code != want || strings.Contains(w.Body.String(), answer) != (want == 200) || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("resolve: %d %s", w.Code, w.Body)
 		}
@@ -151,5 +155,69 @@ func TestPrivateAgentInboxToolResults(t *testing.T) {
 				t.Fatalf("private tool result unavailable: %v", err)
 			}
 		})
+	}
+}
+
+func TestPrivateAgentInboxAsyncOutputs(t *testing.T) {
+	f := newInputFixture(t)
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.Inbox = pg
+	ctx := t.Context()
+	end := runEnd("run", "t-1", "run", f.now)
+	end.Callback.EndpointID = eventEndpoint
+	end.Result = json.RawMessage(`{"text":"private-run-output"}`)
+	runs := &fakeRunCallbacks{ends: []agentstore.RunCallbackEnd{end}, delivered: map[string]bool{}, markErr: errors.New("lost acknowledgement")}
+	f.h.RunCallbacks = runs
+	if _, err := f.h.DeliverRunCallbacks(ctx); err == nil {
+		t.Fatal("expected lost acknowledgement")
+	}
+	runs.markErr = nil
+	if n, err := f.h.DeliverRunCallbacks(ctx); err != nil || n != 1 {
+		t.Fatalf("run retry: %d %v", n, err)
+	}
+	feed := &taskFeed{
+		link: state.ExecutionTaskInvocation{AccountID: callbackAccount, ExecutionID: "task", Callback: &state.ExecutionTaskCallback{
+			EndpointID: eventEndpoint, ThreadID: "t-1", ToolCallID: "task", IssuedAt: f.now}},
+		row: state.Execution{ID: "task", Status: api.ExecutionStatusSucceeded, Result: json.RawMessage(`{"text":"private-task-output"}`)},
+	}
+	f.h.TaskCallbacks, f.h.TaskExecutions = feed, feed
+	if n, err := f.h.DeliverTaskCallbacks(ctx); err != nil || n != 1 {
+		t.Fatalf("task: %d %v", n, err)
+	}
+
+	_, _, sessions := newSandboxFixture(t)
+	f.h.BrowserSessions = sessions
+	zero := 0
+	stdout, _ := json.Marshal(api.SandboxExecResult{Stdout: "private-shell-output"})
+	sessions.ends = []agentstore.SandboxActionEnd{
+		actionEnd("a-1", "sbx-1", "browser", "navigate", 1, &zero, `{"url":"https://example.test","status":200,"title":"private-browser-output"}`),
+		actionEnd("e-1", "sbx-exec", "shell", "exec", 1, &zero, string(stdout)),
+	}
+	for i := range sessions.ends {
+		sessions.ends[i].Call.EndpointID = eventEndpoint
+		sessions.ends[i].Call.IssuedAt = f.now
+	}
+	if n, err := f.h.DeliverSandboxActions(ctx); err != nil || n != 2 {
+		t.Fatalf("actions: %d %v", n, err)
+	}
+	var count int
+	if err := f.pool.QueryRow(ctx, "select count(*) from agent_inbox_payloads").Scan(&count); err != nil || count != 4 {
+		t.Fatalf("want exactly four sealed replies after redelivery: %d %v", count, err)
+	}
+	for _, call := range []string{"run", "task", "browser", "shell"} {
+		mid := "rap-tool-result-" + call
+		var data []byte
+		if err := f.pool.QueryRow(ctx, "SELECT data FROM managed_realtime_channel_messages WHERE metadata->>'message_id'=$1", mid).Scan(&data); err != nil {
+			t.Fatal(err)
+		}
+		var ref map[string]string
+		if json.Unmarshal(data, &ref) != nil || len(ref) != 1 || ref["gregale_inbox_payload"] == "" {
+			t.Fatalf("%s reply was not private", call)
+		}
+		addr := state.AgentInboxAddress{EndpointID: eventEndpoint, AccountID: callbackAccount, AppID: eventApp, ThreadID: "t-1", MessageID: mid, Kind: "tool_result"}
+		opened, err := pg.AgentInboxPayload(ctx, addr, ref["gregale_inbox_payload"])
+		if err != nil || !bytes.Contains(opened.Data, []byte("private-"+call+"-output")) {
+			t.Fatalf("could not recover %s output: %v", call, err)
+		}
 	}
 }

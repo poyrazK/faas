@@ -39,7 +39,8 @@ export class GregalePlatform {
       body: JSON.stringify({ gregale_inbox_payload: message.content.gregale_inbox_payload,
         endpoint_id: message.endpointId, thread_id: message.threadId, message_id: message.messageId, kind: message.kind ?? "tool_result" }),
     });
-    if (res.status === 404) return null; // expired or revoked
+    // An older API replica can return a generic 404 during rollout.
+    if (res.status === 404 && res.headers.get("Gregale-Inbox-Status") === "gone") return null;
     if (!res.ok) throw new Error("resolve inbox: HTTP " + res.status);
     return res.json();
   }

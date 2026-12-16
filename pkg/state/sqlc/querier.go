@@ -184,6 +184,10 @@ type Querier interface {
 	AgentApprovalUsedWithin(ctx context.Context, db DBTX, arg AgentApprovalUsedWithinParams) (pgtype.UUID, error)
 	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
+	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
+	// Ordinary IDs have an indexed exact lookup. The digest form of a long
+	// or non-identifier call ID also needs to check aliases on the same thread.
+	AgentInboxReplyWaits(ctx context.Context, db DBTX, arg AgentInboxReplyWaitsParams) ([]AgentInboxReplyWaitsRow, error)
 	AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPoolCallByKeyParams) (AgentWorkerPoolCall, error)
 	AgentPoolProgress(ctx context.Context, db DBTX, poolID pgtype.UUID) (AgentPoolProgressRow, error)
 	AgentPoolUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentPoolUsageRow, error)
@@ -5744,6 +5748,10 @@ type Querier interface {
 	// An operator can hold the ledger row before locking an unkeyed job.
 	// Refuse that race instead of waiting for a lock held in reverse order.
 	LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAgentFailureEventParams) (DeadLetterEvent, error)
+	// A callback and the first admission of a wait serialize on the actual
+	// realtime idempotency key. Read ownership in a separate statement so its
+	// READ COMMITTED snapshot includes the previous lock holder's commit.
+	LockAgentInboxReply(ctx context.Context, db DBTX, arg LockAgentInboxReplyParams) error
 	LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (AgentWorkerPool, error)
 	// ADR-20261215125900. Serialize dependency registration with native acks.
 	// A later statement sees any completion that raced the lock acquisition.

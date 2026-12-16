@@ -10,8 +10,11 @@ the applicable authorization.
 1. Run `make agent-tools-readiness` from the repository root. This checks
    the [release inventory](../scripts/agent-tools/inventory.json) against
    actual handler responses with full and partial configuration. It checks
-   dispatch routes, unique names, required arguments, and compatibility
-   with jobs submitted without output contracts.
+   dispatch routes, unique names, [required arguments](../scripts/agent-tools/required.json),
+   [argument types](../scripts/agent-tools/types.json) and compatibility with
+   jobs submitted without output contracts. An empty schema in the type
+   inventory permits arbitrary JSON. Review contract changes against the
+   tool handler before updating either inventory.
 2. Use a disposable PostgreSQL database and run
    `go test -count=1 ./pkg/apid/agents ./pkg/state/agents`. Start with an
    empty public schema. Run `make migration-lint` and
@@ -80,7 +83,9 @@ from the trigger record and the other routing fields from its metadata.
 Use the returned JSON as the original callback. The same request accepts
 `kind` set to `event` for subscriptions. Retry temporary failures before
 acknowledging delivery. A missing, revoked, mismatched or expired reference
-returns HTTP 404. References expire 48 hours after publication. A consumer
+returns HTTP 404 with the header `Gregale-Inbox-Status: gone`. Acknowledge
+that response. Retry an unmarked 404 because an older API replica may
+still be serving traffic. References expire 48 hours after publication. A consumer
 that stores the resolved text in its own conversation history is responsible
 for protecting that copy. The migration applies to new deliveries and leaves
 existing history unchanged.

@@ -267,3 +267,21 @@ test("private events preserve their delivery kind and revoked references are ski
   assert.equal((await runSlice(msg, deps)).skipped, true);
   assert.equal(deps.store.rows.length, 0);
 });
+
+test("only a terminal inbox response can acknowledge a missing private delivery", async () => {
+  const { GregalePlatform } = await import("../platform.js");
+  const { deps } = fixture();
+  let terminal = false;
+  deps.platform = new GregalePlatform({
+    apiURL: "https://api.example.test", identityURL: "https://identity.example.test",
+    fetchImpl: async (url) => {
+      if (String(url).startsWith("https://identity.")) return Response.json({ access_token: "fixture" });
+      return new Response("not found", { status: 404, headers: terminal ? { "Gregale-Inbox-Status": "gone" } : {} });
+    },
+  });
+  const msg = parseRecord(record("tool_result", "private-3", { gregale_inbox_payload: "ref" }));
+  await assert.rejects(handleSlice(msg, deps), /HTTP 404/);
+  terminal = true;
+  assert.equal((await handleSlice(msg, deps)).skipped, true);
+  assert.equal(deps.store.rows.length, 0);
+});

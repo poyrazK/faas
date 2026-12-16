@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -482,6 +483,9 @@ func agentQueueDeadline(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, no
 	if in.Wait > 0 {
 		if usage.Waiting >= api.AgentQueueMaxWaitersPerAccount {
 			return deadline, ErrQuotaExceeded
+		}
+		if err := guardAgentInboxReply(ctx, tx, in.EndpointID, agentinbox.ReplyKey(in.ThreadID, in.CallID), true); err != nil {
+			return deadline, err
 		}
 		deadline = agentQueueTime(now.Add(time.Duration(in.Wait) * time.Second))
 	}

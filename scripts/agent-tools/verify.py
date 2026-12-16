@@ -9,7 +9,27 @@ from urllib.parse import urlsplit
 
 INVENTORY = json.loads(Path(__file__).with_name("inventory.json").read_text())
 REQUIRED = json.loads(Path(__file__).with_name("required.json").read_text())
+TYPES = json.loads(Path(__file__).with_name("types.json").read_text())
 INVOKE = "/v1/agent-tools/invoke"
+
+
+def argument_types(schema):
+    """Select the type information, ignoring documentation and value constraints."""
+    if not isinstance(schema, dict):
+        raise ValueError("expected a schema object")
+    shape = {}
+    if "type" in schema:
+        shape["type"] = schema["type"]
+    if "items" in schema:
+        shape["items"] = argument_types(schema["items"])
+    if "properties" in schema:
+        if not isinstance(schema["properties"], dict):
+            raise ValueError("expected a property map")
+        shape["properties"] = {k: argument_types(v) for k, v in schema["properties"].items()}
+    if "additionalProperties" in schema:
+        more = schema["additionalProperties"]
+        shape["additionalProperties"] = more if isinstance(more, bool) else argument_types(more)
+    return shape
 
 
 def check_schema(name, schema, publications):
@@ -42,8 +62,14 @@ def check_schema(name, schema, publications):
         return "no required argument contract"
     if sorted(required) != sorted(expected):
         return "expected required arguments " + str(expected)
-    if any(not isinstance(props[key], dict) for key in required):
-        return "invalid required property schema"
+    for field, schema in props.items():
+        try:
+            actual = argument_types(schema)
+        except ValueError:
+            return f"invalid schema for {field}"
+        # {} deliberately permits arbitrary JSON for payloads and results.
+        if actual != TYPES.get(name, {}).get(field):
+            return f"unexpected argument type for {field}"
     return None
 
 
