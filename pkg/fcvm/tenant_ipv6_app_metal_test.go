@@ -11,6 +11,7 @@ package fcvm
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -77,6 +78,7 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 	}
 	primeSrc := netns.TenantIPv6Addr(prime.Net.HostIP)
 	dumpIPv6AppNetns(t, prime)
+	grantIPv6AppEgress(t, ctx, m, prime)
 	sources.waitFor(t, primeSrc, 30*time.Second)
 	t.Logf("cold-booted app reached %s from %s", ipv6MetalHost, primeSrc)
 
@@ -131,18 +133,31 @@ func TestMetalTenantIPv6AppColdBootAndRestores(t *testing.T) {
 			t.Fatalf("%s: source %s already used by another VM", inst.Lease.Instance, src)
 		}
 		srcs[src.String()] = true
-		sources.waitFor(t, src, 30*time.Second)
 		// The resume hook told the guest to keep IPv6 and it answered, so
 		// the resolver gives this VM AAAA records (§8).
-		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			if id, ok := m.ResolveServiceCaller(inst.Net.HostIP); ok && id.IPv6 {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: the resolver never heard the restored guest's IPv6", inst.Lease.Instance)
-			}
-		}
+		grantIPv6AppEgress(t, ctx, m, inst)
+		sources.waitFor(t, src, 30*time.Second)
 		t.Logf("restore %s reached %s from %s", inst.Lease.Instance, ipv6MetalHost, src)
+	}
+}
+
+// grantIPv6AppEgress waits until the resolver hears the guest's IPv6 link
+// (guest-init's stage line on a cold boot, the resume hook's answer on a
+// restore; §8), then grants the stand-in host as a lookup would: app egress
+// reaches only addresses the node resolver answered.
+func grantIPv6AppEgress(t *testing.T, ctx context.Context, m *Manager, inst *Instance) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if id, ok := m.ResolveServiceCaller(inst.Net.HostIP); ok && id.IPv6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the resolver never heard the guest's IPv6", inst.Lease.Instance)
+		}
+	}
+	owner := resolvedOwner(t, m, inst.Net.HostIP)
+	if err := m.AllowResolvedEgressNamed(ctx, inst.Net.HostIP, owner, "v6.example.com", []netip.Addr{netip.MustParseAddr(ipv6MetalHost)}, time.Minute, 0); err != nil {
+		t.Fatalf("%s: grant: %v", inst.Lease.Instance, err)
 	}
 }
 
