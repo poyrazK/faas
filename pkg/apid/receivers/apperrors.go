@@ -125,11 +125,15 @@ func (a *appErrorsReceiver) IncrementAppError(stream apidpb.AppErrors_IncrementA
 			//nolint:nilerr // io.EOF on stream.Recv is the canonical "client half-closed" signal — returning nil closes the stream cleanly without surfacing the EOF as an error.
 			return nil
 		}
-		release, err := a.gate.acquire(stream.Context())
+		// A record already read is written and answered even once apid
+		// starts stopping: the gateway must not retry a db_error, so a
+		// drain-cancelled write would lose it.
+		work := wire.StreamWorkContext(stream.Context())
+		release, err := a.gate.acquire(work)
 		if err != nil {
 			return err
 		}
-		out := a.HandleOne(stream.Context(), req)
+		out := a.HandleOne(work, req)
 		release()
 		if err := stream.Send(out); err != nil {
 			// Stream is broken; bail. The gateway will observe

@@ -5,13 +5,16 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
 	apidpb "github.com/onebox-faas/faas/api/proto/onebox/faas/apid/v1"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -107,5 +110,83 @@ func TestSideStreamsEndOnDrain(t *testing.T) {
 				t.Fatal("GracefulStop still waits for the idle stream after the drain began")
 			}
 		})
+	}
+}
+
+// blockingAppErrorsStore holds the first write until released and records
+// whether the write's context was still live when it finished.
+type blockingAppErrorsStore struct {
+	entered chan struct{}
+	release chan struct{}
+	ctxErr  chan error
+}
+
+func (s *blockingAppErrorsStore) IncrementAppError(ctx context.Context, _ sqlc.IncrementAppErrorParams) (bool, error) {
+	close(s.entered)
+	<-s.release
+	s.ctxErr <- ctx.Err()
+	return true, ctx.Err()
+}
+
+func (s *blockingAppErrorsStore) InsertAppErrorRequest(context.Context, sqlc.InsertAppErrorRequestParams) error {
+	return nil
+}
+
+// A record apid has already read is still written and answered when the
+// drain begins mid-write: the gateway must not retry a db_error, so a write
+// cancelled by the drain would lose the record for good.
+func TestAppErrorInFlightSurvivesDrain(t *testing.T) {
+	store := &blockingAppErrorsStore{entered: make(chan struct{}), release: make(chan struct{}), ctxErr: make(chan error, 1)}
+	drain := wire.NewStreamDrain()
+	srv := grpc.NewServer(drain.ServerOption())
+	RegisterAppErrorsReceiver(srv, store, nil, true)
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	conn, err := grpc.NewClient(lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	stream, err := apidpb.NewAppErrorsClient(conn).IncrementAppError(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := &apidpb.IncrementAppErrorRequest{AccountId: uuid.NewString(), AppId: uuid.NewString(), DeploymentId: uuid.NewString(), RequestId: uuid.NewString(), RouteTemplate: "GET /orders", HttpStatus: 500, ErrorClass: "unhandled", Fingerprint: strings.Repeat("a", 64), ReceivedAtUnixMs: time.Now().UnixMilli(), RequestRowOmitted: true}
+	if err := stream.Send(req); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-store.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the record never reached the store")
+	}
+
+	drain.Begin()
+	stopped := make(chan struct{})
+	go func() {
+		srv.GracefulStop()
+		close(stopped)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(store.release)
+
+	if err := <-store.ctxErr; err != nil {
+		t.Fatalf("the in-flight write's context was cancelled by the drain: %v", err)
+	}
+	out, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("the in-flight record got no outcome: %v", err)
+	}
+	if out.GetOutcome() == OutcomeDBError {
+		t.Fatalf("outcome = %q, want the record written", out.GetOutcome())
+	}
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GracefulStop still waits after the in-flight record was answered")
 	}
 }
