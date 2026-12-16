@@ -307,6 +307,10 @@ type server struct {
 	// managedPostgresAwakeClaimer claims awake notices mailed through the
 	// platform mailer (account_digest_mail.go); nil without managed Postgres.
 	managedPostgresAwakeClaimer managedpostgres.AwakeNoticeMailClaimer
+	// managedPostgresNoticeLinker links cap, restore slot and plan excess
+	// notices mailed through the platform mailer
+	// (managed_postgres_notice_mail.go); nil without managed Postgres.
+	managedPostgresNoticeLinker managedpostgres.NoticeMailLinker
 	postgresExports             *postgresexport.Service
 	postgresBackupSchedules     *postgresexport.BackupSchedules
 	postgresBackupVerifications *postgresexport.BackupVerifications
@@ -1959,6 +1963,9 @@ func newServerWithDeps(
 	s.productControl.RefreshHeldInvoicePayment = s.statementInvoices.RefreshProductHeldInvoicePayment
 	s.productControl.InvoiceExport = s.statementInvoices.GetProductStatementExport
 	s.productControl.DocumentInvoice = s.statementInvoices.ProductStatementInvoice
+	s.productControl.ExportCreditNote = s.statementInvoices.ExportProductCreditNote
+	s.productControl.CreditNoteExport = s.statementInvoices.GetProductCreditNoteExport
+	s.productControl.DocumentCreditNote = s.statementInvoices.ProductCreditNote
 	s.productControl.BillingDetails = s.statementInvoices.PaddleBillingDetails
 	s.productControl.PutBillingDetails = s.statementInvoices.PutPaddleBillingDetails
 	s.productControl.PlanPricingEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlPlanPricing, false) }

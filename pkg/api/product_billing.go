@@ -73,6 +73,35 @@ type ProductBillingDocument struct {
 	// Invoice is a statement's export to the account's billing provider
 	// (ADR-20261018212918); nil until an export starts.
 	Invoice *ProductDocumentInvoice `json:"invoice,omitempty"`
+	// CreditNote is a credit note's Stripe credit note (ADR-20261215162338);
+	// owner views only, nil until its export starts.
+	CreditNote *ProductCreditNoteExport `json:"credit_note,omitempty"`
+}
+
+// ProductCreditNoteExportRequest issues a credit note in the owner's Stripe,
+// on the invoice its statement was exported to (ADR-20261215162338).
+type ProductCreditNoteExportRequest struct {
+	TenantID string `json:"tenant_id"`
+}
+
+// ProductCreditNoteExport is a credit note issued as a Stripe credit note.
+// AmountMinor is the credited invoice line amount, excluding tax; TotalMinor
+// the credit note's total; CustomerBalanceMinor the part of it Stripe added
+// to the customer's balance because the invoice was already paid.
+type ProductCreditNoteExport struct {
+	DocumentID           string     `json:"document_id"`
+	StatementID          string     `json:"statement_id"`
+	Provider             string     `json:"provider"`
+	InvoiceID            string     `json:"invoice_id"`
+	CreditNoteID         string     `json:"credit_note_id,omitempty"`
+	DashboardURL         string     `json:"dashboard_url,omitempty"`
+	Status               string     `json:"status"`
+	Currency             string     `json:"currency"`
+	AmountMinor          int64      `json:"amount_minor"`
+	TotalMinor           int64      `json:"total_minor"`
+	CustomerBalanceMinor int64      `json:"customer_balance_minor"`
+	CreatedAt            time.Time  `json:"created_at"`
+	CompletedAt          *time.Time `json:"completed_at,omitempty"`
 }
 
 // ProductDocumentInvoice is a statement's provider invoice and its synced
