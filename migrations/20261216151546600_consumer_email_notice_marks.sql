@@ -1,4 +1,4 @@
--- filename: 20261216065544600_consumer_email_notice_marks.sql
+-- filename: 20261216151546600_consumer_email_notice_marks.sql
 -- migration-compat: expand
 -- ADR-20261209184217 §5: consumer_email_since is when the seller last
 -- turned consumer email on, so only changes accepted after that are mailed;

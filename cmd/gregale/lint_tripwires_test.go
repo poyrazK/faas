@@ -1014,7 +1014,7 @@ func TestEveryPresetHasPresetwhyEntry(t *testing.T) {
 		// Seeded by later migrations: 20261127180000100 (boot_failing,
 		// job_failures), 20261129201920100 (cron_missed),
 		// 20261130200900200 (cache_memory_high, cache_reset),
-		// 20261216065544200 (mcp_error_spike).
+		// 20261216151546200 (mcp_error_spike).
 		"boot_failing",
 		"job_failures",
 		"cron_missed",

@@ -1820,6 +1820,9 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/self/limits":                              "AgentConnectionLimits",
+	"GET /v1/agent-connections/{id}/limits":                              "AgentConnectionLimits",
+	"PUT /v1/agent-connections/{id}/limits":                              "SetAgentConnectionLimits",
 	"PUT /v1/agent-connections/{id}/github-actions":                      "SetAgentConnectionGitHubActions", // literal hyphen; operationId setAgentConnectionGitHubActions
 	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
 	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",

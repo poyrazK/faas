@@ -71094,6 +71094,78 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-connections/self/limits:
+    get:
+      tags: [keys]
+      operationId: agentConnectionSelfLimits
+      summary: Read the calling agent's own limits.
+      description: |
+        The runaway guardrails that apply to the calling agent key: open
+        sandboxes, open sandboxes per keyless CI run, writes a minute, the
+        failure breaker and any pause. Only an agent key can call it.
+      responses:
+        '200':
+          description: The calling agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/{id}/limits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose limits to read or set.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionLimits
+      summary: Read a connected agent's limits.
+      description: |
+        The runaway guardrails that apply to one of the account's agents:
+        the values in force, the plan's defaults and ceilings, the agent's
+        own settings and any pause. Past a limit, the agent's request answers
+        429. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionLimits
+      summary: Set a connected agent's limits or resume it.
+      description: |
+        Changes the agent's limits within the plan's ceilings. A field left
+        out keeps its setting; null returns it to the plan's default; default
+        returns every limit to the defaults; resume ends a pause the failure
+        breaker started. Needs an admin credential; an agent cannot change its
+        own limits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConnectionLimitsRequest' }
+      responses:
+        '200':
+          description: The agent's limits after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections/{id}/github-actions:
     parameters:
       - name: id
@@ -153277,6 +153349,52 @@ components:
         unlimited: { type: boolean, description: "No budget of its own; the organization's ceiling still applies." }
         default: { type: boolean, description: "Return to the plan's default budget." }
 
+    AgentLimitValue:
+      description: One of an agent connection's limits.
+      type: object
+      required: [value, default, max]
+      properties:
+        value: { type: integer, description: "The limit in force." }
+        default: { type: integer, description: "The plan's default." }
+        max: { type: integer, description: "The most a person may set on this plan." }
+        own: { type: integer, description: "The connection's own setting; absent when it uses the default." }
+
+    AgentConnectionPauseView:
+      description: A pause the failure breaker started. It names the last failed write, never its body.
+      type: object
+      required: [paused_at, paused_until, failures, last_method, last_path, last_status]
+      properties:
+        paused_at: { type: string, format: date-time }
+        paused_until: { type: string, format: date-time }
+        failures: { type: integer, description: "Failed writes in a row that started the pause." }
+        last_method: { type: string }
+        last_path: { type: string }
+        last_status: { type: integer }
+
+    AgentConnectionLimitsResponse:
+      description: "An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause."
+      type: object
+      required: [key_id, sandboxes, run_sandboxes, writes_per_minute, failure_threshold, pause_seconds]
+      properties:
+        key_id: { type: string }
+        sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        run_sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        writes_per_minute: { $ref: '#/components/schemas/AgentLimitValue' }
+        failure_threshold: { type: integer, description: "Failed writes in a row that pause the connection's writes." }
+        pause_seconds: { type: integer, description: "How long such a pause lasts." }
+        pause: { $ref: '#/components/schemas/AgentConnectionPauseView' }
+
+    AgentConnectionLimitsRequest:
+      description: "Changes an agent connection's limits: a field left out keeps its setting, null returns it to the plan's default."
+      type: object
+      additionalProperties: false
+      properties:
+        sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions the agent may hold." }
+        run_sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions one keyless CI run may hold; at most sandboxes." }
+        writes_per_minute: { type: [integer, "null"], minimum: 1, description: "Writes (POST, PUT, PATCH, DELETE) a minute." }
+        default: { type: boolean, description: "Return every limit to the plan's default; send no limit with it." }
+        resume: { type: boolean, description: "End a pause the failure breaker started." }
+
     OrgAgentPolicyRequest:
       description: Whether agents may act in the organization, and the capabilities they may get.
       type: object
@@ -165511,6 +165629,21 @@ components:
         relevant_logs: { type: array, items: { type: string } }
       additionalProperties: true
 
+    AgentConnectionPausedWebhookPayload:
+      type: object
+      description: "Delivered with agent.connection.paused: an agent connection's failure breaker paused its writes, at most once per connection an hour. It never carries a request or response body."
+      required: [key_id, agent_name, failures, last_method, last_path, last_status, paused_until]
+      properties:
+        key_id: { type: string, format: uuid, description: The paused agent key. }
+        org_id: { type: string, format: uuid, description: "The paused key's organization, if it acts in one." }
+        agent_name: { type: string, description: The connection's label. }
+        failures: { type: integer, description: Failed writes in a row that paused it. }
+        last_method: { type: string, description: HTTP method of the last failed write. }
+        last_path: { type: string, description: Path of the last failed write. }
+        last_status: { type: integer, description: Status the last failed write answered. }
+        paused_until: { type: string, format: date-time, description: When its writes resume by themselves. }
+      additionalProperties: true
+
     AgentApprovalWebhookPayload:
       type: object
       description: "Delivered with agent.approval.requested, agent.approval.approved and agent.approval.denied: an agent key's request waits for a person, or a person decided it. It never carries the request body."
@@ -168376,7 +168509,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -168574,7 +168707,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }
