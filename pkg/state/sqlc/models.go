@@ -372,6 +372,29 @@ type AgentCallbackRevocation struct {
 	RevokedAt  pgtype.Timestamptz
 }
 
+// ADR-20261213183141 §5: caps a person set for one agent connection; apid is the only writer.
+type AgentConnectionLimit struct {
+	KeyID           pgtype.UUID
+	AccountID       pgtype.UUID
+	Sandboxes       pgtype.Int4
+	RunSandboxes    pgtype.Int4
+	WritesPerMinute pgtype.Int4
+	UpdatedAt       pgtype.Timestamptz
+}
+
+// ADR-20261213183141 §4: the failure breaker's pause of one agent connection; apid is the only writer.
+type AgentConnectionPause struct {
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	PausedAt    pgtype.Timestamptz
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	NotifiedAt  pgtype.Timestamptz
+}
+
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
 type AgentDelivery struct {
 	ID             pgtype.UUID
@@ -456,6 +479,24 @@ type AgentKeyBudget struct {
 	MonthlyCents pgtype.Int8
 	UpdatedAt    pgtype.Timestamptz
 	UpdatedBy    pgtype.UUID
+}
+
+// ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
+type AgentPauseNotification struct {
+	ID          pgtype.UUID
+	KeyID       pgtype.UUID
+	AccountID   pgtype.UUID
+	AgentName   string
+	PausedUntil pgtype.Timestamptz
+	Failures    int32
+	LastMethod  string
+	LastPath    string
+	LastStatus  int32
+	State       string
+	Attempts    int32
+	AvailableAt pgtype.Timestamptz
+	LeaseUntil  pgtype.Timestamptz
+	CreatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -9435,6 +9476,22 @@ type IssueResolution struct {
 	ActorAccountID    pgtype.UUID
 }
 
+// Redacted last log lines of the instance behind a runtime failure occurrence (ADR-20261215205834).
+type IssueRuntimeLogEvidence struct {
+	AppID         pgtype.UUID
+	DeploymentID  pgtype.UUID
+	EventID       pgtype.UUID
+	AccountID     pgtype.UUID
+	InstanceID    pgtype.UUID
+	FailedAt      pgtype.Timestamptz
+	Status        string
+	Lines         []byte
+	Attempts      int32
+	NextAttemptAt pgtype.Timestamptz
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type IssueSlackActionMessage struct {
 	DeliveryID       pgtype.UUID
 	PolicyRevision   int64
@@ -15141,6 +15198,7 @@ type ProductControlBillingDocument struct {
 	Reason           string
 	Snapshot         []byte
 	CreatedAt        pgtype.Timestamptz
+	CreditTarget     string
 }
 
 type ProductControlCreditNoteExport struct {
@@ -15381,21 +15439,30 @@ type ProductControlPlanHistory struct {
 }
 
 type ProductControlReceipt struct {
-	OperationID         pgtype.UUID
-	AccountID           pgtype.UUID
-	AppID               pgtype.UUID
-	TenantID            pgtype.UUID
-	Revision            string
-	Feature             string
-	Plan                string
-	Currency            string
-	Period              string
-	UnitPriceMillicents int64
-	AdmittedAt          pgtype.Timestamptz
-	SucceededAt         pgtype.Timestamptz
-	AdmissionEvidence   []byte
-	ResolvedState       string
-	ResolvedAt          pgtype.Timestamptz
+	OperationID           pgtype.UUID
+	AccountID             pgtype.UUID
+	AppID                 pgtype.UUID
+	TenantID              pgtype.UUID
+	Revision              string
+	Feature               string
+	Plan                  string
+	Currency              string
+	Period                string
+	UnitPriceMillicents   int64
+	AdmittedAt            pgtype.Timestamptz
+	SucceededAt           pgtype.Timestamptz
+	AdmissionEvidence     []byte
+	ResolvedState         string
+	ResolvedAt            pgtype.Timestamptz
+	MaxUnits              int64
+	UsageUnit             string
+	UsageResultField      string
+	UsagePriceMillicents  int64
+	IncludedUnits         int64
+	Units                 int64
+	UnitsReported         bool
+	UnitsCapped           bool
+	UsageAmountMillicents int64
 }
 
 type ProductControlRevision struct {
@@ -19682,6 +19749,14 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+// ADR-20261214155209 amendment 1: billable sandbox MB-seconds metered while sandbox_running_billing_mode was shadow; never billed. apid is the only writer.
+type SandboxRunningShadowUsage struct {
+	AccountID pgtype.UUID
+	Month     pgtype.Date
+	MbSeconds int64
+	UpdatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.
 type SandboxSession struct {
 	ID                  pgtype.UUID
@@ -19799,6 +19874,18 @@ type SandboxSession struct {
 	BrowserRequestRules         []byte
 	BrowserRequestRulesRevision int64
 	BrowserRequestRulesApplied  int64
+	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
+	CreatedByRunTokenID pgtype.UUID
+}
+
+// ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
+type SandboxSessionBilling struct {
+	SandboxID   pgtype.UUID
+	AccountID   pgtype.UUID
+	MeteredMbMs int64
+	ShadowMbMs  int64
+	BilledMbMs  int64
+	UpdatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
@@ -21325,6 +21412,8 @@ type UsageMinute struct {
 	PausedMbSeconds   int64
 	// executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.
 	ExecutionID pgtype.UUID
+	// sandbox_sessions.id for meter_kind=sandbox rows (ADR-20261214155209 amendment 1); NULL otherwise. The session may be purged after metering.
+	SandboxID pgtype.UUID
 }
 
 type UsageMonthTotal struct {

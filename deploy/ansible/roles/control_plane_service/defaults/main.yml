@@ -30,8 +30,9 @@ faas_image_runs_enabled: true
 # 2026-12-10 (pipes, tty, disconnect cancels the run).
 faas_interactive_image_runs_enabled: true
 # ADR-171 amendment 1: `gregale run --runtime` (POST /v1/executions). Turn on
-# together with compute_only_service's faas_code_runs_enabled once the preview
-# launch evidence passes (docs/ops/run-release-preflight.md).
+# together with compute_only_service's faas_code_runs_enabled once the
+# release-mode template-clones evidence passes (ADR-171 am. 4,
+# docs/ops/run-release-preflight.md).
 faas_code_runs_enabled: false
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
@@ -255,3 +256,19 @@ faas_schedd_sandbox_measured_charge: false
 # ephemeral sessions survive a lost stream. Turn on together with agentd's
 # faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
 faas_schedd_sandbox_ephemeral_detach: false
+
+# The sandbox preset images apid boots. An operator's
+# faas_sandbox_<preset>_image_override wins when it is defined, even empty
+# (a mirror, a rollback, or no image); otherwise the release manifest's pin
+# (faas_release_sandbox_<preset>_image, passed by control-plane convergence),
+# otherwise group_vars' pin (group_vars/control_plane/sandbox_presets.yml).
+faas_sandbox_code_interpreter_image_effective: >-
+  {{ faas_sandbox_code_interpreter_image_override
+     if faas_sandbox_code_interpreter_image_override is defined
+     else ((faas_release_sandbox_code_interpreter_image | default('', true))
+           or (faas_sandbox_code_interpreter_image | default(''))) }}
+faas_sandbox_ubuntu_image_effective: >-
+  {{ faas_sandbox_ubuntu_image_override
+     if faas_sandbox_ubuntu_image_override is defined
+     else ((faas_release_sandbox_ubuntu_image | default('', true))
+           or (faas_sandbox_ubuntu_image | default(''))) }}

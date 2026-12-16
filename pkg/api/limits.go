@@ -819,6 +819,21 @@ const (
 // (Gregale-Agent-Reason, ADR-20261110182236), in characters.
 const MaxAgentReasonChars = 280
 
+// Failure breaker for agent connections (ADR-20261213183141 §4):
+// AgentFailureBreakerThreshold failed writes in a row (status 400–599 but
+// 429) pause a connection's writes for AgentFailureBreakerCooldown. A
+// success resets the count, and so does AgentFailureBreakerWindow without a
+// failure. Its person hears at most once per
+// AgentFailureBreakerNotifyCooldown. AgentLimitsCacheTTL is how long an
+// apid instance trusts what it read of a connection's settings and pause.
+const (
+	AgentFailureBreakerThreshold      = 25
+	AgentFailureBreakerWindow         = 5 * time.Minute
+	AgentFailureBreakerCooldown       = 10 * time.Minute
+	AgentFailureBreakerNotifyCooldown = time.Hour
+	AgentLimitsCacheTTL               = 10 * time.Second
+)
+
 // Agent activity (ADR-20261107220000): an agent key's write requests are
 // kept AgentActivityRetention; a page holds DefaultAgentActivityPage rows
 // unless ?limit asks for up to MaxAgentActivityPage.
@@ -1147,6 +1162,21 @@ const (
 	// ProductControlMaxMonthlyFeeMillicents bounds a plan's monthly fee
 	// (ADR-20261021154511): 100,000 in the catalog currency's major unit.
 	ProductControlMaxMonthlyFeeMillicents int64 = 10000000000
+	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
+	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
+	// monthly_units and ProductControlMaxUsagePriceMillicents its
+	// usage_price_millicents (ADR-20261216100339). One feature's month of
+	// units is at most 1e16 millicents, so a statement of every feature
+	// (ProductControlMaxFeatures) with starts and fee stays below 4e17,
+	// well inside int64 and Postgres bigint.
+	ProductControlMaxUnitsPerStart        int64 = 1000000000
+	ProductControlMaxMonthlyUnits         int64 = 1000000000
+	ProductControlMaxUsagePriceMillicents int64 = 10000000
+	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
+	// per-run price and its units together, and so a run credit.
+	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
+	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
 	// can extend one from its start (ADR-20261021195901).
 	ProductControlMaxTrialDays = 90
@@ -8002,7 +8032,7 @@ var planLimits = map[Plan]Limits{
 		Plan:                      PlanFree,
 		DeployedApps:              1,
 		PreviewApps:               1,
-		EnvironmentBranches:       1,
+		EnvironmentBranches:       0, // beta on paid plans only (ADR-20261031193635 amendment 2026-12-15)
 		OutboundRequestsPerDayMax: 100_000,
 		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
@@ -12871,6 +12901,26 @@ var (
 	// AgentRunVCPUMax caps a run's vCPUs (ADR-20261027090014 §3).
 	AgentRunVCPUMax = [4]int{0, 1, 2, 2}
 
+	// Runaway guardrails for agent connections (ADR-20261213183141). A
+	// person may set a connection's own value up to the ceiling.
+	//
+	// AgentConnectionSandboxesDefault caps the open sandbox sessions one
+	// connection created (§1); its ceiling is the account's own capacity,
+	// AgentConnectionSandboxesMax. Free has no sandboxes.
+	AgentConnectionSandboxesDefault = [4]int{0, 4, 15, 60}
+	AgentConnectionSandboxesMax     = [4]int{0, 22, 105, 1020}
+
+	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
+	// created across its attempts and tokens (§2); its ceiling is the
+	// connection's sandbox cap.
+	KeylessRunSandboxesDefault = [4]int{0, 2, 5, 20}
+
+	// AgentConnectionWritesPerMinuteDefault is a connection's write rate
+	// (§3): a token bucket that holds and refills this many writes a minute.
+	// AgentConnectionWritesPerMinuteMax is the ceiling a person may set.
+	AgentConnectionWritesPerMinuteDefault = [4]int{20, 60, 120, 300}
+	AgentConnectionWritesPerMinuteMax     = [4]int{60, 300, 600, 1200}
+
 	// Sandbox sessions (ADR-20261027090013 §7). Free is 0 everywhere (D9):
 	// a plan whose SandboxMaxLifetimeSec is 0 creates no session. A
 	// session's RAM follows AgentRunRAMMBMax, and sessions count against
@@ -13616,6 +13666,11 @@ const (
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
 	// billable_mb_ms; nothing bills that yet (rollout step 2).
 	AgentRunUsageFloorMB = 256
+	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
+	// per measured GB-hour of billable private memory. 1 for sandbox sessions
+	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
+	// overage, break-even is about 0.4. Agent runs share it when they bill.
+	AgentUsedRAMConversion = 1
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
@@ -18056,6 +18111,27 @@ const (
 	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
+)
+
+// Runtime failure log evidence (ADR-20261215205834 decision 4): the last lines
+// an instance wrote before it failed, read from the log archive on a second
+// pass and redacted like an SDK message.
+const (
+	IssueRuntimeLogLinesMax     = 20
+	IssueRuntimeLogLineMaxBytes = 1024
+	// IssueRuntimeLogLinesMaxBytes bounds the stored JSON array (the
+	// issue_runtime_log_evidence CHECK).
+	IssueRuntimeLogLinesMaxBytes = 64 << 10
+	// IssueRuntimeLogLookback is how far before the failure lines are kept.
+	IssueRuntimeLogLookback = 5 * time.Minute
+	// IssueRuntimeLogFirstAttempt waits one archive flush (5 min) plus slack
+	// so the instance's final lines, spilled at teardown, are shipped.
+	IssueRuntimeLogFirstAttempt = 6 * time.Minute
+	// IssueRuntimeLogRetryInterval spaces later attempts.
+	IssueRuntimeLogRetryInterval = 3 * time.Minute
+	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
+	// records that no lines were archived.
+	IssueRuntimeLogDeadline = 15 * time.Minute
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

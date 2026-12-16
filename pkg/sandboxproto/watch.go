@@ -16,7 +16,8 @@ import (
 // place; later frames carry batches of events. The result is a WatchResult.
 const OpFileWatch = "file_watch"
 
-// FrameEvent carries one WatchFrame as JSON, guest to host.
+// FrameEvent carries one WatchFrame as JSON, guest to host; in a
+// code_run_stream call, one CodeOutput.
 const FrameEvent uint32 = 12
 
 // Watch event types, as E2B's FilesystemEventType names them.
@@ -76,6 +77,19 @@ type WatchResult struct {
 	Reason  string `json:"reason"`
 	Events  int64  `json:"events"`
 	Dropped int64  `json:"dropped,omitempty"`
+}
+
+// CodeOutput writes one rich output of an OpCodeRunStream run as an event
+// frame.
+func (c *Call) CodeOutput(out CodeOutput) error {
+	body, err := json.Marshal(out)
+	if err != nil {
+		return err
+	}
+	if len(body) > maxControlFrameBytes {
+		return errors.New("sandbox protocol: code output frame too large")
+	}
+	return c.conn.Write(c.ctx, FrameEvent, body)
 }
 
 // Event writes one event frame.

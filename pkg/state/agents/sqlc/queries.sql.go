@@ -1221,6 +1221,40 @@ func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db
 	return column_1, err
 }
 
+const countOpenSandboxSessionsByKey = `-- name: CountOpenSandboxSessionsByKey :one
+SELECT count(*)::integer FROM sandbox_sessions
+ WHERE created_by_key_id=$1::text::uuid AND closed_at IS NULL
+`
+
+// ADR-20261213183141 §1: the sessions an agent connection created that have
+// not ended. Locks nothing; the caller holds the account's admission lock.
+func (q *Queries) CountOpenSandboxSessionsByKey(ctx context.Context, db DBTX, keyID string) (int32, error) {
+	row := db.QueryRow(ctx, countOpenSandboxSessionsByKey, keyID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOpenSandboxSessionsByRunTokens = `-- name: CountOpenSandboxSessionsByRunTokens :one
+SELECT count(*)::integer FROM sandbox_sessions
+ WHERE created_by_key_id=$1::text::uuid AND closed_at IS NULL
+   AND created_by_run_token_id = ANY($2::uuid[])
+`
+
+type CountOpenSandboxSessionsByRunTokensParams struct {
+	KeyID    string
+	TokenIds []pgtype.UUID
+}
+
+// ADR-20261213183141 §2: the open sessions one keyless CI run's tokens
+// created.
+func (q *Queries) CountOpenSandboxSessionsByRunTokens(ctx context.Context, db DBTX, arg CountOpenSandboxSessionsByRunTokensParams) (int32, error) {
+	row := db.QueryRow(ctx, countOpenSandboxSessionsByRunTokens, arg.KeyID, arg.TokenIds)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -1381,6 +1415,25 @@ func (q *Queries) CountSandboxSessionDomains(ctx context.Context, db DBTX, sessi
 	var i CountSandboxSessionDomainsRow
 	err := row.Scan(&i.Granted, &i.Refused)
 	return i, err
+}
+
+const countSandboxSessionsVolumeBehind = `-- name: CountSandboxSessionsVolumeBehind :one
+SELECT count(DISTINCT a.session_id)::bigint AS sessions
+  FROM sandbox_session_volume_attachments a
+  JOIN sandbox_sessions s ON s.id = a.session_id
+ WHERE s.state = 'paused' AND a.mode = 'rw'
+   AND a.pause_version_missing_at <= now() - make_interval(secs => $1::double precision)
+   AND (a.older_version_accepted_at IS NULL OR a.older_version_accepted_at < a.pause_version_missing_at)
+`
+
+// Paused writers whose resume waits for the owner to accept an older named
+// volume version (ADR-20261209094558 amendment 1): the sessions
+// SandboxResumeVolumeBehind answers true for, counted for agentd's gauge.
+func (q *Queries) CountSandboxSessionsVolumeBehind(ctx context.Context, db DBTX, waitSeconds float64) (int64, error) {
+	row := db.QueryRow(ctx, countSandboxSessionsVolumeBehind, waitSeconds)
+	var sessions int64
+	err := row.Scan(&sessions)
+	return sessions, err
 }
 
 const createSandboxEgressProxy = `-- name: CreateSandboxEgressProxy :one
@@ -4884,7 +4937,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -4895,19 +4948,20 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  $5::text::uuid
- FROM sandbox_sessions src WHERE src.id=$6::text::uuid AND src.account_id=$7::text::uuid
+  $5::text::uuid, $6::text::uuid
+ FROM sandbox_sessions src WHERE src.id=$7::text::uuid AND src.account_id=$8::text::uuid
 RETURNING id::text AS id
 `
 
 type InsertSandboxForkParams struct {
-	Kind           string
-	ExpiresAt      pgtype.Timestamptz
-	Labels         []byte
-	ForkCaptureID  string
-	CreatedByKeyID pgtype.Text
-	SourceID       string
-	AccountID      string
+	Kind                string
+	ExpiresAt           pgtype.Timestamptz
+	Labels              []byte
+	ForkCaptureID       string
+	CreatedByKeyID      pgtype.Text
+	CreatedByRunTokenID pgtype.Text
+	SourceID            string
+	AccountID           string
 }
 
 // A fork is a new session with its source's machine, network, image and
@@ -4924,6 +4978,7 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 		arg.Labels,
 		arg.ForkCaptureID,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -4937,7 +4992,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($2::integer, src.idle_timeout_sec),
   $3::timestamptz, $4::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -4946,22 +5001,24 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
-  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid
+  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid,
+  $8::text::uuid
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$5::text::uuid AND k.source_session_id=src.id
- WHERE src.id=$8::text::uuid AND src.account_id=$9::text::uuid
+ WHERE src.id=$9::text::uuid AND src.account_id=$10::text::uuid
 RETURNING id::text AS id
 `
 
 type InsertSandboxFromCheckpointParams struct {
-	Kind           string
-	IdleTimeoutSec pgtype.Int4
-	ExpiresAt      pgtype.Timestamptz
-	Labels         []byte
-	CheckpointID   string
-	CaptureID      string
-	CreatedByKeyID pgtype.Text
-	SourceID       string
-	AccountID      string
+	Kind                string
+	IdleTimeoutSec      pgtype.Int4
+	ExpiresAt           pgtype.Timestamptz
+	Labels              []byte
+	CheckpointID        string
+	CaptureID           string
+	CreatedByKeyID      pgtype.Text
+	CreatedByRunTokenID pgtype.Text
+	SourceID            string
+	AccountID           string
 }
 
 // ADR-20261209094558 §1.4: a session from a checkpoint is a new session
@@ -4981,6 +5038,7 @@ func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg 
 		arg.CheckpointID,
 		arg.CaptureID,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -5099,7 +5157,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -5119,7 +5177,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $46::text::uuid,$47::text,
   $48::text,$49::integer,
   $50::bytea,$51::text::uuid,$52::jsonb,
-  $53::text::uuid)
+  $53::text::uuid,$54::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -5177,6 +5235,7 @@ type InsertSandboxSessionParams struct {
 	CredentialsSet              pgtype.Text
 	Credentials                 []byte
 	CreatedByKeyID              pgtype.Text
+	CreatedByRunTokenID         pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -5234,6 +5293,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CredentialsSet,
 		arg.Credentials,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 	)
 	var id string
 	err := row.Scan(&id)
@@ -8808,6 +8868,74 @@ func (q *Queries) MarkSandboxVolumeNodeCopyDeleted(ctx context.Context, db DBTX,
 	return err
 }
 
+const meterSandboxRunningUse = `-- name: MeterSandboxRunningUse :one
+WITH due AS (
+  SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
+         ((u.billable_mb_ms - coalesce(b.metered_mb_ms, 0)) / 1000) * 1000 AS delta_mb_ms
+    FROM sandbox_session_usage u
+    LEFT JOIN sandbox_session_billing b ON b.sandbox_id = u.sandbox_id
+   WHERE u.updated_at > now() - interval '7 days'
+     AND u.billable_mb_ms - coalesce(b.metered_mb_ms, 0) >= 1000
+   ORDER BY u.updated_at
+   LIMIT $1::integer
+), cursor AS (
+  INSERT INTO sandbox_session_billing AS c (sandbox_id, account_id, metered_mb_ms, shadow_mb_ms, billed_mb_ms, updated_at)
+  SELECT sandbox_id, account_id, delta_mb_ms,
+         CASE WHEN $2::text = 'shadow' THEN delta_mb_ms ELSE 0 END,
+         CASE WHEN $2::text = 'live' THEN delta_mb_ms ELSE 0 END,
+         now()
+    FROM due
+  ON CONFLICT (sandbox_id) DO UPDATE SET metered_mb_ms = c.metered_mb_ms + EXCLUDED.metered_mb_ms,
+         shadow_mb_ms = c.shadow_mb_ms + EXCLUDED.shadow_mb_ms,
+         billed_mb_ms = c.billed_mb_ms + EXCLUDED.billed_mb_ms, updated_at = now()
+  RETURNING sandbox_id
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT account_id, date_trunc('month', minute AT TIME ZONE 'UTC')::date,
+         sum(delta_mb_ms / 1000 * $3::bigint)::bigint, now()
+    FROM due WHERE $2::text = 'shadow'
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT account_id, sandbox_id, minute,
+         delta_mb_ms / 1000 * $3::bigint, 'sandbox', sandbox_id
+    FROM due WHERE $2::text = 'live'
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
+       coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms
+`
+
+type MeterSandboxRunningUseParams struct {
+	Batch      int32
+	Mode       string
+	Conversion int64
+}
+
+type MeterSandboxRunningUseRow struct {
+	Sessions    int64
+	MeteredMbMs int64
+}
+
+// ADR-20261214155209 amendment 1: meters each session's billable use not yet
+// metered, in whole MB-seconds (the remainder waits for the next pass), under
+// the billing mode in effect: off advances the cursor only, shadow adds it to
+// the account's shadow month, live writes it into the usage_minutes row of
+// meter_kind 'sandbox' for the minute of the frame that reported it, scaled
+// by the conversion factor: use is dated when it was measured, not when the
+// sweep ran, so it counts in its own month. Use measured under one mode is
+// never metered again under another. Sessions with no frame in the last
+// week were metered before (the migration seeded older ones' cursors).
+func (q *Queries) MeterSandboxRunningUse(ctx context.Context, db DBTX, arg MeterSandboxRunningUseParams) (MeterSandboxRunningUseRow, error) {
+	row := db.QueryRow(ctx, meterSandboxRunningUse, arg.Batch, arg.Mode, arg.Conversion)
+	var i MeterSandboxRunningUseRow
+	err := row.Scan(&i.Sessions, &i.MeteredMbMs)
+	return i, err
+}
+
 const meteredSandboxVolumeManifests = `-- name: MeteredSandboxVolumeManifests :many
 SELECT m.account_id::text AS account_id, m.owner_id, m.manifest_id, m.data_chunks FROM (
 SELECT sb.account_id, b.session_id::text AS owner_id, b.id::text AS manifest_id, b.data_chunks
@@ -12369,6 +12497,19 @@ SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_budget_charges'))::bo
 // ADR-20261209153953 §3: one apid charges at a time, for the transaction.
 func (q *Queries) TryLockSandboxBudgetCharging(ctx context.Context, db DBTX) (bool, error) {
 	row := db.QueryRow(ctx, tryLockSandboxBudgetCharging)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
+}
+
+const tryLockSandboxRunningBilling = `-- name: TryLockSandboxRunningBilling :one
+SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_billing'))::boolean AS locked
+`
+
+// ADR-20261214155209 amendment 1: one apid meters at a time, for the
+// transaction.
+func (q *Queries) TryLockSandboxRunningBilling(ctx context.Context, db DBTX) (bool, error) {
+	row := db.QueryRow(ctx, tryLockSandboxRunningBilling)
 	var locked bool
 	err := row.Scan(&locked)
 	return locked, err

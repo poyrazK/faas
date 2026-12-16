@@ -77,7 +77,7 @@ func explainOperation(ctx context.Context, store state.ProductControlStore, acco
 	}
 	if evidence.SucceededAt != nil {
 		view.Charge.State = "settled"
-		view.Charge.AmountMillicents = evidence.Receipt.UnitPriceMillicents
+		view.Charge.AmountMillicents = evidence.Receipt.ChargeMillicents()
 	}
 	if evidence.ResolvedState == api.OperationFailed || evidence.ResolvedState == api.OperationCancelled {
 		view.Charge.State = "not_billable"

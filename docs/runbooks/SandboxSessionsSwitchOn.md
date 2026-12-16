@@ -145,7 +145,17 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 policies on) from `faas_sandbox_egress_address_rules`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
 mode) from `faas_sandbox_network_update`
-(`group_vars/control_plane/sandbox_sessions.yml`).
+(`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+`FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
+`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+last also turns on outboundd's extraction worker
+(`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
+Turn each on only once every compute node runs a release that carries it
+(its vmmd and the agent base image that release pins): the converge does not
+check, and control-plane roles converge before the nodes. Form actions and
+extract are in rc.406; request rules first ship in rc.407. `TestSandboxBrowserFeatures` (tests/journeys)
+checks form actions and request rules on the deployment.
 
 ### Previews
 
@@ -218,6 +228,8 @@ to refuse new placements.
   `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
   `ready`, an action with `screenshot: true` keeps a JPEG, and
   `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
+- **Checkpoints and named volumes:** see
+  [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
   `faas_sandbox_ubuntu` in `group_vars/control_plane/sandbox_presets.yml`):
   each renders its digest-pinned image into apid's `zz-faas-environment.conf`
@@ -227,9 +239,10 @@ to refuse new placements.
   `{"preset":"ubuntu"}` (`ldd --version` answers glibc). The first start on a
   node pulls the image. To move a pin, take the linux/amd64 child digest of
   the image's `:latest` from GHCR.
-  Turning on `faas_sandbox_ubuntu` also launches hosted repair (GitHub repair
-  proposals and promotion repair patches on paid accounts run in Ubuntu
-  repair sandboxes): it has no switch of its own.
+  Hosted repair (GitHub repair proposals and promotion repair patches on
+  paid accounts, in Ubuntu repair sandboxes) has its own switch,
+  `faas_sandbox_repair` (apid `FAAS_SANDBOX_REPAIR`), which needs
+  `faas_sandbox_ubuntu` on.
 
 ## Sandbox CLI
 

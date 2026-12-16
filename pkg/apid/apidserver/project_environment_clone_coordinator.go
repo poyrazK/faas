@@ -154,6 +154,10 @@ func cloneCoordinatorErrorCode(err error) string {
 		return state.CloneFailureCronLimit
 	case errors.Is(err, state.ErrObjectUsageStale):
 		return "object_storage_usage_stale"
+	case errors.Is(err, state.ErrProjectEnvironmentCloneBindingAccessUnsupported):
+		return state.CloneBlockerPostgresAccessUnsupported
+	case errors.Is(err, state.ErrProjectEnvironmentCloneBindingCapture):
+		return "binding_capture_refused"
 	case errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrInvalidArgument):
 		return "clone_fence_rejected"
 	default:

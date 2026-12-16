@@ -1427,6 +1427,16 @@ type Release struct {
 	// this key before any release writes it (docs/release-compatibility.md):
 	// an older gregalectl rejects a key it does not know.
 	AgentBaseDigest string `yaml:"agent_base_digest,omitempty"`
+	// SandboxCodeInterpreterDigest, SandboxUbuntuDigest and
+	// SandboxDesktopDigest are the linux/amd64 digests of the sandbox preset
+	// images the release was built with (ghcr.io/poyrazk/sandbox-<name>).
+	// Optional like AgentBaseDigest: when set, control-plane convergence
+	// renders the code-interpreter and ubuntu images into apid and compute
+	// join stages the desktop base, instead of group_vars' pins. A release
+	// must carry these keys before any release writes them.
+	SandboxCodeInterpreterDigest string `yaml:"sandbox_code_interpreter_digest,omitempty"`
+	SandboxUbuntuDigest          string `yaml:"sandbox_ubuntu_digest,omitempty"`
+	SandboxDesktopDigest         string `yaml:"sandbox_desktop_digest,omitempty"`
 	// RuntimeBaseDigest is the runtime base image digest. The doctor
 	// asserts the runtime layer's root digest matches.
 	RuntimeBaseDigest string `yaml:"runtime_base_digest"`
@@ -2281,9 +2291,16 @@ func (r *Release) validate() Errors {
 				fmt.Sprintf("%q must be a 64-char sha256 digest", x.val)})
 		}
 	}
-	if r.AgentBaseDigest != "" && !validSHA256(r.AgentBaseDigest) {
-		errs = append(errs, Error{"release.agent_base_digest",
-			fmt.Sprintf("%q must be a 64-char sha256 digest", r.AgentBaseDigest)})
+	for _, x := range []struct{ path, val string }{
+		{"release.agent_base_digest", r.AgentBaseDigest},
+		{"release.sandbox_code_interpreter_digest", r.SandboxCodeInterpreterDigest},
+		{"release.sandbox_ubuntu_digest", r.SandboxUbuntuDigest},
+		{"release.sandbox_desktop_digest", r.SandboxDesktopDigest},
+	} {
+		if x.val != "" && !validSHA256(x.val) {
+			errs = append(errs, Error{x.path,
+				fmt.Sprintf("%q must be a 64-char sha256 digest", x.val)})
+		}
 	}
 	if len(r.RuntimeBaseRefs) != 0 {
 		expected := []string{"minimal", "debian_parent", "node22", "python312", "go124", "go124_alpine", "node24", "python313"}

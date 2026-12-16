@@ -334,9 +334,69 @@ func TestCreditNoteLineKey(t *testing.T) {
 		key   string
 		found bool
 	}{{"pro", 9000, "0", true}, {"starter", 1500, "1", true}, {"starter", 9000, "", false}, {"team", 1500, "", false}} {
-		key, found, err := CreditNoteLineKey(statement, api.ProductOperationReceipt{Feature: "export", Plan: tc.plan, UnitPriceMillicents: tc.price}, unit)
+		key, found, err := CreditNoteLineKey(statement, api.ProductOperationReceipt{Feature: "export", Plan: tc.plan, UnitPriceMillicents: tc.price}, tc.price, unit)
 		if err != nil || key != tc.key || found != tc.found {
 			t.Errorf("%s at %d = %q %v %v", tc.plan, tc.price, key, found, err)
+		}
+	}
+}
+
+// adr: 20261215162338
+func TestCreditNoteFeeLineKey(t *testing.T) {
+	unit, err := billing.StripeMinorUnit("EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := api.ProductBillingLine{Feature: "export", Plan: "pro", UnitPriceMillicents: 1500, Starts: 2, Succeeded: 2, AmountMillicents: 3000}
+	withFee := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 3000 + 2900000, Snapshot: &api.ProductBillingReview{
+		Lines: []api.ProductBillingLine{run}, Fees: []api.ProductBillingFee{{Plan: "pro", MonthlyFeeMillicents: 2900000, AmountMillicents: 2900000}}}}
+	key, found, err := CreditNoteFeeLineKey(withFee, unit)
+	inv, invErr := billing.ProductControlStatementInvoice(withFee)
+	if invErr != nil {
+		t.Fatal(invErr)
+	}
+	// The key is the fee line's index among the exported lines.
+	if err != nil || !found || inv.In(unit).Lines[mustAtoi(t, key)].Fee != state.StatementFeeBase {
+		t.Fatalf("fee line = %q %v %v; lines %+v", key, found, err, inv.In(unit).Lines)
+	}
+	noFee := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 3000, Snapshot: &api.ProductBillingReview{Lines: []api.ProductBillingLine{run}}}
+	if _, found, err := CreditNoteFeeLineKey(noFee, unit); err != nil || found {
+		t.Fatalf("statement without a fee has a fee line: %v %v", found, err)
+	}
+}
+
+func mustAtoi(t *testing.T, s string) int {
+	t.Helper()
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// adr: 20261216100339 — a usage run's credit beyond its run price credits
+// its units' line.
+func TestCreditNoteLineKeyUsageUnits(t *testing.T) {
+	line := api.ProductBillingLine{Feature: "export", Plan: "pro", UnitPriceMillicents: 1000, Starts: 1, Succeeded: 1, Unit: "row", UsagePriceMillicents: 10,
+		Units: 500, IncludedUnits: 0, UsageAmountMillicents: 5000, AmountMillicents: 6000}
+	statement := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 6000, Snapshot: &api.ProductBillingReview{Lines: []api.ProductBillingLine{line}}}
+	unit, err := billing.StripeMinorUnit("EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := api.ProductOperationReceipt{Feature: "export", Plan: "pro", UnitPriceMillicents: 1000, Unit: "row", UsagePriceMillicents: 10, Units: 500, UsageAmountMillicents: 5000}
+	inv, err := billing.ProductControlStatementInvoice(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := inv.In(unit).Lines
+	for _, tc := range []struct {
+		credit int64
+		label  string
+	}{{1000, "successful export runs on plan pro"}, {5000, "row units of export on plan pro"}, {6000, "successful export runs on plan pro"}} {
+		key, found, err := CreditNoteLineKey(statement, receipt, tc.credit, unit)
+		if err != nil || !found || lines[mustAtoi(t, key)].Label != tc.label {
+			t.Errorf("credit %d = %q %v %v", tc.credit, key, found, err)
 		}
 	}
 }

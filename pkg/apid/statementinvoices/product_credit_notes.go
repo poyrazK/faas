@@ -241,20 +241,27 @@ func (i creditNoteIssue) creditLine(ctx context.Context) (string, int64, *api.Pr
 	if err != nil {
 		return "", 0, productDocumentProblem(err)
 	}
-	receipt, err := i.notes.GetProductBillingReceipt(ctx, i.scope, i.doc.OperationID)
-	if err != nil {
-		return "", 0, api.ErrInternal("could not load the credited run's receipt")
-	}
 	unit, err := billing.StripeMinorUnit(i.statement.Currency)
 	if err != nil {
 		return "", 0, statementInvoiceProblem(err)
 	}
-	key, ok, err := CreditNoteLineKey(statement, receipt.Receipt, unit)
+	var key string
+	var ok bool
+	if i.doc.CreditTarget == api.ProductCreditTargetFee {
+		// A fee credit credits the plan fee's line (amendment 1).
+		key, ok, err = CreditNoteFeeLineKey(statement, unit)
+	} else {
+		receipt, receiptErr := i.notes.GetProductBillingReceipt(ctx, i.scope, i.doc.OperationID)
+		if receiptErr != nil {
+			return "", 0, api.ErrInternal("could not load the credited run's receipt")
+		}
+		key, ok, err = CreditNoteLineKey(statement, receipt.Receipt, -i.doc.AmountMillicents, unit)
+	}
 	if err != nil {
 		return "", 0, statementInvoiceProblem(err)
 	}
 	if !ok {
-		return "", 0, creditNoteConflict("The credited run has no line on the statement's invoice.")
+		return "", 0, creditNoteConflict("The credited run or fee has no line on the statement's invoice.")
 	}
 	amount := unit.FromMillicents(-i.doc.AmountMillicents)
 	if amount <= 0 {
@@ -266,15 +273,45 @@ func (i creditNoteIssue) creditLine(ctx context.Context) (string, int64, *api.Pr
 
 // CreditNoteLineKey is the export line key (its index among the invoice's
 // items) of the line that charged a receipt: the line with the receipt's
-// feature, plan and admitted price.
-func CreditNoteLineKey(statement api.ProductBillingDocument, receipt api.ProductOperationReceipt, unit billing.MinorUnit) (string, bool, error) {
+// feature, plan and admitted price. A credit of a usage run beyond its run
+// price credits the line of its billed units instead (ADR-20261216100339),
+// when that line can take it.
+func CreditNoteLineKey(statement api.ProductBillingDocument, receipt api.ProductOperationReceipt, creditMillicents int64, unit billing.MinorUnit) (string, bool, error) {
 	inv, err := billing.ProductControlStatementInvoice(statement)
 	if err != nil {
 		return "", false, err
 	}
-	label := fmt.Sprintf("successful %s runs on plan %s", receipt.Feature, receipt.Plan)
+	runLabel := fmt.Sprintf("successful %s runs on plan %s", receipt.Feature, receipt.Plan)
+	unitsLabel := fmt.Sprintf("%s units of %s on plan %s", receipt.Unit, receipt.Feature, receipt.Plan)
+	run, units := -1, -1
+	lines := inv.In(unit).Lines
+	for i, line := range lines {
+		switch {
+		case line.Fee != "":
+		case line.Label == runLabel && line.PriceMillicentsPerUnit == receipt.UnitPriceMillicents:
+			run = i
+		case receipt.UsageAmountMillicents > 0 && line.Label == unitsLabel && line.PriceMillicentsPerUnit == receipt.UsagePriceMillicents:
+			units = i
+		}
+	}
+	if units >= 0 && creditMillicents > receipt.UnitPriceMillicents && (run < 0 || creditMillicents <= lines[units].AmountMillicents) {
+		return fmt.Sprint(units), true, nil
+	}
+	if run >= 0 {
+		return fmt.Sprint(run), true, nil
+	}
+	return "", false, nil
+}
+
+// CreditNoteFeeLineKey is the export line key of the statement's plan fee
+// line (ADR-20261215162338 amendment 1).
+func CreditNoteFeeLineKey(statement api.ProductBillingDocument, unit billing.MinorUnit) (string, bool, error) {
+	inv, err := billing.ProductControlStatementInvoice(statement)
+	if err != nil {
+		return "", false, err
+	}
 	for i, line := range inv.In(unit).Lines {
-		if line.Fee == "" && line.Label == label && line.PriceMillicentsPerUnit == receipt.UnitPriceMillicents {
+		if line.Fee == state.StatementFeeBase {
 			return fmt.Sprint(i), true, nil
 		}
 	}

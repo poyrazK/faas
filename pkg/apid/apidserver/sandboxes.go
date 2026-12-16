@@ -50,6 +50,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// operator names its published image.
 		UbuntuImage: strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_IMAGE")),
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
+		// Hosted repair runs in Ubuntu sessions, behind its own switch.
+		Repair: strings.TrimSpace(getenv("FAAS_SANDBOX_REPAIR")) == "1",
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
 		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
@@ -61,6 +63,11 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261209094558: each also has an account flag of its own
+		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
+		CapabilityOn: func(acct state.Account, capability string) bool {
+			return s.capabilityEnabledFor(capability, acct, state.App{})
+		},
 		// ADR-20261116182615 rollout: browser sessions are on once vmmd,
 		// schedd and agentd carry them.
 		Browser: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER")) == "1",
@@ -197,6 +204,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	// ADR-20261209153953 §4: an agent key at its budget starts no sandbox.
 	h.BudgetExhausted = s.sandboxBudgetExhausted
+	// ADR-20261213183141 §1–§2: an agent connection, and a keyless run,
+	// hold a capped number of open sessions.
+	h.CreatorCaps = s.sandboxCreatorCaps
 	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser

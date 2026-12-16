@@ -1640,6 +1640,9 @@ type MemStore struct {
 	agentApprovalChannelBindings []memApprovalChannelBinding
 	// ADR-20261107220000: agent keys' write requests.
 	agentActivity []AgentActivity
+	// agentGuardrails holds ADR-20261213183141 overrides, pauses and
+	// pause notifications (created lazily).
+	agentGuardrails *memAgentGuardrails
 	// ADR-20261111114059: agent keys' budgets and monthly spend.
 	agentKeyBudgets  map[string]AgentKeyBudget
 	agentBudgetSpend map[agentBudgetSpendKey]int64

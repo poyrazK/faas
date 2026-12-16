@@ -60,7 +60,7 @@ func TestEnvironmentBranchPRPreviews(t *testing.T) {
 		if number > 0 {
 			tg.runWithEnv(t, branchesCLI, 2*time.Minute, "environment", "delete", project, environment(), "--yes")
 		}
-		res := tg.run(t, 2*time.Minute, "project", "delete", project, "--yes")
+		res := tg.run(t, 2*time.Minute, "project", "delete", project, "--detach-services", "--yes") // web calls api by name
 		if res.exit != 0 && !strings.Contains(res.problem(), "not_found") {
 			t.Logf("warning: cleanup could not delete project %s (%s)", project, res.problem())
 		}

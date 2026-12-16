@@ -13,13 +13,13 @@ func TestProductQuoteBindsCustomerTermsAndMonth(t *testing.T) {
 	spec := api.ProductCatalogSpec{Currency: "EUR", Plans: map[string]api.ProductPlan{"starter": {Features: map[string]api.ProductFeatureGrant{"export": {MonthlyStarts: 10, UnitPriceMillicents: 25000}}}}}
 	catalog := api.ProductCatalog{Revision: "revision", Spec: spec}
 	customer := api.ProductCustomer{Plan: "starter"}
-	first := Quote("account", "app", "tenant", "export", catalog, customer, "2026-10", 0, time.Time{})
+	first := Quote("account", "app", "tenant", "export", catalog, customer, "2026-10", 0, 0, time.Time{})
 	for _, other := range []string{
-		Quote("foreign", "app", "tenant", "export", catalog, customer, "2026-10", 0, time.Time{}),
-		Quote("account", "foreign", "tenant", "export", catalog, customer, "2026-10", 0, time.Time{}),
-		Quote("account", "app", "foreign", "export", catalog, customer, "2026-10", 0, time.Time{}),
-		Quote("account", "app", "tenant", "foreign", catalog, customer, "2026-10", 0, time.Time{}),
-		Quote("account", "app", "tenant", "export", catalog, customer, "2026-11", 0, time.Time{}),
+		Quote("foreign", "app", "tenant", "export", catalog, customer, "2026-10", 0, 0, time.Time{}),
+		Quote("account", "foreign", "tenant", "export", catalog, customer, "2026-10", 0, 0, time.Time{}),
+		Quote("account", "app", "foreign", "export", catalog, customer, "2026-10", 0, 0, time.Time{}),
+		Quote("account", "app", "tenant", "foreign", catalog, customer, "2026-10", 0, 0, time.Time{}),
+		Quote("account", "app", "tenant", "export", catalog, customer, "2026-11", 0, 0, time.Time{}),
 	} {
 		if first == other {
 			t.Fatal("quote did not bind consent to identity and terms")
@@ -37,7 +37,7 @@ func TestProductQuoteBindsIncludedStartPrice(t *testing.T) {
 	included.IncludedStarts = 2
 	quote := func(grant api.ProductFeatureGrant, starts int64) string {
 		spec := api.ProductCatalogSpec{Currency: "EUR", Plans: map[string]api.ProductPlan{"starter": {Features: map[string]api.ProductFeatureGrant{"export": grant}}}}
-		return Quote("account", "app", "tenant", "export", api.ProductCatalog{Revision: "revision", Spec: spec}, api.ProductCustomer{Plan: "starter"}, "2026-10", starts, time.Time{})
+		return Quote("account", "app", "tenant", "export", api.ProductCatalog{Revision: "revision", Spec: spec}, api.ProductCustomer{Plan: "starter"}, "2026-10", starts, 0, time.Time{})
 	}
 	if quote(plain, 0) != quote(plain, 7) {
 		t.Fatal("a grant without included starts quoted by the month's starts")
@@ -80,7 +80,7 @@ func TestProductStartPriceDuringTrial(t *testing.T) {
 	}
 	spec := api.ProductCatalogSpec{Currency: "EUR", Plans: map[string]api.ProductPlan{"starter": {Features: map[string]api.ProductFeatureGrant{"export": noIncluded}}}}
 	quote := func(at time.Time) string {
-		return Quote("account", "app", "tenant", "export", api.ProductCatalog{Revision: "revision", Spec: spec}, customer, "2026-11", 0, at)
+		return Quote("account", "app", "tenant", "export", api.ProductCatalog{Revision: "revision", Spec: spec}, customer, "2026-11", 0, 0, at)
 	}
 	if quote(during) == quote(after) || quote(after) != quote(after.Add(time.Hour)) {
 		t.Fatal("trial quotes do not follow the trial's end")

@@ -44,7 +44,6 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
-| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -4485,194 +4484,6 @@ Show policy convergence and fresh gateway traffic wiring
 `gregale app traffic-status [<app>]`
 
 
-## sandbox
-
-Run code in disposable sandboxes and inspect past runs
-
-`gregale sandbox [<subcommand>]`
-
-### sandbox checkpoint
-
-Capture a running session&#39;s memory and disk once, then start sessions from it
-
-#### sandbox checkpoint create
-
-Checkpoint a running session and wait until it is ready
-
-`gregale sandbox checkpoint create --name <NAME> [--label <K=V>] [--no-wait] [--wait-timeout <D>] <session-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--name <NAME>` | the checkpoint&#39;s name: lowercase letters, digits and hyphens | required |
-| `--label <K=V>` | label K=V (repeatable) |  |
-| `--no-wait` | ask and return without waiting |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-Examples:
-
-```sh
-gregale sandbox checkpoint create 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name warm
-```
-
-#### sandbox checkpoint list
-
-List checkpoints, newest first
-
-`gregale sandbox checkpoint list`
-
-#### sandbox checkpoint get
-
-Show one checkpoint
-
-`gregale sandbox checkpoint get <name>`
-
-#### sandbox checkpoint start
-
-Start sessions from a ready checkpoint, all or none
-
-`gregale sandbox checkpoint start [--count <N>] [--kind <KIND>] [--label <K=V>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--count <N>` | sessions to start, within the plan&#39;s SandboxForkMax |  |
-| `--kind <KIND>` | the sessions&#39; kind: ephemeral (default) or persistent | one of `ephemeral` · `persistent` |
-| `--label <K=V>` | label K=V (repeatable; default: the checkpoint&#39;s) |  |
-
-Examples:
-
-```sh
-gregale sandbox checkpoint start warm --count 5
-```
-
-#### sandbox checkpoint delete
-
-Delete a checkpoint; sessions started from it keep running
-
-`gregale sandbox checkpoint delete <name>`
-
-### sandbox volume
-
-Named volumes sessions share: one writer, or many readers of a version
-
-#### sandbox volume version
-
-List a volume&#39;s stored versions, newest first
-
-`gregale sandbox volume version <list>`
-
-##### sandbox volume version list
-
-List a volume&#39;s stored versions, newest first
-
-`gregale sandbox volume version list <name>`
-
-#### sandbox volume create
-
-Create an empty named volume
-
-`gregale sandbox volume create --size-gb <N> [--label <K=V>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--size-gb <N>` | the volume&#39;s size in GB, within the plan | required |
-| `--label <K=V>` | label K=V (repeatable) |  |
-
-Examples:
-
-```sh
-gregale sandbox volume create data --size-gb 10
-gregale sandbox session create --volume data:/data
-gregale sandbox session create --count 4 --volume data:/data:ro
-```
-
-#### sandbox volume list
-
-List named volumes, newest first
-
-`gregale sandbox volume list`
-
-#### sandbox volume get
-
-Show one named volume
-
-`gregale sandbox volume get <name>`
-
-#### sandbox volume publish
-
-Have the volume&#39;s writer store a version now, for readers to start on
-
-`gregale sandbox volume publish [--no-wait] [--wait-timeout <D>] <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--no-wait` | ask and return without waiting for the version |  |
-| `--wait-timeout <D>` | maximum time to wait |  |
-
-Examples:
-
-```sh
-gregale sandbox volume publish data
-```
-
-#### sandbox volume resize
-
-Grow a volume no session writes; it never shrinks
-
-`gregale sandbox volume resize --size-gb <N> <name>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--size-gb <N>` | the new size in GB | required |
-
-#### sandbox volume delete
-
-Delete a volume no live session attaches
-
-`gregale sandbox volume delete <name>`
-
-### sandbox egress
-
-Read or change the account&#39;s default egress policy for web sessions
-
-#### sandbox egress policy
-
-Read or change the account&#39;s default egress policy for web sessions
-
-`gregale sandbox egress policy <get|set|clear>`
-
-##### sandbox egress policy get
-
-Show the account&#39;s egress policy
-
-`gregale sandbox egress policy get`
-
-##### sandbox egress policy set
-
-Replace the account&#39;s egress policy
-
-`gregale sandbox egress policy set [--allow <RULE>] [--deny <RULE>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable) |  |
-| `--deny <RULE>` | deny a domain or a public range on every port (repeatable) |  |
-
-Examples:
-
-```sh
-gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
-gregale sandbox egress policy set --deny 198.51.100.7
-```
-
-The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session&#39;s own rules must stay inside it. Ports and address ranges need a paid plan.
-
-##### sandbox egress policy clear
-
-Remove the account&#39;s egress policy, so each session&#39;s own rules decide
-
-`gregale sandbox egress policy clear`
-
-
 ## invocation
 
 Run apps and functions, inspect calls and wait for results
@@ -8861,6 +8672,36 @@ Show or change per-tag daily cost limits (unchanged limits are kept)
 | `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
 | `--clear` | remove every limit before applying --set |  |
 
+### ai customer-limit
+
+get · set
+
+#### ai customer-limit get
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit get [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+#### ai customer-limit set
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit set [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
 ### ai app-limit
 
 Set or clear one app&#39;s own daily AI token limit
@@ -9146,19 +8987,6 @@ Show one UTC day of usage by customer (platform tenant)
 | `--limit <N>` | customers to show, 1 to 1000 |  |
 
 Customers come from the X-Gregale-AI-Customer header, most expensive first.
-
-### ai customer-limits
-
-Show or change customers&#39; own daily AI limits
-
-`gregale ai customer-limits [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
-| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
-
-A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
 
 ### ai routes
 
@@ -11763,7 +11591,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -11793,7 +11621,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |

@@ -649,6 +649,13 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxRunningShadowUsage struct {
+	AccountID pgtype.UUID
+	Month     pgtype.Date
+	MbSeconds int64
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SandboxSession struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -737,11 +744,21 @@ type SandboxSession struct {
 	Credentials                 []byte
 	Docker                      bool
 	CreatedByKeyID              pgtype.UUID
+	CreatedByRunTokenID         pgtype.UUID
 	NetworkRevision             int64
 	NetworkAppliedRevision      int64
 	NetworkLiveUpdate           bool
 	NetworkCredentialsUpdate    bool
 	NetworkLiveLease            pgtype.Text
+}
+
+type SandboxSessionBilling struct {
+	SandboxID   pgtype.UUID
+	AccountID   pgtype.UUID
+	MeteredMbMs int64
+	ShadowMbMs  int64
+	BilledMbMs  int64
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type SandboxSessionBudgetCharge struct {
@@ -914,6 +931,15 @@ type SandboxWorkspaceSnapshot struct {
 	ReadyAt           pgtype.Timestamptz
 	RequiresAppRead   bool
 	UnpackedBytes     pgtype.Int8
+}
+
+type UsageMinute struct {
+	AccountID  pgtype.UUID
+	InstanceID pgtype.UUID
+	Minute     pgtype.Timestamptz
+	MbSeconds  int64
+	MeterKind  string
+	SandboxID  pgtype.UUID
 }
 
 type WorkflowEvent struct {
