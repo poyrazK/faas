@@ -173,6 +173,10 @@ func callerName(caller string, apps map[string]string) string {
 		return "Evaluations"
 	case "semantic_cache":
 		return "Semantic cache embeddings"
+	case "sandbox_extract":
+		return "Browser extractions"
+	case "sandbox_desktop_run":
+		return "Desktop runs"
 	}
 	return caller
 }
