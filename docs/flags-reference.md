@@ -253,6 +253,12 @@ evaluate with their own environment and verified customer.
 - Bandits keep at least 10% on each variant and move weights at most hourly.
 - Segments adjust p-values with Benjamini–Hochberg; binary metrics of customer
   experiments only.
+- Spend: results of customer experiments list each variant's AI gateway use
+  (`ai`: requests, tokens, `cost_millicents`, `mean_cost_millicents`) and issue
+  events (`issues`: `events`, `issue_days`, `events_per_customer`) per exposed
+  customer, from the environment's apps, from each customer's first exposure.
+  `change_vs_control` is the relative change of the mean. Descriptive, no
+  test; counted up to `spend_through`, about 5 minutes behind.
 
 ## API
 

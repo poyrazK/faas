@@ -34,7 +34,12 @@ func TestFlagExperimentCommands(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(api.FlagExperimentResults{Experiment: x,
 				Control: api.FlagExperimentArm{Variant: "legacy", Exposed: 5000, Converted: 500, Rate: 0.1},
 				Variants: []api.FlagExperimentVariantResult{{FlagExperimentArm: api.FlagExperimentArm{Variant: "new", Exposed: 5000, Converted: 650, Rate: 0.13},
-					Lift: &lift, Low: &low, High: &high, PValue: &p, Status: "significant"}}})
+					Lift: &lift, Low: &low, High: &high, PValue: &p, Status: "significant"}},
+				Spend: []api.FlagExperimentSpend{
+					{Variant: "legacy", Exposed: 5000, AI: api.FlagExperimentAISpend{CostMillicents: 500_000, MeanCostMillicents: 100, Tokens: 9000}},
+					{Variant: "new", Exposed: 5000, AI: api.FlagExperimentAISpend{CostMillicents: 710_000, MeanCostMillicents: 142, Tokens: 12000, ChangeVsControl: &lift},
+						Issues: api.FlagExperimentIssuesSpend{Events: 25, EventsPerCustomer: 0.005}},
+				}})
 		case "POST " + base + "/checkout-v2/stop":
 			x.Status = "stopped"
 			_ = json.NewEncoder(w).Encode(x)
@@ -66,7 +71,8 @@ func TestFlagExperimentCommands(t *testing.T) {
 		t.Fatalf("list = %d %q", code, out)
 	}
 	code, out, _ = run("flag", "experiment", "result", "get", "checkout-v2", "--project", "shop")
-	for _, want := range []string{"legacy (control)", "+3.00 pts", "[+1.20, +4.80]", "significant"} {
+	for _, want := range []string{"legacy (control)", "+3.00 pts", "[+1.20, +4.80]", "significant",
+		"AI cost and issues per exposed customer", "$0.00142", "+3.0%", "$7.10000", "0.005"} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Fatalf("results = %d %q; want %q", code, out, want)
 		}

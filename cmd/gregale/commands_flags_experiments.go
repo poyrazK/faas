@@ -315,6 +315,7 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	printFlagsExperimentBandit(res)
 	printFlagsExperimentSegments(res)
 	printFlagsExperimentGuardrails(res)
+	printFlagsExperimentSpend(res)
 	r := res.Recommendation
 	if r.Action == "" {
 		return
@@ -322,6 +323,35 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	_, _ = fmt.Fprintf(osStdout, "\nRecommendation (%s): %s\n", r.Action, r.Summary)
 	for _, cmd := range r.Commands {
 		_, _ = fmt.Fprintf(osStdout, "  %s\n", cmd)
+	}
+}
+
+// printFlagsExperimentSpend prints each variant's AI cost and issue events
+// per exposed customer (ADR-20261215190241 §3). Descriptive only: no test.
+func printFlagsExperimentSpend(res api.FlagExperimentResults) {
+	if len(res.Spend) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "\nAI cost and issues per exposed customer (no significance test):")
+	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "VARIANT\tEXPOSED\tAI COST / CUSTOMER\tCHANGE\tAI COST\tTOKENS\tISSUE EVENTS / CUSTOMER\tCHANGE")
+	change := func(c *float64) string {
+		if c == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%+.1f%%", 100**c)
+	}
+	for _, v := range res.Spend {
+		name := v.Variant
+		if name == res.Experiment.Control {
+			name += " (control)"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%d\t%.3f\t%s\n", name, v.Exposed, formatMillicentsUSD(v.AI.MeanCostMillicents),
+			change(v.AI.ChangeVsControl), formatMillicentsUSD(v.AI.CostMillicents), v.AI.Tokens, v.Issues.EventsPerCustomer, change(v.Issues.ChangeVsControl))
+	}
+	_ = tw.Flush()
+	if res.SpendThrough != nil {
+		_, _ = fmt.Fprintf(osStdout, "Counted through %s.\n", res.SpendThrough.UTC().Format("2006-01-02 15:04 MST"))
 	}
 }
 

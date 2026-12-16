@@ -70,11 +70,11 @@ Minute rows outlive request telemetry, but unit rows outlive both
 folds values:
 
 - `flag_experiment_units` gains `ai_requests`, `ai_tokens`,
-  `ai_cost_millicents`, `issue_events` and `issues` (distinct issues, counted
-  per fold window and summed, so an issue seen in two windows counts twice;
-  results call it "issue-days" in the API docs).
-- `flag_experiments` gains `ai_through` (the last folded minute) and
-  `issues_through` (the last folded event time).
+  `ai_cost_millicents`, `issue_events` and `issue_days` (each issue counted
+  once per customer and UTC day).
+- `flag_experiments` gains `spend_through`, the last folded minute of both.
+  A fold advances it only from the value it started from, in the same
+  transaction, so two reconcilers never fold one window twice.
 - Each pass folds closed minutes up to `now − FlagExperimentAIFoldLag` (5
   minutes, so late settlements land) and never past the telemetry cursor, so
   every unit exposed in a folded minute already exists. Folding is
@@ -87,11 +87,12 @@ records it. Calls with no price count tokens and requests at no cost.
 
 ### 3. Results
 
-Every variant of a customer-unit experiment carries two blocks, whatever its
-metric:
+Results of a customer-unit experiment carry `spend`, one entry per variant,
+control first, whatever its metric, and `spend_through`:
 
 ```json
-{"ai": {"customers_with_ai": 812, "requests": 40311, "tokens": 9120345,
+{"variant": "new", "exposed": 1000,
+ "ai": {"customers_with_ai": 812, "requests": 40311, "tokens": 9120345,
         "cost_millicents": 1824069, "mean_cost_millicents": 1795,
         "change_vs_control": 0.42},
  "issues": {"customers_with_issues": 31, "events": 77, "issue_days": 12,
@@ -102,8 +103,9 @@ metric:
   they compare like for like across arms.
 - `change_vs_control` is the relative change of the mean against control,
   absent on control and while control's mean is 0.
-- These blocks are descriptive: no p-value. They are present only when the
-  account can use the AI gateway (`ai` block) or Issues (`issues` block).
+- These blocks are descriptive: no p-value. They are present for every
+  customer-unit experiment: they describe data the account already has, and
+  show zeros when it has none.
 - `gregale flag experiment result get` prints an "AI cost / customer" and an
   "Issue events / customer" column, and the MCP results tool returns the
   blocks.

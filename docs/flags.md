@@ -776,6 +776,24 @@ gregale flag experiment create checkout-v2 ... --max-error-increase 0.01 --max-s
 gregale flag experiment create checkout-v2 ... --no-guardrails
 ```
 
+### AI cost and issues per variant
+
+Results of a customer experiment also show what each variant costs: AI
+gateway use and issue events per exposed customer, from the environment's
+apps, counted from each customer's first exposure. Customers without any
+count as 0, so the arms compare like for like.
+
+```text
+AI cost and issues per exposed customer (no significance test):
+VARIANT           EXPOSED  AI COST / CUSTOMER  CHANGE  AI COST    TOKENS  ISSUE EVENTS / CUSTOMER  CHANGE
+legacy (control)  5000     $0.00100            -       $5.00000   9000    0.000                    -
+new               5000     $0.00142            +42.0%  $7.10000   12000   0.005                    -
+```
+
+These figures are descriptive: no p-value. They trail live traffic by about
+five minutes. Subject experiments have none, because AI use and issues name
+a customer, not a subject.
+
 ### Recommendations and shipping
 
 `gregale flag experiment result get` ends with a recommendation and the
