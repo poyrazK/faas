@@ -62,13 +62,20 @@ Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
 
-Apply migrations through `20261216174414070_agent_inbox_reply_lifecycle.sql`
-before upgrading API replicas. Once all writers are upgraded, a deferred
-call reserves its result message ID before dispatch. Queue and worker pool
-writes check the same ID before committing. A conflicting batch fails as a
-whole. For a transport retry, reuse the original tool call ID, operation,
+Apply migrations through `20261216180924171_agent_inbox_dispatch_lease.sql`
+before upgrading API replicas. Once all writers are upgraded, deferred
+calls and immediate changes such as memory writes reserve their result
+message ID before dispatch. Queue and worker pool writes check the same ID
+before committing. A conflicting call returns HTTP 409. A conflicting
+batch fails as a whole.
+
+For a transport retry, reuse the original tool call ID, operation,
 arguments and issuer. If the call has a pending callback or an answer,
-the API acknowledges the retry without starting work again.
+the API acknowledges the retry without starting work again. If another
+request is still dispatching the call, the API returns HTTP 503. Retry
+with backoff. Dispatch has a two-minute timeout. After a crash the lease
+expires within 135 seconds. The lease only covers dispatch, so a longer
+run can still complete normally.
 
 Reservations retain a request fingerprint and the original grant for at
 least 32 days. They contain neither callback URLs nor arguments. A pending
@@ -78,8 +85,9 @@ terminal after message history expires. A delayed answer keeps its record
 for at least 48 hours after publication.
 
 Delivery and private resolution check the original issuer's membership.
-The upgrade recognizes pending callbacks and one-shot sleeps from older
-hosts. A retry cannot replace the original callback with a fresh token.
+The upgrade protects pending callbacks and one-shot sleeps from competing
+inbox posts. Retrying a GitHub subscription from an older host preserves
+its original issue time even when the registration reply has expired.
 Legacy callbacks without a reservation can drain for up to 32 days from
 issuance. Drain them before relying on issuer revalidation, since the
 upgrade cannot reconstruct issuer details that were never saved.
@@ -165,8 +173,9 @@ tool names or `unknown`. The call key stays out of metric labels.
 | `agent_tool_in_flight` | Dispatches currently running on this replica |
 | `agent_tool_deliveries_total` | Attempts to publish delayed run, task, pipeline, browse, browser, desktop, sandbox and queue replies |
 
-An `answered` request received an immediate reply. A `deferred` request
-returned before the reply. Neither proves successful business execution.
+An `answered` request published a reply or acknowledged an existing answer.
+A `deferred` request returned while the reply was pending. Neither outcome
+proves successful business execution.
 Queue outcomes include `invalid`, `blocked`, `stale`, `limited`, `waiting`,
 `timeout` and `completed`. A delivery can be `published`, `gone`,
 `conflict` or `error`. A conflict means the message ID already has a

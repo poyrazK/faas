@@ -17,6 +17,7 @@ import (
 type deferredStore interface {
 	ReserveAgentDeferredReply(context.Context, state.AgentDeferredReply) (state.AgentDeferredReply, error)
 	AgentDeferredReply(context.Context, string, string, string) (state.AgentDeferredReply, error)
+	ReleaseAgentInboxDispatch(context.Context, state.AgentDeferredReply) error
 }
 
 func (h *Handler) deferredStore() deferredStore {
@@ -36,44 +37,79 @@ func deferredTool(tool string) bool {
 	return false
 }
 
-// The reservation commits before any external action. Never keep a transaction
-// open while dispatching. A crash leaves an idempotent retry, not a free key.
-func (h *Handler) reserveDeferred(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) (context.Context, CallbackToken, bool, *api.Problem) {
+// Queue and worker-pool mutations claim the same key in their own database
+// transaction. Other mutating handlers must reserve before making any change,
+// even if their reply is immediate.
+func needsInboxReservation(tool string) bool {
+	switch tool {
+	case toolCreateSchedule, toolCancelSchedule,
+		toolCreateWebhook, toolSubscribeEvent, toolCancelSubscription,
+		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff,
+		toolAskHuman, toolCancelInput, toolAcquireLock, toolRenewLock, toolReleaseLock,
+		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact:
+		return true
+	}
+	return deferredTool(tool)
+}
+
+// The reservation commits before any external action. Bound the request by
+// a deadline shorter than its lease, without holding a database connection.
+func (h *Handler) dispatchTool(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, handle toolHandler) *api.Problem {
 	store := h.deferredStore()
-	if store == nil || (caller == nil && inv.Operation != toolSleep) {
-		return ctx, g, false, nil
+	if store == nil || !needsInboxReservation(inv.Operation) || (caller == nil && inv.Operation != toolSleep) {
+		return handle(ctx, g, inv, caller)
 	}
 	if strings.ContainsRune(inv.ID, 0) {
-		return ctx, g, false, api.ErrValidation("invalid tool call ID")
+		return api.ErrValidation("invalid tool call ID")
 	}
 	raw, err := json.Marshal([]any{inv.Operation, inv.ID, inv.CallID, inv.Arguments})
 	if err != nil {
-		return ctx, g, false, api.ErrValidation("invalid tool invocation")
+		return api.ErrValidation("invalid tool invocation")
 	}
 	hash := sha256.Sum256(raw)
+	ctx, cancel := context.WithTimeout(ctx, state.AgentDispatchTimeout)
+	defer cancel()
 	call, err := store.ReserveAgentDeferredReply(ctx, state.AgentDeferredReply{
 		Grant: inboxGrant(g), EndpointID: g.EndpointID, ThreadID: g.ThreadID, CallID: inv.ID, Operation: inv.Operation, Digest: hex.EncodeToString(hash[:])})
-	if errors.Is(err, state.ErrAgentQueueCall) {
-		return ctx, g, false, toolCallConflict()
+	switch {
+	case errors.Is(err, state.ErrAgentQueueCall):
+		return toolCallConflict()
+	case errors.Is(err, state.ErrAgentDispatchBusy):
+		return api.ErrCapacity("this tool call is being dispatched; retry with the same call ID")
+	case err != nil:
+		return api.ErrCapacity("could not reserve the tool result")
 	}
-	if err != nil {
-		return ctx, g, false, api.ErrCapacity("could not reserve the deferred tool result")
+	if !call.Answered && !call.Pending {
+		defer func() {
+			// An immediate answer releases the lease in the append transaction.
+			if obs := observingTool(ctx); obs != nil && obs.answered {
+				return
+			}
+			release, done := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			defer done()
+			if err := store.ReleaseAgentInboxDispatch(release, call); err != nil && h.Log != nil {
+				h.Log.WarnContext(release, "agent dispatch lease release failed", "tool", inv.Operation)
+			}
+		}()
 	}
 	if !call.Grant.IssuedAt.Equal(g.IssuedAt) {
 		// A newly issued URL cannot revive a revoked operation.
 		g.IssuedAt = call.Grant.IssuedAt
 		live, err := h.threadExists(ctx, g)
 		if err != nil {
-			return ctx, g, false, api.ErrCapacity("could not check original callback")
+			return api.ErrCapacity("could not check original callback")
 		}
 		if !live {
-			return ctx, g, false, errCallbackGone
+			return errCallbackGone
 		}
 	}
-	if call.Handled {
-		return ctx, g, true, nil
+	if call.Answered || call.Pending {
+		if obs := observingTool(ctx); obs != nil {
+			obs.answered = call.Answered
+		}
+		return nil
 	}
-	return state.WithAgentDeferredReply(ctx, call), g, false, nil
+	return handle(state.WithAgentDeferredReply(ctx, call), g, inv, caller)
 }
 
 // An artifact transfer is delivered by the sandbox action worker.
@@ -97,7 +133,11 @@ func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation,
 		if !g.IssuedAt.After(h.now().Add(-32 * 24 * time.Hour)) {
 			return ctx, g, state.ErrNotFound
 		}
-		return ctx, g, nil
+		// Only a callback worker can supply this proof. The append transaction
+		// checks it against the legacy link under the same lock as admission.
+		return state.WithAgentDeferredReply(ctx, state.AgentDeferredReply{
+			EndpointID: g.EndpointID, ThreadID: g.ThreadID, CallID: id, Operation: operation,
+		}), g, nil
 	}
 	if err != nil {
 		return ctx, g, err

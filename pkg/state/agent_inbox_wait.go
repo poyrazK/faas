@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -20,15 +21,19 @@ type queueDelivery struct{ call, operation, resume string }
 // WithAgentQueueDelivery marks a reply verified by the queue store. It is
 // never populated from a callback body or its caller-provided metadata.
 func WithAgentQueueDelivery(ctx context.Context, in AgentQueueRequest) context.Context {
-	// These variants share a persisted operation or a pool receipt.
-	op := in.Operation
+	return context.WithValue(ctx, queueDeliveryKey{}, queueDelivery{in.CallID, AgentQueueReceiptOperation(in.Operation), in.ResumeID})
+}
+
+// AgentQueueReceiptOperation returns the operation recorded by the queue
+// ledger. The store checks the precise operation and arguments on replay.
+func AgentQueueReceiptOperation(op string) string {
 	switch op {
 	case AgentEnqueueBatch, AgentEnqueueAfter:
 		op = AgentEnqueue
 	case AgentPoolCreate, AgentPoolScale, AgentPoolPause, AgentPoolDelete:
 		op = "worker_pool"
 	}
-	return context.WithValue(ctx, queueDeliveryKey{}, queueDelivery{in.CallID, op, in.ResumeID})
+	return op
 }
 
 // Scheduled deliveries may have no idempotency key. The consumer still
@@ -68,12 +73,20 @@ type agentSleepKey struct{}
 
 type deferredReplyKey struct{}
 
-// AgentDeferredReply is the original authority for a hosted call whose
-// completion runs outside the HTTP request (possibly on another replica).
+// Limit the dispatch itself, not the lifetime of an asynchronous operation.
+// Start the request timeout before acquiring a longer database lease.
+const AgentDispatchTimeout = 2 * time.Minute
+
+var ErrAgentDispatchBusy = errors.New("agent call is already being dispatched")
+
+// AgentDeferredReply binds a hosted mutation and its immediate or delayed
+// reply to one operation, request fingerprint and original authority.
 type AgentDeferredReply struct {
 	Grant                                           AgentInboxGrant
 	EndpointID, ThreadID, CallID, Operation, Digest string
-	Handled                                         bool // An earlier attempt already queued or answered the call.
+	Pending, Answered                               bool
+	dispatchUntil                                   pgtype.Timestamptz
+	subscriptionIssuedAt                            pgtype.Timestamptz
 }
 
 func WithAgentDeferredReply(ctx context.Context, r AgentDeferredReply) context.Context {
@@ -90,7 +103,7 @@ func (s *PgStore) AgentDeferredReply(ctx context.Context, endpoint, thread, call
 }
 
 func deferredReply(row sqlc.AgentInboxCall, thread string) AgentDeferredReply {
-	return AgentDeferredReply{Handled: row.AnsweredAt.Valid, EndpointID: row.EndpointID.String(), ThreadID: thread, CallID: row.ToolCallID, Operation: row.Operation, Digest: row.RequestDigest,
+	return AgentDeferredReply{Answered: row.AnsweredAt.Valid, EndpointID: row.EndpointID.String(), ThreadID: thread, CallID: row.ToolCallID, Operation: row.Operation, Digest: row.RequestDigest,
 		Grant: AgentInboxGrant{AccountID: row.AccountID.String(), IssuedAt: row.IssuedAt.Time.UTC(), IssuerOrg: row.IssuerOrg, IssuerAccount: row.IssuerAccount, IssuerRevision: row.IssuerRevision}}
 }
 
@@ -113,7 +126,7 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 				return ErrAgentQueueCall
 			}
 			r = old
-			if r.Handled {
+			if r.Answered {
 				return nil
 			}
 		}
@@ -121,32 +134,61 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 		// A pre-upgrade callback already owns its original issued_at. Never
 		// graft a retry's token or issuer onto that link. A matching retry
 		// also needs no second dispatch while an upgraded call is pending.
-		if err := pendingAgentReply(ctx, tx, ep, key, &r); err != nil || r.Handled {
+		if err := pendingAgentReply(ctx, tx, ep, key, &r, false); err != nil || r.Pending {
 			return err
 		}
-		if existing.Operation != "" {
+		legacySub := existing.Operation == "" && r.subscriptionIssuedAt.Valid
+		if existing.Operation != "" || legacySub {
 			// An older replica might have published without setting answered_at.
-			used, err := agentReplyExists(ctx, tx, ep, key)
-			if err != nil || !used {
+			r.Answered, err = agentReplyExists(ctx, tx, ep, key)
+			if err != nil {
 				return err
 			}
-			r.Handled = true
-			return q.AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: ep, ReplyKey: key})
+			if legacySub {
+				// Re-acknowledge the existing subscription if the original reply
+				// was lost. Never introduce a new grant for future events.
+				r.Grant = AgentInboxGrant{AccountID: r.Grant.AccountID, IssuedAt: r.subscriptionIssuedAt.Time.UTC()}
+				return nil
+			}
+			if r.Answered {
+				return q.AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: ep, ReplyKey: key})
+			}
+		} else {
+			if err := checkAgentQueueAndHistory(ctx, tx, r.EndpointID, key, true); err != nil {
+				return err
+			}
+			if err := q.InsertAgentInboxCall(ctx, tx, sqlc.InsertAgentInboxCallParams{
+				EndpointID: ep, ReplyKey: key, AccountID: mustPgUUID(r.Grant.AccountID), Operation: r.Operation,
+				ToolCallID: r.CallID, RequestDigest: r.Digest, IssuedAt: agentQueueTime(r.Grant.IssuedAt),
+				IssuerOrg: r.Grant.IssuerOrg, IssuerAccount: r.Grant.IssuerAccount, IssuerRevision: r.Grant.IssuerRevision}); err != nil {
+				return err
+			}
 		}
-		if err := checkAgentQueueAndHistory(ctx, tx, r.EndpointID, key, true); err != nil {
-			return err
+		// A reservation alone doesn't mean the first attempt committed work.
+		// Let the caller retry a busy dispatch rather than acknowledging it.
+		r.dispatchUntil, err = q.ClaimAgentInboxDispatch(ctx, tx, sqlc.ClaimAgentInboxDispatchParams{
+			EndpointID: ep, ReplyKey: key, LeaseSeconds: int32(AgentDispatchTimeout/time.Second) + 15})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrAgentDispatchBusy
 		}
-		return q.InsertAgentInboxCall(ctx, tx, sqlc.InsertAgentInboxCallParams{
-			EndpointID: ep, ReplyKey: key, AccountID: mustPgUUID(r.Grant.AccountID), Operation: r.Operation,
-			ToolCallID: r.CallID, RequestDigest: r.Digest, IssuedAt: agentQueueTime(r.Grant.IssuedAt),
-			IssuerOrg: r.Grant.IssuerOrg, IssuerAccount: r.Grant.IssuerAccount, IssuerRevision: r.Grant.IssuerRevision})
+		return err
 	})
 	return r, err
 }
 
-// A nil retry means a new queue or pool mutation. In that case any
-// outstanding callback at this wire address is a conflict.
-func pendingAgentReply(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key string, retry *AgentDeferredReply) error {
+// ReleaseAgentInboxDispatch lets a failed attempt retry immediately. A lost
+// release only delays a retry until the lease expires.
+func (s *PgStore) ReleaseAgentInboxDispatch(ctx context.Context, r AgentDeferredReply) error {
+	if !r.dispatchUntil.Valid {
+		return nil
+	}
+	return sqlc.New().ReleaseAgentInboxDispatch(ctx, s.pool, sqlc.ReleaseAgentInboxDispatchParams{
+		EndpointID: mustPgUUID(r.EndpointID), ReplyKey: agentinbox.ReplyKey(r.ThreadID, r.CallID), DispatchUntil: r.dispatchUntil})
+}
+
+// A legacy link owns the address both during admission and during publication.
+// Only its matching retry, callback worker or persisted sleep may use it.
+func pendingAgentReply(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key string, retry *AgentDeferredReply, publishing bool) error {
 	thread, suffix, digest := agentinbox.SplitReplyKey(key)
 	rows, err := sqlc.New().AgentPendingReplies(ctx, tx, sqlc.AgentPendingRepliesParams{
 		EndpointID: ep, Lane: thread, Suffix: suffix, Digest: digest,
@@ -156,6 +198,12 @@ func pendingAgentReply(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key strin
 	}
 	for _, row := range rows {
 		if row.ScheduleID != "" {
+			if publishing {
+				if sleep, _ := ctx.Value(agentSleepKey{}).(string); sleep != row.ScheduleID {
+					return ErrAgentQueueCall
+				}
+				continue
+			}
 			if retry == nil || retry.Operation != "gregale_sleep" || row.ScheduleID != agentinbox.SleepID(thread, retry.CallID) {
 				return ErrAgentQueueCall
 			}
@@ -163,18 +211,27 @@ func pendingAgentReply(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key strin
 			if agentinbox.ReplyKey(thread, row.ToolCallID) != key {
 				continue
 			}
-			if retry == nil || retry.CallID != row.ToolCallID || !pendingOperationMatches(retry.Operation, row.Operation) {
+			if retry == nil || retry.CallID != row.ToolCallID || !pendingOperationMatches(retry.Operation, row.Operation, publishing) {
 				return ErrAgentQueueCall
 			}
+			if row.SubscriptionIssuedAt.Valid {
+				// Subscription registration has an immediate reply. A stored
+				// subscription alone does not imply that reply was published.
+				retry.subscriptionIssuedAt = row.SubscriptionIssuedAt
+				continue
+			}
 		}
-		retry.Handled = true
+		retry.Pending = true
 	}
 	return nil
 }
 
 // The sandbox action table records the worker action instead of the RAP name.
-func pendingOperationMatches(tool, op string) bool {
+func pendingOperationMatches(tool, op string, publishing bool) bool {
 	switch {
+	case publishing && tool == "gregale_sandbox" && api.IsSandboxExecActionKind(op):
+		// The sandbox worker also delivers both artifact transfers.
+		return true
 	case strings.HasPrefix(op, "gregale_"):
 		return tool == op
 	case op == api.SandboxExecActionArtifactSave:
@@ -233,13 +290,22 @@ func guardAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string, 
 				return ErrConflict
 			}
 		}
+		// A stale dispatch cannot publish after a successor took its lease.
+		if owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply); ok && owner.dispatchUntil.Valid && !owner.dispatchUntil.Time.Equal(row.DispatchUntil.Time) {
+			return ErrConflict
+		}
 		// The append transaction rolls this back on every failed publication.
 		return sqlc.New().AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: row.EndpointID, ReplyKey: key})
 	}
-	if admitting {
-		if err := pendingAgentReply(ctx, tx, mustPgUUID(endpoint), key, nil); err != nil {
-			return err
+	var proof *AgentDeferredReply
+	if owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply); !admitting && ok && owner.EndpointID == endpoint && owner.ThreadID == thread {
+		proof = &owner
+	}
+	if err := pendingAgentReply(ctx, tx, mustPgUUID(endpoint), key, proof, !admitting); err != nil {
+		if !admitting && errors.Is(err, ErrAgentQueueCall) {
+			return ErrConflict
 		}
+		return err
 	}
 	return checkAgentQueueAndHistory(ctx, tx, endpoint, key, admitting)
 }

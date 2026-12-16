@@ -88,7 +88,9 @@ func TestAgentInboxQueueAndPoolReceipts(t *testing.T) {
 				t.Fatalf("%s receipt: %d", op, code)
 			}
 		}
+		expectToolCallConflict(t, f, "producer", "remember", op, map[string]string{"key": "result", "value": "no"})
 	}
+	assertInboxCount(t, f, "SELECT count(*) FROM agent_memories", 0)
 	assertInboxCount(t, f, "SELECT count(*) FROM invocations", 2)
 	assertInboxCount(t, f, "SELECT count(*) FROM agent_worker_pools", 1)
 	assertInboxCount(t, f, "SELECT count(*) FROM managed_realtime_channel_messages", 2)
@@ -132,6 +134,20 @@ func TestAgentInboxRunRetryAcrossUpgrade(t *testing.T) {
 	}
 	assertInboxCount(t, f, "SELECT count(*) FROM agent_runs", 1)
 	assertInboxCount(t, f, "SELECT count(*) FROM agent_inbox_calls", 0)
+	token, code := f.issueAs(t, f.caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "legacy"})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	if code, _ := f.post(t, token, toolResult("rap-tool-result-call", "{}")); code != 409 {
+		t.Fatalf("legacy run direct callback: %d", code)
+	}
+	_, err := pg.AppendManagedRealtimeChannelBatch(t.Context(), eventEndpoint, api.AgentInboxChannel, "legacy", []state.ManagedRealtimeBatchItem{
+		{Data: []byte("{}"), Metadata: map[string]string{"thread_id": "legacy", "message_id": "rap-tool-result-call", "kind": "tool_result"}},
+	})
+	if !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("legacy run batch: %v", err)
+	}
+	assertInboxCount(t, f, "SELECT count(*) FROM managed_realtime_channel_messages", 0)
 	f.sql(t, "UPDATE agent_runs SET state='succeeded', finished_at=now()")
 	if n, err := f.h.DeliverRunCallbacks(t.Context()); n != 1 || err != nil {
 		t.Fatalf("delivery: %d %v", n, err)
@@ -159,6 +175,9 @@ func TestAgentInboxSleepAcrossUpgrade(t *testing.T) {
 		t.Fatalf("sleep retry: %d", code)
 	}
 	alias := strings.TrimPrefix(agentinbox.MessageID(agentinbox.ResultPrefix, call), agentinbox.ResultPrefix)
+	if code, _ := f.post(t, token, toolResult(agentinbox.ResultPrefix+alias, "{}")); code != 409 {
+		t.Fatalf("legacy sleep direct callback: %d", code)
+	}
 	for _, id := range []string{call, alias} {
 		expectToolCallConflict(t, f, "legacy", "claim_work", id, map[string]any{"queue": "jobs", "wait_seconds": 240})
 	}

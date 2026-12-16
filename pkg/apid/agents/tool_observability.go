@@ -94,26 +94,23 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 		_, problem = caller.endpoint(ctx, h.Inbox, g.EndpointID)
 	}
 	// Check before dispatch, including reads, unknown operations and
-	// argument refusals. Only the original queue handler can replay a wait.
+	// argument refusals. Compare the normalized operation used by the ledger.
 	if problem == nil && h.WorkQueues != nil && len(inv.ID) <= 512 && !strings.ContainsRune(inv.ID, 0) {
 		owner, err := h.WorkQueues.AgentWaitOwner(ctx, g.EndpointID, g.ThreadID, inv.ID)
+		op, hosted := strings.CutPrefix(inv.Operation, "gregale_")
 		switch {
 		case errors.Is(err, state.ErrAgentQueueCall):
 			problem = toolCallConflict()
 		case err != nil:
 			problem = api.ErrCapacity("could not check pending tool calls")
-		case owner != "" && inv.Operation != "gregale_"+owner:
+		case owner != "" && (!hosted || state.AgentQueueReceiptOperation(op) != owner):
 			problem = toolCallConflict()
 		case owner != "":
 			inv.reserved = true
 		}
 	}
-	var handled bool
-	if problem == nil && deferredTool(inv.Operation) {
-		ctx, g, handled, problem = h.reserveDeferred(ctx, g, inv, caller)
-	}
-	if problem == nil && !handled {
-		problem = handle(ctx, g, inv, caller)
+	if problem == nil {
+		problem = h.dispatchTool(ctx, g, inv, caller, handle)
 	}
 	status, outcome := obs.outcome(problem)
 	if status >= 500 {

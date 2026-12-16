@@ -146,7 +146,7 @@ func (q *Queries) AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedW
 }
 
 const agentInboxCall = `-- name: AgentInboxCall :one
-SELECT endpoint_id, reply_key, account_id, operation, tool_call_id, request_digest, issued_at, issuer_org, issuer_account, issuer_revision, created_at, answered_at FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2
+SELECT endpoint_id, reply_key, account_id, operation, tool_call_id, request_digest, issued_at, issuer_org, issuer_account, issuer_revision, created_at, answered_at, dispatch_until FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2
 `
 
 type AgentInboxCallParams struct {
@@ -170,6 +170,7 @@ func (q *Queries) AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCal
 		&i.IssuerRevision,
 		&i.CreatedAt,
 		&i.AnsweredAt,
+		&i.DispatchUntil,
 	)
 	return i, err
 }
@@ -257,12 +258,18 @@ func (q *Queries) AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentI
 }
 
 const agentPendingReplies = `-- name: AgentPendingReplies :many
-SELECT p.tool_call_id,p.operation,''::text AS schedule_id
+SELECT p.tool_call_id,p.operation,''::text AS schedule_id,NULL::timestamptz AS subscription_issued_at
  FROM agent_inbox_pending_callbacks p
  WHERE p.endpoint_id=$1::uuid AND p.thread_id=$2::text
  AND (p.tool_call_id=$3::text OR $4::boolean)
 UNION ALL
-SELECT ''::text,'gregale_sleep'::text,s.schedule_id FROM managed_realtime_schedules s
+SELECT g.tool_call_id,'gregale_github_subscribe'::text,''::text,g.issued_at
+ FROM agent_github_subscriptions g
+ WHERE g.endpoint_id=$1::uuid AND g.thread_id=$2::text
+ AND (g.tool_call_id=$3::text OR $4::boolean)
+ AND g.expires_at>statement_timestamp()
+UNION ALL
+SELECT ''::text,'gregale_sleep'::text,s.schedule_id,NULL::timestamptz FROM managed_realtime_schedules s
  WHERE s.endpoint_id=$1::uuid AND s.channel=$5::text
  AND s.status IN ('pending','paused') AND s.schedule_id LIKE 'agent-sleep-%'
  AND s.metadata->>'thread_id'=$2::text AND s.metadata->>'message_id'=$6::text
@@ -278,9 +285,10 @@ type AgentPendingRepliesParams struct {
 }
 
 type AgentPendingRepliesRow struct {
-	ToolCallID string
-	Operation  string
-	ScheduleID string
+	ToolCallID           string
+	Operation            string
+	ScheduleID           string
+	SubscriptionIssuedAt pgtype.Timestamptz
 }
 
 // Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
@@ -301,7 +309,12 @@ func (q *Queries) AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPen
 	items := []AgentPendingRepliesRow{}
 	for rows.Next() {
 		var i AgentPendingRepliesRow
-		if err := rows.Scan(&i.ToolCallID, &i.Operation, &i.ScheduleID); err != nil {
+		if err := rows.Scan(
+			&i.ToolCallID,
+			&i.Operation,
+			&i.ScheduleID,
+			&i.SubscriptionIssuedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -700,11 +713,15 @@ func (q *Queries) AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg Agent
 const agentWaitOwner = `-- name: AgentWaitOwner :one
 SELECT operation FROM agent_queue_calls c
  WHERE c.endpoint_id=$1 AND c.thread_id=$2
- AND c.tool_call_id=$3 AND c.wait_until IS NOT NULL
+ AND c.tool_call_id=$3
 UNION ALL
 SELECT operation FROM agent_result_calls c
  WHERE c.endpoint_id=$1 AND c.thread_id=$2
- AND c.tool_call_id=$3 AND c.wait_until IS NOT NULL
+ AND c.tool_call_id=$3
+UNION ALL
+SELECT 'worker_pool'::text FROM agent_worker_pool_calls c
+ WHERE c.endpoint_id=$1 AND c.thread_id=$2
+ AND c.tool_call_id=$3
 UNION ALL
 SELECT substr(d.operation,9)::text AS operation FROM agent_inbox_calls d
  WHERE d.endpoint_id=$1 AND d.reply_key=$4
@@ -718,8 +735,8 @@ type AgentWaitOwnerParams struct {
 	ReplyKey   string
 }
 
-// A parked call owns its callback even before it has a result. Reads and
-// argument refusals share the same ID namespace as queue writes.
+// Check all receipts before dispatch, even when the new tool isn't a queue
+// tool. Batch enqueue and pool writes have normalized operation names.
 func (q *Queries) AgentWaitOwner(ctx context.Context, db DBTX, arg AgentWaitOwnerParams) (string, error) {
 	row := db.QueryRow(ctx, agentWaitOwner,
 		arg.EndpointID,
@@ -987,7 +1004,7 @@ func (q *Queries) AgentWorkRows(ctx context.Context, db DBTX, arg AgentWorkRowsP
 }
 
 const answerAgentInboxCall = `-- name: AnswerAgentInboxCall :exec
-UPDATE agent_inbox_calls SET answered_at=clock_timestamp()
+UPDATE agent_inbox_calls SET answered_at=clock_timestamp(),dispatch_until=NULL
  WHERE endpoint_id=$1 AND reply_key=$2 AND answered_at IS NULL
 `
 
@@ -1147,6 +1164,28 @@ func (q *Queries) CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentW
 		return nil, err
 	}
 	return items, nil
+}
+
+const claimAgentInboxDispatch = `-- name: ClaimAgentInboxDispatch :one
+UPDATE agent_inbox_calls SET dispatch_until=clock_timestamp()+$1::int * interval '1 second'
+ WHERE endpoint_id=$2 AND reply_key=$3 AND answered_at IS NULL
+ AND (dispatch_until IS NULL OR dispatch_until<=clock_timestamp())
+ RETURNING dispatch_until
+`
+
+type ClaimAgentInboxDispatchParams struct {
+	LeaseSeconds int32
+	EndpointID   pgtype.UUID
+	ReplyKey     string
+}
+
+// Hold no connection during external work. Compare the exact deadline on
+// release so a late handler cannot release a later attempt's lease.
+func (q *Queries) ClaimAgentInboxDispatch(ctx context.Context, db DBTX, arg ClaimAgentInboxDispatchParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, claimAgentInboxDispatch, arg.LeaseSeconds, arg.EndpointID, arg.ReplyKey)
+	var dispatch_until pgtype.Timestamptz
+	err := row.Scan(&dispatch_until)
+	return dispatch_until, err
 }
 
 const claimAgentPoolDeliveries = `-- name: ClaimAgentPoolDeliveries :many
@@ -2702,6 +2741,22 @@ func (q *Queries) RecordAgentWorkValidation(ctx context.Context, db DBTX, arg Re
 	return result.RowsAffected(), nil
 }
 
+const releaseAgentInboxDispatch = `-- name: ReleaseAgentInboxDispatch :exec
+UPDATE agent_inbox_calls SET dispatch_until=NULL
+ WHERE endpoint_id=$1 AND reply_key=$2 AND dispatch_until=$3
+`
+
+type ReleaseAgentInboxDispatchParams struct {
+	EndpointID    pgtype.UUID
+	ReplyKey      string
+	DispatchUntil pgtype.Timestamptz
+}
+
+func (q *Queries) ReleaseAgentInboxDispatch(ctx context.Context, db DBTX, arg ReleaseAgentInboxDispatchParams) error {
+	_, err := db.Exec(ctx, releaseAgentInboxDispatch, arg.EndpointID, arg.ReplyKey, arg.DispatchUntil)
+	return err
+}
+
 const releaseQueueLeaseInvocation = `-- name: ReleaseQueueLeaseInvocation :execrows
 UPDATE invocations SET state='pending', attempts=attempts-1, lease_expires_at=NULL, instance_id=NULL
 WHERE id=$1::uuid AND app_id=$2::uuid AND source='queue' AND state='dispatching'
@@ -2970,6 +3025,7 @@ DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
  SELECT c.endpoint_id,c.reply_key FROM agent_inbox_calls c
  WHERE c.created_at < statement_timestamp() - interval '32 days'
  AND c.issued_at < statement_timestamp() - interval '32 days'
+ AND (c.dispatch_until IS NULL OR c.dispatch_until<=statement_timestamp())
  AND (c.answered_at IS NULL OR c.answered_at < statement_timestamp() - interval '48 hours')
  AND NOT EXISTS (SELECT 1 FROM agent_inbox_pending_callbacks p
    WHERE p.endpoint_id=c.endpoint_id AND p.tool_call_id=c.tool_call_id

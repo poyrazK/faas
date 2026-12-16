@@ -631,16 +631,20 @@ SELECT d.* FROM dead_letter_events d JOIN production_dead_letter_events p ON p.i
  WHERE d.source='invocation' AND d.source_id=$1 AND d.account_id=$2 AND d.app_id=$3
  AND d.replayed_at IS NULL FOR UPDATE OF d SKIP LOCKED;
 
--- A parked call owns its callback even before it has a result. Reads and
--- argument refusals share the same ID namespace as queue writes.
+-- Check all receipts before dispatch, even when the new tool isn't a queue
+-- tool. Batch enqueue and pool writes have normalized operation names.
 -- name: AgentWaitOwner :one
 SELECT operation FROM agent_queue_calls c
  WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
- AND c.tool_call_id=sqlc.arg(tool_call_id) AND c.wait_until IS NOT NULL
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
 UNION ALL
 SELECT operation FROM agent_result_calls c
  WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
- AND c.tool_call_id=sqlc.arg(tool_call_id) AND c.wait_until IS NOT NULL
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
+UNION ALL
+SELECT 'worker_pool'::text FROM agent_worker_pool_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
 UNION ALL
 SELECT substr(d.operation,9)::text AS operation FROM agent_inbox_calls d
  WHERE d.endpoint_id=sqlc.arg(endpoint_id) AND d.reply_key=sqlc.arg(reply_key)
@@ -699,10 +703,22 @@ INSERT INTO agent_inbox_calls(endpoint_id,reply_key,account_id,operation,tool_ca
  issued_at,issuer_org,issuer_account,issuer_revision)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
 
+-- Hold no connection during external work. Compare the exact deadline on
+-- release so a late handler cannot release a later attempt's lease.
+-- name: ClaimAgentInboxDispatch :one
+UPDATE agent_inbox_calls SET dispatch_until=clock_timestamp()+sqlc.arg(lease_seconds)::int * interval '1 second'
+ WHERE endpoint_id=sqlc.arg(endpoint_id) AND reply_key=sqlc.arg(reply_key) AND answered_at IS NULL
+ AND (dispatch_until IS NULL OR dispatch_until<=clock_timestamp())
+ RETURNING dispatch_until;
+
+-- name: ReleaseAgentInboxDispatch :exec
+UPDATE agent_inbox_calls SET dispatch_until=NULL
+ WHERE endpoint_id=$1 AND reply_key=$2 AND dispatch_until=$3;
+
 -- A publication and its terminal receipt commit together. Acknowledging a
 -- transport retry must still work after the realtime history has been pruned.
 -- name: AnswerAgentInboxCall :exec
-UPDATE agent_inbox_calls SET answered_at=clock_timestamp()
+UPDATE agent_inbox_calls SET answered_at=clock_timestamp(),dispatch_until=NULL
  WHERE endpoint_id=$1 AND reply_key=$2 AND answered_at IS NULL;
 
 -- Keep authority for as long as a delivery worker can still see a callback.
@@ -712,6 +728,7 @@ DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
  SELECT c.endpoint_id,c.reply_key FROM agent_inbox_calls c
  WHERE c.created_at < statement_timestamp() - interval '32 days'
  AND c.issued_at < statement_timestamp() - interval '32 days'
+ AND (c.dispatch_until IS NULL OR c.dispatch_until<=statement_timestamp())
  AND (c.answered_at IS NULL OR c.answered_at < statement_timestamp() - interval '48 hours')
  AND NOT EXISTS (SELECT 1 FROM agent_inbox_pending_callbacks p
    WHERE p.endpoint_id=c.endpoint_id AND p.tool_call_id=c.tool_call_id
@@ -724,12 +741,18 @@ DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
 -- Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
 -- have only wire metadata and a deterministic schedule ID, not a call link.
 -- name: AgentPendingReplies :many
-SELECT p.tool_call_id,p.operation,''::text AS schedule_id
+SELECT p.tool_call_id,p.operation,''::text AS schedule_id,NULL::timestamptz AS subscription_issued_at
  FROM agent_inbox_pending_callbacks p
  WHERE p.endpoint_id=sqlc.arg(endpoint_id)::uuid AND p.thread_id=sqlc.arg(lane)::text
  AND (p.tool_call_id=sqlc.arg(suffix)::text OR sqlc.arg(digest)::boolean)
 UNION ALL
-SELECT ''::text,'gregale_sleep'::text,s.schedule_id FROM managed_realtime_schedules s
+SELECT g.tool_call_id,'gregale_github_subscribe'::text,''::text,g.issued_at
+ FROM agent_github_subscriptions g
+ WHERE g.endpoint_id=sqlc.arg(endpoint_id)::uuid AND g.thread_id=sqlc.arg(lane)::text
+ AND (g.tool_call_id=sqlc.arg(suffix)::text OR sqlc.arg(digest)::boolean)
+ AND g.expires_at>statement_timestamp()
+UNION ALL
+SELECT ''::text,'gregale_sleep'::text,s.schedule_id,NULL::timestamptz FROM managed_realtime_schedules s
  WHERE s.endpoint_id=sqlc.arg(endpoint_id)::uuid AND s.channel=sqlc.arg(channel)::text
  AND s.status IN ('pending','paused') AND s.schedule_id LIKE 'agent-sleep-%'
  AND s.metadata->>'thread_id'=sqlc.arg(lane)::text AND s.metadata->>'message_id'=sqlc.arg(message_id)::text;

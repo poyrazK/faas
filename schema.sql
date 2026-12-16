@@ -39296,6 +39296,7 @@ CREATE TABLE public.agent_inbox_calls (
     issuer_revision bigint NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     answered_at timestamp with time zone,
+    dispatch_until timestamp with time zone,
     CONSTRAINT agent_inbox_calls_reply_key_check CHECK (((octet_length(reply_key) >= 1) AND (octet_length(reply_key) <= 128))),
     CONSTRAINT agent_inbox_calls_request_digest_check CHECK ((length(request_digest) = 64))
 );

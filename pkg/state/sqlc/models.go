@@ -647,6 +647,7 @@ type AgentInboxCall struct {
 	IssuerRevision int64
 	CreatedAt      pgtype.Timestamptz
 	AnsweredAt     pgtype.Timestamptz
+	DispatchUntil  pgtype.Timestamptz
 }
 
 type AgentInboxPayload struct {
