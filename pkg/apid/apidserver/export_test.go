@@ -3184,7 +3184,9 @@ func (s *server) SandboxUsageChargeForTest(ctx context.Context, acct state.Accou
 }
 
 // MailSandboxRunningBillingNoticesForTest runs one notice pass.
-func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) { s.mailSandboxRunningBillingNotices(ctx) }
+func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
+	s.mailSandboxRunningBillingNotices(ctx)
+}
 
 // ResetSandboxNoticeClockForTest lets the next notice pass run at once.
 func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }
