@@ -104,7 +104,8 @@
         "sandbox-desktop",
         "sandbox-jobs",
         "sandbox-sessions",
-        "sandbox-templates"
+        "sandbox-templates",
+        "sandbox-egress-policy"
       ],
       "consumers": [
         "schedd"
@@ -349,7 +350,9 @@
       "docs_url": "/docs/adr/744-anomaly-alerts",
       "operator_flag": "FAAS_ANOMALY_ALERTS_ENABLED",
       "acceptance_test": "pkg/alerts/anomaly_test.go::TestAnomalyRuleFiresAboveBaseline",
-      "routes": ["=/v1/apps/{}/alerts/anomaly-preview"],
+      "routes": [
+        "=/v1/apps/{}/alerts/anomaly-preview"
+      ],
       "parent": "alerts"
     },
     {
@@ -361,9 +364,6 @@
       "plans": [],
       "docs_url": "/docs/api-monetization",
       "acceptance_test": "pkg/apid/apidserver/handlers_consumers_test.go::TestUpdateAppConsumerAuthMode",
-      "settings": [
-        "app.consumer_auth_mode"
-      ],
       "routes": [
         "/dashboard/apps/{}/consumers",
         "/v1/apps/{}/consumers"
@@ -1313,6 +1313,27 @@
       ]
     },
     {
+      "id": "customer-360",
+      "name": "Customer 360",
+      "category": "account",
+      "description": "See one customer's identity, billing, usage, estimated cost and margin, issues and timeline in one place.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/platform-tenants",
+      "acceptance_test": "pkg/apid/customers/report_test.go::TestBuildCostMarginAndTimeline",
+      "parent": "platform-tenants",
+      "routes": [
+        "/v1/account/customers",
+        "/v1/apps/{}/auth-customers",
+        "/v1/apps/{}/issues/{}/customers"
+      ],
+      "cli": [
+        "platform-tenants overview",
+        "platform-tenants ranking",
+        "issues customers"
+      ]
+    },
+    {
       "id": "customer-support",
       "name": "Customer support",
       "category": "account",
@@ -2224,6 +2245,26 @@
       ]
     },
     {
+      "id": "email",
+      "name": "Email",
+      "category": "async",
+      "description": "Send transactional email from your verified domain through Gregale's sending service, with delivery status per recipient. Included monthly emails by plan.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/email",
+      "acceptance_test": "pkg/apid/apidserver/handlers_customer_email_test.go::TestCustomerEmailSendAndAllowance",
+      "routes": [
+        "/v1/email"
+      ],
+      "cli": [
+        "email"
+      ]
+    },
+    {
       "id": "entity-backups",
       "name": "Entity backup, export and restore",
       "category": "data",
@@ -2331,8 +2372,12 @@
       "name": "Environment branches",
       "category": "delivery",
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/environment-branches",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_branches_test.go::TestEnvironmentBranchPublishesParentBuilds",
       "parent": "environments",
@@ -2731,6 +2776,46 @@
       "always_on": true
     },
     {
+      "id": "flag-customers",
+      "name": "Flag customers",
+      "category": "delivery",
+      "description": "Register the customers that feature flag rules and experiments target: create tenants, give them API consumer keys and require a verified customer on an app.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/flags",
+      "acceptance_test": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags",
+      "parent": "feature-flags",
+      "inherits_flag": true,
+      "settings": [
+        "app.consumer_auth_mode",
+        "app.platform_tenant_required"
+      ],
+      "routes": [
+        "=/v1/account/platform-tenants",
+        "=/v1/account/platform-tenants/{}",
+        "=/v1/account/platform-tenants/{}/consumers",
+        "=/v1/apps/{}/consumers",
+        "=/v1/apps/{}/consumers/{}",
+        "=/v1/apps/{}/consumers/{}/keys",
+        "=/v1/apps/{}/consumers/{}/keys/{}"
+      ],
+      "cli": [
+        "platform-tenants list",
+        "platform-tenants add",
+        "platform-tenants info",
+        "platform-tenants suspend",
+        "platform-tenants resume",
+        "platform-tenants link-consumer",
+        "consumers list",
+        "consumers create",
+        "consumers info",
+        "consumers revoke",
+        "consumers keys",
+        "consumers key-create",
+        "consumers key-revoke"
+      ]
+    },
+    {
       "id": "flag-notifications",
       "name": "Flag notifications",
       "category": "delivery",
@@ -2853,7 +2938,12 @@
       ],
       "cli": [
         "connect",
-        "github"
+        "github",
+        "release-automation",
+        "release-checks",
+        "release-follow",
+        "release-open",
+        "release-rebuild"
       ]
     },
     {
@@ -3046,7 +3136,7 @@
       "name": "Issue alert policies",
       "category": "observability",
       "description": "Alert on issue frequency, impact, lifecycle and compound conditions.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3071,7 +3161,7 @@
       "name": "Issue ingest",
       "category": "observability",
       "description": "Send errors to Issues with ingest tokens or OTLP.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3090,7 +3180,7 @@
       "name": "Issue teams and ownership",
       "category": "observability",
       "description": "Assign issues to teams with ownership rules.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3111,7 +3201,7 @@
       "name": "Issue saved views",
       "category": "observability",
       "description": "Save filtered issue views.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3130,7 +3220,7 @@
       "name": "Issue split rules",
       "category": "observability",
       "description": "Split one issue group into several by rule.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3177,7 +3267,7 @@
       "name": "Gregale Issues",
       "category": "observability",
       "description": "Group instrumented failures across releases, assign ownership, track resolution and recurrence, and inspect verified request, worker, and customer context.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -3208,6 +3298,27 @@
       ],
       "cli": [
         "issues"
+      ]
+    },
+    {
+      "id": "job-object-prefix-runs",
+      "name": "Jobs over a bucket prefix",
+      "category": "async",
+      "description": "Run a job over the objects under a bucket prefix, with filters, objects per task, skipped outputs, incremental cron runs and a run-scoped storage credential.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/jobs",
+      "acceptance_test": "pkg/apid/apidserver/job_prefix_runs_test.go::TestJobPrefixRunListsDispatchesAndIssuesCredential",
+      "parent": "workflows-and-jobs",
+      "consumers": [
+        "schedd"
+      ],
+      "routes": [
+        "/v1/runtime/job-runs"
       ]
     },
     {
@@ -3839,10 +3950,10 @@
         "/v1/postgres/databases/{}/upgrade-rehearsals"
       ],
       "cli": [
-        "environment backup-alerts",
-        "environment backup-coverage",
-        "environment backup-check",
-        "environment backup-refresh",
+        "projects environments backup-alerts",
+        "projects environments backup-coverage",
+        "projects environments backup-check",
+        "projects environments backup-refresh",
         "postgres auto-grow",
         "postgres autovacuum",
         "postgres backup",
@@ -4543,15 +4654,13 @@
       "plans": [],
       "docs_url": "/docs/platform-tenants",
       "acceptance_test": "cmd/gregale/commands_platform_tenants_test.go::TestCmdPlatformTenantsActivity",
-      "settings": [
-        "app.platform_tenant_required"
-      ],
       "routes": [
         "/v1/account/platform-tenant-billing-policy",
         "/v1/account/platform-tenant-overdue-holds",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
-        "/v1/platform-tenant-self"
+        "/v1/platform-tenant-self",
+        "=/v1/account/platform-tenants/apply"
       ],
       "cli": [
         "platform-tenants"
@@ -4662,6 +4771,25 @@
       ],
       "cli": [
         "postgres cutover"
+      ]
+    },
+    {
+      "id": "postgres-database-tasks",
+      "name": "Postgres database tasks",
+      "category": "data",
+      "description": "Run SQL on a managed database that no app is bound to, without a helper app.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/postgres",
+      "acceptance_test": "pkg/apid/apidserver/postgres_database_tasks_test.go::TestPostgresDatabaseTaskAdmission",
+      "parent": "managed-postgres",
+      "routes": [
+        "/v1/orgs/{}/postgres/databases/{}/tasks",
+        "/v1/postgres/databases/{}/tasks"
       ]
     },
     {
@@ -4880,7 +5008,7 @@
       "maturity": "internal",
       "plans": [],
       "docs_url": "/docs/ops/product-control",
-      "operator_flag": "FAAS_PRODUCT_CONTROL_ENABLED",
+      "operator_flag": "product_control",
       "acceptance_test": "pkg/apid/apidserver/product_control_test.go::TestProductControlInternalBoundary",
       "routes": [
         "/dashboard/apps/{}/product",
@@ -5915,6 +6043,41 @@
         "/dashboard/sales",
         "/v1/referrals",
         "/v1/sales"
+      ]
+    },
+    {
+      "id": "sandbox-checkpoints",
+      "name": "Sandbox checkpoints",
+      "category": "runtime",
+      "description": "Capture a sandbox session's memory and disk once as a named checkpoint and start any number of sessions from it. Needs apid's FAAS_SANDBOX_CHECKPOINTS switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261209094558-sandbox-checkpoints-and-named-volumes",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-checkpoints",
+        "/v1/sandboxes/{}/checkpoints"
+      ],
+      "cli": [
+        "sandbox-checkpoints"
+      ]
+    },
+    {
+      "id": "sandbox-named-volumes",
+      "name": "Named sandbox volumes",
+      "category": "runtime",
+      "description": "Storage sandbox sessions share: one writer at a time or many readers of a stored version, kept until deleted. Needs apid's FAAS_SANDBOX_NAMED_VOLUMES switch as well as this flag.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/adr/20261209094558-sandbox-checkpoints-and-named-volumes",
+      "acceptance_test": "pkg/apid/apidserver/capabilities_installation_gates_test.go::TestSandboxCheckpointsAndVolumesFollowTheirSwitches",
+      "parent": "agents",
+      "routes": [
+        "/v1/sandbox-volumes"
+      ],
+      "cli": [
+        "sandbox-volumes"
       ]
     },
     {

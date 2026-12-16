@@ -359,6 +359,11 @@ type CreatePlatformTenantRateCardRequest struct {
 	BaseFeeMillicentsPerMonth int64 `json:"base_fee_millicents_per_month,omitempty"`
 	MinimumMillicentsPerMonth int64 `json:"minimum_millicents_per_month,omitempty"`
 	ProrateMonthlyFees        bool  `json:"prorate_monthly_fees,omitempty"`
+	// AIMarkupBasisPoints bills the tenant's AI gateway use while this
+	// card is in force, at cost × (10,000 + markup) / 10,000, 0 to
+	// PlatformTenantAIMarkupMaxBasisPoints (ADR-20261212122309). USD
+	// request cards only; omitted, AI use is not billed.
+	AIMarkupBasisPoints *int64 `json:"ai_markup_basis_points,omitempty"`
 }
 
 // PlatformTenantRateCardResponse is one immutable tenant-wide request price.
@@ -374,11 +379,14 @@ type PlatformTenantRateCardResponse struct {
 	TierMode              string                    `json:"tier_mode"`
 	RouteWeights          map[string]int64          `json:"route_weights,omitempty"`
 	// Monthly base fee and minimum spend per tenant (ADR-1322, ADR-1325).
-	BaseFeeMillicentsPerMonth int64     `json:"base_fee_millicents_per_month,omitempty"`
-	MinimumMillicentsPerMonth int64     `json:"minimum_millicents_per_month,omitempty"`
-	ProrateMonthlyFees        bool      `json:"prorate_monthly_fees,omitempty"`
-	EffectiveFrom             time.Time `json:"effective_from"`
-	CreatedAt                 time.Time `json:"created_at"`
+	BaseFeeMillicentsPerMonth int64 `json:"base_fee_millicents_per_month,omitempty"`
+	MinimumMillicentsPerMonth int64 `json:"minimum_millicents_per_month,omitempty"`
+	ProrateMonthlyFees        bool  `json:"prorate_monthly_fees,omitempty"`
+	// AIMarkupBasisPoints is the AI gateway markup this card bills
+	// (ADR-20261212122309); absent, AI use is not billed under it.
+	AIMarkupBasisPoints *int64    `json:"ai_markup_basis_points,omitempty"`
+	EffectiveFrom       time.Time `json:"effective_from"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 // PlatformTenantRateCardListResponse wraps a tenant's chronological tariff history.
@@ -476,7 +484,22 @@ type PlatformTenantUsageResponse struct {
 	ErrorCount    int64                               `json:"error_count"`
 	BillableUnits int64                               `json:"billable_units"`
 	Buckets       []PlatformTenantUsageBucketResponse `json:"buckets"`
-	AsOf          time.Time                           `json:"as_of"`
+	// AITokens and AI are the tenant's AI gateway input plus output tokens
+	// in the window, in total and per integration and calling app
+	// (ADR-20261212122309). They never carry cost: that is the owner's.
+	AITokens int64                           `json:"ai_tokens,omitempty"`
+	AI       []PlatformTenantAIUsageResponse `json:"ai,omitempty"`
+	AsOf     time.Time                       `json:"as_of"`
+}
+
+// PlatformTenantAIUsageResponse is a tenant's AI gateway use through one
+// integration from one app; app_id is absent for a caller outside Gregale.
+type PlatformTenantAIUsageResponse struct {
+	IntegrationID string `json:"integration_id"`
+	AppID         string `json:"app_id,omitempty"`
+	Requests      int64  `json:"requests"`
+	InputTokens   int64  `json:"input_tokens"`
+	OutputTokens  int64  `json:"output_tokens"`
 }
 
 // PlatformTenantActivityItem couples a sampled request-debugger row with the
@@ -524,10 +547,15 @@ type PlatformTenantActivityOptions struct {
 // Tenant statement revisions are additive. Revision 1 is the initial period
 // snapshot; later revisions contain only usage delivered after prior ones.
 type PlatformTenantStatementLineResponse struct {
-	AppID                    string    `json:"app_id"`
-	ConsumerID               string    `json:"consumer_id,omitempty"`
-	SurfaceID                string    `json:"surface_id,omitempty"`
-	JWTAuthorizationRuleID   string    `json:"jwt_authorization_rule_id,omitempty"`
+	// AppID is empty only on an AI line for a caller outside Gregale.
+	AppID                  string `json:"app_id,omitempty"`
+	ConsumerID             string `json:"consumer_id,omitempty"`
+	SurfaceID              string `json:"surface_id,omitempty"`
+	JWTAuthorizationRuleID string `json:"jwt_authorization_rule_id,omitempty"`
+	// AIIntegrationID marks AI gateway tokens billed at provider cost plus
+	// the tenant card's markup (ADR-20261212122309): billable_units are
+	// tokens and the amount is not units × price.
+	AIIntegrationID          string    `json:"ai_integration_id,omitempty"`
 	WindowStart              time.Time `json:"window_start"`
 	WindowEnd                time.Time `json:"window_end"`
 	BillableUnits            int64     `json:"billable_units"`

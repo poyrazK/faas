@@ -16,6 +16,9 @@ const (
 	// DefaultManagedPostgresUsageEventName is the event name reserved for
 	// managed PostgreSQL overage charges (ADR-20261031110037).
 	DefaultManagedPostgresUsageEventName = "faas_managed_postgres_usage"
+	// DefaultSandboxStorageUsageEventName is the event name reserved for
+	// paused sandbox storage charges (ADR-20261122132055 §8 amendment 2).
+	DefaultSandboxStorageUsageEventName = "faas_sandbox_storage_usage"
 
 	EgressBillingOff    = "off"
 	EgressBillingShadow = "shadow"
@@ -28,6 +31,10 @@ const (
 	ManagedPostgresBillingOff    = "off"
 	ManagedPostgresBillingShadow = "shadow"
 	ManagedPostgresBillingLive   = "live"
+
+	SandboxStorageBillingOff    = "off"
+	SandboxStorageBillingShadow = "shadow"
+	SandboxStorageBillingLive   = "live"
 )
 
 // Config is the Polar on-disk settings. Polar product, meter, and webhook
@@ -110,6 +117,16 @@ type Config struct {
 	// 0.001 cents per unit like the object-storage meter.
 	ManagedPostgresUsageEventName string `toml:"managed_postgres_usage_event_name"`
 	ManagedPostgresMeterID        string `toml:"managed_postgres_meter_id"`
+	// SandboxStorageBillingMode gates paused sandbox storage charges
+	// (ADR-20261122132055 §8 amendment 2): off (default), shadow (recorded,
+	// never sent) or live. SandboxStorageBillingFrom is an RFC3339 UTC-month
+	// boundary; months before it are never sent. The event and meter are a
+	// separate Polar meter summing metadata.charge_millicents at 0.001 US
+	// cents a unit, like object storage's.
+	SandboxStorageBillingMode    string `toml:"sandbox_storage_billing_mode"`
+	SandboxStorageBillingFrom    string `toml:"sandbox_storage_billing_from"`
+	SandboxStorageUsageEventName string `toml:"sandbox_storage_usage_event_name"`
+	SandboxStorageMeterID        string `toml:"sandbox_storage_meter_id"`
 	// SuccessURL and ReturnURL are optional hosted-checkout redirects.
 	SuccessURL string `toml:"success_url"`
 	ReturnURL  string `toml:"return_url"`
@@ -162,5 +179,11 @@ func (c *Config) Defaults() {
 	}
 	if c.ManagedPostgresUsageEventName == "" {
 		c.ManagedPostgresUsageEventName = DefaultManagedPostgresUsageEventName
+	}
+	if c.SandboxStorageBillingMode == "" {
+		c.SandboxStorageBillingMode = SandboxStorageBillingOff
+	}
+	if c.SandboxStorageUsageEventName == "" {
+		c.SandboxStorageUsageEventName = DefaultSandboxStorageUsageEventName
 	}
 }

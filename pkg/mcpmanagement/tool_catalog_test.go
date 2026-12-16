@@ -142,3 +142,39 @@ func TestFirstSentenceCutsOnARuneBoundary(t *testing.T) {
 		t.Errorf("firstSentence = %d bytes, valid UTF-8 %v", len(got), utf8.ValidString(got))
 	}
 }
+
+// ADR-20261209094558: apid hides sandbox-checkpoints and
+// sandbox-named-volumes while their switch is off; each hides only its own
+// tools, and the rest of the sandbox toolset stays.
+func TestSandboxSubCapabilitiesHideOnlyTheirTools(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/capabilities" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"plan":"pro","capabilities":[],"hidden_capabilities":["sandbox-checkpoints"]}`))
+	}))
+	defer backend.Close()
+	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, Toolsets: []string{ToolsetAll}, HideUnavailableCapabilities: true}, "2026-07-28")
+	catalog, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := toolNamesOf(catalog.Tools)
+	for _, tc := range []struct {
+		tool   string
+		listed bool
+	}{
+		{"gregale_create_sandbox_checkpoint", false},
+		{"gregale_start_sandbox_checkpoint", false},
+		{"gregale_list_sandbox_checkpoints", false},
+		{"gregale_create_sandbox_volume", true},
+		{"gregale_list_sandbox_volumes", true},
+		{"gregale_create_sandbox", true},
+	} {
+		if got := slices.Contains(names, tc.tool); got != tc.listed {
+			t.Errorf("%s listed = %t, want %t", tc.tool, got, tc.listed)
+		}
+	}
+}

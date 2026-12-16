@@ -4,7 +4,7 @@
   "sets": [
     {
       "id": "gregale-core-v1",
-      "revision": "6a6564b37efea3763d8ee9eb0a10b1e7e763d9f734a99d386e20f0988a8bf6b1",
+      "revision": "785b2c52b4443ca859e1abdac2497bae6c67bbf6cf18379ec5bde38c2a43d943",
       "files": [
         "faas.rules.yml"
       ],
@@ -1684,6 +1684,19 @@
             "for_seconds": 86400,
             "keep_firing_for_seconds": 0,
             "fingerprint": "5299828dde36dbe83c4b4c37cad7fd5847316d9d105310b528ae501f0bb5b6a0"
+          }
+        },
+        {
+          "id": "339da8920c26ec2b65649a7266772df4a85790e6da6deada36d80ab53018aa5f",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasJobPrefixRunsFailing",
+          "definition": {
+            "expression_hash": "ad5b631375280d7fda9fe532ab8dc3c56930bbbd5ad63dba956ea4a00eb37182",
+            "labels_hash": "e991dfb5b274766bbd1876a28800b7ff5f9e17a0d4e0522f6b2169e2116f5ca0",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "470b67d192653803ae366e6bd72511c3c3348e65dcf3f707e96e62a605c348d1"
           }
         },
         {
@@ -7748,7 +7761,7 @@
     },
     {
       "id": "gregale-full-v1",
-      "revision": "ad9ab636601718411277f61fba9d39727ef7b3e4e31a536d1578dcf9d170bd55",
+      "revision": "6cb91d66ad357e48991f0b19942acae209ab71af0d4838f89aac9878cf36a336",
       "files": [
         "bridge.rules.yml",
         "data_placement.yaml",
@@ -9510,6 +9523,19 @@
             "for_seconds": 86400,
             "keep_firing_for_seconds": 0,
             "fingerprint": "5299828dde36dbe83c4b4c37cad7fd5847316d9d105310b528ae501f0bb5b6a0"
+          }
+        },
+        {
+          "id": "339da8920c26ec2b65649a7266772df4a85790e6da6deada36d80ab53018aa5f",
+          "file_name": "faas.rules.yml",
+          "group_name": "faas_slo",
+          "rule_name": "FaasJobPrefixRunsFailing",
+          "definition": {
+            "expression_hash": "ad5b631375280d7fda9fe532ab8dc3c56930bbbd5ad63dba956ea4a00eb37182",
+            "labels_hash": "e991dfb5b274766bbd1876a28800b7ff5f9e17a0d4e0522f6b2169e2116f5ca0",
+            "for_seconds": 600,
+            "keep_firing_for_seconds": 0,
+            "fingerprint": "470b67d192653803ae366e6bd72511c3c3348e65dcf3f707e96e62a605c348d1"
           }
         },
         {

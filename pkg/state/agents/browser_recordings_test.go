@@ -10,6 +10,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -71,7 +72,7 @@ func TestBrowserRecordingSegments(t *testing.T) {
 	if segs, err := s.BrowserRecordingSegments(ctx, got.ID); err != nil || len(segs) != 2 || segs[1].N != 2 {
 		t.Fatalf("segments %+v, %v", segs, err)
 	}
-	if _, err := s.RecordSandboxStorageHour(ctx, nil); err != nil {
+	if _, err := s.RecordSandboxStorageHour(ctx, time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	var metered int64

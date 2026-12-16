@@ -54,6 +54,9 @@ type Event struct {
 	// request, by meter (ADR-1318).
 	MeterUnits    map[string]int64 `json:"meter_units,omitempty"`
 	ResponseBytes int64            `json:"response_bytes,omitempty"`
+	// SubjectHash is hex SHA-256 of a verified JWT sub that attributed the
+	// request to PlatformTenantID; never the sub itself (ADR-20261209093623).
+	SubjectHash string `json:"subject_hash,omitempty"`
 }
 
 // AuditEvidence is opt-in request metadata attached to the same fsynced

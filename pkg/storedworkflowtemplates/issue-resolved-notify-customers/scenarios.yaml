@@ -1,0 +1,9 @@
+definition: stored_workflow.yaml
+scenarios:
+  - name: issue-resolved
+    input_file: sample-input.json
+    mock_item_outputs_file: mock-item-outputs.json
+    expect_items:
+      notify:
+        "0": {state: mocked}
+        "1": {state: skipped}

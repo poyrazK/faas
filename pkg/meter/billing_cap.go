@@ -102,10 +102,42 @@ func SpendCapManagedPostgresCents(ctx context.Context, store state.Store, subjec
 	return delivered/api.MillicentsPerCent + min(delivered%api.MillicentsPerCent, 1), nil
 }
 
-// liveObjectStorageReserved is the delivered and pending live object-storage
-// and managed PostgreSQL charge the cap reserves before compute and egress.
+// liveSandboxStorageCharge is the account's live paused sandbox storage
+// charge for the month of at, delivered and pending (ADR-20261122132055 §8
+// amendment 2). apid delivers it in steps like object storage, and the cap
+// counts it the same way. A store without the ledger reserves nothing.
+func liveSandboxStorageCharge(ctx context.Context, store state.Store, accountID string, at time.Time) (delivered, pending int64, err error) {
+	charges, ok := store.(state.SandboxStorageLiveChargeStore)
+	if !ok {
+		return 0, 0, nil
+	}
+	delivered, pending, err = charges.LiveSandboxStorageMillicents(ctx, accountID, state.ObjectStoragePeriod(at))
+	if err != nil {
+		return 0, 0, fmt.Errorf("load live sandbox storage charge: %w", err)
+	}
+	return delivered, pending, nil
+}
+
+// SpendCapSandboxStorageCents is the paused sandbox storage charge the
+// spend-cap hold counts for the month of at, as SpendCapObjectStorageCents
+// counts object storage: delivered only, a part cent counting as a whole one.
+func SpendCapSandboxStorageCents(ctx context.Context, store state.Store, accountID string, at time.Time) (int64, error) {
+	delivered, _, err := liveSandboxStorageCharge(ctx, store, accountID, at)
+	if err != nil {
+		return 0, err
+	}
+	return delivered/api.MillicentsPerCent + min(delivered%api.MillicentsPerCent, 1), nil
+}
+
+// liveObjectStorageReserved is the delivered and pending live object-storage,
+// paused sandbox storage and managed PostgreSQL charge the cap reserves before
+// compute and egress.
 func liveObjectStorageReserved(ctx context.Context, store state.Store, accountID string, at time.Time) (int64, error) {
 	delivered, pending, err := liveObjectStorageCharge(ctx, store, accountID, at)
+	if err != nil {
+		return 0, err
+	}
+	sbxDelivered, sbxPending, err := liveSandboxStorageCharge(ctx, store, accountID, at)
 	if err != nil {
 		return 0, err
 	}
@@ -113,7 +145,7 @@ func liveObjectStorageReserved(ctx context.Context, store state.Store, accountID
 	if err != nil {
 		return 0, err
 	}
-	return delivered + pending + pgDelivered + pgPending, nil
+	return saturatedAdd(saturatedAdd(saturatedAdd(delivered, pending), saturatedAdd(sbxDelivered, sbxPending)), saturatedAdd(pgDelivered, pgPending)), nil
 }
 
 // clampToAllowance bills [before, after) only up to allowance.

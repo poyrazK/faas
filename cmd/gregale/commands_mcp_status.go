@@ -90,7 +90,7 @@ func readAgentStatus(ctx context.Context, client *Client, c api.AgentConnectionR
 	if !approvalsRead {
 		out.Unavailable = append(out.Unavailable, "approvals")
 	}
-	if activity, err := client.AgentConnectionActivity(ctx, c.ID, "", 1); err != nil {
+	if activity, err := client.AgentConnectionActivity(ctx, c.ID, "", 1, 0); err != nil {
 		out.Unavailable = append(out.Unavailable, "activity")
 	} else if len(activity.Activity) > 0 {
 		out.LastChange = &activity.Activity[0]

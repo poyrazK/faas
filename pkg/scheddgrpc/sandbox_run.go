@@ -65,7 +65,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		EgressProxyID: start.GetEgressProxyId(), EgressProxySealed: start.GetEgressProxySealed(),
 		CredentialsSealed: start.GetCredentialsSealed(), CredentialsSet: start.GetCredentialsSet(),
 		Locale: sandboxLocaleFromProto(start.GetLocale()), Device: sandboxDeviceFromProto(start.GetDevice()),
-		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(), Docker: start.GetDocker(),
+		CaptureBodies: start.GetBrowserCaptureBodies(), Dialogs: start.GetBrowserDialogs(), RequestRules: start.GetBrowserRequestRules(), Docker: start.GetDocker(),
 		Volume: sched.SandboxVolume{GB: int(start.GetVolumeGb()), BackupID: start.GetVolumeBackupId(),
 			BackupEvery: time.Duration(start.GetVolumeBackupIntervalMs()) * time.Millisecond,
 			NodeID:      start.GetVolumeNodeId(), StoredBackupID: start.GetVolumeStoredBackupId(),
@@ -105,7 +105,7 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		Booted: func(_ context.Context, b sched.SandboxBooted) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Booted{Booted: &scheddpb.AgentRunBooted{Method: b.Method,
 				BootMs: b.BootMs, Actions: b.Actions, EgressPolicy: b.EgressPolicy, EgressProxy: b.EgressProxy, Reattached: b.Reattached, Base: b.Base,
-				CredentialBroker: b.CredentialBroker}}})
+				CredentialBroker: b.CredentialBroker, NetworkUpdate: b.NetworkUpdate, CredentialsUpdate: b.CredentialsUpdate}}})
 		},
 		Activity: func(_ context.Context, a sched.SandboxActivity) error {
 			ev := &scheddpb.SandboxRunActivity{CallsInFlight: int32(a.CallsInFlight)}
@@ -169,6 +169,10 @@ func (s *Server) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) error {
 		},
 		Evacuate: func(_ context.Context, reason string) error {
 			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_Evacuate{Evacuate: &scheddpb.SandboxRunEvacuate{Reason: reason}}})
+		},
+		NetworkApplied: func(_ context.Context, a sched.SandboxNetworkApplied) error {
+			return send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_NetworkApplied{NetworkApplied: &scheddpb.SandboxRunNetworkApplied{
+				Revision: a.Revision, Error: a.Error}}})
 		},
 		WebDomains: func(_ context.Context, d []sched.SandboxWebDomain) error {
 			frame := &scheddpb.SandboxRunWebDomains{Domains: make([]*scheddpb.SandboxRunWebDomain, 0, len(d))}
@@ -238,6 +242,11 @@ func watchSandboxFrames(ctx context.Context, stream scheddpb.Schedd_RunSandboxSe
 			case frame.GetFork() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpFork, CaptureID: frame.GetFork().GetCaptureId(),
 					RequireNoSessionEnv: frame.GetFork().GetRequireNoSessionEnv()}
+			case frame.GetNetwork() != nil:
+				n := frame.GetNetwork()
+				req = sched.SandboxControl{Op: sched.SandboxOpNetwork, Network: &sched.SandboxNetworkUpdate{Revision: n.GetRevision(),
+					EgressAllow: n.GetEgressAllow(), EgressDeny: n.GetEgressDeny(),
+					CredentialsSealed: n.GetCredentialsSealed(), CredentialsSet: n.GetCredentialsSet()}}
 			case frame.GetVolumeVersion() != nil:
 				req = sched.SandboxControl{Op: sched.SandboxOpVolumeVersion}
 			default:
@@ -273,7 +282,9 @@ func sandboxActionFromProto(a *scheddpb.SandboxRunAction) *sched.SandboxAction {
 		Desktop: desktopActionFromProto(a.GetDesktop()), MCPTool: a.GetMcpTool(), MCPArguments: a.GetMcpArguments(),
 		Capture: sandboxCaptureFromProto(a.GetCapture()), Dialog: sandboxDialogFromProto(a.GetDialog()),
 		StorageState: sandboxStorageStateFromProto(a.GetStorageState()), Exec: sandboxExecFromProto(a.GetExec()),
-		FullPage: a.GetFullPage(), PDF: a.GetPdf()}
+		FullPage: a.GetFullPage(), PDF: a.GetPdf(), ExtractSelector: a.GetExtractSelector(), RequestRules: a.GetRequestRules(), Button: a.GetButton(),
+		Form: api.SandboxBrowserForm{Selector: a.GetSelector(), ClickCount: int(a.GetClickCount()), ToRef: int(a.GetToRef()),
+			ToSelector: a.GetToSelector(), Checked: a.Checked}}
 }
 
 // sandboxStorageStateFromProto is a storage state action's workspace file

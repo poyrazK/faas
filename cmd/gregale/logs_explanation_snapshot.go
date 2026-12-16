@@ -99,7 +99,7 @@ func runDeploymentLogExplanation(ctx context.Context, client *Client, slug, id s
 	report.FailureReason, report.FailureCode, report.FailureHint = clean(dep.Error), clean(dep.ErrorCode), clean(dep.ErrorHint)
 	var body io.ReadCloser
 	switch dep.Status {
-	case deploymentStatusFailed, "cancelled", "pending", "building", "imaging", "snapshotting":
+	case deploymentStatusFailed, "cancelled", "pending", "building", "imaging", "snapshotting", deploymentStatusBuilt:
 		report.Source = "build/deploy"
 		body, err = client.StreamDeploymentLogs(ctx, dep.ID, nil, api.CLILogExplanationEntries, false)
 	default:

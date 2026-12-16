@@ -66,8 +66,8 @@ that it shows `delivered`, take it back with `env rotate --undo` if it breaks
 the app, and after a leak destroy the earlier values with
 `gregale env version purge`. A key shared by the
 [project environment](#project-environment-secrets) keeps its earlier values
-apart, for up to 30 days, and cannot be purged per key yet; the command warns
-when the app's environment also shares the key. See
+apart; destroy those with `gregale environment env version purge` (the app
+command warns when the app's environment also shares the key). See
 [Rotate a secret and undo a bad rotation](secrets-rotate.md).
 
 ### Share keys across apps

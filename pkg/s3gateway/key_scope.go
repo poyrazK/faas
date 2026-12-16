@@ -24,15 +24,37 @@ var keyScopeListingQueries = map[string][]string{
 	"uploads":  {"uploads", "prefix", "delimiter", "max-uploads", "key-marker", "upload-id-marker", "encoding-type"},
 }
 
-// keyInScope reports whether key is under the credential's prefix.
+// keyInScope reports whether the credential may read key: under its prefix,
+// or under its write prefix when it has one (ADR-20261211103408 §7).
 func keyInScope(credential state.ObjectS3Credential, key string) bool {
-	return credential.KeyPrefix == "" || strings.HasPrefix(key, credential.KeyPrefix)
+	return strings.HasPrefix(key, credential.KeyPrefix) ||
+		credential.WriteKeyPrefix != "" && strings.HasPrefix(key, credential.WriteKeyPrefix)
+}
+
+// keyWritable reports whether the credential may write or delete key: under
+// its write prefix when it has one, otherwise under its prefix.
+func keyWritable(credential state.ObjectS3Credential, key string) bool {
+	if credential.WriteKeyPrefix != "" {
+		return strings.HasPrefix(key, credential.WriteKeyPrefix)
+	}
+	return strings.HasPrefix(key, credential.KeyPrefix)
+}
+
+// keyScoped reports whether the credential is limited to part of the bucket.
+func keyScoped(credential state.ObjectS3Credential) bool {
+	return credential.KeyPrefix != "" || credential.WriteKeyPrefix != ""
+}
+
+// objectRequestWrites reports whether a request on a key changes it: a PUT,
+// a POST (multipart initiate and complete) or a DELETE.
+func objectRequestWrites(r *http.Request) bool {
+	return r.Method != http.MethodGet && r.Method != http.MethodHead
 }
 
 // keyScopeAllows reports whether a scoped credential may make this request.
 // An unscoped credential may make any.
 func keyScopeAllows(r *http.Request, credential state.ObjectS3Credential, bucket state.ObjectBucket) bool {
-	if credential.KeyPrefix == "" {
+	if !keyScoped(credential) {
 		return true
 	}
 	bucketName, key, hasBucket, hasKey, err := parsePath(r.URL.EscapedPath())
@@ -41,7 +63,11 @@ func keyScopeAllows(r *http.Request, credential state.ObjectS3Credential, bucket
 	}
 	query := operationQuery(r.URL.Query())
 	if hasKey {
-		if !keyInScope(credential, key) {
+		if objectRequestWrites(r) {
+			if !keyWritable(credential, key) {
+				return false
+			}
+		} else if !keyInScope(credential, key) {
 			return false
 		}
 		if value := r.Header.Get("x-amz-copy-source"); value != "" {
@@ -75,14 +101,17 @@ func keyScopeAllows(r *http.Request, credential state.ObjectS3Credential, bucket
 // listingPrefixInScope requires one prefix parameter inside the credential's
 // prefix, so a listing never names a key outside it.
 func listingPrefixInScope(credential state.ObjectS3Credential, query url.Values) bool {
+	if credential.KeyPrefix == "" && len(query["prefix"]) <= 1 {
+		return true // the whole bucket is readable; only writes are scoped
+	}
 	return len(query["prefix"]) == 1 && keyInScope(credential, query.Get("prefix"))
 }
 
-// deleteTargetsInScope reports whether every key of a bulk delete is inside
-// the credential's prefix.
+// deleteTargetsInScope reports whether the credential may delete every key
+// of a bulk delete.
 func deleteTargetsInScope(credential state.ObjectS3Credential, request deleteObjectsRequest) bool {
 	for _, target := range request.Objects {
-		if !keyInScope(credential, target.Key) {
+		if !keyWritable(credential, target.Key) {
 			return false
 		}
 	}

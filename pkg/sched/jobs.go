@@ -368,6 +368,17 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 		env["GREGALE_INPUT_ID"] = task.InputID
 		env["GREGALE_INPUT_REF"] = task.InputRef
 	}
+	prefixEnv, err := e.jobPrefixDispatchEnv(ctx, run.ID, taskIndex, instanceID, string(tok))
+	if err != nil {
+		// A transient lookup failure spends one attempt of the job's retry
+		// budget, not the task: prefix runs cannot be replayed.
+		e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt, effectiveJobRetryMax(job, run), "job_prefix_context_unavailable",
+			"the prefix run's task context was unavailable; the task is retried while it has retries left")
+		return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix env: %w", err)
+	}
+	for key, value := range prefixEnv {
+		env[key] = value
+	}
 	startHeld := false
 	var sealedEnv []fcvm.SealedEnvEntry
 	var runtimeInputs *state.RuntimeConfigInputs
@@ -398,8 +409,19 @@ func (e *Engine) wakeJobOnce(ctx context.Context, accountID, runID string, taskI
 				"job_gitops_source_binding_missing", "source Job no longer has a reviewed workload binding")
 			return JobWakeResult{}, state.ErrConflict
 		}
+		var prefixRun bool
 		if intentErr == nil {
-			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent) || e.validateEnvironmentGitOpsSourceJob(ctx, job, run, intent) != nil {
+			var prefixErr error
+			if prefixRun, prefixErr = e.environmentGitOpsPrefixRun(ctx, job, run, intent); prefixErr != nil {
+				e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt,
+					effectiveJobRetryMax(job, run), "job_gitops_intent_lookup_failed",
+					"managed job runtime intent could not be verified; retry the run")
+				return JobWakeResult{}, fmt.Errorf("sched: WakeJob prefix run: %w", prefixErr)
+			}
+		}
+		if intentErr == nil {
+			if !environmentGitOpsJobBindingIntentMatches(job, run, accountID, intent, prefixRun) ||
+				e.validateEnvironmentGitOpsSourceJob(ctx, job, run, intent) != nil {
 				e.rollbackUnbootedJobAdmission(ctx, runID, taskIndex, instanceID, tok, task.Attempt,
 					effectiveJobRetryMax(job, run), "job_gitops_binding_contract_mismatch",
 					"managed job service bindings no longer match the reviewed workload; reconcile the environment")
@@ -1309,6 +1331,14 @@ func (e *Engine) DispatchJobsTick(ctx context.Context) error {
 			// ClaimBatch only reads queued tasks; no state was changed.
 			// A concurrent scheduler may already have claimed this row, so
 			// a blind requeue here could erase its live lease.
+			continue
+		}
+		// A prefix run's tasks wait until its listing is marked listed
+		// (ADR-20261211103408): before that they have no object list.
+		if e.jobPrefixListingPending(ctx, t.RunID) {
+			if err := e.store.JobTaskDeferQueued(ctx, t.RunID, t.TaskIndex, t.Attempt, time.Now().Add(2*time.Second)); err != nil && !errors.Is(err, state.ErrNotFound) {
+				return fmt.Errorf("sched: defer job task of an unfinished prefix listing: %w", err)
+			}
 			continue
 		}
 		// Per-account gate (the ledger Admit already covers

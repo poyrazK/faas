@@ -7,6 +7,7 @@ package fcvm
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -169,6 +170,9 @@ type SandboxWakeRequest struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2): accept, dismiss or leave; "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3), checked by vmmdgrpc; nil for none.
+	RequestRules []byte
 	// Docker starts the session's Docker Engine (docker_start) after the
 	// boot or restore, before it is ready (ADR-20261207161113 §3).
 	Docker bool
@@ -435,7 +439,7 @@ const (
 // which guest-init's /bin/sh -c reads: a guest from before downloads
 // ignores it, where it would refuse an unknown flag.
 func sandboxBrowserCommands(req SandboxWakeRequest) SandboxWakeRequest {
-	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) +
+	req.StartCmd = sandboxCaptureEnv(req.Plan, req.CaptureBodies) + sandboxDialogsEnv(req.Dialogs) + sandboxRequestRulesEnv(req.RequestRules) +
 		sandboxBrowserStartCommand(req.Plan, req.Locale, req.Device)
 	req.ReadyCmd, req.ReadyTimeout = sandboxBrowserReadyCmd, sandboxBrowserReadyTimeout
 	return req
@@ -460,6 +464,18 @@ func sandboxDialogsEnv(policy string) string {
 		return ""
 	}
 	return "GREGALE_BROWSER_DIALOGS=" + policy + " "
+}
+
+// sandboxRequestRulesEnv is the environment that gives the browser its
+// request rules and their revision ({revision, rules}) from its first page
+// (ADR-20261214102716 §3), base64 so the
+// shell reads it as one word, or "" for none. A guest from before request
+// rules ignores it.
+func sandboxRequestRulesEnv(rules []byte) string {
+	if len(rules) == 0 {
+		return ""
+	}
+	return "GREGALE_BROWSER_REQUEST_RULES_B64=" + base64.StdEncoding.EncodeToString(rules) + " "
 }
 
 // sandboxBrowserStartCommand is the browser's start command on plan, with
@@ -739,10 +755,46 @@ func keepStderrTail(kept, data []byte, cut bool) ([]byte, bool) {
 	return append([]byte(nil), kept[over:]...), true
 }
 
+// runSandboxExec runs op, writing input to its standard input first when
+// there is any, and decodes its result into res.
+func runSandboxExec(ctx context.Context, conn net.Conn, op sandboxproto.Request, input []byte, collect func(uint32, []byte) error,
+	res *sandboxproto.ExecResult) error {
+	if input == nil {
+		return sandboxproto.Do(ctx, conn, op, collect, res)
+	}
+	c, err := sandboxproto.Start(ctx, conn, op)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	if err := c.Send(ctx, sandboxproto.FrameStdin, input); err != nil {
+		return fmt.Errorf("send input: %w", err)
+	}
+	if err := c.Send(ctx, sandboxproto.FrameStdinEOF, nil); err != nil {
+		return fmt.Errorf("end input: %w", err)
+	}
+	raw, err := c.Wait(ctx, collect)
+	if err != nil {
+		return err
+	}
+	return sandboxproto.DecodeStrict(raw, res)
+}
+
 // RunSandboxTask runs argv in sandboxID's VM as the session's user, bounded
 // by timeout, and returns its exit code, at most maxOutput bytes of its
 // standard output and the start of its standard error.
 func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string, argv []string, timeout time.Duration, maxOutput int64) (SandboxTaskResult, error) {
+	return m.RunSandboxTaskInput(ctx, instance, sandboxID, argv, nil, timeout, maxOutput)
+}
+
+// RunSandboxTaskInput is RunSandboxTask with input written to the
+// command's standard input, which then ends (ADR-20261124075005 amendment
+// 27: a typed secret travels this way, never in argv). nil input sends
+// nothing and leaves standard input as RunSandboxTask does.
+func (m *Manager) RunSandboxTaskInput(ctx context.Context, instance, sandboxID string, argv []string, input []byte, timeout time.Duration,
+	maxOutput int64) (SandboxTaskResult, error) {
 	if len(argv) == 0 || timeout <= 0 || maxOutput <= 0 {
 		return SandboxTaskResult{}, errors.New("fcvm: incomplete sandbox task")
 	}
@@ -771,7 +823,7 @@ func (m *Manager) RunSandboxTask(ctx context.Context, instance, sandboxID string
 	}
 	var res sandboxproto.ExecResult
 	op := sandboxproto.Request{Op: sandboxproto.OpExec, Argv: argv, TimeoutMillis: timeout.Milliseconds(), MaxOutputBytes: maxOutput}
-	if err := sandboxproto.Do(ctx, conn, op, collect, &res); err != nil {
+	if err := runSandboxExec(ctx, conn, op, input, collect, &res); err != nil {
 		return SandboxTaskResult{}, fmt.Errorf("fcvm: sandbox %s task: %w", instance, err)
 	}
 	out.ExitCode, out.TimedOut = res.ExitCode, res.TimedOut

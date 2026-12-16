@@ -117,7 +117,9 @@ func (s *Sandboxes) ListenRequests(ctx context.Context) {
 				s.claimWake()
 				continue
 			}
-			if n.Channel == db.NotifySandboxActionCreated {
+			// An extraction's answer ends its action on the pump's next
+			// pass (ADR-20261210083758 §3), as a new action starts.
+			if n.Channel == db.NotifySandboxActionCreated || n.Channel == db.NotifySandboxExtractionDone {
 				if s.actions.holds(n.SessionID) {
 					s.actions.actionEnded(s.now())
 				}

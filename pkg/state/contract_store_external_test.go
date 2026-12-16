@@ -26,6 +26,7 @@ type contractTestStore interface {
 	state.ExecutionTaskStore
 	state.ExecutionAdmissionStore
 	state.Store // teststorecheck:allow the one Store-sized interface the contracts alias
+	state.AgentGitHubActionsTrustStore
 	state.RollbackTrafficStore
 	state.DeploymentLayerUploadStore
 	state.BuildAffinityClaimStore
@@ -53,6 +54,8 @@ type contractTestStore interface {
 	state.AgentApprovalNotificationStore
 	state.AgentApprovalChannelStore
 	state.AgentActivityStore
+	state.AgentGuardrailStore
+	state.AgentPauseNotificationStore
 	state.AgentBudgetStore
 	state.AgentUndoStore
 	state.NotificationChannelStore
@@ -130,6 +133,8 @@ type contractTestStore interface {
 	state.ObjectBucketPlacementStore
 	state.ObjectBucketReservationResultStore
 	state.ObjectBucketStore
+	state.JobPrefixRunStore
+	state.ScheduleOccurrenceHistoryStore
 	state.ObjectBucketWriteFenceStore
 	state.ObjectReadAdmissionStore
 	state.ObjectCapacityStore

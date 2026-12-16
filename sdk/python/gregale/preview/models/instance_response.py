@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -33,6 +33,10 @@ from ..models.instance_response_lifecycle_failure_reason_type_3_type_1 import (
 )
 from ..types import UNSET, Unset
 
+if TYPE_CHECKING:
+    from ..models.app_instance_resources import AppInstanceResources
+
+
 T = TypeVar("T", bound="InstanceResponse")
 
 
@@ -52,6 +56,8 @@ class InstanceResponse:
     """True when this instance currently holds host memory. Historical parked, stopped, and failed rows report
     false."""
     host_ip: None | str | Unset = UNSET
+    resources: AppInstanceResources | Unset = UNSET
+    """Recent app cgroup resource usage. Omitted on instances without a fresh sample."""
     wake_id: str | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     last_request_at: datetime.datetime | None | Unset = UNSET
@@ -93,6 +99,10 @@ class InstanceResponse:
             host_ip = UNSET
         else:
             host_ip = self.host_ip
+
+        resources: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.resources, Unset):
+            resources = self.resources.to_dict()
 
         wake_id = self.wake_id
 
@@ -164,6 +174,8 @@ class InstanceResponse:
         )
         if host_ip is not UNSET:
             field_dict["host_ip"] = host_ip
+        if resources is not UNSET:
+            field_dict["resources"] = resources
         if wake_id is not UNSET:
             field_dict["wake_id"] = wake_id
         if started_at is not UNSET:
@@ -183,6 +195,8 @@ class InstanceResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.app_instance_resources import AppInstanceResources
+
         d = dict(src_dict)
         id = d.pop("id")
 
@@ -204,6 +218,13 @@ class InstanceResponse:
             return cast(None | str | Unset, data)
 
         host_ip = _parse_host_ip(d.pop("host_ip", UNSET))
+
+        _resources = d.pop("resources", UNSET)
+        resources: AppInstanceResources | Unset
+        if isinstance(_resources, Unset):
+            resources = UNSET
+        else:
+            resources = AppInstanceResources.from_dict(_resources)
 
         wake_id = d.pop("wake_id", UNSET)
 
@@ -375,6 +396,7 @@ class InstanceResponse:
             ram_mb=ram_mb,
             resident=resident,
             host_ip=host_ip,
+            resources=resources,
             wake_id=wake_id,
             started_at=started_at,
             last_request_at=last_request_at,

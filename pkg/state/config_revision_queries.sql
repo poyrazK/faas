@@ -221,6 +221,13 @@ DELETE FROM app_secret_versions v USING apps a
 DELETE FROM project_environment_secret_versions
  WHERE project_id = sqlc.arg(project_id)::uuid AND environment_slug = sqlc.arg(environment)::text;
 
+-- name: PurgeProjectEnvironmentSecretKeyVersions :execrows
+-- One shared key's retained earlier values (ADR-20261128195037 amendment
+-- 2026-12-15); the live value in project_environment_secrets stays.
+DELETE FROM project_environment_secret_versions
+ WHERE account_id = sqlc.arg(account_id)::uuid AND project_id = sqlc.arg(project_id)::uuid
+   AND environment_slug = sqlc.arg(environment)::text AND key = sqlc.arg(key)::text;
+
 -- name: SweepAppSecretVersions :execrows
 DELETE FROM app_secret_versions WHERE id IN (
   SELECT id FROM app_secret_versions WHERE replaced_at < sqlc.arg(before)::timestamptz LIMIT 1000);

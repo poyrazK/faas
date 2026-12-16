@@ -78,7 +78,9 @@ func Evaluate(prNumber int, rootAppID string, members []Member) Result {
 			if failed == "" {
 				failed = fmt.Sprintf("%s deployment %s", name, member.DeploymentStatus)
 			}
-		case member.DeploymentStatus == PhaseLive:
+		case member.DeploymentStatus == PhaseLive || member.DeploymentStatus == "built":
+			// A built member is a base image nothing runs
+			// (ADR-20261209221722 amendment 2): it is as ready as it gets.
 			result.LiveCount++
 		case member.DeploymentStatus == "missing" || member.DeploymentStatus == "pending" ||
 			member.DeploymentStatus == PhaseBuilding || member.DeploymentStatus == "imaging" ||

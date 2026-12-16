@@ -138,6 +138,10 @@ const (
 	// sends it; a guest-init from before it answers an error, and vmmd runs
 	// sync through /bin/sh instead.
 	OpSync = "sync"
+	// OpFsUsage reports how full the filesystem holding /workspace is
+	// (ADR-20261214155209 §2), as FsUsageResult. Only vmmd sends it, for
+	// a session's live stats; a guest-init from before it answers an error.
+	OpFsUsage = "fs_usage"
 )
 
 // ForkedFromEnv names the fork's source session in a fork's commands.
@@ -146,7 +150,7 @@ const ForkedFromEnv = "GREGALE_FORKED_FROM"
 // IsHostOnly reports whether only vmmd may send op, never a caller.
 func IsHostOnly(op string) bool {
 	return op == OpTemplateStart || op == OpForked || op == OpGrowWorkspace || op == OpEgressTrust || op == OpDockerStart ||
-		op == OpSessionState || op == OpSync
+		op == OpSessionState || op == OpSync || op == OpFsUsage
 }
 
 // Command users (ADR-20261027090013 §10).
@@ -340,6 +344,13 @@ type SessionStateResult struct {
 	EnvCount int `json:"env_count"`
 }
 
+// FsUsageResult answers OpFsUsage: the bytes used and the filesystem's
+// size, both as an unprivileged writer sees them.
+type FsUsageResult struct {
+	UsedBytes  int64 `json:"used_bytes"`
+	TotalBytes int64 `json:"total_bytes"`
+}
+
 // SyncResult answers OpSync.
 type SyncResult struct {
 	Synced bool `json:"synced"`
@@ -386,6 +397,8 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validMode(r.Mode))
 	case OpFileRename:
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
+	case OpFileWatch:
+		err = r.validateWatch()
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpArchiveExtract, OpArchiveInstall:
@@ -412,7 +425,7 @@ func (r Request) Validate() error {
 		}
 	case OpDockerStart:
 		err = positive("timeout_ms", r.TimeoutMillis, MaxDockerStartMillis)
-	case OpSessionState:
+	case OpSessionState, OpFsUsage:
 	default:
 		err = fmt.Errorf("unknown op %q", r.Op)
 	}

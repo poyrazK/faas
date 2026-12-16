@@ -60,7 +60,13 @@ func immutableEnvironmentJobImageDigest(image string) (string, bool) {
 // an execution of the exact managed Job contract. Image snapshots alone are
 // insufficient: JobRun also freezes command, resources, retry/timeout policy,
 // and effective environment at dispatch time.
-func environmentGitOpsScheduledJobRunMatches(job Job, occurrence ScheduleOccurrence, run JobRun, releaseCreatedAt time.Time) bool {
+func environmentGitOpsScheduledJobRunMatches(job Job, occurrence ScheduleOccurrence, run JobRun, releaseCreatedAt time.Time, prefixRun bool) bool {
+	// A prefix schedule's listed run may have several tasks and per-object
+	// inputs (ADR-20261211103408 amendment 1); every other field still binds.
+	tasksOK := run.Tasks == 1 && run.InputManifestVersion == 0 && run.InputDigest == ""
+	if prefixRun {
+		tasksOK = run.Tasks >= 1
+	}
 	if releaseCreatedAt.IsZero() || occurrence.ID == "" || occurrence.JobID != job.ID || occurrence.JobRunID != run.ID ||
 		occurrence.ScheduleRevision != job.ScheduleRevision || occurrence.Status != "succeeded" || occurrence.CreatedAt.Before(releaseCreatedAt) ||
 		occurrence.StartedAt == nil || occurrence.StartedAt.Before(releaseCreatedAt) || occurrence.FinishedAt == nil ||
@@ -70,11 +76,11 @@ func environmentGitOpsScheduledJobRunMatches(job Job, occurrence ScheduleOccurre
 		run.StartedAt.Before(releaseCreatedAt) || run.FinishedAt == nil ||
 		run.FinishedAt.Before(releaseCreatedAt) || occurrence.FinishedAt.Before(*run.FinishedAt) ||
 		run.RetryMax == nil || *run.RetryMax != job.RetryMax || run.TaskTimeoutS == nil || *run.TaskTimeoutS != job.TaskTimeoutS ||
-		run.Tasks != 1 || run.Parallelism != job.MaxParallelism || run.ExecutionClass != "standard" || run.FailurePolicy != "continue" ||
+		!tasksOK || run.Parallelism != job.MaxParallelism || run.ExecutionClass != "standard" || run.FailurePolicy != "continue" ||
 		!slices.Equal(run.Command, job.Command) || run.ImageRefSnapshot != job.ImageRef ||
 		run.ImageResolvedDigestSnapshot != job.ImageResolvedDigest || run.ImageStorageKeySnapshot != job.ImageStorageKey ||
 		run.RAMMBSnapshot == nil || *run.RAMMBSnapshot != job.RAMMB ||
-		!reflect.DeepEqual(run.FailureRules, job.FailureRules) || run.InputManifestVersion != 0 || run.InputDigest != "" ||
+		!reflect.DeepEqual(run.FailureRules, job.FailureRules) ||
 		run.InputManifestURI != "" || run.InputManifestSHA256 != "" {
 		return false
 	}
@@ -127,7 +133,8 @@ func (m *MemStore) environmentGitOpsScheduledJobsReadyLocked(memory *environment
 		}
 		intent, exists := m.appEnvironmentWorkloadIntents[environmentWorkloadIntentKey{AppID: member.AppID, EnvironmentID: graph.EnvironmentID}]
 		job, jobExists := m.jobs[member.JobID]
-		if !exists || !jobExists || !environmentGitOpsScheduledJobMatches(graph, member, intent, job, status) {
+		if !exists || !jobExists || !environmentGitOpsScheduledJobMatches(graph, member, intent, job, status) ||
+			!m.environmentGitOpsJobPrefixReadyLocked(graph, member, intent) {
 			return false
 		}
 		if intent.Source.Kind != "image" {
@@ -167,7 +174,9 @@ func (m *MemStore) environmentWorkloadScheduledJobAcksLocked(graph EnvironmentWo
 				continue
 			}
 			run, runExists := m.jobRuns[occurrence.JobRunID]
-			if !runExists || run.ID != occurrence.JobRunID || !environmentGitOpsScheduledJobRunMatches(job, occurrence, run, release.CreatedAt) {
+			intent := m.appEnvironmentWorkloadIntents[environmentWorkloadIntentKey{AppID: member.AppID, EnvironmentID: graph.EnvironmentID}]
+			prefixRun := runExists && m.environmentGitOpsPrefixRunLocked(intent, job, run)
+			if !runExists || run.ID != occurrence.JobRunID || !environmentGitOpsScheduledJobRunMatches(job, occurrence, run, release.CreatedAt, prefixRun) {
 				continue
 			}
 			candidate := EnvironmentWorkloadServingScheduledJobAck{AppID: member.AppID, JobID: job.ID, JobRunID: run.ID,

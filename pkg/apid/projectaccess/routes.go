@@ -72,9 +72,10 @@ var routeActions = map[string]authz.OrgAction{
 	"GET /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-timeline":     authz.OrgActionReadProject,
 	"GET /v1/projects/{slug}/environments/{environment}/promotions/{promotion}/postgres-verification": authz.OrgActionReadProject,
 	// ADR-1139: shared credentials need the secrets action, not configure.
-	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":         authz.OrgActionManageProjectSecrets,
-	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate": authz.OrgActionManageProjectSecrets,
-	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":      authz.OrgActionManageProjectSecrets,
+	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":             authz.OrgActionManageProjectSecrets,
+	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":     authz.OrgActionManageProjectSecrets,
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":          authz.OrgActionManageProjectSecrets,
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions": authz.OrgActionManageProjectSecrets,
 	// Project registry credentials unlock image pulls: listing shows only
 	// hosts and usernames; setting or removing one is a secrets change.
 	"GET /v1/projects/{slug}/registry-credentials":    authz.OrgActionReadProject,

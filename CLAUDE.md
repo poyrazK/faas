@@ -34,7 +34,7 @@ make migrations-land # branch adds migrations and main moved: merge main, re-ver
 make native-m9-acceptance # guarded two-node failure-safe acceptance on native x86_64
 ```
 
-Go 1.26.11 (the version pinned by `go.mod`). One binary per `cmd/` dir. If a
+Go 1.26.12 (the version pinned by `go.mod`). One binary per `cmd/` dir. If a
 change touches VM lifecycle, run `test-metal` and `leakcheck` before calling it
 done. Metal and snapshot acceptance is supported only on the dedicated native
 x86_64 Linux KVM hosts; macOS and nested virtualization are not supported
@@ -70,7 +70,9 @@ docs/adr/
   HA is achieved by having N nodes each with one `gatewayd-public` in
   front of their local `gatewayd-internal` set — NOT by having multiple
   public listeners on one node. Database nodes (ADR-1027) run no app VMs
-  and their one public listener is `pgproxyd`.
+  and their one public listener is `pgproxyd`. The customer-mail relay's
+  inbound bounce MX (Postfix :25 on the customer-mail IPs only, bounce
+  addresses only) is the one mail exception (ADR-20261209094951).
 - Components talk via Postgres rows + `pg_notify`, or gRPC on unix sockets in /run/faas/.
   Never add a direct call that bypasses an owner (e.g. apid must not call vmmd).
 

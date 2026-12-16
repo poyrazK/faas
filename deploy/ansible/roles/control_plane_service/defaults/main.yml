@@ -29,6 +29,11 @@ faas_image_runs_enabled: true
 # Needs faas_image_runs_enabled; TestInteractiveImageRunMetal passed
 # 2026-12-10 (pipes, tty, disconnect cancels the run).
 faas_interactive_image_runs_enabled: true
+# ADR-171 amendment 1: `gregale run --runtime` (POST /v1/executions). Turn on
+# together with compute_only_service's faas_code_runs_enabled once the
+# release-mode template-clones evidence passes (ADR-171 am. 4,
+# docs/ops/run-release-preflight.md).
+faas_code_runs_enabled: false
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated
@@ -230,3 +235,40 @@ faas_sales_intake_timezone: UTC
 
 # Open leads become stalled after this many days without recorded contact.
 faas_sales_stale_days: 14
+
+# ADR-20261027090010, ADR-20261027090013: schedd's agent runs and sandbox
+# sessions (60-faas-schedd-agents.conf). Off renders nothing, so a host that
+# still carries the 2026-12-04 hand drop-in (60-agents.conf) keeps it; on
+# replaces that drop-in, and refuses to when it holds a setting the managed
+# drop-in does not render. faas_schedd_agent_run_nodes lists schedd node names
+# (<host>.faas). Add a node only once it has joined with vmmd_agent_runs and
+# publishes its charges, never before. The role keeps only the names of
+# compute nodes in the inventory it converges (their faas_node_name), so
+# another fleet's names never reach this schedd; none left keeps agent runs
+# off.
+faas_schedd_agent_runs: false
+faas_schedd_agent_run_nodes: []
+faas_schedd_sandboxes: false
+# ADR-20261205174347 §4 amendment 1: admit sessions by the charges the listed
+# nodes publish. Turn on only once every listed node publishes them.
+faas_schedd_sandbox_measured_charge: false
+# ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
+# ephemeral sessions survive a lost stream. Turn on together with agentd's
+# faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
+faas_schedd_sandbox_ephemeral_detach: false
+
+# The sandbox preset images apid boots. An operator's
+# faas_sandbox_<preset>_image_override wins when it is defined, even empty
+# (a mirror, a rollback, or no image); otherwise the release manifest's pin
+# (faas_release_sandbox_<preset>_image, passed by control-plane convergence),
+# otherwise group_vars' pin (group_vars/control_plane/sandbox_presets.yml).
+faas_sandbox_code_interpreter_image_effective: >-
+  {{ faas_sandbox_code_interpreter_image_override
+     if faas_sandbox_code_interpreter_image_override is defined
+     else ((faas_release_sandbox_code_interpreter_image | default('', true))
+           or (faas_sandbox_code_interpreter_image | default(''))) }}
+faas_sandbox_ubuntu_image_effective: >-
+  {{ faas_sandbox_ubuntu_image_override
+     if faas_sandbox_ubuntu_image_override is defined
+     else ((faas_release_sandbox_ubuntu_image | default('', true))
+           or (faas_sandbox_ubuntu_image | default(''))) }}

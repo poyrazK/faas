@@ -161,6 +161,11 @@ const (
 	// schema CHECK constraint migrations/00360 widens to accept
 	// this value.
 	DeployCancelled DeploymentStatus = "cancelled"
+	// DeployBuilt is the terminal exit of a build-only deployment: a Compose
+	// service other builds read as service:<name> and that never serves
+	// (ADR-20261209221722 amendment 2). Its image is built and kept; nothing
+	// images, snapshots, routes or bills it.
+	DeployBuilt DeploymentStatus = "built"
 )
 
 // IsTerminal reports whether the status is a terminal exit
@@ -170,7 +175,7 @@ const (
 // that can move it to DeploySuperseded.
 func (s DeploymentStatus) IsTerminal() bool {
 	switch s {
-	case DeployFailed, DeploySuperseded, DeployCancelled:
+	case DeployFailed, DeploySuperseded, DeployCancelled, DeployBuilt:
 		return true
 	}
 	return false
@@ -946,6 +951,10 @@ type APIConsumerUsageEvent struct {
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits map[string]int64
+	// SubjectHash is hex SHA-256 of the verified JWT sub that attributed the
+	// request to PlatformTenantID. Only its per-account HMAC is stored
+	// (ADR-20261209093623); an invalid value is dropped, never an error.
+	SubjectHash string
 }
 
 // DiscoveredAPIRoute is a capped, per-app inventory entry. The count reflects
@@ -1191,8 +1200,12 @@ type PlatformTenantRateCard struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
-	EffectiveFrom             time.Time
-	CreatedAt                 time.Time
+	// AIMarkupBasisPoints bills the tenant's AI gateway cost while this
+	// request card is in force, at cost × (10,000 + markup) / 10,000; nil
+	// bills no AI (ADR-20261212122309). Only USD request cards set it.
+	AIMarkupBasisPoints *int64
+	EffectiveFrom       time.Time
+	CreatedAt           time.Time
 }
 
 // MonthlyPricing reports whether statements must re-price whole months:
@@ -1397,6 +1410,10 @@ type APIKey struct {
 	// PlatformTenantID is set only on the synthetic APIKey projection for a
 	// tenant-bound self-service bearer. Persisted account keys leave it empty.
 	PlatformTenantID string
+	// AgentRunTokenID is set when a keyless CI run token authenticated as
+	// this key (ADR-20261211105719): the exchanged token's row id. Stores'
+	// key reads leave it empty.
+	AgentRunTokenID string `json:"-"`
 	// AppID is set only for per-app deploy-token principals. Legacy
 	// account/org API keys leave it empty; authz.LoadApp uses it as an
 	// additional tenant boundary when the principal is app-scoped.
@@ -2240,6 +2257,10 @@ type AppManifest struct {
 	// ProjectUlimits are a Compose service's ulimits, which its guest sets
 	// on the app process (ADR-20261208170000).
 	ProjectUlimits []api.Ulimit `json:"project_ulimits,omitempty"`
+	// ProjectContainerOptions are a Compose service's sysctls,
+	// capabilities, shm_size and tmpfs, which its guest applies
+	// (ADR-20261213183620).
+	ProjectContainerOptions *api.ContainerOptions `json:"project_container_options,omitempty"`
 	// ProjectReleaseCommand is the command of the Compose service this app
 	// waits for with service_completed_successfully (ADR-20261102192943).
 	// A deploy whose source declares no release command (gregale.yaml
@@ -2365,7 +2386,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
 	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
-		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
+		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
 		m.StartupDeadlineS == 0 && m.MaxRetries == 0 && m.RequestTimeoutS == 0 && m.FunctionConcurrency == 0 &&
@@ -2400,6 +2421,7 @@ func mergeProjectManagedManifest(existing, desired AppManifest) AppManifest {
 	existing.ProjectHostname = desired.ProjectHostname
 	existing.ProjectExtraHosts = api.CloneHostEntries(desired.ProjectExtraHosts)
 	existing.ProjectUlimits = api.CloneUlimits(desired.ProjectUlimits)
+	existing.ProjectContainerOptions = desired.ProjectContainerOptions.Clone()
 	existing.ServiceBindings = append([]api.AppServiceBinding(nil), desired.ServiceBindings...)
 	existing.ServiceReliability = desired.ServiceReliability
 	existing.ServiceBindingPolicy = desired.ServiceBindingPolicy
@@ -3633,6 +3655,10 @@ type BuildProvenance struct {
 	// DevPatch is the builder's ADR-740 source map. Nil for builds whose
 	// guest did not report one.
 	DevPatch *api.DevPatchSourceMap
+	// BuildOnly tells CompleteBuild to end the deployment as DeployBuilt: its
+	// image is built and kept, and nothing images or runs it
+	// (ADR-20261209221722 amendment 2). Not stored with the provenance.
+	BuildOnly bool
 }
 
 // CustomDomainCertStatus is the durable TLS lifecycle for a legacy custom
@@ -9123,6 +9149,7 @@ type EdgeRuleJWTAction struct {
 	Algorithms                     []string               `json:"algorithms"`
 	RequiredClaims                 map[string]string      `json:"required_claims,omitempty"`
 	PlatformTenantExternalRefClaim string                 `json:"platform_tenant_external_ref_claim,omitempty"`
+	PlatformTenantUnresolved       string                 `json:"platform_tenant_unresolved,omitempty"`
 	MCP                            *api.MCPResourcePolicy `json:"mcp,omitempty"`
 	RequireExp                     bool                   `json:"require_exp,omitempty"`
 }
@@ -10092,6 +10119,16 @@ type OIDCExchangedToken struct {
 	// deploy bearer minted under a trust policy Gregale created, and
 	// enforced like a per-app deploy token. Empty is account-wide.
 	AppID string
+	// AgentKeyID makes the bearer a keyless CI run token
+	// (ADR-20261211105719): it authenticates as this agent key, with the
+	// key's scopes, revocation and expiry, and Scopes is unused.
+	AgentKeyID string
+	// AgentScopes narrows a run token (ADR-20261211105719 amendment 1): its
+	// requests get the key's scopes also listed here. Nil: all of them.
+	AgentScopes []string
+	// AgentRun is the GitHub Actions run a run token was exchanged for
+	// (amendment 2); the activity log names it. Nil for other tokens.
+	AgentRun *AgentRunIdentity
 }
 
 // ToAPIKey projects the OIDC-bearer row into a synthetic state.APIKey

@@ -44,12 +44,21 @@ func TestSourceNativeRecoveryMetal(t *testing.T) {
 	for _, tc := range []struct{ name, stage string }{
 		{"crash_before_boot", "flight"}, {"crash_after_pristine_ack", "pristine"}, {"crash_after_pause", "paused"}, {"crash_during_publication", "memory_published"}, {"crash_after_capture", "complete"},
 	} {
-		if !t.Run(tc.name, func(t *testing.T) { f.crashTemplate(t, tc.stage) }) {
+		if !t.Run(tc.name, func(t *testing.T) {
+			skipCheckpointOnReleaseBinaries(t)
+			f.crashTemplate(t, tc.stage)
+		}) {
 			return
 		}
 	}
 	var published sched.RuntimeSnapshot
+	if releaseBinaries() && !t.Run("release_template_publication", func(t *testing.T) {
+		published = f.publishTemplateOnRelease(t)
+	}) {
+		return
+	}
 	if !t.Run("schedd_crash_during_capture", func(t *testing.T) {
+		skipCheckpointOnReleaseBinaries(t)
 		f.armTemplate(t, "paused")
 		for key, value := range map[string]string{"FAAS_EXECUTION_TEMPLATE_CAPTURE": "1", "FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID": f.templateAccountID, "FAAS_EXECUTION_TEMPLATE_SHAPES": `[{"runtime":"node24","memory_mb":256,"ephemeral_disk_mb":64}]`} {
 			if err := f.h.SetScheddEnv(key, value); err != nil {
@@ -155,6 +164,51 @@ func TestSourceNativeRecoveryMetal(t *testing.T) {
 		f.assertSettled(t)
 		t.Logf("native recovery settlement: customer_runs=%d template_runs=0", len(f.runs))
 	})
+}
+
+// releaseBinaries reports the release pass of ADR-171 amendment 3: vmmd is the
+// signed release binary, which compiles out the capture checkpoints.
+func releaseBinaries() bool { return os.Getenv("FAAS_RUN_LIFECYCLE_RELEASE_BINARIES") == "1" }
+
+// skipCheckpointOnReleaseBinaries defers a checkpoint scenario to the
+// fault-injection pass, which runs it on a test-tagged vmmd of the same commit.
+func skipCheckpointOnReleaseBinaries(t *testing.T) {
+	t.Helper()
+	if releaseBinaries() {
+		t.Skip("checkpoint scenario: runs in the fault-injection pass (ADR-171 amendment 3)")
+	}
+}
+
+// publishTemplateOnRelease turns on schedd's capture worker and waits for its
+// publication, the state the checkpoint scenarios leave behind.
+func (f *runFixture) publishTemplateOnRelease(t *testing.T) sched.RuntimeSnapshot {
+	t.Helper()
+	// The skipped checkpoint scenarios are what normally create the template
+	// account; create it here so schedd's capture worker has one.
+	f.templateSpec(t)
+	for key, value := range map[string]string{"FAAS_EXECUTION_TEMPLATE_CAPTURE": "1", "FAAS_EXECUTION_TEMPLATE_ACCOUNT_ID": f.templateAccountID, "FAAS_EXECUTION_TEMPLATE_SHAPES": `[{"runtime":"node24","memory_mb":256,"ephemeral_disk_mb":64}]`} {
+		if err := f.h.SetScheddEnv(key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.h.RestartSchedd(); err != nil {
+		t.Fatal(err)
+	}
+	key, _ := f.identity.Key()
+	index := sched.NewStateRuntimeSnapshotIndex(state.NewPgStore(f.h.Pool))
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		published, err := index.LookupRuntimeSnapshot(t.Context(), key)
+		if err == nil {
+			f.requireCleanRestore(t, "after-release-publication")
+			t.Log("native recovery witness: phase=release_publication fresh_publication=true")
+			return published
+		}
+		if !errors.Is(err, sched.ErrRuntimeSnapshotNotFound) || time.Now().After(deadline) {
+			t.Fatalf("release publication: %v", err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (f *runFixture) armTemplate(t *testing.T, stage string) {
@@ -305,5 +359,5 @@ func (f *runFixture) crashTemplate(t *testing.T, stage string) {
 	if err != nil {
 		t.Fatalf("post-crash physical leakcheck: %v: %s", err, output)
 	}
-	t.Logf("native recovery witness: phase=%s physical_retired=true catalog_ready=false orphan_collected=true cold_fallback=true", stage)
+	t.Logf("native recovery witness: phase=%s physical_retired=true catalog_ready=false orphan_collected=true cold_fallback=true post_capture_crash_leakcheck=pass", stage)
 }

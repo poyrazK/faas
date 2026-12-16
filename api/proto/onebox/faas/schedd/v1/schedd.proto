@@ -1389,10 +1389,29 @@ message SandboxRunRequest {
     // writes now (ADR-20261209094558 §2.3); see vmmd's
     // RunSandboxVolumeVersion. An older schedd ignores it.
     SandboxRunVolumeVersion volume_version = 10;
+    // network relays a running session's new network policy to vmmd
+    // (ADR-20261210094342 §3). An older schedd ignores it; agentd sends one
+    // only after booted.network_update.
+    SandboxRunNetwork network = 11;
   }
 }
 
 message SandboxRunVolumeVersion {}
+
+// SandboxRunNetwork is vmmd's RunSandboxNetwork as agentd sends it.
+message SandboxRunNetwork {
+  int64 revision = 1;
+  repeated string egress_allow = 2;
+  repeated string egress_deny = 3;
+  bytes credentials_sealed = 4;
+  string credentials_set = 5;
+}
+
+// SandboxRunNetworkApplied relays vmmd's RunSandboxNetworkApplied.
+message SandboxRunNetworkApplied {
+  int64 revision = 1;
+  string error = 2;
+}
 
 message SandboxRunFork {
   string capture_id = 1;
@@ -1555,6 +1574,10 @@ message SandboxRunStart {
   bool docker = 37;
   // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
   repeated SandboxRunNamedVolume named_volumes = 38;
+  // ADR-20261214102716 §3: the browser's effective request rules from its
+  // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+  // for none. vmmd validates it and passes it to the guest base64.
+  bytes browser_request_rules = 47;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1645,6 +1668,25 @@ message SandboxRunAction {
   // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
   // api.ValidateSandboxBrowserPDF. Empty: the defaults.
   bytes pdf = 26;
+  // extract_selector narrows an extract action's page to the elements
+  // it matches (ADR-20261210083758 §2); empty reads the whole page. The
+  // integration, model and schema never reach the VM.
+  string extract_selector = 27;
+  // ADR-20261211201414: selector names the element instead of ref (§1), or
+  // what a selector wait waits for (§5); button and click_count are a
+  // click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+  // the state a check sets (§4). vmmd validates them with
+  // api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+  string selector = 28;
+  string button = 29;
+  int32 click_count = 30;
+  int32 to_ref = 31;
+  string to_selector = 32;
+  optional bool checked = 33;
+  // ADR-20261214102716 §3: a request_rules action's list and revision, or
+  // a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+  // validates it with api.ValidateSandboxBrowserRequestRulesAction.
+  bytes request_rules = 34;
 }
 
 // SandboxRunStorageState is a storage state action's workspace file and, for
@@ -1806,6 +1848,9 @@ message SandboxRunEvent {
     // stopping. A persistent session pauses and resumes elsewhere or after
     // the restart; another ends. An older agentd ignores it.
     SandboxRunEvacuate evacuate = 18;
+    // network_applied relays vmmd's answer to network (ADR-20261210094342
+    // §3).
+    SandboxRunNetworkApplied network_applied = 19;
   }
 }
 
@@ -2092,6 +2137,12 @@ message AgentRunBooted {
   // (ADR-20261208174206 §6); agentd closes a session with credentials that
   // boots without it.
   bool credential_broker = 12;
+  // network_update relays vmmd's RunSandboxBooted.network_update
+  // (ADR-20261210094342 §3).
+  bool network_update = 13;
+  // credentials_update relays vmmd's RunSandboxBooted.credentials_update
+  // (ADR-20261210094342 §3).
+  bool credentials_update = 14;
 }
 
 message AgentRunOutput {

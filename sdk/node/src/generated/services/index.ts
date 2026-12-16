@@ -20,6 +20,7 @@ export { DeploymentsService } from './DeploymentsService.js';
 export { DevService } from './DevService.js';
 export { DomainsService } from './DomainsService.js';
 export { EdgeRulesService } from './EdgeRulesService.js';
+export { EmailService } from './EmailService.js';
 export { EnvService } from './EnvService.js';
 export { EventsService } from './EventsService.js';
 export { ExclusiveOperationsService } from './ExclusiveOperationsService.js';

@@ -85,6 +85,40 @@ export class AccountService {
     });
   }
   /**
+   * Count one browser-reported search conversion for the Gregale site.
+   * First-party website telemetry. Use the production site origin and omit credentials. Only fixed labels are accepted, with a maximum request size of 256 bytes.
+   * @returns void
+   * @throws ApiError
+   */
+  public static recordOrganicConversion({
+    requestBody,
+  }: {
+    requestBody: {
+      stage: 'organic_landing' | 'organic_product_click' | 'organic_signup' | 'organic_first_deploy';
+      engine: 'google' | 'other' | 'chatgpt' | 'claude' | 'perplexity' | 'gemini' | 'copilot';
+      landing: 'home' | 'docker_hosting' | 'railway_alternatives' | 'railway_migration' | 'railway_comparison' | 'postgres_pricing' | 'postgres_docs' | 'mcp_comparison' | 'mcp_hosting' | 'websocket_comparison' | 'realtime_hosting' | 'scale_to_zero' | 'cloud_run_timeout' | 'go_deadline' | 'compatibility' | 'pricing' | 'templates' | 'articles' | 'docs' | 'features' | 'solutions' | 'research' | 'vs' | 'tools' | 'free_backend' | 'discord_hosting' | 'integration_claude_code' | 'integration_chatgpt';
+    },
+  }): CancelablePromise<void> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/analytics/organic',
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `Invalid event.`,
+        403: `Unexpected origin.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Metrics unavailable.`,
+      },
+    });
+  }
+  /**
    * Whoami.
    * Returns the calling account, its plan, and quota limits.
    * @returns AccountResponse The calling account: id, plan, limits snapshot, current-month usage, and total app count.

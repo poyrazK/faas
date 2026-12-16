@@ -7,7 +7,8 @@
   ansible.builtin.assert:
     that:
       - faas_box_role | default('single-box') in ['control-plane', 'single-box']
-      - faas_agentd_env_src | length > 0
+      - (faas_agentd_env_src | length > 0) != (faas_agentd_database_url | length > 0)
+      - faas_agentd_database_url | length == 0 or faas_agentd_database_url is match('^postgres(ql)?:///[^\s@:]*$')
       - faas_agentd_concurrency | int >= 1
       - faas_agentd_concurrency | int <= 256
       - faas_agentd_metrics_listen is match('^(127\.0\.0\.1|\[::1\]):[0-9]+$')
@@ -19,7 +20,9 @@
          faas_agentd_sandbox_concurrency | int >= 1 and faas_agentd_sandbox_concurrency | int <= 1000)
     fail_msg: >-
       agentd runs on a control-plane (or single-box) host and needs
-      faas_agentd_env_src (its DATABASE_URL), a concurrency of 1-256, a
+      its DATABASE_URL from exactly one of faas_agentd_env_src or
+      faas_agentd_database_url (a local-socket URL without credentials), a
+      concurrency of 1-256, a
       loopback metrics listener, an https S3 endpoint when one is set, a
       unix:// or tcp:// schedd target when one is set, sandbox sessions
       on for persisted workspaces, and a sandbox concurrency of 1-1000 when
@@ -62,7 +65,21 @@
     group: root
     mode: "0400"
   no_log: true
-  when: faas_agentd_enabled | bool
+  when:
+    - faas_agentd_enabled | bool
+    - faas_agentd_env_src | length > 0
+  notify: restart faas-agentd
+
+- name: agentd_service — write the database environment from faas_agentd_database_url
+  ansible.builtin.copy:
+    content: "DATABASE_URL={{ faas_agentd_database_url }}\n"
+    dest: /etc/faas/secrets/agentd/agentd.env
+    owner: root
+    group: root
+    mode: "0400"
+  when:
+    - faas_agentd_enabled | bool
+    - faas_agentd_database_url | length > 0
   notify: restart faas-agentd
 
 # A tcp:// schedd target is mTLS: agentd presents its own client leaf.
@@ -90,6 +107,27 @@
     - /etc/systemd/system/faas-agentd.service.d/50-faas-agentd.conf
     - /etc/faas/secrets/agentd/agentd.env
   when: not (faas_agentd_enabled | bool)
+
+# The 2026-12-04 production switch-on configured agentd by hand: retire those
+# drop-ins now that this role renders their settings. 56 lent agentd meterd's
+# schedd leaf, so it goes only once agentd has its own (a tcp:// target).
+- name: agentd_service — retire the hand-written drop-ins
+  ansible.builtin.include_tasks: ../../_shared/tasks/retire_hand_dropin.yml
+  vars:
+    hand_dropin: "/etc/systemd/system/faas-agentd.service.d/{{ item }}"
+    hand_dropin_keys:
+      - DATABASE_URL
+      - FAAS_AGENTD_SCHEDD_TARGET
+      - FAAS_AGENTD_SCHEDD_TLS_CA_PATH
+      - FAAS_AGENTD_SCHEDD_TLS_CERT_PATH
+      - FAAS_AGENTD_SCHEDD_TLS_KEY_PATH
+      - FAAS_AGENTD_SANDBOXES
+      - FAAS_AGENTD_SANDBOX_CONCURRENCY
+      - FAAS_AGENTD_SANDBOX_WORKSPACES
+    hand_dropin_notify: restart faas-agentd
+  loop: "{{ ['55-faas-agentd-db.conf', '60-sandboxes.conf', '61-sandbox-concurrency.conf', '62-sandbox-workspaces.conf']
+            + (['56-faas-agentd-schedd.conf'] if faas_agentd_schedd_target is match('tcp://') else []) }}"
+  when: faas_agentd_enabled | bool
 
 # Apply configuration restarts before probing, so an already-running agentd
 # cannot pass the readiness check with its old configuration.

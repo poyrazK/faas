@@ -11,6 +11,47 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getAgentGitHubActionsTrust = `-- name: GetAgentGitHubActionsTrust :one
+SELECT t.key_id, t.account_id, t.repository, t.repository_id, t.repository_owner_id, t.workflow_path, t.ref,
+       t.created_at, t.updated_at, k.scopes AS key_scopes
+FROM agent_github_actions_trusts t
+JOIN api_keys k ON k.id = t.key_id
+WHERE t.key_id = $1::uuid
+`
+
+type GetAgentGitHubActionsTrustRow struct {
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+	Repository        string
+	RepositoryID      int64
+	RepositoryOwnerID int64
+	WorkflowPath      string
+	Ref               string
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	KeyScopes         []string
+}
+
+// ADR-20261211105719: the trust the OIDC exchange verifies a run against, and
+// its key's scopes, which a run may narrow (amendment 1).
+func (q *Queries) GetAgentGitHubActionsTrust(ctx context.Context, db DBTX, keyID pgtype.UUID) (GetAgentGitHubActionsTrustRow, error) {
+	row := db.QueryRow(ctx, getAgentGitHubActionsTrust, keyID)
+	var i GetAgentGitHubActionsTrustRow
+	err := row.Scan(
+		&i.KeyID,
+		&i.AccountID,
+		&i.Repository,
+		&i.RepositoryID,
+		&i.RepositoryOwnerID,
+		&i.WorkflowPath,
+		&i.Ref,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.KeyScopes,
+	)
+	return i, err
+}
+
 const listAPIKeyAgentClients = `-- name: ListAPIKeyAgentClients :many
 SELECT c.key_id, c.client_name, c.client_site
 FROM api_key_agent_clients c
@@ -46,6 +87,62 @@ func (q *Queries) ListAPIKeyAgentClients(ctx context.Context, db DBTX, accountID
 		return nil, err
 	}
 	return items, nil
+}
+
+const putAgentGitHubActionsTrust = `-- name: PutAgentGitHubActionsTrust :one
+INSERT INTO agent_github_actions_trusts
+    (key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref)
+SELECT k.id, k.account_id, $1::text, $2::bigint,
+       $3::bigint, $4::text, $5::text
+FROM api_keys k
+WHERE k.id = $6::uuid AND k.account_id = $7::uuid
+  AND k.status = 'active' AND (k.expires_at IS NULL OR k.expires_at > now())
+ON CONFLICT (key_id) DO UPDATE
+   SET repository = EXCLUDED.repository,
+       repository_id = EXCLUDED.repository_id,
+       repository_owner_id = EXCLUDED.repository_owner_id,
+       workflow_path = EXCLUDED.workflow_path,
+       ref = EXCLUDED.ref,
+       updated_at = now()
+RETURNING key_id, account_id, repository, repository_id, repository_owner_id, workflow_path, ref, created_at, updated_at
+`
+
+type PutAgentGitHubActionsTrustParams struct {
+	Repository        string
+	RepositoryID      int64
+	RepositoryOwnerID int64
+	WorkflowPath      string
+	Ref               string
+	KeyID             pgtype.UUID
+	AccountID         pgtype.UUID
+}
+
+// ADR-20261211105719: attaches (or replaces) the GitHub Actions trust of one
+// of the account's active keys. No row when the key is not the account's or
+// is no longer active.
+func (q *Queries) PutAgentGitHubActionsTrust(ctx context.Context, db DBTX, arg PutAgentGitHubActionsTrustParams) (AgentGithubActionsTrust, error) {
+	row := db.QueryRow(ctx, putAgentGitHubActionsTrust,
+		arg.Repository,
+		arg.RepositoryID,
+		arg.RepositoryOwnerID,
+		arg.WorkflowPath,
+		arg.Ref,
+		arg.KeyID,
+		arg.AccountID,
+	)
+	var i AgentGithubActionsTrust
+	err := row.Scan(
+		&i.KeyID,
+		&i.AccountID,
+		&i.Repository,
+		&i.RepositoryID,
+		&i.RepositoryOwnerID,
+		&i.WorkflowPath,
+		&i.Ref,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const setAPIKeyAgentClient = `-- name: SetAPIKeyAgentClient :exec

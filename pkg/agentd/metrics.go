@@ -53,8 +53,15 @@ type Metrics struct {
 	// browserChallenges counts CAPTCHAs a person was asked to solve, by
 	// provider (ADR-20261202083459 §3).
 	browserChallenges *prometheus.CounterVec
+	// desktopHelp counts desktop help requests a person was asked about,
+	// by reason (ADR-20261124075005 amendment 27 §1).
+	desktopHelp *prometheus.CounterVec
 	// Checkpoints (ADR-20261209094558).
 	checkpoints *prometheus.CounterVec
+	// ADR-20261209094558 amendment 1: resumes refused, and paused writers
+	// waiting for their owner to accept an older named volume version.
+	resumeRefusals *prometheus.CounterVec
+	sessionsBehind prometheus.Gauge
 }
 
 // Outcomes of sandbox_forks_total: a fork restored on its capture's node, or
@@ -199,7 +206,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		}),
 		sandboxResumedCold: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "sandbox_resumed_cold_total",
-			Help: "Paused sandbox sessions that resumed by cold boot, losing their memory state, by reason: no_capture or restore_failed (ADR-20261122132055 §2).",
+			Help: "Paused sandbox sessions that resumed by cold boot, losing their memory state, by reason: no_capture, restore_failed or older_volume_accepted (the owner accepted a named volume's older version, ADR-20261209094558 amendment 1) (ADR-20261122132055 §2).",
 		}, []string{"reason"}),
 	}
 	m.forkSeconds = prometheus.NewHistogramVec(prometheus.HistogramOpts{
@@ -220,6 +227,10 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 		Name: "sandbox_browser_challenges_total",
 		Help: "CAPTCHAs sandbox browser sessions reached that a person was asked to solve, by provider (at most one per session per notify interval). ADR-20261202083459.",
 	}, []string{"provider"})
+	m.desktopHelp = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_desktop_help_requests_total",
+		Help: "Help requests sandbox desktop agents made that a person was asked about, by reason (at most one per session per notify interval). ADR-20261124075005 amendment 27.",
+	}, []string{"reason"})
 	for _, b := range []string{"1", "2-4", "5+"} {
 		m.forkSeconds.WithLabelValues(b)
 	}
@@ -233,6 +244,15 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, o := range []string{checkpointCaptured, checkpointRefusedOutcome, checkpointOrphaned} {
 		m.checkpoints.WithLabelValues(o)
 	}
+	m.resumeRefusals = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "sandbox_resume_refusals_total",
+		Help: "Sandbox resumes agentd refused at the claim, leaving the session paused with the refusal as its outcome, by code (ADR-20261209094558 amendment 1). apid's refusals at the request are not counted here; sandbox_sessions_volume_behind counts the sessions waiting.",
+	}, []string{"code"})
+	m.resumeRefusals.WithLabelValues(api.CodeSandboxVolumeVersionBehind)
+	m.sessionsBehind = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "sandbox_sessions_volume_behind",
+		Help: "Paused sandbox sessions whose resume is refused until their owner accepts a named volume's older version: the pause stored no version and its node has not come back within SandboxPinnedResumeWaitSec (ADR-20261209094558 amendment 1).",
+	})
 	for _, source := range []string{resumeNode, resumeRemote, resumeCold} {
 		m.sandboxResume.WithLabelValues(source)
 	}
@@ -242,7 +262,7 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	for _, c := range []prometheus.Collector{m.runs, m.requeues, m.startSeconds, m.runSeconds, m.queueDepth, m.queueOldest,
 		m.deliveries, m.deliveryAttempts, m.attemptSeconds, m.memory, m.sampleGap, m.sandboxBilled, m.sandboxPaused, m.deadlineCredit,
 		m.sandboxPause, m.sandboxDeltaDepth, m.sandboxResume, m.sandboxResumedCold, m.volumeBackupSeconds, m.volumeBackupBytes,
-		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.checkpoints} {
+		m.forkSeconds, m.forks, m.sandboxStart, m.browserChallenges, m.desktopHelp, m.checkpoints, m.resumeRefusals, m.sessionsBehind} {
 		if err := reg.Register(c); err != nil {
 			return nil, err
 		}
@@ -384,6 +404,27 @@ func (m *Metrics) volumeBackedUp(took time.Duration, uploaded int64) {
 	}
 	m.volumeBackupSeconds.Observe(took.Seconds())
 	m.volumeBackupBytes.Observe(float64(uploaded))
+}
+
+// coldOlderVolumeAccepted is the sandbox_resumed_cold_total reason of a
+// resume that dropped its capture because the owner accepted a named
+// volume's older version.
+const coldOlderVolumeAccepted = "older_volume_accepted"
+
+// resumeRefused counts one resume agentd refused at the claim.
+func (m *Metrics) resumeRefused(code string) {
+	if m == nil {
+		return
+	}
+	m.resumeRefusals.WithLabelValues(code).Inc()
+}
+
+// volumeBehind sets how many paused writers wait for an owner's acceptance.
+func (m *Metrics) volumeBehind(n int64) {
+	if m == nil {
+		return
+	}
+	m.sessionsBehind.Set(float64(n))
 }
 
 // sandboxResumed records one resume by its source, and why a cold one was.

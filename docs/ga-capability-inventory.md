@@ -127,6 +127,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 18 | Deploy-time vulnerability scan (Grype) and secret scan | `gregale deployment --show-scan --show-secret-scan` | **MISSING** | — | beta |
 | 19 | Projects: multi-app apply, submissions, project previews | `/v1/projects` (93 routes), `gregale projects` | `projects` ga | — | GA |
 | 20 | Environments and Environment GitOps (field ownership) | `gregale environment`, `environment-field-ownership` | **MISSING** | — | preview |
+| 181 | Environment branches: a lazy copy of a project environment in one step (configuration copied, each workload reuses the parent's build), managed PostgreSQL copies as of the branch point, bucket overlays, extend, reset and expiry, pull request previews as branches (ADR-20261031193635, ADR-20261113121342) | `/v1/projects/{}/environments/{}/branch*`, `gregale environment branch`, `github setup --preview-mode branch` | `environment-branches` beta (child of `environments`) | `environment_branches_enabled` runtime switch; capability flag plan rule | beta |
 | 21 | App tasks: one-off commands (`app exec`, `app tasks`, ADR-230) and interactive sessions (`exec -it`, `app cp`, `app port-forward`, `postgres connect`, ADR-1037) | `/v1/apps/{slug}/tasks`, dashboard `tasks` | `app-tasks` preview, `interactive-app-sessions` preview | `faas_app_task_api: true` on production (2026-11-22); sessions `faas_interactive_app_tasks: true` (2026-11-28, after qualification) | preview |
 | 22 | Image runs: run an image interactively | `/v1/image-runs` | **MISSING** | `faas_image_runs_enabled: false` | internal |
 | 23 | Deploy queue controls: reorder, deploy immediately, cancel, clear obsolete | `gregale deploy` queue routes | **MISSING** | plan: `QueueControlsAllowed` | beta |
@@ -268,7 +269,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 124 | Tracing: in-guest request tracing, customer OTLP trace ingest, W3C trace propagation | `gregale trace`, `/v1/account/traces`, `/v1/otel/v1/traces` (gatewayd-public's `/v1/traces/{id}` is an operator-token trace ring, not customer surface) | **MISSING** | `pf: guest_tracing` | preview |
 | 125 | Alerts, notification channels, alert presets | `alerts`, `notification-channels`, `alert-presets` | **MISSING** | — | beta |
 | 126 | Anomaly (baseline) alerts | | `anomaly-alerts` internal | `pf: anomaly_alerts` | internal |
-| 127 | Issues: error grouping, Linear and Slack integrations, errors view | `issues`, `errors` | `issues` preview | — | preview |
+| 127 | Issues: error grouping, SDK/REST/OTLP ingest, automatic HTTP 5xx issues, triage, alert policies, ownership, saved views, split rules, errors view (beta, ADR-20261207194149) | `issues`, `errors` | `issues`, `issue-ingest`, `issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules` beta | — | beta |
+| 180 | Issue tracker integrations: GitHub and Linear tickets and sync, Slack installation and native alerts (ADR-20261207194149) | `/integrations/slack`, `/oauth/linear`, `/oauth/slack`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
 | 128 | SLOs and error budgets | `slos` | `custom-slos` preview | — | preview |
 | 129 | Synthetic checks | `synthetics` | `synthetic-checks` preview | — | preview |
 | 130 | Traffic profiles: routes, request mix, attribution | `profiles`, dashboard `profile_*` | **MISSING** | — | internal |
@@ -297,12 +299,13 @@ internal hosting service and Gregale Agents are already unreachable.
 | 146 | Org application standards (ADR-595) | `application-standard-*` | **MISSING** | — | internal |
 | 147 | Application Auth: end-user auth on GoTrue | `/v1/auth`, `gregale auth` | **MISSING** | `pf: application_auth` | preview |
 | 148 | Platform tenants | `platform-tenant-self` (80 routes) | **MISSING** | — | internal |
+| 179 | Customer 360 and the support loop: one owner view per platform tenant, Auth organizations as tenants, identified users, issues linked to customers (ADR-20261209093623) | `/v1/account/customers`, `/v1/apps/{slug}/auth-customers`, `/v1/apps/{slug}/issues/{issue_id}/customers`, `auth_customer_links`, `auth_customer_orgs`, `platform_tenant_user_minutes`, `issue_customer_links`, `account_subject_keys`, `api tenant overview` | `customer-360` internal | capability `customer-360` | internal |
 | 149 | API consumers: end-customer keys (ADR-120) | `consumers` | **MISSING** | — | internal |
 | 150 | API monetization: rate cards, consumer plans, billing, signup | `consumer-*`, `rate-cards` | `api-monetization` internal | `pf: api_monetization` | internal |
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |
 | 152 | Budgets: policies, projections, alerts and channels, preview stops (GA, ADR-20261107160000); strict budgets that stop workloads stay beta | `gregale billing budgets`, `financial_budget_*` tables | `budgets` ga, `strict-budgets` beta | `pf: strict_budgets` (strict budgets only) | GA |
 | 153 | GDPR export, account deletion and restore during grace, DPA | `/v1/account/export`, `DELETE /v1/account`, `gregale account restore` | **MISSING** | — | GA |
-| 154 | Customer feature flags | | `feature-flags` internal | `pf: customer_flags` | internal |
+| 154 | Customer feature flags | | `feature-flags` internal (customer registration: `flag-customers`, inherits its flag, ADR-20261210122852 am. 2) | `pf: customer_flags` | internal |
 | 155 | Product control | `product-control` | `product-control` internal | env flag | internal |
 
 | 170 | Referral codes and conversion estimates | `/v1/referrals/*`, `referral_*`, `pkg/referrals`; explicit customer and salesperson codes, first-payment estimates, no payouts | **MISSING** | `env: FAAS_SALES_ENABLED=0` | preview |

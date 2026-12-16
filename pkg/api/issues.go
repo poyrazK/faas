@@ -96,8 +96,12 @@ type Issue struct {
 // in the standard 24-hour inbox window.
 type IssueImpactSummary struct {
 	IdentifiedCustomers int64 `json:"identified_customers"`
-	ObservedEvents      int64 `json:"observed_events"`
-	UnattributedEvents  int64 `json:"unattributed_events"`
+	// IdentifiedUsers counts the distinct end users of verified customers,
+	// known by the digest of a JWT rule's sub (ADR-20261209093623). It
+	// counts only occurrences whose request was audited.
+	IdentifiedUsers    int64 `json:"identified_users,omitempty"`
+	ObservedEvents     int64 `json:"observed_events"`
+	UnattributedEvents int64 `json:"unattributed_events"`
 	// UnknownHTTPBatches is the number of legacy HTTP records whose original
 	// folded weight was not stored. ObservedEvents is then a lower bound.
 	UnknownHTTPBatches int64 `json:"unknown_http_batches,omitempty"`
@@ -189,6 +193,32 @@ type IssueOccurrence struct {
 	DebugRequestID           string                    `json:"debug_request_id,omitempty"`
 	Attribution              string                    `json:"attribution"`
 	GroupingExplanation      *IssueGroupingExplanation `json:"grouping_explanation,omitempty"`
+	// RuntimeLogs are the instance's last log lines before a runtime failure
+	// (ADR-20261215205834). Only occurrence detail carries them; webhooks,
+	// Slack and email never do.
+	RuntimeLogs *IssueRuntimeLogs `json:"runtime_logs,omitempty"`
+}
+
+// Runtime log evidence states.
+const (
+	IssueRuntimeLogsPending  = "pending"
+	IssueRuntimeLogsAttached = "attached"
+	IssueRuntimeLogsNone     = "none"
+)
+
+// IssueRuntimeLogs is a runtime occurrence's log evidence: pending until the
+// archive is read, then attached with lines, or none when nothing was
+// archived in time.
+type IssueRuntimeLogs struct {
+	Status string                `json:"status"`
+	Lines  []IssueRuntimeLogLine `json:"lines"`
+}
+
+// IssueRuntimeLogLine is one redacted line, oldest first.
+type IssueRuntimeLogLine struct {
+	At     time.Time `json:"at"`
+	Stream string    `json:"stream"`
+	Line   string    `json:"line"`
 }
 
 // IssueGroupingFrame is canonical evidence selected from an occurrence's frames.
@@ -237,6 +267,7 @@ type IssueImpact struct {
 	WindowStart         time.Time `json:"window_start"`
 	WindowEnd           time.Time `json:"window_end"`
 	IdentifiedCustomers int64     `json:"identified_customers"`
+	IdentifiedUsers     int64     `json:"identified_users,omitempty"`
 	ObservedEvents      int64     `json:"observed_events"`
 	UnattributedEvents  int64     `json:"unattributed_events"`
 	UnknownHTTPBatches  int64     `json:"unknown_http_batches,omitempty"`

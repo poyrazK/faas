@@ -185,6 +185,7 @@ from .release_context import (
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
+    current_gregale_customer,
     current_gregale_release,
     current_gregale_request_deadline,
     gregale_request_time_remaining_ms,
@@ -202,7 +203,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.1.4"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not
@@ -343,6 +344,7 @@ __all__ = (
     "GregaleReleaseTransport",
     "AsyncGregaleReleaseTransport",
     "current_gregale_release",
+    "current_gregale_customer",
     "with_gregale_release",
     "verify_webhook",
     "VerifiedWebhook",

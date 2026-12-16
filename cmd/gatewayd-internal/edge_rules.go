@@ -1644,6 +1644,7 @@ func compileJWTRules(storeRules []state.EdgeRule) ([]gateway.EdgeRuleJWTResolved
 			Algorithms:                     algCopy,
 			RequiredClaims:                 claimsCopy,
 			PlatformTenantExternalRefClaim: action.PlatformTenantExternalRefClaim,
+			PlatformTenantUnresolved:       action.PlatformTenantUnresolved,
 			MCP:                            action.MCP,
 			RequireExp:                     action.RequireExp,
 		})

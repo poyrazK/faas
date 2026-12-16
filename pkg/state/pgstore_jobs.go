@@ -1181,6 +1181,13 @@ func (s *PgStore) JobRunReplayFailed(ctx context.Context, sourceRunID, accountID
 		}
 		fanned = append(fanned, created)
 	}
+	sourceIndexes := make([]int32, len(failed))
+	for i, task := range failed {
+		sourceIndexes[i] = int32(task.TaskIndex) //nolint:gosec // task indexes are bounded by tasks per run
+	}
+	if err := replayJobPrefixRunTx(ctx, tx, sourceRunID, run.ID, sourceIndexes); err != nil {
+		return JobRun{}, nil, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, err
 	}
@@ -1244,7 +1251,9 @@ func (s *PgStore) JobRunCreateScheduledOccurrence(ctx context.Context, jobID, sc
 
 	status, reason, blocker := "queued", "", ""
 	if options.Disposition != "" {
-		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" {
+		// skipped_overlap is decided by the caller for prefix jobs, whose
+		// listings the store's overlap check cannot see (ADR-20261211103408).
+		if options.Disposition != "coalesced" && options.Disposition != "missed_deadline" && options.Disposition != "skipped_overlap" {
 			return JobRun{}, false, ErrInvalidArgument
 		}
 		status, reason = options.Disposition, options.Reason

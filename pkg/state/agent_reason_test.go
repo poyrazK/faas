@@ -80,7 +80,7 @@ func exerciseAgentRequestReason(t *testing.T, store contractTestStore) {
 			t.Fatalf("RecordAgentActivity: %v", err)
 		}
 	}
-	rows, err := store.ListAgentActivity(ctx, key.ID, time.Now().Add(-time.Hour), state.AgentActivityCursor{}, 10)
+	rows, err := store.ListAgentActivity(ctx, key.ID, time.Now().Add(-time.Hour), state.AgentActivityCursor{}, 10, 0)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("activity = %+v, %v", rows, err)
 	}

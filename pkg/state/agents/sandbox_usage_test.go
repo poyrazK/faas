@@ -6,6 +6,7 @@ package agents_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -52,6 +53,10 @@ func TestSandboxUsageRecord(t *testing.T) {
 		t.Fatal("the final record was not kept, or was replaced")
 	}
 	got, found, err := s.SandboxSessionUsage(ctx, account, sb.ID)
+	if err == nil && found && got.UpdatedAt.IsZero() {
+		t.Fatal("the record carries no updated_at")
+	}
+	got.UpdatedAt = time.Time{}
 	if err != nil || !found || got != usage(150_000, true) {
 		t.Fatalf("usage = %+v %v %v", got, found, err)
 	}
@@ -95,6 +100,7 @@ func TestSandboxUsageSumsAcrossResumes(t *testing.T) {
 	want := func(u agents.SandboxUsage) {
 		t.Helper()
 		got, found, err := s.SandboxSessionUsage(ctx, account, sb.ID)
+		got.UpdatedAt = time.Time{}
 		if err != nil || !found || got != u {
 			t.Fatalf("usage = %+v %v %v, want %+v", got, found, err, u)
 		}
