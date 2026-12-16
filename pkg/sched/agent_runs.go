@@ -54,6 +54,11 @@ type AgentRunConfig struct {
 	// SandboxLayerKey is the platform sandbox layer (drive1) sandbox
 	// sessions boot with (ADR-20261027090013 §2); empty: no sessions.
 	SandboxLayerKey string
+	// SandboxEphemeralDetach keeps an ephemeral session's VM without a task
+	// for a reattach when its stream is lost, and accepts that reattach, as
+	// for a persistent one (ADR-20261122132055 amendment "adoption across a
+	// vmmd restart", step 3; FAAS_SANDBOX_EPHEMERAL_DETACH).
+	SandboxEphemeralDetach bool
 	// SandboxSnapshots restores sessions from a warm snapshot of their node,
 	// drives, machine shape and network mode, captured after that shape's
 	// first cold-booted session there ends (ADR-20261027090013 §12). Off:

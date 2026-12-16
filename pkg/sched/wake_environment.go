@@ -114,14 +114,38 @@ func (e *Engine) resolveWakeEnvironmentForDeployment(ctx context.Context, appID 
 		}
 		return selected, fmt.Errorf("sched: wake environment: deployment: %w", err)
 	}
-	selected.app, err = state.ResolveAppForDeployment(ctx, e.store, selected.app, selected.deployment)
-	if err == nil {
-		selected.owner, err = e.runtimeScalingStateForDeployment(ctx, selected.app, selected.deployment)
-	}
+	selected.app, selected.owner, err = e.resolveWakePolicy(ctx, selected.app, selected.deployment)
 	if err != nil {
 		return selected, fmt.Errorf("sched: wake environment: deployed policy: %w", err)
 	}
 	return selected, nil
+}
+
+// resolveWakePolicy overlaps two store reads after selecting the deployment.
+// Settings can change resource limits but never the account, app or deployment
+// IDs used by the scaling query. Both reads finish before admission. A retired
+// deployment or invalid policy still takes precedence over a scaling error.
+func (e *Engine) resolveWakePolicy(ctx context.Context, app state.App, dep state.Deployment) (state.App, state.RuntimeScalingState, error) {
+	var (
+		resolved              state.App
+		scaling               state.RuntimeScalingState
+		policyErr, scalingErr error
+	)
+	scaleCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	concurrently(
+		func() {
+			resolved, policyErr = state.ResolveAppForDeployment(ctx, e.store, app, dep)
+			if policyErr != nil {
+				cancel()
+			}
+		},
+		func() { scaling, scalingErr = e.runtimeScalingStateForDeployment(scaleCtx, app, dep) },
+	)
+	if policyErr != nil {
+		return state.App{}, state.RuntimeScalingState{}, policyErr
+	}
+	return resolved, scaling, scalingErr
 }
 
 func checkWakeEnvironmentDeployment(ctx context.Context, appID, deploymentID string) error {

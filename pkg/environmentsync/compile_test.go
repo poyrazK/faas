@@ -541,3 +541,53 @@ func TestCompileUnchangedBuildReuseRequiresIsolatedReviewedContext(t *testing.T)
 		})
 	}
 }
+
+func TestCompileJobScheduleInputPrefix(t *testing.T) {
+	prefixed := func(p api.EnvironmentJobInputPrefix) api.EnvironmentDefinition {
+		d := definition()
+		w := d.Workloads["api"]
+		w.Runtime = json.RawMessage(`{"execution_mode":"job"}`)
+		w.Schedule = &api.EnvironmentJobSchedule{Cron: "0 3 * * *", InputPrefix: &p}
+		d.Workloads["api"] = w
+		return d
+	}
+	compiled, err := Compile(prefixed(api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "in/", Include: []string{"**/*.jpg"},
+		SkipIfExists: "thumbs/{key}", OutputPrefix: "thumbs/", Incremental: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := compiled.Definition.Workloads["api"].Schedule.InputPrefix
+	if got == nil || got.PerTask != 1 || got.Bucket != "uploads" || got.Scope != compiled.Definition.Environment || !got.Incremental {
+		t.Fatalf("input_prefix was not normalized: %+v", got)
+	}
+	explicit, err := Compile(prefixed(api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "in/", Include: []string{"**/*.jpg"},
+		SkipIfExists: "thumbs/{key}", OutputPrefix: "thumbs/", Incremental: true, PerTask: 1}))
+	if err != nil || explicit.Digest != compiled.Digest {
+		t.Fatalf("per_task 1 and an omitted per_task must plan the same: %v", err)
+	}
+	changed, err := Compile(prefixed(api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "other/"}))
+	if err != nil || changed.Digest == compiled.Digest {
+		t.Fatalf("a changed prefix must change the reviewed digest: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		in   api.EnvironmentJobInputPrefix
+	}{
+		{name: "missing bucket", in: api.EnvironmentJobInputPrefix{}},
+		{name: "invalid bucket", in: api.EnvironmentJobInputPrefix{Bucket: "Uploads"}},
+		{name: "invalid workload", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Workload: "Not A Slug"}},
+		{name: "undeclared workload", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Workload: "ingestr"}},
+		{name: "invalid scope", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Scope: "__all__"}},
+		{name: "leading slash", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "/in"}},
+		{name: "dot segment", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Prefix: "in/../x"}},
+		{name: "bad glob", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", Include: []string{"[a"}}},
+		{name: "bad template", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", SkipIfExists: "{key}"}},
+		{name: "per_task too large", in: api.EnvironmentJobInputPrefix{Bucket: "uploads", PerTask: api.JobPrefixMaxObjectsPerTask + 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Compile(prefixed(tc.in)); err == nil {
+				t.Fatal("invalid input_prefix was accepted")
+			}
+		})
+	}
+}

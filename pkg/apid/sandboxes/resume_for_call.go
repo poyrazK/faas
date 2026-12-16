@@ -108,6 +108,14 @@ func (h *Handler) resumeFor(ctx context.Context, acct state.Account, sandboxID s
 		if errors.Is(err, agentstore.ErrSandboxPlanNoPersistent) {
 			return CallState{}, ErrResumePlan
 		}
+		if errors.Is(err, agentstore.ErrSandboxVolumeVersionBehind) {
+			// A named volume's newer copy went with a lost node: only the
+			// owner accepts the older one (ADR-20261209094558 amendment 1),
+			// so the session stays paused with the refusal as its outcome and
+			// is not asked again within implicitResumeEvery.
+			h.implicitResumes.record(sb.ID, h.now())
+			return CallState{State: sb.State}, nil
+		}
 		if err != nil {
 			return CallState{}, err
 		}

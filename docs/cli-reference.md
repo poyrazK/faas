@@ -5778,7 +5778,7 @@ Covers budget, throttle, retry, circuit-breaker and async-route policy. --config
 
 Add an edge rule
 
-`gregale edge rule create --app <slug> --kind <KIND> --match-host <HOST> [--match-path <PATH>] [--match-method <METHOD>] [--match-header <Name=Value>] [--priority <N>] [--enabled[=true|false]] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--route-target-slug <slug>] [--cache-max-age-seconds <N>] [--cache-stale-while-revalidate-seconds <N>] [--budget-ms <MS>] [--retry-max-attempts <N>] [--circuit-failure-threshold <RATIO>] [--circuit-open-seconds <N>] [--respond-status <CODE>] [--respond-body <JSON>] [--ip-allow <CIDR>] [--ip-deny <CIDR>] [--geo-allow <CC>] [--geo-deny <CC>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--match <JSON|@FILE|->] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--cache-methods <METHOD>]... [--cache-vary-on <HEADER>]... [--cors-allow-header <HEADER>]... [--cors-allow-method <METHOD>]... [--cors-allow-origin <ORIGIN>]... [--cors-expose-header <HEADER>]... [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--headers-request-add <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-request-set <NAME:VALUE>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--headers-response-set <NAME:VALUE>]... [--jwt-algorithm <ALG>]... [--jwt-audience <AUDIENCE>]... [--jwt-require-exp] [--jwt-required-claim <NAME=VALUE>]... [--name <NAME>] [--redirect-header <NAME:VALUE>]...`
+`gregale edge rule create --app <slug> --kind <KIND> --match-host <HOST> [--match-path <PATH>] [--match-method <METHOD>] [--match-header <Name=Value>] [--priority <N>] [--enabled[=true|false]] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--route-target-slug <slug>] [--cache-max-age-seconds <N>] [--cache-stale-while-revalidate-seconds <N>] [--budget-ms <MS>] [--retry-max-attempts <N>] [--circuit-failure-threshold <RATIO>] [--circuit-open-seconds <N>] [--respond-status <CODE>] [--respond-body <JSON>] [--ip-allow <CIDR>] [--ip-deny <CIDR>] [--geo-allow <CC>] [--geo-deny <CC>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--jwt-platform-tenant-unresolved <reject|pass>] [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--match <JSON|@FILE|->] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--cache-methods <METHOD>]... [--cache-vary-on <HEADER>]... [--cors-allow-header <HEADER>]... [--cors-allow-method <METHOD>]... [--cors-allow-origin <ORIGIN>]... [--cors-expose-header <HEADER>]... [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--headers-request-add <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-request-set <NAME:VALUE>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--headers-response-set <NAME:VALUE>]... [--jwt-algorithm <ALG>]... [--jwt-audience <AUDIENCE>]... [--jwt-require-exp] [--jwt-required-claim <NAME=VALUE>]... [--name <NAME>] [--redirect-header <NAME:VALUE>]...`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5842,6 +5842,7 @@ Add an edge rule
 | `--cors-allow-credentials` | kind=cors: allow credentials |  |
 | `--cors-max-age-seconds <SECONDS>` | kind=cors: preflight max age |  |
 | `--jwt-platform-tenant-external-ref-claim <CLAIM>` | kind=jwt: claim containing the platform tenant external reference |  |
+| `--jwt-platform-tenant-unresolved <reject|pass>` | kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant |  |
 | `--limit-max-body-bytes <BYTES>` | kind=limit: buffered body cap (required; 1..25 MiB) |  |
 | `--limit-max-body-bytes-streaming <BYTES>` | kind=limit: streaming body cap (0 inherits buffered cap) |  |
 | `--throttle-jwt-claim <CLAIM>` | kind=throttle: JWT claim when key-by is jwt_claim |  |
@@ -5914,7 +5915,7 @@ Show one edge rule
 
 Update one edge rule
 
-`gregale edge rule update [--app <SLUG>] [--match-host <HOST>] [--match-path <PATH>] [--match-method <METHOD>]... [--match-header <NAME=VALUE>]... [--clear-match-headers] [--priority <N>] [--enable] [--disable] [--kind <KIND>] [--route-target-slug <SLUG>] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--redirect-header <NAME:VALUE>]... [--headers-request-add <NAME:VALUE>]... [--headers-request-set <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-set <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--cors-allow-origin <ORIGIN>]... [--cors-allow-method <METHOD>]... [--cors-allow-header <HEADER>]... [--cors-expose-header <HEADER>]... [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--jwt-audience <AUDIENCE>]... [--jwt-algorithm <ALG>]... [--jwt-required-claim <NAME=VALUE>]... [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--ip-allow <CIDR>]... [--ip-deny <CIDR>]... [--geo-allow <CC>]... [--geo-deny <CC>]... [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-max-age-seconds <SECONDS>] [--cache-stale-while-revalidate-seconds <SECONDS>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--cache-vary-on <HEADER>]... [--cache-methods <METHOD>]... [--budget-ms <MS>] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-max-attempts <N>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-failure-threshold <RATIO>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-open-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--respond-status <CODE>] [--respond-body <JSON>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--match <JSON|@FILE|->] [--clear-match] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--clear-penalty] [--clear-expiry] [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--jwt-require-exp] [--name <NAME>] <id>`
+`gregale edge rule update [--app <SLUG>] [--match-host <HOST>] [--match-path <PATH>] [--match-method <METHOD>]... [--match-header <NAME=VALUE>]... [--clear-match-headers] [--priority <N>] [--enable] [--disable] [--kind <KIND>] [--route-target-slug <SLUG>] [--rewrite-from <PATH>] [--rewrite-to <PATH>] [--redirect-status <CODE>] [--redirect-to <URL>] [--template] [--redirect-header <NAME:VALUE>]... [--headers-request-add <NAME:VALUE>]... [--headers-request-set <NAME:VALUE>]... [--headers-request-remove <NAME>]... [--headers-response-add <NAME:VALUE>]... [--headers-response-set <NAME:VALUE>]... [--headers-response-remove <NAME>]... [--cors-allow-origin <ORIGIN>]... [--cors-allow-method <METHOD>]... [--cors-allow-header <HEADER>]... [--cors-expose-header <HEADER>]... [--cors-allow-credentials] [--cors-max-age-seconds <SECONDS>] [--jwt-issuer <ISSUER>] [--jwt-jwks-url <URL>] [--jwt-audience <AUDIENCE>]... [--jwt-algorithm <ALG>]... [--jwt-required-claim <NAME=VALUE>]... [--jwt-platform-tenant-external-ref-claim <CLAIM>] [--jwt-platform-tenant-unresolved <reject|pass>] [--ip-allow <CIDR>]... [--ip-deny <CIDR>]... [--geo-allow <CC>]... [--geo-deny <CC>]... [--limit-max-body-bytes <BYTES>] [--limit-max-body-bytes-streaming <BYTES>] [--throttle-requests-per-second <RPS>] [--throttle-burst <N>] [--throttle-key-by <KEY>] [--throttle-jwt-claim <CLAIM>] [--throttle-max-keys-per-rule <N>] [--throttle-missing-key-policy <POLICY>] [--throttle-key-field <FIELD>] [--throttle-count-status <CODE>] [--cache-max-age-seconds <SECONDS>] [--cache-stale-while-revalidate-seconds <SECONDS>] [--cache-stale-if-error-seconds <SECONDS>] [--cache-refresh-only-when-awake] [--cache-vary-on <HEADER>]... [--cache-methods <METHOD>]... [--budget-ms <MS>] [--total-deadline-ms <MS>] [--budget-allow-override-header <HEADER>] [--retry-max-attempts <N>] [--retry-allow-non-idempotent] [--retry-min-remaining-ms <MS>] [--retry-backoff-ms <MS>] [--retry-budget-percent <PERCENT>] [--retry-budget-min-retries <N>] [--circuit-failure-threshold <RATIO>] [--circuit-min-requests <N>] [--circuit-window-seconds <SECONDS>] [--circuit-open-seconds <SECONDS>] [--circuit-max-open-seconds <SECONDS>] [--maintenance-retry-after-seconds <SECONDS>] [--maintenance-message <TEXT>] [--respond-status <CODE>] [--respond-body <JSON>] [--on-success-webhook <ID>] [--on-failure-webhook <ID>] [--async-max-attempts <N>] [--async-retry-base-seconds <N>] [--async-retry-max-seconds <N>] [--async-retry-jitter-seconds <N>] [--async-max-age-seconds <N>] [--waf-mode <MODE>] [--waf-paranoia-level <N>] [--waf-anomaly-threshold <N>] [--waf-exclude-rules <IDS>] [--waf-inspect-body-bytes <BYTES>] [--waf-graphql-paths <PATHS>] [--challenge-difficulty <BITS>] [--challenge-pass-ttl <SECONDS>] [--challenge-max-difficulty <BITS>] [--validate-schema <JSON|@FILE|->] [--validate-mode <MODE>] [--validate-content-type <TYPE>] [--validate-max-body-bytes <N>] [--validate-apply-while-streaming] [--validate-reject-unknown-fields] [--validate-path-template <TEMPLATE>] [--validate-path-schema <JSON|@FILE|->] [--validate-query-schema <JSON|@FILE|->] [--validate-headers-schema <JSON|@FILE|->] [--match <JSON|@FILE|->] [--clear-match] [--mode <MODE>] [--penalty-for <DURATION>] [--penalty-after <N>] [--penalty-within <DURATION>] [--clear-penalty] [--clear-expiry] [--description <TEXT>] [--expires-at <RFC3339>] [--expires-in <DURATION>] [--jwt-require-exp] [--name <NAME>] <id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -5953,6 +5954,7 @@ Update one edge rule
 | `--jwt-algorithm <ALG>` | kind=jwt: allowed signing algorithm (repeatable) |  |
 | `--jwt-required-claim <NAME=VALUE>` | kind=jwt: required claim (repeatable) |  |
 | `--jwt-platform-tenant-external-ref-claim <CLAIM>` | kind=jwt: claim containing the platform tenant external reference |  |
+| `--jwt-platform-tenant-unresolved <reject|pass>` | kind=jwt: reject (default) or pass a verified token whose customer claim names no tenant |  |
 | `--ip-allow <CIDR>` | kind=ip: allowed CIDR (repeatable) |  |
 | `--ip-deny <CIDR>` | kind=ip: denied CIDR (repeatable) |  |
 | `--geo-allow <CC>` | kind=geo: allowed country code (repeatable) |  |
@@ -8513,6 +8515,9 @@ gregale ai usage <integration-id> --date 2026-10-11
 gregale ai policy <integration-id> --user-daily-tokens 200000 --user-daily-cost 2
 gregale ai users <integration-id> --limit 20
 gregale ai users export <integration-id> --since 2026-10-01 > ai-users.csv
+gregale ai customers <integration-id> --customer ref:acme
+gregale ai policy <integration-id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <integration-id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
 gregale ai catalog openai --model gpt-4o-mini
 gregale ai routes create --name chat --format openai --target <openai-id> --target <anthropic-id>:claude-sonnet-4
 gregale ai routes canary <route-id> --position 2 --percent 10 --max-latency-increase 50
@@ -8667,6 +8672,36 @@ Show or change per-tag daily cost limits (unchanged limits are kept)
 | `--remove <TAG>` | remove a tag&#39;s limit (repeat) |  |
 | `--clear` | remove every limit before applying --set |  |
 
+### ai customer-limit
+
+get · set
+
+#### ai customer-limit get
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit get [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
+#### ai customer-limit set
+
+Show or change customers&#39; own daily AI limits
+
+`gregale ai customer-limit set [--set <SPEC>] [--remove <CUSTOMER>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--set <SPEC>` | give a customer its own UTC-day limit: CUSTOMER:tokens=N or CUSTOMER:cost=USD (repeat) |  |
+| `--remove <CUSTOMER>` | remove a customer&#39;s own limits: tenant UUID or ref:EXTERNAL_REF (repeat) |  |
+
+A customer&#39;s own limit replaces the integration&#39;s --customer-daily-tokens or --customer-daily-cost; unchanged kinds are kept.
+
 ### ai app-limit
 
 Set or clear one app&#39;s own daily AI token limit
@@ -8786,7 +8821,7 @@ Flags you omit keep their values. The timeout bounds the wait for a response&#39
 
 Set the AI provider and token or cost limits
 
-`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
+`gregale ai policy [--provider <PROVIDER>] [--daily-tokens <N>] [--daily-cost <USD>] [--monthly-cost <USD>] [--request-log <on|off>] [--request-log-content <on|off>] [--user-daily-tokens <N>] [--user-daily-cost <USD>] [--customer-daily-tokens <N>] [--customer-daily-cost <USD>] [--log-export <on|off>] [--allow-unmetered <on|off>] [--prompt-cache <on|off>] [--trace-max-calls <N>] [--trace-max-cost <USD>] [--trace-max-repeated-tool-calls <N>] [--online-eval-percent <N>] [--online-eval-judge <ID>] [--online-eval-model <MODEL>] [--online-eval-rubric <TEXT>] [--quality-alerts <on|off>] [--semantic-cache <on|off>] [--semantic-threshold <N>] [--semantic-embedding-integration <ID>] [--semantic-embedding-model <MODEL>] [--semantic-share-users <on|off>] <integration-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -8798,6 +8833,8 @@ Set the AI provider and token or cost limits
 | `--request-log-content <on|off>` | also keep the first 32 KiB of each logged call&#39;s bodies for 3 days | one of `on` · `off` |
 | `--user-daily-tokens <N>` | each end user&#39;s UTC-day token limit (X-Gregale-AI-User), or none |  |
 | `--user-daily-cost <USD>` | each end user&#39;s UTC-day cost limit in USD, or none |  |
+| `--customer-daily-tokens <N>` | each customer&#39;s UTC-day token limit, or none |  |
+| `--customer-daily-cost <USD>` | each customer&#39;s UTC-day cost limit in USD, or none |  |
 | `--log-export <on|off>` | send each app call&#39;s metadata to the app&#39;s log drains | one of `on` · `off` |
 | `--allow-unmetered <on|off>` | let through calls the gateway cannot meter (realtime client secrets, vector stores, fine-tuning), outside the caps | one of `on` · `off` |
 | `--prompt-cache <on|off>` | add prompt-cache breakpoints to Claude requests that carry none: after a repeated system prompt or tools, and after a continuing conversation | one of `on` · `off` |
@@ -8936,6 +8973,20 @@ Show one UTC day of usage by end user, or export a day range
 | `--format <csv|ndjson>` | export format | one of `csv` · `ndjson` |
 
 End users come from the X-Gregale-AI-User header, most expensive first.
+
+### ai customers
+
+Show one UTC day of usage by customer (platform tenant)
+
+`gregale ai customers [--date <YYYY-MM-DD>] [--customer <CUSTOMER>] [--limit <N>] <integration-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--date <YYYY-MM-DD>` | UTC day within the last 90 days |  |
+| `--customer <CUSTOMER>` | show only this customer: tenant UUID or ref:EXTERNAL_REF |  |
+| `--limit <N>` | customers to show, 1 to 1000 |  |
+
+Customers come from the X-Gregale-AI-Customer header, most expensive first.
 
 ### ai routes
 
@@ -11540,7 +11591,7 @@ Create a receiver; omitted signing secret is generated and shown once
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | HTTPS receiver URL | required |
-| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | distinct account event (repeatable) | required; one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
 | `--from-stdin` | read the signing secret from stdin; mutually exclusive with --secret |  |
 | `--retry-policy <POLICY>` | delivery retry policy | one of `default` · `aggressive` · `none` |
@@ -11549,8 +11600,8 @@ Create a receiver; omitted signing secret is generated and shown once
 Examples:
 
 ```sh
-gregale webhook account create --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
-gregale webhook account create --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
+gregale webhook account add --target-url https://ops.example.com/hooks --event deployment.live --event deployment.failed
+gregale webhook account add --target-url https://agents.example.com/hooks --event sandbox.job.finished --event sandbox.ended
 ```
 
 Account events are release, Run and sandbox events (sandbox.ready, sandbox.paused, sandbox.resumed, sandbox.ended, sandbox.job.finished, sandbox.action.finished, sandbox.recording.finished); a filter names up to 24.
@@ -11570,7 +11621,7 @@ Update a receiver
 | Flag | Meaning | |
 |---|---|---|
 | `--target-url <URL>` | replacement HTTPS receiver URL |  |
-| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
+| `--event <EVENT>` | replacement account event filter (repeatable) | one of `deployment.live` · `deployment.failed` · `rollout.completed` · `rollout.aborted` · `environment.gitops.changed` · `agent.approval.requested` · `agent.approval.approved` · `agent.approval.denied` · `agent.connection.paused` · `execution.finished` · `execution.budget.threshold` · `execution.pipeline.finished` · `sandbox.ready` · `sandbox.paused` · `sandbox.resumed` · `sandbox.ended` · `sandbox.job.finished` · `sandbox.action.finished` · `sandbox.recording.finished` |
 | `--enable` | enable the receiver; mutually exclusive with --disable |  |
 | `--disable` | disable the receiver; mutually exclusive with --enable |  |
 | `--secret <VALUE>` | signing secret (prefer --from-stdin) |  |
@@ -11766,6 +11817,609 @@ Break down past requests by route, country, referrer or status
 Inspect requests, traces, issues, profiles and regressions
 
 `gregale debug [<subcommand>] [flags] <slug> [<request-id>]`
+
+### debug issue
+
+Group failures into issues and track ownership and resolution
+
+`gregale debug issue [releases|token|impact-alert|ownership-rule|frequency|lifecycle-alert|compound-alert|source-map|list|get|assign|resolve|reopen|ignore|merge|split|tickets|links|teams|codeowners|views|delete|update] [--app <SLUG>] [--release <UUID>] [--state <STATE>] [--env <ENV>] [--cursor <CURSOR>] [--release-cursor <CURSOR>] [--activity-cursor <CURSOR>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--tag <KEY=VALUE>] [--min-customers <N>] [--since <RFC3339>] [--until <RFC3339>] [--name <NAME>] [--expires-in <D>] [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug |  |
+| `--release <UUID>` | fixed or token-bound deployment (also --deployment) |  |
+| `--state <STATE>` | filter issue state |  |
+| `--env <ENV>` | environment filter (also --environment) |  |
+| `--cursor <CURSOR>` | issue-list or occurrence cursor |  |
+| `--release-cursor <CURSOR>` | release history cursor |  |
+| `--activity-cursor <CURSOR>` | activity history cursor |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` | list filter me, unassigned, or account UUID; assignment owner UUID |  |
+| `--sort <ORDER>` | list order: recent or impact by verified customers in 24h |  |
+| `--tag <KEY=VALUE>` | allowed operational tag filter over retained occurrences in 24h |  |
+| `--min-customers <N>` | issue list threshold, or impact-alert policy threshold (0 disables) |  |
+| `--since <RFC3339>` | impact window start |  |
+| `--until <RFC3339>` | ignore until |  |
+| `--name <NAME>` | credential name |  |
+| `--expires-in <D>` | credential lifetime |  |
+| `--rules-file <PATH>` | ownership-rules JSON policy file to replace rules; use - for stdin |  |
+
+Examples:
+
+```sh
+gregale debug issue list --app my-api
+gregale debug issue list --app my-api --assignee me
+gregale debug issue list --app my-api --assignee unassigned
+gregale debug issue list --app my-api --sort impact
+gregale debug issue impact-alert --app my-api --min-customers 5
+gregale debug issue ownership-rules --app my-api
+gregale debug issue ownership-rules --app my-api --rules-file issue-routing.json
+gregale debug issue get ISSUE_ID --app my-api
+gregale debug issue resolve ISSUE_ID --app my-api --release DEPLOYMENT_ID
+```
+
+#### debug issue releases
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases <compare>`
+
+##### debug issue releases compare
+
+Compare observed request health and Issues across deployments
+
+`gregale debug issue releases compare --app <SLUG> --baseline <UUID> --candidate <UUID> [--environment <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--baseline <UUID>` |  | required |
+| `--candidate <UUID>` |  | required |
+| `--environment <NAME>` |  |  |
+
+#### debug issue token
+
+create · revoke · list
+
+`gregale debug issue token <create|revoke|list>`
+
+##### debug issue token create
+
+Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+
+`gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--release <UUID|vN>` | deployment UUID or vN the credential is bound to (also --deployment) | required |
+| `--name <NAME>` | token name (default issues) |  |
+| `--expires-in <D>` | token lifetime, at most 90 days (default 24h) |  |
+| `--env <ENV>` | project release environment (alias --env; default application) (also --environment) |  |
+
+##### debug issue token revoke
+
+Revoke an ingest credential
+
+`gregale debug issue token revoke --app <SLUG> <token-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue token list
+
+List ingest credentials
+
+`gregale debug issue token list --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue impact-alert
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert [get|set] --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert get
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert get --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+##### debug issue impact-alert set
+
+Read or configure customer-impact alert threshold
+
+`gregale debug issue impact-alert set --app <SLUG>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+
+#### debug issue ownership-rule
+
+get · set
+
+`gregale debug issue ownership-rule <get|set>`
+
+##### debug issue ownership-rule get
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+##### debug issue ownership-rule set
+
+Read or replace automatic assignment rules
+
+`gregale debug issue ownership-rule set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON policy file to replace rules; use - for stdin |  |
+
+#### debug issue frequency
+
+get · set
+
+`gregale debug issue frequency <get|set>`
+
+##### debug issue frequency get
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency get --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+##### debug issue frequency set
+
+Read or replace event-rate alert rules
+
+`gregale debug issue frequency set --app <SLUG> [--rules-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--rules-file <PATH>` | JSON {&#34;rules&#34;: [...]} to replace the rules; use - for stdin |  |
+
+#### debug issue lifecycle-alert
+
+Read, save or preview new-issue/regression alert filters
+
+`gregale debug issue lifecycle-alert [get|set] --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert get
+
+Read the alert filters
+
+`gregale debug issue lifecycle-alert get --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+
+##### debug issue lifecycle-alert set
+
+Save the alert filters
+
+`gregale debug issue lifecycle-alert set --app <SLUG> [--environments <ENVS>] [--cooldown-seconds <N>] [--expected-revision <N>] [--issue <UUID>] [--event <EVENT>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--environments <ENVS>` | comma-separated exact names; empty means all |  |
+| `--cooldown-seconds <N>` | shared cooldown; zero disables throttling |  |
+| `--expected-revision <N>` | required when saving |  |
+| `--issue <UUID>` | existing issue for draft preview |  |
+| `--event <EVENT>` | created or regressed for preview |  |
+| `--dry-run` | show the alerts the draft filters would send without saving them |  |
+
+#### debug issue compound-alert
+
+Manage and preview shared-window event and customer conditions
+
+`gregale debug issue compound-alert [get|set|delete] --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert get
+
+Read the compound rules
+
+`gregale debug issue compound-alert get --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+##### debug issue compound-alert set
+
+Save a compound rule
+
+`gregale debug issue compound-alert set --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+| `--dry-run` | preview the rule against retained events without saving it |  |
+
+##### debug issue compound-alert delete
+
+Remove a compound rule
+
+`gregale debug issue compound-alert delete --app <SLUG> [--key <KEY>] [--env <NAME>] [--minimum-events <N>] [--minimum-customers <N>] [--window-seconds <N>] [--cooldown-seconds <N>] [--enabled[=true|false]] [--expected-revision <N>] [--issue <UUID>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` | stable rule key |  |
+| `--env <NAME>` | exact environment; empty matches all (also --environment) |  |
+| `--minimum-events <N>` | event threshold in the shared window |  |
+| `--minimum-customers <N>` | verified distinct customer threshold in the shared window |  |
+| `--window-seconds <N>` |  |  |
+| `--cooldown-seconds <N>` |  |  |
+| `--enabled[=true|false]` | use --enabled=false to disable a saved rule | one of `true` · `false` |
+| `--expected-revision <N>` | required for save/remove |  |
+| `--issue <UUID>` | existing issue for an unsaved preview |  |
+
+#### debug issue source-map
+
+Publish, inspect or retire deployment mapping artifacts
+
+`gregale debug issue source-map [get|publish|retire] --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map get
+
+Show a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map get --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map publish
+
+Publish a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map publish --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+##### debug issue source-map retire
+
+Retire a deployment&#39;s mapping artifact
+
+`gregale debug issue source-map retire --app <SLUG> --deployment <UUID> [--directory <PATH>] [--manifest-file <PATH>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--deployment <UUID>` |  | required |
+| `--directory <PATH>` | deployed directory corresponding to the build scan root |  |
+| `--manifest-file <PATH>` | portable source-map manifest file |  |
+
+#### debug issue list
+
+List grouped issues
+
+`gregale debug issue list --app <SLUG> [--all] [--limit <N>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--all` | follow every page |  |
+| `--limit <N>` | stop after N issues, following pages as needed |  |
+
+#### debug issue get
+
+Read evidence and release history
+
+`gregale debug issue get --app <SLUG> [--interactive] [--since <TIME|DURATION>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | browse issues by state and order, then inspect one |  |
+| `--since <TIME|DURATION>` | evidence window start, such as 7d (default: last 24h) |  |
+
+Examples:
+
+```sh
+gregale debug issue get --app my-api --interactive
+gregale debug issue get --app <SLUG> <issue-id>
+```
+
+#### debug issue assign
+
+Assign an issue to an account or team
+
+`gregale debug issue assign --app <SLUG> [--interactive] [--team <UUID>] [--assignee <UUID>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue, assign to yourself or unassign, and confirm ownership |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <UUID>` | owner account UUID (empty unassigns) |  |
+
+Examples:
+
+```sh
+gregale debug issue assign --app my-api --interactive
+```
+
+#### debug issue resolve
+
+Resolve in a deployment
+
+`gregale debug issue resolve --app <SLUG> [--interactive] [--release <UUID|vN>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and fixing release, then confirm resolution |  |
+| `--release <UUID|vN>` | fixing deployment UUID or vN revision (required unless interactive) (also --deployment) |  |
+
+Examples:
+
+```sh
+gregale debug issue resolve --app my-api --interactive
+```
+
+#### debug issue reopen
+
+Reopen an issue
+
+`gregale debug issue reopen --app <SLUG> [--interactive] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose a resolved or ignored issue, review its state, and confirm reopening |  |
+
+Examples:
+
+```sh
+gregale debug issue reopen --app my-api --interactive
+```
+
+#### debug issue ignore
+
+Ignore until a timestamp
+
+`gregale debug issue ignore --app <SLUG> [--interactive] [--until <RFC3339>] [<issue-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--interactive` | choose an open issue and duration, then confirm expiry |  |
+| `--until <RFC3339>` | ignore until RFC3339 (required unless interactive) |  |
+
+Examples:
+
+```sh
+gregale debug issue ignore --app my-api --interactive
+```
+
+#### debug issue merge
+
+Merge an issue into another issue group
+
+`gregale debug issue merge --app <SLUG> --target <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--target <UUID>` | destination issue UUID | required |
+
+#### debug issue split
+
+Split an original group back out of an issue
+
+`gregale debug issue split --app <SLUG> --member <UUID> <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--member <UUID>` | original group UUID to split out | required |
+
+#### debug issue tickets
+
+Create tracker tickets or preview and apply lifecycle sync
+
+`gregale debug issue tickets --app <SLUG> --issue <UUID> [--provider <PROVIDER>] [--target <TARGET>] [--title <TEXT>] [--request-id <UUID>] [--description <TEXT>] [--token-env <NAME>] [--journal-dir <PATH>] [--recover-url <URL>] [--recover] [--link <UUID>] [--direction <push|pull|outbound|inbound|both>] [--apply] [--deployment <UUID>] [--linear-state <UUID>] [--webhook-secret-env <NAME>] [--linear-open-state <UUID>] [--linear-resolved-state <UUID>] [--native] [--enable] [--disable] [--connect] [--disconnect] [--team <UUID>] <create|sync|auto-sync|linear-connection>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--provider <PROVIDER>` |  |  |
+| `--target <TARGET>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--request-id <UUID>` |  |  |
+| `--description <TEXT>` |  |  |
+| `--token-env <NAME>` |  |  |
+| `--journal-dir <PATH>` |  |  |
+| `--recover-url <URL>` |  |  |
+| `--recover` |  |  |
+| `--link <UUID>` |  |  |
+| `--direction <push|pull|outbound|inbound|both>` |  |  |
+| `--apply` |  |  |
+| `--deployment <UUID>` |  |  |
+| `--linear-state <UUID>` |  |  |
+| `--webhook-secret-env <NAME>` |  |  |
+| `--linear-open-state <UUID>` |  |  |
+| `--linear-resolved-state <UUID>` |  |  |
+| `--native` |  |  |
+| `--enable` |  |  |
+| `--disable` |  |  |
+| `--connect` |  |  |
+| `--disconnect` |  |  |
+| `--team <UUID>` |  |  |
+
+#### debug issue links
+
+Manage GitHub and Linear tracker references
+
+`gregale debug issue links --app <SLUG> --issue <UUID> [--url <URL>] [--title <TEXT>] [--link <UUID>] [--cursor <CURSOR>] <list|save|delete>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--issue <UUID>` |  | required |
+| `--url <URL>` |  |  |
+| `--title <TEXT>` |  |  |
+| `--link <UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue teams
+
+Manage team members and shared inboxes
+
+`gregale debug issue teams --app <SLUG> [--key <KEY>] [--name <NAME>] [--members <UUID,UUID>] [--cursor <CURSOR>] <list|get|save|delete|inbox>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--members <UUID,UUID>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue codeowners
+
+Preview or replace ownership rules from a bounded CODEOWNERS subset
+
+`gregale debug issue codeowners --file <PATH> --bindings-file <PATH> --source-root <PATH> [--app <SLUG>] [--replace] <preview|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <PATH>` |  | required |
+| `--bindings-file <PATH>` |  | required |
+| `--source-root <PATH>` |  | required |
+| `--app <SLUG>` |  |  |
+| `--replace` | explicitly replace the existing policy |  |
+
+#### debug issue views
+
+Manage and apply shared saved issue inbox filters
+
+`gregale debug issue views --app <SLUG> [--key <KEY>] [--name <NAME>] [--state <STATE>] [--environment <NAME>] [--team <UUID>] [--assignee <OWNER>] [--sort <ORDER>] [--min-customers <N>] [--tag <KEY=VALUE>] [--cursor <CURSOR>] <list|get|save|delete|apply>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` |  | required |
+| `--key <KEY>` |  |  |
+| `--name <NAME>` |  |  |
+| `--state <STATE>` |  |  |
+| `--environment <NAME>` |  |  |
+| `--team <UUID>` | team assignment or shared inbox |  |
+| `--assignee <OWNER>` |  |  |
+| `--sort <ORDER>` |  |  |
+| `--min-customers <N>` |  |  |
+| `--tag <KEY=VALUE>` |  |  |
+| `--cursor <CURSOR>` |  |  |
+
+#### debug issue delete
+
+Delete an issue and its retained events
+
+`gregale debug issue delete --app <SLUG> --yes <issue-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | application slug | required |
+| `--yes` | confirm the delete | required |
+
+#### debug issue update
+
+Atomically triage up to 50 selected issue groups
+
+`gregale debug issue update --issues <ISSUES>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--issues <ISSUES>` | triage up to 50 selected issue groups at once (with --action) (with it: --app, --action, --team, --assignee, --deployment, --until) | required |
 
 ### debug incident
 
@@ -12780,7 +13434,7 @@ Connect agents, host MCP servers, or call MCP tools
 
 Add Gregale&#39;s hosted MCP server to your agents
 
-`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--scopes <LIST>] [--approvals <LIST>]`
+`gregale mcp connect [--client <NAME>] [--project] [--toolsets <LIST>] [--headless] [--force] [--dry-run] [--yes] [--check] [--ci] [--repo <OWNER/NAME>] [--branch <NAME>] [--key] [--scopes <LIST>] [--approvals <LIST>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -12792,8 +13446,10 @@ Add Gregale&#39;s hosted MCP server to your agents
 | `--dry-run` | show what would be written |  |
 | `--yes` | connect every client found without asking |  |
 | `--check` | only check why an agent does not see Gregale; changes nothing |  |
-| `--ci` | set up an agent in GitHub Actions: key, repository secret, workflow |  |
+| `--ci` | set up an agent in GitHub Actions: a keyless agent connection and its workflow |  |
 | `--repo <OWNER/NAME>` | GitHub repository for --ci (default: the current clone&#39;s) |  |
+| `--branch <NAME>` | branch the keyless --ci workflow runs on (default: the repository&#39;s default branch) |  |
+| `--key` | with --ci, store an agent key as the repository secret GREGALE_AGENT_KEY instead |  |
 | `--scopes <LIST>` | agent key scopes for --ci (default: what --toolsets needs; agent,deploy:write for core) |  |
 | `--approvals <LIST>` | kinds of action the --ci key needs approval for (default: the account&#39;s, billing only unless changed; all; none) |  |
 
@@ -12806,6 +13462,7 @@ gregale mcp connect --client claude-code --project
 gregale mcp connect --headless --yes
 gregale mcp connect --check
 gregale mcp connect --ci --repo acme/api
+gregale mcp connect --ci --repo acme/api --branch release
 gregale mcp connect --headless --toolsets sandbox --yes
 ```
 
@@ -12816,6 +13473,8 @@ The agent signs in through your browser the first time it connects; nothing secr
 Claude Code is configured with claude mcp add; Codex&#39;s ~/.codex/config.toml gets only its [mcp_servers.gregale] table; Cursor, VS Code, Windsurf and Antigravity get a gregale entry in their JSON config, keeping everything else; Antigravity signs in only through the browser, so --headless skips it. Claude Desktop adds remote servers only in its settings, so connect prints those steps.
 
 --check changes nothing: it checks the hosted endpoint, each client&#39;s gregale entry, this directory&#39;s .mcp.json, the agent key in GREGALE_AGENT_KEY, your connected agents and approval requests waiting for you, and names the fix for each problem. It exits 1 when a check fails.
+
+--ci stores no key: it creates an agent connection that only .github/workflows/gregale-agent.yml on the branch (--branch, default the repository&#39;s default) may act as. Each run trades GitHub&#39;s OIDC token for a one-hour token; pull request runs are refused. --key stores an agent key as the GREGALE_AGENT_KEY secret instead. --force on a repository with that secret switches it to keyless, deleting the secret and revoking its key.
 
 ### mcp server
 

@@ -1,4 +1,4 @@
-// adr: 20261201151132 — on-demand schema runs with one migration credential.
+// adr: 20261201151132 — on-demand schema runs and migration tunnels with one migration credential.
 package apidserver
 
 import (
@@ -17,15 +17,20 @@ type schemaRunBinding struct {
 	DatabaseName, Scope, EnvironmentKey string
 }
 
-// admitSchemaRun checks a request for the SQL built-in before it becomes a
-// schema task: the account has the feature, the caller holds postgres:manage
-// (the task receives a credential that can change the schema), the app has a
-// ready migration binding with that environment key in the deployment's
-// scope, and no release command of that scope has an unknown outcome (the
-// task would wait behind it until a person checks it).
+// admitSchemaRun checks a request for the SQL or tunnel built-in before it
+// becomes a schema task: the account has the feature (postgres_schema_runs
+// for a script, postgres_migration_tunnels for a tunnel), the caller holds
+// postgres:manage (the task receives a credential that can change the
+// schema), the app has a ready migration binding with that environment key
+// in the deployment's scope, and no release command of that scope has an
+// unknown outcome (the task would wait behind it until a person checks it).
 func (s *server) admitSchemaRun(r *http.Request, acct state.Account, app state.App, deployment state.Deployment, command []string) (schemaRunBinding, *api.Problem) {
-	args, ok := api.ParseAppTaskSQLCommand(command)
-	if !ok || !s.platformFlagEnabled(platformflags.PostgresSchemaRuns, acct) {
+	envKey, ok := api.AppTaskSchemaCommandEnvKey(command)
+	flag := platformflags.PostgresSchemaRuns
+	if api.IsAppTaskPgTunnelCommand(command) {
+		flag = platformflags.PostgresMigrationTunnels
+	}
+	if !ok || !s.platformFlagEnabled(flag, acct) {
 		return schemaRunBinding{}, api.ErrValidation("invalid app task request")
 	}
 	if p, ok := principalFrom(r); !ok || !principalHasScope(p, api.ScopesManagedPostgresManageSurface) {
@@ -36,7 +41,7 @@ func (s *server) admitSchemaRun(r *http.Request, acct state.Account, app state.A
 	if scope == "" {
 		scope = state.DefaultEnvScope
 	}
-	binding, problem := s.schemaRunMigrationBinding(r, acct, app, scope, args.EnvKey)
+	binding, problem := s.schemaRunMigrationBinding(r, acct, app, scope, envKey)
 	if problem != nil {
 		return schemaRunBinding{}, problem
 	}
@@ -71,9 +76,17 @@ func (s *server) schemaRunMigrationBinding(r *http.Request, acct state.Account, 
 			"; attach one with `gregale postgres attach <database> "+app.Slug+" --access migration`")
 }
 
-// auditSchemaRun records an admitted schema run. The script's text is never
-// stored, only its digest and size.
+// auditSchemaRun records an admitted schema run or migration tunnel. A
+// script's text is never stored, only its digest and size; a tunnel's
+// traffic is not recorded.
 func (s *server) auditSchemaRun(r *http.Request, acct state.Account, app state.App, task state.AppTask, binding schemaRunBinding) {
+	if api.IsAppTaskPgTunnelCommand(task.Command) {
+		s.audit.Emit(r.Context(), api.PostgresMigrationTunnelAuditAction, &acct.ID, map[string]any{
+			"app_id": app.ID, "task_id": task.ID, "deployment": task.DeploymentID, "database": binding.DatabaseName,
+			"scope": binding.Scope, "environment_key": binding.EnvironmentKey, "timeout_seconds": task.TimeoutSeconds,
+		})
+		return
+	}
 	args, _ := api.ParseAppTaskSQLCommand(task.Command)
 	s.audit.Emit(r.Context(), api.PostgresSchemaRunAuditAction, &acct.ID, map[string]any{
 		"app_id": app.ID, "task_id": task.ID, "deployment": task.DeploymentID, "database": binding.DatabaseName,

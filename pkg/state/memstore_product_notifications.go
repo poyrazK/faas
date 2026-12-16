@@ -29,6 +29,9 @@ func (m *MemStore) notificationActivitySourceLocked(s ProductNotificationScope, 
 		return productNotificationSource{}, false
 	}
 	var source productNotificationSource
+	if kind == "trial" {
+		return m.notificationTrialSourceLocked(s, v, id, now)
+	}
 	if kind == "help" {
 		r, exists := m.productLocked().help[id]
 		if !exists || r.value.Version <= 1 || !helpRowVisible(ProductHelpScope(s), r, v.permissions) {
@@ -99,7 +102,23 @@ func (m *MemStore) ListProductNotifications(ctx context.Context, s ProductNotifi
 	for id := range m.productLocked().help {
 		visit("help/" + id)
 	}
+	visit("trial/" + s.TenantID)
 	return notificationFinish(page, cursor), ctx.Err()
+}
+
+func (m *MemStore) notificationTrialSourceLocked(s ProductNotificationScope, v productHelpView, tenant string, now time.Time) (productNotificationSource, bool) {
+	a, ok := m.apps[s.AppID]
+	if !ok || a.AccountID != s.AccountID || tenant != s.TenantID || !v.permissions.ManageBilling {
+		return productNotificationSource{}, false
+	}
+	d := m.productLocked()
+	key := s.AppID + "/" + tenant
+	c, ok := d.customers[key]
+	if !ok || c.TrialStartsAt == nil || c.TrialEndsAt == nil {
+		return productNotificationSource{}, false
+	}
+	plan := d.revisions[s.AppID+"/"+c.Revision].Spec.Plans[c.Plan]
+	return notificationTrialSource(tenant, *c.TrialStartsAt, *c.TrialEndsAt, c.TrialResolvedAt, d.trialOutcomes[key], plan.RequiresPaymentMethod, now)
 }
 
 func (m *MemStore) UpdateProductNotification(ctx context.Context, s ProductNotificationScope, req api.ProductNotificationUpdate) (api.ProductNotification, error) {

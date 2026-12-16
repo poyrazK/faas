@@ -11,8 +11,13 @@ import (
 )
 
 // EmailProviders are the HTTPS email services the Auth app sends through;
-// tenant egress blocks SMTP.
-var EmailProviders = []string{"resend", "postmark"}
+// tenant egress blocks SMTP. EmailProviderGregale is Gregale's own email
+// (ADR-20261209094951 §6): it takes no API key, because the Auth app sends
+// with its workload identity through an email binding.
+var EmailProviders = []string{"resend", "postmark", EmailProviderGregale}
+
+// EmailProviderGregale sends through Gregale's customer email.
+const EmailProviderGregale = "gregale"
 
 // EmailSecrets are the email delivery settings, set and removed together.
 var EmailSecrets = []string{"AUTH_EMAIL_PROVIDER", "AUTH_EMAIL_FROM", "AUTH_EMAIL_API_KEY"}
@@ -27,19 +32,27 @@ var emailFrom = regexp.MustCompile(EmailFromPattern)
 
 // Email is the email delivery setting. An empty Provider removes it; any
 // other change takes all three values, because the API key is write-only.
+// The gregale provider takes no API key and removes a stored one.
 type Email struct{ Provider, From, APIKey string }
 
-func (e Email) secrets() (map[string]string, error) {
+// secrets returns the values to set and the secrets to remove.
+func (e Email) secrets() (map[string]string, []string, error) {
 	if !slices.Contains(EmailProviders, e.Provider) {
-		return nil, errors.New("the email provider must be resend or postmark")
+		return nil, nil, errors.New("the email provider must be resend, postmark or gregale")
 	}
 	if !EmailFrom(e.From) {
-		return nil, errors.New(`the sender must be an address or "Name <address>"`)
+		return nil, nil, errors.New(`the sender must be an address or "Name <address>"`)
+	}
+	if e.Provider == EmailProviderGregale {
+		if e.APIKey != "" {
+			return nil, nil, errors.New("the gregale email provider takes no API key")
+		}
+		return map[string]string{EmailSecrets[0]: e.Provider, EmailSecrets[1]: e.From}, []string{EmailSecrets[2]}, nil
 	}
 	if len(e.APIKey) < 8 || !credential(e.APIKey, api.AuthEmailAPIKeyMaxBytes) {
-		return nil, errors.New("the email provider API key is required and looks malformed")
+		return nil, nil, errors.New("the email provider API key is required and looks malformed")
 	}
-	return map[string]string{EmailSecrets[0]: e.Provider, EmailSecrets[1]: e.From, EmailSecrets[2]: e.APIKey}, nil
+	return map[string]string{EmailSecrets[0]: e.Provider, EmailSecrets[1]: e.From, EmailSecrets[2]: e.APIKey}, nil, nil
 }
 
 // EmailFrom reports whether the template accepts from as the sender.

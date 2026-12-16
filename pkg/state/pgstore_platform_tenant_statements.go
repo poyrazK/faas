@@ -12,7 +12,7 @@ import (
 
 const platformTenantStatementCols = `id, account_id, platform_tenant_id, period_start, period_end,
        revision, status, currency, billable_units, unpriced_units, amount_millicents,
-       lines, fees, coverage, as_of, created_at, finalized_at, credit_applied_millicents`
+       lines, fees, coverage, as_of, created_at, finalized_at, credit_applied_millicents, ai_coverage`
 const platformTenantStatementHeaderCols = `id, account_id, platform_tenant_id, period_start, period_end,
        revision, status, currency, billable_units, unpriced_units, amount_millicents,
        lines, fees, as_of, created_at, finalized_at, credit_applied_millicents`
@@ -25,10 +25,11 @@ const platformTenantHandoffCols = `id, account_id, platform_tenant_id, statement
 func scanPlatformTenantStatement(row pgx.Row) (PlatformTenantStatement, error) {
 	var out PlatformTenantStatement
 	var status string
-	var rawLines, rawFees, rawCoverage []byte
+	var rawLines, rawFees, rawCoverage, rawAICoverage []byte
 	err := row.Scan(&out.ID, &out.AccountID, &out.TenantID, &out.PeriodStart, &out.PeriodEnd,
 		&out.Revision, &status, &out.Currency, &out.BillableUnits, &out.UnpricedUnits,
-		&out.AmountMillicents, &rawLines, &rawFees, &rawCoverage, &out.AsOf, &out.CreatedAt, &out.FinalizedAt, &out.CreditAppliedMillicents)
+		&out.AmountMillicents, &rawLines, &rawFees, &rawCoverage, &out.AsOf, &out.CreatedAt, &out.FinalizedAt, &out.CreditAppliedMillicents,
+		&rawAICoverage)
 	if err != nil {
 		return out, err
 	}
@@ -41,6 +42,12 @@ func scanPlatformTenantStatement(row pgx.Row) (PlatformTenantStatement, error) {
 	}
 	if err := json.Unmarshal(rawCoverage, &out.Coverage); err != nil {
 		return out, err
+	}
+	if err := json.Unmarshal(rawAICoverage, &out.AICoverage); err != nil {
+		return out, err
+	}
+	for i := range out.AICoverage {
+		out.AICoverage[i].WindowStart = out.AICoverage[i].WindowStart.UTC()
 	}
 	out.PeriodStart, out.PeriodEnd, out.AsOf = out.PeriodStart.UTC(), out.PeriodEnd.UTC(), out.AsOf.UTC()
 	out.CreatedAt = out.CreatedAt.UTC()
@@ -127,7 +134,11 @@ func (s *PgStore) PlanPlatformTenantStatement(ctx context.Context, accountID, te
 		return PlatformTenantStatementPlan{}, err
 	}
 	rows, err := tx.Query(ctx, `with finalized as (
-		select case when jsonb_array_length(p.coverage) = 0 then p.lines else p.coverage end as coverage
+		-- Revisions from before the coverage column stored one minute per
+		-- line; AI lines (ADR-20261212122309) are never request minutes.
+		select case when jsonb_array_length(p.coverage) > 0 then p.coverage
+			else (select coalesce(jsonb_agg(l), '[]'::jsonb) from jsonb_array_elements(p.lines) l
+				where not l ? 'ai_integration_id') end as coverage
 		from platform_tenant_statements p
 		where p.account_id = $1::uuid and p.platform_tenant_id = $2::uuid
 		  and p.period_start = $3 and p.period_end = $4 and p.status = 'finalized'
@@ -200,6 +211,9 @@ func (s *PgStore) PlanPlatformTenantStatement(ctx context.Context, accountID, te
 		plan.UsageDelta = append(plan.UsageDelta, bucket)
 	}
 	if err := rows.Err(); err != nil {
+		return PlatformTenantStatementPlan{}, err
+	}
+	if plan.AIUsageDelta, err = planPlatformTenantAIUsage(ctx, tx, accountID, tenantID, start, end); err != nil {
 		return PlatformTenantStatementPlan{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -285,6 +299,10 @@ func (s *PgStore) CreatePlatformTenantStatement(ctx context.Context, in Platform
 	if err != nil {
 		return PlatformTenantStatement{}, false, err
 	}
+	aiCoverage, err := json.Marshal(append([]PlatformTenantStatementAICoverage{}, in.AICoverage...))
+	if err != nil {
+		return PlatformTenantStatement{}, false, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return PlatformTenantStatement{}, false, err
@@ -318,10 +336,12 @@ func (s *PgStore) CreatePlatformTenantStatement(ctx context.Context, in Platform
 		var sameSnapshot bool
 		if err := tx.QueryRow(ctx, `select currency = $6 and billable_units = $7 and unpriced_units = $8
 			and amount_millicents = $9 and lines = $10::jsonb and coverage = $11::jsonb and fees = $12::jsonb
+			and ai_coverage = $13::jsonb
 			from platform_tenant_statements
 			where account_id = $1::uuid and platform_tenant_id = $2::uuid and period_start = $3 and period_end = $4
 			and revision = $5 and status = 'draft'`, in.AccountID, in.TenantID, in.PeriodStart, in.PeriodEnd,
-			latestRevision, in.Currency, in.BillableUnits, in.UnpricedUnits, in.AmountMillicents, lines, coverage, fees).Scan(&sameSnapshot); err != nil {
+			latestRevision, in.Currency, in.BillableUnits, in.UnpricedUnits, in.AmountMillicents, lines, coverage, fees,
+			aiCoverage).Scan(&sameSnapshot); err != nil {
 			return PlatformTenantStatement{}, false, err
 		}
 		if sameSnapshot {
@@ -348,18 +368,20 @@ func (s *PgStore) CreatePlatformTenantStatement(ctx context.Context, in Platform
 	}
 	out, err := scanPlatformTenantStatementHeader(tx.QueryRow(ctx, `insert into platform_tenant_statements
 		(account_id, platform_tenant_id, period_start, period_end, revision, status,
-		 currency, billable_units, unpriced_units, amount_millicents, lines, coverage, as_of, fees)
-		values ($1::uuid, $2::uuid, $3, $4, $5, 'draft', $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13::jsonb)
+		 currency, billable_units, unpriced_units, amount_millicents, lines, coverage, as_of, fees, ai_coverage)
+		values ($1::uuid, $2::uuid, $3, $4, $5, 'draft', $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13::jsonb, $14::jsonb)
 		returning `+platformTenantStatementHeaderCols,
 		in.AccountID, in.TenantID, in.PeriodStart, in.PeriodEnd, in.Revision,
-		in.Currency, in.BillableUnits, in.UnpricedUnits, in.AmountMillicents, lines, coverage, in.AsOf, fees))
+		in.Currency, in.BillableUnits, in.UnpricedUnits, in.AmountMillicents, lines, coverage, in.AsOf, fees, aiCoverage))
 	if err != nil {
 		return PlatformTenantStatement{}, false, err
 	}
 	seen := map[string]bool{}
 	for _, line := range in.Lines {
 		key := line.AppID + "\x00" + line.ConsumerID + "\x00" + line.SurfaceID + "\x00" + line.JWTAuthorizationRuleID
-		if seen[key] {
+		if line.AIIntegrationID != "" || seen[key] {
+			// AI lines bill only through tenant statements: no handoff
+			// overlap to record (ADR-20261212122309).
 			continue
 		}
 		seen[key] = true

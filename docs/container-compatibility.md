@@ -321,10 +321,43 @@ The list form (`- shared=../libs/shared`) works too.
 | A directory | Staged with the service's build context | Relative to the build context. It must be inside the uploaded project or the connected repository; a path outside it is left out with a warning. Together with the build context it must fit the plan's source upload limit (100 MB, 250 MB on Pro and Scale). |
 | `docker-image://<image>` | BuildKit pulls the image | Pulled with the app's registry credential, like `FROM` images. |
 | `https://…` | BuildKit fetches the Git repository or tarball | Public sources only: a URL with credentials is left out with a warning, and `git@` (SSH) URLs are not supported. Pin a tag or commit (`#v2`), since an unchanged source does not refetch a moved branch. |
-| `service:<name>` | The image that service runs | For a service with `image:`, the build pulls that image, as with `docker-image://`. A service built from source is left out with a warning for now. A name that is not an active service of the project, or the service itself, refuses the plan. |
+| `service:<name>` | The image that service runs | For a service with `image:`, the build pulls that image, as with `docker-image://`. For a service built from source, its build runs first and this build reads the image it produced (see below). A name that is not an active service of the project, the service itself, or two services naming each other refuses the plan. |
 
 At most 8 contexts per build (`DockerfileBuildContextsMax`). Names are
 lowercase image names, such as `shared` or `alpine:3.20`.
+
+A shared base image built in the same project works as under
+`docker compose build`:
+
+```yaml
+services:
+  base:
+    build: ./base
+  api:
+    build:
+      context: ./api
+      additional_contexts:
+        base: service:base   # FROM base in api/Dockerfile
+```
+
+The deploy queues `base` first. `api`'s build waits, without holding a
+builder, until `base` has built, then reads that exact image. Gregale keeps
+the image of a service another build reads (at most 4 GB,
+`DockerfileBuildServiceImageMaxBytes`), so the first deploy after you add
+`service:base` rebuilds `base` once. When `base` is unchanged, `api` reads the
+image of `base`'s live deployment in that environment. If `base` fails to
+build, `api` fails with its name and does not build. Waits end after 30
+minutes.
+
+`base` above never runs. Gregale builds it, keeps its image and ends its
+deployment as `built`, with no VM, snapshot, URL or billed time, when
+another build reads it and either it sets `deploy.replicas: 0` (or
+`scale: 0`) or it has no `ports`, `expose`, `command` or `healthcheck`, no
+schedule, and no service `depends_on` it. A service that does any of those
+deploys and runs as well. When `base` is unchanged, `api` reads the image of
+its newest `built` deployment. An hour after a newer deployment of `base`
+replaces one, and once no unfinished build reads it, Gregale deletes the older
+image.
 
 ### Hostname and extra hosts
 

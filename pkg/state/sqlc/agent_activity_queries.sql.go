@@ -35,9 +35,10 @@ func (q *Queries) DeleteAgentActivityBefore(ctx context.Context, db DBTX, arg De
 }
 
 const insertAgentActivity = `-- name: InsertAgentActivity :exec
-INSERT INTO agent_activity (id, key_id, account_id, org_id, method, path, status, approval_id, reason)
+INSERT INTO agent_activity (id, key_id, account_id, org_id, method, path, status, approval_id, reason, run_token_id)
 VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid,
-        $5, $6, $7::int, $8::uuid, $9)
+        $5, $6, $7::int, $8::uuid, $9,
+        $10::uuid)
 `
 
 type InsertAgentActivityParams struct {
@@ -50,9 +51,12 @@ type InsertAgentActivityParams struct {
 	Status     int32
 	ApprovalID pgtype.UUID
 	Reason     pgtype.Text
+	RunTokenID pgtype.UUID
 }
 
 // ADR-20261107220000: one write request of an agent key.
+// run_token_id names the keyless CI run token the request came through
+// (ADR-20261211105719 amendment 2).
 func (q *Queries) InsertAgentActivity(ctx context.Context, db DBTX, arg InsertAgentActivityParams) error {
 	_, err := db.Exec(ctx, insertAgentActivity,
 		arg.ID,
@@ -64,18 +68,22 @@ func (q *Queries) InsertAgentActivity(ctx context.Context, db DBTX, arg InsertAg
 		arg.Status,
 		arg.ApprovalID,
 		arg.Reason,
+		arg.RunTokenID,
 	)
 	return err
 }
 
 const listAgentActivity = `-- name: ListAgentActivity :many
-SELECT id, key_id, account_id, org_id, method, path, status, approval_id, created_at, reason
-FROM agent_activity
-WHERE key_id = $1::uuid
-  AND created_at >= $2::timestamptz
-  AND (created_at, id) < ($3::timestamptz, $4::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $5::int
+SELECT a.id, a.key_id, a.account_id, a.org_id, a.method, a.path, a.status, a.approval_id, a.created_at, a.reason,
+       t.agent_run
+FROM agent_activity a
+LEFT JOIN oidc_exchanged_tokens t ON t.id = a.run_token_id
+WHERE a.key_id = $1::uuid
+  AND a.created_at >= $2::timestamptz
+  AND (a.created_at, a.id) < ($3::timestamptz, $4::uuid)
+  AND ($5::bigint = 0 OR t.agent_run -> 'run_id' = to_jsonb($5::bigint))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT $6::int
 `
 
 type ListAgentActivityParams struct {
@@ -83,26 +91,44 @@ type ListAgentActivityParams struct {
 	Since    pgtype.Timestamptz
 	BeforeAt pgtype.Timestamptz
 	BeforeID pgtype.UUID
+	RunID    int64
 	RowLimit int32
 }
 
+type ListAgentActivityRow struct {
+	ID         pgtype.UUID
+	KeyID      pgtype.UUID
+	AccountID  pgtype.UUID
+	OrgID      pgtype.UUID
+	Method     string
+	Path       string
+	Status     int32
+	ApprovalID pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	Reason     pgtype.Text
+	AgentRun   []byte
+}
+
 // A key's rows since the retention cutoff, newest first, strictly before the
-// (created_at, id) cursor.
-func (q *Queries) ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]AgentActivity, error) {
+// (created_at, id) cursor, with the keyless CI run each was made by
+// (ADR-20261211105719 amendment 2). A run_id other than 0 keeps only that
+// GitHub Actions run's rows, every attempt and token included.
+func (q *Queries) ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentActivityParams) ([]ListAgentActivityRow, error) {
 	rows, err := db.Query(ctx, listAgentActivity,
 		arg.KeyID,
 		arg.Since,
 		arg.BeforeAt,
 		arg.BeforeID,
+		arg.RunID,
 		arg.RowLimit,
 	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AgentActivity{}
+	items := []ListAgentActivityRow{}
 	for rows.Next() {
-		var i AgentActivity
+		var i ListAgentActivityRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.KeyID,
@@ -114,6 +140,7 @@ func (q *Queries) ListAgentActivity(ctx context.Context, db DBTX, arg ListAgentA
 			&i.ApprovalID,
 			&i.CreatedAt,
 			&i.Reason,
+			&i.AgentRun,
 		); err != nil {
 			return nil, err
 		}

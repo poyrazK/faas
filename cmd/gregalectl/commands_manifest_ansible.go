@@ -301,6 +301,10 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 			// ADR-20261112121456 §3 amendment 1.
 			body += "faas_sandbox_web_node_egress: true\n"
 		}
+		if host.Role == roleComputeOnly && m.Egress.TenantIPv6 && m.Egress.TenantGateway == nil {
+			// ADR-20261213134629 §4, §6.
+			body += "faas_tenant_ipv6: true\nmasquerade_cidr_v6: " + tenantIPv6Prefix + "\n"
+		}
 		hostVars = append(hostVars, manifestAnsibleFile{
 			Path: filepath.Join(outputDir, "inventory", "host_vars", host.Name+".yml"),
 			Body: []byte(body),
@@ -1402,3 +1406,8 @@ func renderTenantEgressGatewayHostVars(g *manifest.TenantEgressGateway) (string,
 	fmt.Fprintf(&b, "faas_tenant_egress_listen_port: %d\n", g.ListenPort())
 	return b.String(), nil
 }
+
+// tenantIPv6Prefix is the per-VM host-side IPv6 prefix the host masquerades
+// (ADR-20261213134629 §3); it equals netns.TenantIPv6Prefix, and both
+// packages' tests pin the literal.
+const tenantIPv6Prefix = "fd64:fa00::/96"

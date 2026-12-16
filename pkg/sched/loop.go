@@ -4769,6 +4769,13 @@ func (l *Loop) runScheduledJobsTick(ctx context.Context) {
 				continue
 			}
 		}
+		prefixOccurrence := firstDue
+		if job.SchedulePolicy != nil {
+			prefixOccurrence = scheduledFor
+		}
+		if l.scheduleJobPrefixRun(ctx, store, job, cursor, now, prefixOccurrence) {
+			continue
+		}
 		var run state.JobRun
 		var created bool
 		if occurrenceStore, ok := l.engine.Store().(state.JobScheduleOccurrenceStore); ok {

@@ -89,6 +89,9 @@ type SandboxAdmission struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3); nil for none.
+	RequestRules []byte
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -129,6 +132,9 @@ type SandboxAdmission struct {
 	// Reattach takes over a persistent session's VM that kept running on
 	// its node when its stream ended (ADR-20261122132055 §7).
 	Reattach *SandboxReattach
+	// ephemeralReattach: RunSandbox admits Reattach for an ephemeral
+	// session because SandboxEphemeralDetach is on.
+	ephemeralReattach bool
 	// Base names the platform drive0 a preset session boots in place of the
 	// agent base (AgentRunConfig.SandboxBases); empty is the agent base.
 	// Booted echoes it (ADR-20261128180407 amendment 2).
@@ -334,6 +340,17 @@ type SandboxAction struct {
 	// validates both.
 	FullPage bool
 	PDF      []byte
+	// RequestRules is a request_rules action's fields as JSON
+	// (ADR-20261214102716 §3).
+	RequestRules []byte
+	// ExtractSelector narrows an extract action's page (ADR-20261210083758
+	// §2).
+	ExtractSelector string
+	// Button is a browser click's mouse button and Form the other
+	// ADR-20261211201414 fields: a selector beside Ref, click's count,
+	// drag's target and check's state. vmmd validates them.
+	Button string
+	Form   api.SandboxBrowserForm
 }
 
 // SandboxDesktopAction is a desktop action's fields, relayed as agentd
@@ -442,6 +459,9 @@ type SandboxSpec struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2); "" is auto.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list as JSON
+	// (ADR-20261214102716 §3); nil for none.
+	RequestRules []byte
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -468,6 +488,13 @@ type SandboxSpec struct {
 	// (ADR-20261122132055 §7).
 	Persistent bool
 	Reattach   bool
+}
+
+// detachable reports whether a's VM outlives a lost stream for a reattach:
+// a persistent session's without a task, and with SandboxEphemeralDetach an
+// ephemeral one's without a task.
+func (r *AgentRunner) detachable(a SandboxAdmission) bool {
+	return (a.Persistent || r.cfg.SandboxEphemeralDetach) && a.Task == nil
 }
 
 // SandboxControl is a request agentd sends a live session's VM: a freeze,
@@ -708,6 +735,11 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 	if r.cfg.SandboxLayerKey == "" {
 		return ErrAgentRunsDisabled
 	}
+	if a.Reattach != nil && !a.Persistent && r.detachable(a) {
+		// An ephemeral session reattaches as a persistent one does; the
+		// admission's checks name persistence for it.
+		a.ephemeralReattach = true
+	}
 	if err := a.validate(); err != nil {
 		return err
 	}
@@ -808,7 +840,7 @@ func (r *AgentRunner) RunSandbox(ctx context.Context, a SandboxAdmission, placed
 		EgressAllow: a.EgressAllow, EgressDeny: a.EgressDeny, WebDomainLog: a.WebDomainLog, Volume: a.Volume, NamedVolumes: a.NamedVolumes,
 		EgressProxyID: a.EgressProxyID, EgressProxySealed: a.EgressProxySealed, Locale: a.Locale, Device: a.Device,
 		CredentialsSealed: a.CredentialsSealed, CredentialsSet: a.CredentialsSet,
-		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, Docker: a.Docker, Persistent: a.Persistent && a.Task == nil}
+		CaptureBodies: a.CaptureBodies, Dialogs: a.Dialogs, RequestRules: a.RequestRules, Docker: a.Docker, Persistent: r.detachable(a)}
 	if a.Resume != nil {
 		snap := a.Resume.Snapshot
 		spec.Snapshot, spec.SessionCapture = &snap, true
@@ -899,7 +931,7 @@ func (a SandboxAdmission) validate() error {
 		a.Volume.GB == 0 && (a.Volume.BackupID != "" || a.Volume.BackupEvery != 0 || a.Volume.SourceSandboxID != "") ||
 		a.Volume.SourceSandboxID != "" && (!a.fork() || a.Volume.BackupID == "") || !a.Persistent && a.Volume.BackupEvery != 0:
 		return &AgentRunInvalidError{Reason: fmt.Sprintf("a %d GB volume is not a persistent session's or a fork's within the %s plan", a.Volume.GB, a.Plan)}
-	case a.Reattach != nil && (!a.Persistent || a.Resume != nil || a.Reattach.NodeID == "" ||
+	case a.Reattach != nil && (!a.Persistent && !a.ephemeralReattach || a.Resume != nil || a.Reattach.NodeID == "" ||
 		a.Reattach.Instance != SandboxInstanceID(a.SandboxID)):
 		return &AgentRunInvalidError{Reason: "only a running persistent session reattaches, to its own instance on its node"}
 	case a.Persistent && api.SandboxPersistentMax[idx] == 0:
@@ -1014,6 +1046,7 @@ func (c *VMMClient) RunSandbox(ctx context.Context, spec SandboxSpec, hooks Sand
 		Device:               sandboxDeviceToVMMProto(spec.Device),
 		BrowserCaptureBodies: spec.Browser && spec.CaptureBodies,
 		BrowserDialogs:       sandboxDialogsForVMM(spec),
+		BrowserRequestRules:  sandboxRequestRulesForVMM(spec),
 		Docker:               spec.Docker,
 		Task:                 sandboxTaskToProto(spec.Task),
 		EgressAllow:          spec.EgressAllow, EgressDeny: spec.EgressDeny, WebDomainLog: spec.WebDomainLog,
@@ -1245,7 +1278,9 @@ func sandboxControlFrame(req SandboxControl) *vmmdpb.RunSandboxRequest {
 				Desktop: desktopActionToVMMD(a.Desktop), McpTool: a.MCPTool, McpArguments: a.MCPArguments,
 				Capture: sandboxCaptureToVMMProto(a.Capture), Dialog: sandboxDialogToVMMProto(a.Dialog),
 				StorageState: sandboxStorageStateToVMMProto(a.StorageState), Exec: sandboxExecToVMMProto(a.Exec),
-				FullPage: a.FullPage, Pdf: a.PDF}}}
+				FullPage: a.FullPage, Pdf: a.PDF, ExtractSelector: a.ExtractSelector, RequestRules: a.RequestRules, Selector: a.Form.Selector, Button: a.Button,
+				ClickCount: int32(a.Form.ClickCount), ToRef: int32(a.Form.ToRef), ToSelector: a.Form.ToSelector, //nolint:gosec // G115: validated by apid.
+				Checked: a.Form.Checked}}}
 		}
 	}
 	return nil
@@ -1373,6 +1408,15 @@ func sandboxExecToVMMProto(e *api.SandboxExecAction) *vmmdpb.RunSandboxExecActio
 	}
 	return &vmmdpb.RunSandboxExecAction{Argv: e.Argv, Shell: e.Shell, Workdir: e.Workdir, Env: e.Env,
 		TimeoutS: int32(e.TimeoutS), Path: e.Path, Content: e.Content, Mode: e.Mode, Depth: int32(e.Depth)} //nolint:gosec // G115: validated by apid and vmmd.
+}
+
+// sandboxRequestRulesForVMM is a browser session's request rules for vmmd
+// (ADR-20261214102716 §3), nil for any other session.
+func sandboxRequestRulesForVMM(spec SandboxSpec) []byte {
+	if !spec.Browser {
+		return nil
+	}
+	return spec.RequestRules
 }
 
 // sandboxDialogsForVMM is a browser session's dialog policy for vmmd

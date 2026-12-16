@@ -1,6 +1,7 @@
 package datamove
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -159,5 +160,34 @@ func TestOwnAuthSchema(t *testing.T) {
 		if got := ownAuthSchema(&Inventory{Kind: c.kind, Schemas: c.schemas}); got != c.want {
 			t.Errorf("ownAuthSchema(%s, %v) = %v, want %v", c.kind, c.schemas, got, c.want)
 		}
+	}
+}
+
+func TestAnonymousReadTables(t *testing.T) {
+	tables := []Table{
+		{Schema: "public", Name: "items", RLS: true},
+		{Schema: "public", Name: "notes", RLS: true},
+		{Schema: "public", Name: "open", RLS: false},
+		{Schema: "public", Name: "orders", RLS: true},
+		{Schema: "public", Name: "drafts", RLS: true},
+		{Schema: "private", Name: "keys", RLS: true},
+	}
+	policies := []Policy{
+		{Schema: "public", Table: "items", Name: "anon_reads", Command: "SELECT", Permissive: true, Roles: []string{"anon"}},
+		{Schema: "public", Table: "items", Name: "anon_reads_too", Command: "SELECT", Permissive: true, Roles: []string{"anon"}},
+		{Schema: "public", Table: "notes", Name: "everyone", Command: "ALL", Permissive: true, Roles: []string{"public"}},
+		// No row-level security: the Data API refuses it on the allowlist.
+		{Schema: "public", Table: "open", Name: "anon_reads", Command: "SELECT", Permissive: true, Roles: []string{"anon"}},
+		{Schema: "public", Table: "orders", Name: "users_read", Command: "SELECT", Permissive: true, Roles: []string{"authenticated"}},
+		{Schema: "public", Table: "orders", Name: "anon_inserts", Command: "INSERT", Permissive: true, Roles: []string{"anon"}},
+		{Schema: "public", Table: "drafts", Name: "anon_limit", Command: "SELECT", Permissive: false, Roles: []string{"anon"}},
+		{Schema: "private", Table: "keys", Name: "anon_reads", Command: "SELECT", Permissive: true, Roles: []string{"anon"}},
+	}
+	got := AnonymousReadTables(policies, tables)
+	if want := []string{"api.items", "api.notes"}; !slices.Equal(got, want) {
+		t.Fatalf("AnonymousReadTables = %v, want %v", got, want)
+	}
+	if got := AnonymousReadTables(nil, tables); len(got) != 0 {
+		t.Fatalf("no policies: %v", got)
 	}
 }

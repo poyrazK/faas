@@ -7,6 +7,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -82,6 +84,12 @@ type SandboxClaim struct {
 	// Dialogs is how the browser answers its pages' JavaScript dialogs
 	// (ADR-20261206152828 §2), "" for auto; its start command carries it.
 	Dialogs string
+	// RequestRules is the browser's effective request rule list
+	// (ADR-20261214102716 §3), nil for none; its start command carries it.
+	RequestRules []api.SandboxBrowserRequestRule
+	// RequestRulesRevision is RequestRules' revision; the guest starts at it,
+	// so an older live change does not replace them.
+	RequestRulesRevision int64
 	// Docker starts a Docker Engine in the session before it is ready
 	// (ADR-20261207161113 §3).
 	Docker bool
@@ -239,10 +247,11 @@ type SandboxPlacement struct {
 
 // ClaimDetachedSandbox takes over a running persistent session whose
 // replica stopped renewing, within grace of its lease (ADR-20261122132055
-// §7): the claim reattaches to its VM.
+// §7): the claim reattaches to its VM. With WithSandboxEphemeralDetach, an
+// ephemeral session without a task too.
 func (s *Store) ClaimDetachedSandbox(ctx context.Context, owner, token string, ttl, grace time.Duration) (SandboxClaim, bool, error) {
 	row, err := s.q.ClaimDetachedSandboxSession(ctx, s.pool, sqlc.ClaimDetachedSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
-		TtlSeconds: ttl.Seconds(), GraceSeconds: grace.Seconds()})
+		TtlSeconds: ttl.Seconds(), EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace.Seconds()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxClaim{}, false, nil
 	}
@@ -295,6 +304,8 @@ func (s *Store) readClaim(ctx context.Context, id, token string) (SandboxClaim, 
 		Locale:        localeFromRow(row.Locale, row.Timezone, row.GeoLatitude, row.GeoLongitude, row.GeoAccuracyM),
 		Device:        deviceFromRow(row.Device, row.ViewportWidth, row.ViewportHeight, row.ViewportScale, row.ViewportMobile, row.UserAgent),
 		CaptureBodies: row.BrowserCaptureBodies, Dialogs: row.BrowserDialogs, Docker: row.Docker,
+		RequestRules:           claimRequestRules(row.BrowserRequestRules),
+		RequestRulesRevision:   row.BrowserRequestRulesRevision,
 		NetworkAppliedRevision: row.NetworkAppliedRevision,
 		SandboxLease: SandboxLease{CloseRequested: row.CloseRequested, IdleTimeout: time.Duration(row.IdleTimeoutSec) * time.Second,
 			ExpiresAt: row.ExpiresAt.Time.UTC(), NetworkRevision: row.NetworkRevision}}, nil
@@ -309,10 +320,47 @@ func (s *Store) MarkSandboxPlaced(ctx context.Context, id, token, nodeID, instan
 
 // MarkSandboxReady records where the session's VM runs and moves it to
 // ready.
+//
+// A browser session restored from a fork's or checkpoint's capture gets a
+// request_rules resync action with its stored rules, queued with the ready
+// mark (ADR-20261214102716 §3): the restored browser holds the rules of the
+// capture's time.
 func (s *Store) MarkSandboxReady(ctx context.Context, id, token, nodeID, instanceID string) error {
-	n, err := s.q.MarkSandboxSessionReady(ctx, s.pool, sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID,
-		SessionID: id, LeaseToken: token})
-	return fenced(n, err, "mark session ready")
+	params := sqlc.MarkSandboxSessionReadyParams{NodeID: nodeID, InstanceID: instanceID, SessionID: id, LeaseToken: token}
+	resynced := false
+	try := func(tx pgx.Tx) error {
+		row, err := s.q.MarkSandboxSessionReady(ctx, tx, params)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("mark session ready: %w", err)
+		}
+		if !row.Restored || !row.Browser || row.BrowserRequestRulesRevision == 0 {
+			return nil
+		}
+		args := SandboxActionArgs{RequestRules: &api.SandboxBrowserRequestRulesAction{Revision: row.BrowserRequestRulesRevision,
+			Rules: claimRequestRules(row.BrowserRequestRules), Resync: true}}
+		raw, err := json.Marshal(args)
+		if err != nil {
+			return fmt.Errorf("encode request rules resync: %w", err)
+		}
+		if _, err := s.q.InsertSandboxRequestRulesResync(ctx, tx, sqlc.InsertSandboxRequestRulesResyncParams{SessionID: id,
+			AccountID: row.AccountID, Args: raw, IdempotencyKey: "request-rules-resync"}); err != nil {
+			return fmt.Errorf("queue request rules resync: %w", err)
+		}
+		resynced = true
+		return nil
+	}
+	err := pgx.BeginFunc(ctx, s.pool, try)
+	// An action queued at the same moment took the seq: try again.
+	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
+		err = pgx.BeginFunc(ctx, s.pool, try)
+	}
+	if err == nil && resynced {
+		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, id)
+	}
+	return err
 }
 
 // RenewSandbox extends the lease and records the last call agentd has seen.
@@ -538,7 +586,8 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, 0, 0, fmt.Errorf("pause expired persistent sessions: %w", err)
 	}
 	requeued += paused
-	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, grace); err != nil {
+	if failed, err = s.q.FailExpiredLiveSandboxSessions(ctx, s.pool, sqlc.FailExpiredLiveSandboxSessionsParams{
+		EphemeralDetach: s.ephemeralDetach, GraceSeconds: grace}); err != nil {
 		return requeued, 0, 0, fmt.Errorf("fail expired sessions: %w", err)
 	}
 	if expired, err = s.q.ExpireQueuedSandboxSessions(ctx, s.pool); err != nil {
@@ -558,4 +607,16 @@ func (s *Store) ExpireSandboxLeases(ctx context.Context) (requeued, failed, expi
 		return requeued, failed, expired, fmt.Errorf("fail sessions without their image: %w", err)
 	}
 	return requeued, failed + unavailable, expired, nil
+}
+
+// claimRequestRules is a claimed session's effective request rule list. A
+// stored list that does not decode boots without rules rather than not at
+// all: apid checked it, so this is a store bug, and the session's reads
+// still show the stored list.
+func claimRequestRules(raw []byte) []api.SandboxBrowserRequestRule {
+	var r api.SandboxBrowserRequestRules
+	if len(raw) == 0 || json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return r.Effective()
 }

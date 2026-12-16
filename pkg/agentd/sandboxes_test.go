@@ -257,8 +257,15 @@ func (f *fakeSandboxSchedd) RunSandbox(stream scheddpb.Schedd_RunSandboxServer) 
 			if a.GetScreenshot() {
 				shot = 2048
 			}
+			out, exit := []byte(`{"title":"`+a.GetKind()+`"}`), int32(0)
+			if a.GetKind() == "extract" {
+				out = []byte(`{"url":"https://example.com/","title":"Example","text":"# Example\n\nPrice: $5"}`)
+				if a.GetExtractSelector() == "#none" {
+					out, exit = []byte(`{"code":"sandbox_extract_selector_no_match","detail":"the selector matched nothing"}`), 1
+				}
+			}
 			_ = stream.Send(&scheddpb.SandboxRunEvent{Frame: &scheddpb.SandboxRunEvent_ActionDone{ActionDone: &scheddpb.SandboxRunActionDone{
-				ActionId: a.GetActionId(), Output: []byte(`{"title":"` + a.GetKind() + `"}`), ScreenshotBytes: shot}}})
+				ActionId: a.GetActionId(), Output: out, ExitCode: exit, ScreenshotBytes: shot}}})
 		case frame.GetFreeze() != nil:
 			f.mu.Lock()
 			f.freezes++
@@ -466,6 +473,10 @@ func TestSandboxReadyThenClosedOnRequest(t *testing.T) {
 	// adr: 20261027090013 step 11 — the final usage record, sent at close,
 	// is kept before the session ends.
 	usage, found, err := store.SandboxSessionUsage(context.Background(), account, id)
+	if found && usage.UpdatedAt.IsZero() {
+		t.Fatal("usage read without its update time")
+	}
+	usage.UpdatedAt = time.Time{}
 	want := agentstore.SandboxUsage{Usage: agentstore.Usage{Method: 1, Samples: 4, ExpectedSamples: 4, MeasuredMillis: 4000,
 		PausedMillis: 2000, BillableMBMillis: 528_000, PeakPrivateMB: 300}, FrozenMillis: 1000, Final: true}
 	if err != nil || !found || usage != want {

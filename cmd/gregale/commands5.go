@@ -683,7 +683,7 @@ func envPushOrigin(path string, fromStdin bool) string {
 //	→ STRIPE_SECRET_KEY (.env:12) looks like a stripe_live credential; sealed
 func renderEnvPushScanNotes(findings []secretscan.Finding, w io.Writer) {
 	for _, f := range findings {
-		writeStatus(w, "→", "%s (%s:%d) looks like a %s credential; sealed", f.Key, f.File, f.Line, f.Provider)
+		writeStatus(w, GlyphProgress, "%s (%s:%d) looks like a %s credential; sealed", f.Key, f.File, f.Line, f.Provider)
 	}
 }
 

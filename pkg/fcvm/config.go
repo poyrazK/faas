@@ -254,6 +254,18 @@ const guestPortArgs = "sysctl.net.ipv4.ip_unprivileged_port_start=0 "
 // or [::] still works, and the gateway reaches it over IPv4.
 const guestNoIPv6Args = "sysctl.net.ipv6.conf.eth0.disable_ipv6=1 "
 
+// guestIPv6Args replace guestNoIPv6Args for a guest with IPv6 egress
+// (ADR-20261213134629 §2): no router advertisements, no autoconfiguration
+// and no duplicate detection on the fixed inner link. guest-init adds the
+// address and route when it sees api.TenantIPv6BootArg.
+const guestIPv6Args = "sysctl.net.ipv6.conf.eth0.accept_ra=0 sysctl.net.ipv6.conf.eth0.autoconf=0 sysctl.net.ipv6.conf.eth0.accept_dad=0 "
+
+// withGuestIPv6 turns a cold-boot command line's IPv6-off argument into
+// the IPv6 guest's arguments and marks the boot for guest-init.
+func withGuestIPv6(bootArgs string) string {
+	return strings.TrimSpace(strings.Replace(bootArgs, guestNoIPv6Args, guestIPv6Args, 1)) + " " + api.TenantIPv6BootArg
+}
+
 // guestBootCPUArgs switches off guest kernel work that the Firecracker 1.17
 // guest config builds in and Gregale does not use (ADR-983): boot-time crypto
 // self-tests over ~65 built-in algorithms, SELinux and audit. The guest kernel
@@ -364,6 +376,10 @@ type ColdBootSpec struct {
 	// (WakeRequest.RoutedPortRawTCP) with api.RawTCPListenerBootArg so
 	// guest-init does not send its HTTP and gRPC probes to it.
 	RawTCPListener bool
+	// IPv6 boots the guest with IPv6 on eth0 and api.TenantIPv6BootArg, so
+	// guest-init configures the fixed inner IPv6 link (ADR-20261213134629
+	// §2). Without it eth0 boots with IPv6 off.
+	IPv6 bool
 	// WorkerPushDelivery lets a worker-mode app with a push queue binding
 	// bind its private delivery port at startup (WakeRequest field).
 	WorkerPushDelivery bool
@@ -608,6 +624,9 @@ func BuildColdBootConfig(s ColdBootSpec, slot int) VMConfig {
 	}
 	if s.RawTCPListener && !s.Networkless {
 		bootArgs = strings.TrimSpace(bootArgs) + " " + api.RawTCPListenerBootArg
+	}
+	if s.IPv6 && !s.Networkless {
+		bootArgs = withGuestIPv6(bootArgs)
 	}
 	if len(s.SandboxNamedVolumes) > 0 {
 		bootArgs = strings.TrimSpace(bootArgs) + " " + namedVolumesBootArg(namedDrives, s.SandboxNamedVolumes)

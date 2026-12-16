@@ -303,6 +303,8 @@ type Server struct {
 	// stopping vmmd keeps no VM for a reattach (ADR-20261122132055 §7).
 	sandboxDetachMu sync.Mutex
 	sandboxStopping bool
+	// sandboxAdopt: see WithSandboxAdoption.
+	sandboxAdopt bool
 	// sandboxReattachGrace is how long a detached VM waits; zero is
 	// api.SandboxReattachGraceSec. Tests shorten it.
 	sandboxReattachGrace time.Duration
@@ -350,6 +352,9 @@ type Server struct {
 	// in cmd/vmmd; nil-safe so unit tests that don't care about
 	// CPU can pass nil to NewWithCPU.
 	cpuCache *cpustats.Cache
+	// sandboxStatsEvery is the session stats sampling interval;
+	// api.SandboxStatsSampleSec when zero. Tests shorten it.
+	sandboxStatsEvery time.Duration
 	// netCache holds the per-instance byte counter cache used by
 	// Stats() to populate net_tx_bytes on the wire (ADR-046,
 	// step 7). The cache is fed by cmd/vmmd/network_poller.go

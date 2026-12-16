@@ -60,6 +60,13 @@ exist before any service started, hit the same wall.
    task runs does not wait for it, because the run started before any app
    depended on the schema.
 
+   The check is atomic: the task insert locks the database row `FOR UPDATE`,
+   which conflicts with the `FOR KEY SHARE` lock a binding reservation takes,
+   and repeats the binding check under it. A task and a binding of one
+   database are therefore admitted one after the other. The database must
+   also be ready; a database that is provisioning, failed or being deleted is
+   refused with 409 `postgres_database_not_ready`.
+
 3. **Two modes, one built-in.** The CLI streams the script over the task's
    stdin, as a schema run does. guest-init runs a new built-in,
    `__gregale_sql_v2__ ENV_KEY MODE SHA256_HEX BYTES MAX_ROWS TIMEOUT_SECONDS`.
@@ -85,8 +92,9 @@ exist before any service started, hit the same wall.
 4. **Platform logins, issued per task.** A new optional provider capability,
    `managedpostgres.ConsoleLoginIssuer`, issues two fixed logins per
    database:
-   - `read` mode uses `gregale-agent-query`, the read-only login that
-     ADR-20261117215858 verifies with `verifyReadOnlyRole`.
+   - `read` mode uses `gregale-console-read`, a `read_only` login verified
+     as every read-only binding is (`verifyReadOnlyRole` on Neon). It is not
+     ADR-20261117215858's `gregale-agent-query` (amendment 1).
    - `write` mode uses `gregale-console`, a login with `migration` access
      (ADR-461). Its sessions set the non-login schema owner role, so tables it
      creates belong to the schema owner. An app bound later then reads,
@@ -140,12 +148,15 @@ exist before any service started, hit the same wall.
      spend cap as app task VMs are. Waking a suspended database is billed as
      usage.
    - **Scopes:** read mode needs `data:read`, and write mode needs
-     `postgres:manage`. In an organization, the caller also needs
+     `postgres:manage` and, like the other managed Postgres writes, a
+     verified email. In an organization, the caller also needs
      `org.bind_postgres`: anyone who could bind an app could already do the
      same through it.
-   - **Agent approval:** for agent keys, write mode is a production write in
-     `pkg/agentapproval`, as `POST /v1/apps/{}/tasks` is. Read mode is not
-     gated, like queries.
+   - **Agent approval:** for agent keys, a database task is a production
+     write in `pkg/agentapproval`, as `POST /v1/apps/{}/tasks` is. That holds
+     in both modes: approval is decided by route, and the mode is in the
+     body. Read mode therefore asks where a query does not; a separate read
+     route can lift that later if agents hit it.
    - **Audit:** apid records `postgres.database_task` at admission, with the
      database, task, mode, script SHA-256 and byte count, never the script
      text or any rows. The outcome is the task's status and exit code.
@@ -153,6 +164,35 @@ exist before any service started, hit the same wall.
 8. **Flag.** The new platform flag `postgres_database_tasks` is off by
    default and independent of `postgres_schema_runs`: `schema-run` on a
    database with no binding needs only the new flag.
+
+### Amendment 1 (2026-12-13): read mode has its own login
+
+Read mode first reused `gregale-agent-query`. apid uses that login for the
+read-only query API, for schema reads (release promotion reads the schema
+through it) and for the Data API catalog preview, and issues it again on
+each call. Sharing it with tasks breaks both sides:
+
+- turning it off when a task ends would make apid's calls fail until a
+  later call turned it on again, and turning it on again would make a leaked
+  task password work again;
+- a new password per task would race apid issuing the same login. On a
+  native database, where the password is derived, apid's next schema read
+  would reset it before the task VM had connected.
+
+Read mode therefore uses `gregale-console-read`, a second fixed `read_only`
+login of the database with the same privileges and verification. Turning
+it off touches nothing apid uses. Each database now has up to three
+platform logins: the agent query login and the two console logins.
+
+How the providers implement the capability:
+
+- **Neon:** an existing console login is turned on with the new password
+  before the usual credential checks run on it, so a password an earlier
+  task held never works again. Turning it off sets `NOLOGIN` and ends its
+  sessions, and keeps the role and its grants.
+- **Native:** the password is random, not derived. The new verifier
+  replaces the last one in the database and in `pgproxyd`. Turning the login
+  off removes the verifier first, as revocation does.
 
 ## Consequences
 
@@ -166,8 +206,9 @@ exist before any service started, hit the same wall.
   connection string" step stays unmet by design.
 - Each run boots a small VM, plus a wake if the database is suspended,
   instead of building and deploying an app.
-- Each database gains a second platform identity, `gregale-console`. Deleting
-  the database or the account removes it together with the database.
+- Each database gains two platform identities, `gregale-console` and
+  `gregale-console-read` (amendment 1). Deleting the database or the account
+  removes them together with the database.
 - The MCP query tools keep their app-scoped consent. Whether MCP may reach a
   database with no binding is a later decision.
 

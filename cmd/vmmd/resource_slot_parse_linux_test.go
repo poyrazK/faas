@@ -5,6 +5,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/onebox-faas/faas/pkg/appresourceproto"
 )
 
 func TestParseResourceSlotFrame(t *testing.T) {
@@ -23,6 +25,30 @@ func TestParseResourceSlotFrame(t *testing.T) {
 	} {
 		if _, err := parseFrameworkReadyDatagram(append([]byte{VsockFrameworkReadyHostTypeResourceSlot}, bad...)); err == nil {
 			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestParseLiveAppResourceFrame(t *testing.T) {
+	body := `{"sampled_at_ms":1797177600000,"memory_mb":400,"memory_limit_mb":512,"cpu_peak_millicores":0}`
+	msg, err := parseFrameworkReadyDatagram(append([]byte{appresourceproto.EventType}, body...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := msg.LiveAppResources
+	if msg.Kind != parseFWReadyKindLiveAppResources || w.SampledAtUnixMS != 1797177600000 || w.MemoryMB != 400 || w.MemoryLimitMB != 512 ||
+		w.CPUPeakMillicores == nil || *w.CPUPeakMillicores != 0 {
+		t.Fatalf("live app resource frame = %+v", msg)
+	}
+	for _, invalid := range []string{
+		`{"memory_mb":1}`,
+		`{"sampled_at_ms":-1,"memory_mb":1}`,
+		`{"sampled_at_ms":1797177600000,"memory_mb":-1}`,
+		`{"sampled_at_ms":1797177600000,"memory_mb":1,"cpu_peak_millicores":256001}`,
+		body + strings.Repeat(" ", 128),
+	} {
+		if _, err := parseFrameworkReadyDatagram(append([]byte{appresourceproto.EventType}, invalid...)); err == nil {
+			t.Errorf("accepted invalid sample %q", invalid)
 		}
 	}
 }

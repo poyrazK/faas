@@ -88,6 +88,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FLAG_KEY = /^[a-z][a-z0-9_-]{0,63}$/;
 /** Conversion event names (ADR 20261115163113). */
 const EVENT_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
+// guest-init's token fetch from the host takes up to 4 s on a cold instance.
+const IDENTITY_TIMEOUT_MS = 5_000;
+// Workload identity tokens are reused until shortly before they expire, at most this long.
+const IDENTITY_CACHE_MAX_S = 3600;
 const EVENT_BATCH = 100;
 const EVENT_QUEUE_MAX = 1000;
 const EVENT_FLUSH_MS = 5000;
@@ -260,6 +264,7 @@ export class GregaleFlags {
   private readonly requests = new AsyncLocalStorage<RequestFlags>();
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly now: () => number;
+  private identity?: { token: string; refreshAt: number };
   private readonly maxStaleMs: number;
   private readonly timeoutMs: number;
   private readonly refreshMs: number;
@@ -305,9 +310,10 @@ export class GregaleFlags {
     return this.refreshing;
   }
   private async load(): Promise<void> {
+    const token = await this.identityToken();
     const signal = AbortSignal.timeout(this.timeoutMs);
-    const token = await this.identityToken(signal);
     const response = await this.fetchImpl(this.apiURL, { signal, redirect: 'error', cache: 'no-store', headers: { Authorization: `Bearer ${token}`, 'X-Faas-Flags-Capabilities': GREGALE_FLAG_SDK_CAPABILITIES } });
+    if (response.status === 401) this.identity = undefined;
     if (!response.ok) throw new Error(`Flags refresh failed (${response.status})`);
     // Configuration is bounded to 256 KiB; the runtime envelope adds scope/version.
     const next = validateBundle(await boundedJSON(response, 262_144 + 1024));
@@ -315,11 +321,23 @@ export class GregaleFlags {
     this.bundle = next;
     this.refreshedAt = this.now();
   }
-  private async identityToken(signal: AbortSignal): Promise<string> {
+  /** The workload identity token, reused until shortly before it expires. Its fetch has
+   * its own budget (IDENTITY_TIMEOUT_MS): guest-init may take up to 4 s to get a token
+   * from the host on a cold instance. */
+  private async identityToken(): Promise<string> {
+    const now = this.now();
+    if (this.identity && now < this.identity.refreshAt) return this.identity.token;
+    const signal = AbortSignal.timeout(Math.max(this.timeoutMs, IDENTITY_TIMEOUT_MS));
     const identity = await this.fetchImpl(this.identityURL, { signal, redirect: 'error', cache: 'no-store' });
     if (!identity.ok) throw new Error('Flags workload identity unavailable');
-    const token = await boundedJSON(identity, 16_384) as { access_token?: string };
+    const token = await boundedJSON(identity, 16_384) as { access_token?: string; expires_in?: number };
     if (typeof token.access_token !== 'string' || !token.access_token || token.access_token.length > 8192) throw new Error('Invalid workload identity');
+    this.identity = undefined;
+    const expiresIn = token.expires_in;
+    if (typeof expiresIn === 'number' && Number.isSafeInteger(expiresIn) && expiresIn > 0 && expiresIn <= IDENTITY_CACHE_MAX_S) {
+      const lifetimeMs = expiresIn * 1000;
+      this.identity = { token: token.access_token, refreshAt: now + Math.max(lifetimeMs - 60_000, lifetimeMs / 2) };
+    }
     return token.access_token;
   }
   /** Records an event for this request's verified customer, for experiments (ADR
@@ -376,13 +394,14 @@ export class GregaleFlags {
       const batch = this.events.splice(0, EVENT_BATCH);
       const exposures = this.exposures.splice(0, EXPOSURE_BATCH);
       try {
+        const token = await this.identityToken();
         const signal = AbortSignal.timeout(this.timeoutMs);
-        const token = await this.identityToken(signal);
         const response = await this.fetchImpl(this.eventsURL, {
           method: 'POST', signal, redirect: 'error', cache: 'no-store',
           headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-Faas-Flags-Capabilities': GREGALE_FLAG_SDK_CAPABILITIES },
           body: JSON.stringify(exposures.length > 0 ? { events: batch, exposures } : { events: batch }),
         });
+        if (response.status === 401) this.identity = undefined;
         if (!response.ok) { this.eventsDropped += batch.length; continue; }
         const result = await boundedJSON(response, 16_384) as { accepted?: number };
         if (typeof result.accepted === 'number' && result.accepted < batch.length) this.eventsDropped += batch.length - result.accepted;

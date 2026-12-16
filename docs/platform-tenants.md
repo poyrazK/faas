@@ -178,7 +178,7 @@ Content-Type: application/json
 
 Only pre-linked surfaces are eligible. The hostname must match an owner-configured DNS suffix and both tenant-wide and per-surface plan limits apply. The response gives the `_faas-verify.<hostname>` TXT record and challenge token while it remains unverified; publish the token as its value. Repeating the same request safely returns the existing pending challenge, and a verified hostname response no longer includes the token. DNS verification and certificate issuance remain asynchronous. This scope cannot create surfaces, change policy, remove hostnames, or access another tenant's data. See [ADR-300](adr/300-platform-tenant-self-service-hostnames.md).
 
-The downstream service sends its bearer to `GET /v1/platform-tenant-self/usage?since=…&until=…` or `GET /v1/platform-tenant-self/usage-statements?period_start=…&period_end=…&limit=100&offset=0`. Statement listing returns lightweight summaries of finalized revisions only, newest period/revision first, with `next_offset` when another page exists; `GET /v1/platform-tenant-self/usage-statements/{statement_id}` retrieves one full finalized revision and its line items. Draft, superseded, and other tenants' statements are hidden as not found. No other writes, invoice handoff, activity, or account management are exposed by these tenant-bound scopes. See [ADR-247](adr/247-platform-tenant-self-service.md) and [ADR-284](adr/284-platform-tenant-self-activation.md).
+The downstream service sends its bearer to `GET /v1/platform-tenant-self/usage?since=…&until=…` or `GET /v1/platform-tenant-self/usage-statements?period_start=…&period_end=…&limit=100&offset=0`. Statement listing returns lightweight summaries of finalized revisions only, newest period/revision first, with `next_offset` when another page exists; `GET /v1/platform-tenant-self/usage-statements/{statement_id}` retrieves one full finalized revision and its line items. Draft, superseded, and other tenants' statements are hidden as not found. Usage also carries `ai_tokens` and an `ai` list (requests, input and output tokens per AI integration and app) for the customer's [AI gateway](ai-gateway.md) calls, never their cost, so a portal can show consumption. No other writes, invoice handoff, activity, or account management are exposed by these tenant-bound scopes. See [ADR-247](adr/247-platform-tenant-self-service.md) and [ADR-284](adr/284-platform-tenant-self-activation.md).
 
 ## Let downstream customers rotate their own consumer keys
 
@@ -233,6 +233,186 @@ Optionally filter by `app_id` and continue with the opaque `next_cursor`. The en
 
 The equivalent CLI is `gregale platform-tenants activity --id <tenant-uuid> --since 24h --status 503`; use `--cursor <next_cursor>` to page through results. Add `--json` when a support workflow needs machine-readable output.
 
+## See one customer in one place
+
+The customer overview puts a tenant's identity, billing, usage, estimated
+cost and margin, issues and timeline for one UTC month on one page. It is
+internal while it is being built (ADR-20261209093623):
+
+```sh
+gregale api tenant overview --external-ref customer-42
+gregale api tenant overview --id <tenant-uuid> --month 2026-11 --json
+```
+
+```http
+GET /v1/account/customers/{tenant-uuid}
+GET /v1/account/customers/ref:customer-42?month=2026-11
+```
+
+- **Identity:** linked consumers and surfaces, and the tenant plan in effect.
+- **Billing:** the current revision of the month's statement; revenue sums
+  the statements in the tenant's currency.
+- **Usage:** requests, errors, compute time and response bytes per app.
+- **Cost:** an estimate, not a bill. Each app's Gregale cost for the month
+  (the same figure as `GET /v1/account/financial/costs`) is shared by the
+  customer's compute time over the app's total request time. Apps with no
+  recorded request time are listed in `unshared_apps` and left out.
+  AI gateway calls attributed to the customer add their cost on top
+  (`cost.compute_cost_millicents` and `cost.ai_cost_millicents` split the
+  total; method `app_cost_by_request_time_share_plus_ai_gateway_v2`).
+  **Margin** is revenue minus cost, shown only when both are in the same
+  currency.
+- **AI:** requests, tokens and USD cost of the customer's AI gateway calls
+  this month, per integration and calling app (see
+  [AI gateway: spend per customer](ai-gateway.md)). The ranking shows
+  `ai_tokens` and `ai_cost_millicents` per customer.
+- **Issues:** issues whose events were verified to this customer this month,
+  with this customer's event count, and issues linked to the customer (see
+  below) that are open or resolved this month, marked `linked`.
+- **Health:** per app, the customer's error rate next to the app's from
+  every caller, and its compute time per request next to the app's request
+  time per request. The verdict is `worse` when the customer's error rate is
+  at least 1% and at least twice the app's, `ok` otherwise, and `unknown`
+  with fewer than 20 requests on either side.
+- **Flags:** every enabled flag in every project environment, evaluated for
+  the customer alone (no subject or request attributes), as
+  `gregale flag inspect --customer-id` gives it. Variant flags that split
+  traffic are marked as experiments.
+- **Timeline:** issues first seen and resolved, deployments of the apps the
+  customer used, plan changes and finalized statements, newest first, with
+  at most 100 entries. It also shows the customer's own records (an entry's
+  `kind` is the record's: `platform_tenant.status_changed`,
+  `product.customer.plan_changed` and the rest of those two families, up to
+  100 a month) and SLO burn alerts on the apps it used (`slo.burn_started`,
+  `slo.burn_ended`; `slo_burn_rate` and `slo_budget_burn` rules, up to 50).
+  A record shows its app, plan or status, never who made the change.
+- **Users:** for apps behind a JWT rule that resolves this customer, each
+  app's distinct end users (`users`) and those with a failed request
+  (`affected_users`), counted by the token's `sub`. Gregale never stores a
+  `sub`: the gateway sends only its SHA-256, and apid keeps an HMAC of that
+  under a key private to your account (stored encrypted; only apid opens it),
+  for 90 days.
+
+To see one end user's requests per app, pass their `sub`. The CLI sends
+only its SHA-256 as `user_hash`; the API takes the same hash:
+
+```sh
+gregale api tenant overview --external-ref customer-42 --user user_2b9f
+```
+
+```http
+GET /v1/account/customers/ref:customer-42?user_hash=<hex sha256 of sub>
+```
+
+Rank every customer for a month by open issues (`impact`, the default),
+`cost`, `margin` (lowest first; customers with no statement last),
+`revenue` or `requests`:
+
+```sh
+gregale api tenant ranking list --sort margin --limit 20
+```
+
+```http
+GET /v1/account/customers?sort=margin&month=2026-11&limit=20
+```
+
+A ranking reads at most 1,000 customers and says `truncated` when the
+account has more.
+
+A part that could not be read is named in `unavailable` instead of being
+shown as empty.
+
+### Link an issue to the customers it hurt
+
+Link an issue to customers so that, when it is resolved, a workflow can
+tell them it is fixed. `--affected` links every verified customer the issue
+has hurt so far, most events first; `--customer` names one by tenant UUID or
+`ref:<external_ref>` and repeats:
+
+```sh
+gregale debug issue customers link --app my-api --issue <issue-uuid> --affected
+gregale debug issue customers link --app my-api --issue <issue-uuid> --customer ref:customer-42
+gregale debug issue customers list --app my-api --issue <issue-uuid>
+gregale debug issue customers unlink --app my-api --issue <issue-uuid> --customer ref:customer-42
+```
+
+```http
+GET    /v1/apps/my-api/issues/{issue-uuid}/customers
+POST   /v1/apps/my-api/issues/{issue-uuid}/customers   {"customers":["ref:customer-42"],"affected":true}
+DELETE /v1/apps/my-api/issues/{issue-uuid}/customers/ref:customer-42
+```
+
+Linking needs deploy-write permission and MFA. Links belong to the issue a
+merged group shows (the canonical issue) and stay when the issue reopens.
+An issue holds at most 100 linked customers (`IssueCustomerLinksMax`): a
+`--customer` link that would pass that links nothing and answers `409`
+with the limit, and `--affected` links as many as fit and reports the rest
+as `skipped`. Linking a linked customer again changes nothing.
+
+When the issue resolves, the `gregale.issues` `issue.resolved` event carries
+`linked_customers`: each customer's tenant `id` and `external_ref`, and for a
+customer that is an [Auth organization](#make-auth-organizations-your-customers)
+its `auth_app_id` and `auth_org_id`, never a name. A customer unlinked before
+the issue resolves is left out. The `issue-resolved-notify-customers` workflow
+starter mails those organizations' owners and admins through your Auth app
+([customer updates](application-auth.md#customer-updates)):
+
+```sh
+gregale workflow stored init --template issue-resolved-notify-customers
+```
+
+## Make Auth organizations your customers
+
+If your users sign in with [Gregale Auth](application-auth.md), each of its
+organizations can be a platform tenant, so usage, issues and the overview
+follow your customers without a separate sign-up step. This is internal
+while it is being built (ADR-20261209093623):
+
+```sh
+gregale auth config shop-auth --link-customers on
+gregale auth status shop-auth
+```
+
+```http
+PUT    /v1/apps/shop-auth/auth-customers
+GET    /v1/apps/shop-auth/auth-customers
+DELETE /v1/apps/shop-auth/auth-customers
+```
+
+- Linking turns on the app's lifecycle and organization events and restarts
+  it. Every existing organization, then each new one, becomes a tenant whose
+  external reference is the organization's ID and whose name is its slug.
+- A deleted organization suspends its tenant; the tenant and its history
+  stay. Deletion is final.
+- A tenant the link did not make is never adopted. If a tenant already uses
+  the organization's ID as its external reference, the organization is
+  reported as `conflict`. At the plan's tenant limit it is `over_limit`; free
+  room, then run `--link-customers off` and `on` again to retry it.
+- `gregale auth status` prints the counts and names the organizations that
+  could not become tenants. The API lists at most 100 organizations, those
+  that need you first, and counts all of them.
+- `--link-customers off` stops further changes. Tenants stay, and linking
+  again resumes with them.
+- A change that cannot be applied makes the event's publish fail with 503,
+  so the Auth app retries it with the same key; nothing is half-applied.
+
+To attribute each request to the organization's tenant, require the Auth
+app's tokens on your app with `--customers auth-orgs` (it needs
+`gregale auth config shop-auth --org-claims on`, so tokens carry `org_id`):
+
+```sh
+gregale edge-rules create my-api --kind jwt --jwt-auth shop-auth --customers auth-orgs
+```
+
+This is `--jwt-platform-tenant-external-ref-claim org_id` with
+`--jwt-platform-tenant-unresolved pass`. A verified token whose organization
+has no tenant yet (its event is still on the way) passes **unattributed**
+instead of failing with `403 platform_tenant_identity_rejected`, and is
+counted as `gateway_edge_rule_match_total{kind="jwt",outcome="customer_link_pending"}`.
+So does a token that acts in no organization. A suspended tenant (a deleted
+organization) is still refused. Tenant prices and caps apply once the tenant
+exists. Rules without `pass` keep rejecting unknown customers.
+
 ## Consolidate usage across apps
 
 Set an optional customer-specific request price that applies across every app attributed to one platform tenant:
@@ -247,6 +427,19 @@ Content-Type: application/json
 `GET .../{id}/rate-cards` lists the immutable versions in effective-time order. If `effective_from` is omitted, Gregale uses the next UTC minute. Each tenant uses one currency; a new card conflicts if that customer already has a different currency. From the effective minute onward, the tenant price overrides each app's rate card for this customer's billable request units. Earlier minutes continue using their app's rate card, so a period spanning two currencies cannot be finalized. Customers without a tenant rate card keep the existing per-app pricing behavior. Statement lines record either `platform_tenant_rate_card_id` or `rate_card_id` as the exact price source; finalized revisions are never rewritten, and late usage remains an additive adjustment. This prices the amount your customer is charged, not Gregale's compute or infrastructure cost.
 
 A tenant card can also carry `included_units_per_month` (free requests) or a graduated `tiers` ladder, counted across all of the customer's apps in minute order through each UTC month. While such a card prices a period, statements must cover exactly one calendar month (422 otherwise), and `effective_from` cannot be in the past. Late usage after finalization re-prices the whole month: the adjustment revision's lines are the difference from the finalized lines, one line per price, so free units and each ladder step have their own lines. A line can be negative when late usage moves free units or a cheaper step to an earlier minute; the revision total never is (409 if re-pricing would bill less). Minutes a tenant card prices no longer need flat app cards; a minute only an app card with free requests, tiers, route weights, or a plan would price still returns 422. See [ADR-975](adr/975-platform-tenant-allowances-and-tiers.md).
+
+### Bill AI gateway use to the customer
+
+A USD request card can also bill the customer's [AI gateway](ai-gateway.md) use, at what the calls cost you plus a markup:
+
+```http
+POST /v1/account/platform-tenants/{id}/rate-cards
+Content-Type: application/json
+
+{"currency":"USD","price_millicents_per_unit":1500,"ai_markup_basis_points":2000}
+```
+
+`ai_markup_basis_points` runs from 0 (at cost) to 100,000 (11 times cost); 2000 is 20%. While that card is the tenant's request card in force, each statement adds one line per AI integration and calling app: `ai_integration_id` names the source, `billable_units` are input plus output tokens, the price is 0, and `amount_millicents` is the calls' provider cost × (10,000 + markup) / 10,000, rounded half up once per line. The statement shows tokens and the marked-up amount, never your cost. AI cost is in USD, so another currency answers 422 rather than converting, and the card cannot be backdated: AI use from minutes no markup priced is never billed later. A newer request card without the field stops AI billing from its effective minute; cards of other units don't affect it. AI lines follow the statement rules above: late AI use after finalization becomes an adjustment revision, and billing runs include a tenant whose only usage is AI. CLI: `gregale platform-tenants rate-card-create --id <tenant> --currency USD --price-millicents 1500 --ai-markup-basis-points 2000`. Only tenant cards bill AI; app consumer cards and tenant plans don't ([ADR-20261212122309](adr/20261212122309-ai-spend-per-customer.md)).
 
 Create a statement for an explicit UTC-minute period; when no tenant rate card is effective for a minute, its app's versioned API-consumer rate card is used:
 

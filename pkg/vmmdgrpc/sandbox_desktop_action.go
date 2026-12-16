@@ -296,6 +296,20 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "target is not one line of a file path"
 		}
 		return []string{"choose-file", "--", t}, ""
+	case api.SandboxDesktopActionRequestHelp:
+		// Amendment 27 §1: the reason stays with the action row; the
+		// guest marks the request and names the page.
+		if !slices.Contains(api.SandboxDesktopHelpReasons, text) {
+			return nil, "reason must be one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
+		}
+		return []string{"request-help"}, ""
+	case api.SandboxDesktopActionTypeSecret:
+		// Amendment 27 §2: runTypeSecret adds the credential's sites and
+		// hands the guest its value on standard input.
+		if !api.ValidSandboxTypedCredentialName(text) {
+			return nil, "name is not a typed credential's name"
+		}
+		return []string{"type-secret", "--name", text}, ""
 	}
 	return nil, "kind must be one of " + strings.Join(api.SandboxDesktopActionKinds, ", ")
 }

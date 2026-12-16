@@ -20,6 +20,10 @@ its next request wakes a snapshot or cold-boots from its immutable artifact.
 See [scale-to-zero](cold-wake.md) and [plans](plans.md) for the limits that
 control this lifecycle.
 
+## Guides
+
+- [Restart an app](app-restart.md)
+
 ## App costs
 
 Use the app detail page or inspect retained usage costs from the CLI:
@@ -180,42 +184,14 @@ omitted, just as with a single inspection.
 
 ## Follow a restart
 
-To apply current runtime configuration and follow processing:
-
-```bash
-gregale app restart my-api --fresh --wait --timeout 5m
-```
-
-The command submits one fresh restart and follows its accepted `wake_id` with
-status reads. It explains queued, running and retrying states, including waiting
-for active requests or a quiet period. Processing completion does not establish
-application health; check `gregale inspect my-api` afterwards.
-
-To follow an already accepted fresh restart, use the ID printed by the request:
-
-```bash
-gregale app restart status my-api --wake-id "$WAKE_ID" --wait --timeout 5m
-gregale app restart status my-api --wake-id "$WAKE_ID" --json
-```
-
-Status commands never submit another restart. A client timeout or interrupt
-does not cancel accepted work and prints the command to resume following it.
-`--json` writes the last observed status receipt to stdout; progress and errors
-go to stderr. If a newly submitted restart's status cannot be read before the
-first observation, stdout retains its accepted `wake_id` receipt. Failure,
-timeout and unavailable status return a nonzero exit code; interruption returns
-130. Omit `--wait` to read status once. The default timeout is ten minutes and
-the default poll interval is two seconds, configurable with `--poll-interval`.
-
-Durable tracking covers fresh runtime-configuration restarts. The existing
-`gregale app restart my-api` snapshot restart retains its behavior; `--wait`
-requires `--fresh`. A snapshot restart ID is not a fresh restart status ID.
-
-In the dashboard, select **view progress** on a restart in Current operations.
-The page shows the same status and explanations as the CLI, links to logs,
-instances and current health, and refreshes every five seconds while processing
-is pending. Refresh stops on completion, failure or an unavailable status read.
-Refreshing the page only reads the accepted request.
+`gregale app restart my-api --fresh --wait` restarts the app with its current
+environment variables and secrets and follows the restart until it finishes;
+`gregale app restart status my-api --wake-id ID` follows one already
+accepted without submitting another. A finished restart does not establish
+application health; check `gregale inspect my-api` afterwards. In the
+dashboard, select **view progress** on a restart in Current operations. See
+[Restart an app](app-restart.md) for both kinds of restart, exit codes and
+project-wide restarts.
 
 ## Settings in a project environment
 

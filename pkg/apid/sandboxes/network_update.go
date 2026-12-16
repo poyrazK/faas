@@ -82,7 +82,7 @@ func (h *Handler) updateNetwork(r *http.Request, acct state.Account, store Netwo
 	if prob := networkUpdatable(cur); prob != nil {
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
-	change, a, prob := h.networkChange(r, acct, sb, body)
+	change, a, prob := h.networkChange(r, acct, sb, cur, body)
 	if prob != nil {
 		return api.UpdateSandboxNetworkResponse{}, prob
 	}
@@ -136,6 +136,22 @@ func networkUpdatable(cur agentstore.SandboxNetworkState) *api.Problem {
 	return nil
 }
 
+// hasTypedCredential reports whether a session has, or a network update
+// asks for, a typed credential.
+func hasTypedCredential(have []api.SandboxCredentialView, asked []api.SandboxCredential) bool {
+	for _, c := range have {
+		if c.Use == api.SandboxCredentialUseType {
+			return true
+		}
+	}
+	for _, c := range asked {
+		if c.Typed() {
+			return true
+		}
+	}
+	return false
+}
+
 // credentialsUpdatable refuses to give brokered credentials to a running
 // session whose VM is not registered with the agent egress gateway, which
 // brokers them; such a VM would end rather than take them.
@@ -154,7 +170,8 @@ func credentialsUpdatable(cur agentstore.SandboxNetworkState, change agentstore.
 // networkChange builds the session's new policy as create would: the
 // account's policy merged in, credentials checked and sealed, and their
 // hosts joined to the allow list.
-func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentstore.Sandbox, body api.UpdateSandboxNetworkRequest) (
+func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentstore.Sandbox, cur agentstore.SandboxNetworkState,
+	body api.UpdateSandboxNetworkRequest) (
 	agentstore.SandboxNetworkChange, agentstore.SandboxAdmission, *api.Problem) {
 	ctx := r.Context()
 	a := agentstore.SandboxAdmission{AccountID: acct.ID, NetworkMode: sb.NetworkMode, EgressAllow: slices.Clone(sb.EgressAllow),
@@ -170,9 +187,18 @@ func (h *Handler) networkChange(r *http.Request, acct state.Account, sb agentsto
 		if prob := h.applyEgress(ctx, acct, &a, n); prob != nil {
 			return agentstore.SandboxNetworkChange{}, a, prob
 		}
+		if prob := h.addressRules(acct, a.EgressAllow, a.EgressDeny, cur.EgressProxied); prob != nil {
+			return agentstore.SandboxNetworkChange{}, a, prob
+		}
 	}
 	change := agentstore.SandboxNetworkChange{}
 	switch {
+	case body.Credentials != nil && hasTypedCredential(sb.Credentials, *body.Credentials):
+		// The sealed blob carries a session's typed credentials beside its
+		// brokered ones; a replacement would drop them (ADR-20261124075005
+		// amendment 27 §2).
+		return change, a, api.ErrValidation("this session's typed credentials are set when it is created; " +
+			"a network update cannot change its credentials")
 	case body.Credentials != nil && len(*body.Credentials) > 0:
 		caller := credentialCaller{By: sessionCreator(r, acct), Groups: groupCredentialAccess(r)}
 		if prob := h.credentials(ctx, acct, *body.Credentials, caller, &a); prob != nil {

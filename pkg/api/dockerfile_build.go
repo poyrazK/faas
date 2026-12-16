@@ -41,6 +41,14 @@ type DockerfileBuildOptions struct {
 	// Contexts are build.additional_contexts (ADR-20261209090000): named
 	// contexts the Dockerfile reads with FROM or COPY --from, sorted by name.
 	Contexts []DockerfileBuildContext `json:"contexts,omitempty"`
+	// ExportImage keeps the built OCI image archive in object storage for
+	// the services that read it as a service:<name> context
+	// (ADR-20261209221722). Builderd acts on it; the guest never sees it.
+	ExportImage bool `json:"export_image,omitempty"`
+	// BuildOnly ends the deployment once its image is built and kept: a base
+	// image other services read and nothing runs (ADR-20261209221722
+	// amendment 2). It implies ExportImage; the guest never sees it.
+	BuildOnly bool `json:"build_only,omitempty"`
 }
 
 // DockerfileBuildNetworkNone cuts a build's RUN steps off the network.
@@ -102,14 +110,43 @@ func (o *DockerfileBuildOptions) Clone() *DockerfileBuildOptions {
 	}
 	return &DockerfileBuildOptions{Args: maps.Clone(o.Args), Target: o.Target, Secrets: slices.Clone(o.Secrets), SSH: slices.Clone(o.SSH), Inline: o.Inline,
 		CacheFrom: slices.Clone(o.CacheFrom), Network: o.Network, ExtraHosts: CloneHostEntries(o.ExtraHosts), ShmSizeMB: o.ShmSizeMB,
-		Ulimits: slices.Clone(o.Ulimits), Labels: maps.Clone(o.Labels), Contexts: slices.Clone(o.Contexts)}
+		Ulimits: slices.Clone(o.Ulimits), Labels: maps.Clone(o.Labels), Contexts: slices.Clone(o.Contexts), ExportImage: o.ExportImage, BuildOnly: o.BuildOnly}
 }
 
 // IsZero reports options that change nothing about the build.
 func (o *DockerfileBuildOptions) IsZero() bool {
 	return o == nil || (len(o.Args) == 0 && o.Target == "" && len(o.Secrets) == 0 && len(o.SSH) == 0 && o.Inline == "" &&
 		len(o.CacheFrom) == 0 && o.Network == "" && len(o.ExtraHosts) == 0 && o.ShmSizeMB == 0 && len(o.Ulimits) == 0 && len(o.Labels) == 0 &&
-		len(o.Contexts) == 0)
+		len(o.Contexts) == 0 && !o.ExportImage && !o.BuildOnly)
+}
+
+// ForGuest returns the options the builder guest receives: ExportImage and
+// BuildOnly are builderd's to act on. Nil when nothing else is left.
+func (o *DockerfileBuildOptions) ForGuest() *DockerfileBuildOptions {
+	if o == nil || (!o.ExportImage && !o.BuildOnly) {
+		return o
+	}
+	guest := o.Clone()
+	guest.ExportImage, guest.BuildOnly = false, false
+	if guest.IsZero() {
+		return nil
+	}
+	return guest
+}
+
+// ServiceContexts returns the services whose built image the build reads
+// (service:<name> contexts), in context order.
+func (o *DockerfileBuildOptions) ServiceContexts() []string {
+	if o == nil {
+		return nil
+	}
+	var names []string
+	for _, c := range o.Contexts {
+		if c.Service != "" {
+			names = append(names, c.Service)
+		}
+	}
+	return names
 }
 
 // InlineDockerfile returns the inline Dockerfile, or "" when the build reads

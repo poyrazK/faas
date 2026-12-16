@@ -42,12 +42,32 @@ not affected: it reads the usage outbox, not request telemetry.
    up to about 65 s after counting them, and at a restart it ships them in
    its final drain, after its last scrape: every restart under load looks
    like a loss of up to a minute of traffic (load day 2026-11-23 read 26%).
-   Compare apid's side, which a gateway restart does not reset:
-   `sum by (node_id) (increase(apid_request_telemetry_received_requests_total[1h]))`
-   against `sum by (node_id) (increase(gateway_requests_total[1h]))`. Each
-   stop logs its final drain in the node's journal: `request telemetry final
-   drain` with `shipped_requests`, `lost_requests`, `refused_requests`,
-   `elapsed` and `clean`.
+   Compare apid's side, which a gateway restart does not reset, as totals:
+   `sum(increase(apid_request_telemetry_received_requests_total[1h]))`
+   against `sum(increase(gateway_requests_total{app!="-"}[1h]))`.
+   - Leave out `app="-"`: requests for a hostname with no app (scanners'
+     404s) are counted but get no telemetry. On prod over 7 days to
+     2026-12-15 they were 4,382 of 39,775 requests.
+   - Do not split by `node_id`. apid's `node_id` is the node of the instance
+     that served the request, not the gateway that shipped the row: a request
+     proxied to another node counts under that node, and one the gateway
+     answered itself (an auth refusal, a 429, a preflight, a cache hit) counts
+     under `node_id="unknown"`.
+   - Do not use `gateway_request_telemetry_shipped_total` for this: rows
+     shipped in a final drain land after the gateway's last scrape.
+   - Received at or slightly above counted is healthy. `increase()` misses
+     the first count of every `gateway_requests_total` series a restart
+     creates again, so the gateway side reads low (prod, 7 days to 2026-12-15:
+     36,041 received, 35,383 counted). Received below counted by more than
+     about a minute of traffic per restart is loss.
+     [FaasRequestTelemetryUnaccounted](FaasRequestTelemetryUnaccounted.md)
+     alerts on this comparison.
+   - Free plan rows count as received (outcome `not_retained`) although apid
+     keeps none: compare against the counter, not against `request_telemetry`.
+
+   Each stop logs its final drain in the node's journal: `request telemetry
+   final drain` with `shipped_requests`, `lost_requests`, `refused_requests`,
+   `elapsed` (nanoseconds) and `clean`.
 
 ## Resolve
 

@@ -1633,9 +1633,13 @@ gregale data-api import shop-data orders orders.csv --dry-run
 gregale data-api import shop-data orders orders.csv
 ```
 
-By default the CLI streams rows with `COPY` through the same tunnel
-`gregale postgres connect` opens, using the API's migration binding. Any file
-size works, and RLS does not apply, as for any owner action. Rows commit in
+By default the CLI streams rows with `COPY` through a migration tunnel: a
+short-lived task VM of the API's app that holds the migration binding and
+signs in to the database for you, so the credential never reaches your
+machine. It needs the `postgres:manage` scope, runs at most an hour, waits for
+a release command or schema run of the same app to finish, and is recorded in
+the audit log. `data-api move` uses the same tunnel. Any file size works, and
+RLS does not apply, as for any owner action. Rows commit in
 batches of up to 5,000 rows (8 MiB).
 
 - **Dry run.** `--dry-run` loads the file inside a transaction that rolls
@@ -1750,6 +1754,15 @@ with its own `auth` schema keeps its own functions instead. The move rewrites
 table with RLS also gets a `gregale_service_role` policy that gives those
 requests full access. Remove it if your server keys should obey your other
 policies.
+
+**Anonymous reads.** The Data API serves a request without a token only for
+relations on its [public-read allowlist](#public-reads). A moved table that
+anonymous clients could read on the source (row-level security on and a
+permissive `SELECT` or `ALL` policy for `anon` or `PUBLIC`) goes on that
+list, and the move restarts the API with it, so publishable-key reads keep
+working; the policies still decide the rows. If the app already has an
+allowlist, the move keeps it and lists the tables to add under "items need
+a manual step", since stored settings cannot be read back.
 
 **What it lists instead of guessing.** The move commits what it can and lists
 the rest under "items need a manual step":

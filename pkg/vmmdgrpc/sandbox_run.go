@@ -82,8 +82,12 @@ type sandboxActivity struct {
 	networkUpdated atomic.Bool
 	brokerLive     atomic.Bool
 
-	mu        sync.Mutex
-	inFlight  int
+	mu       sync.Mutex
+	inFlight int
+	// holds are vmmd's own guest reads (live stats' fs_usage,
+	// ADR-20261214155209 §2): they fence a pause like a call but are not
+	// the session's activity.
+	holds     int
 	lastEnded time.Time
 	dirty     bool
 	// pausing refuses new calls while a pause captures the VM
@@ -100,6 +104,9 @@ type sandboxActivity struct {
 	persists sandboxPersists
 	// usage measures the VM, or is nil when the VMM cannot.
 	usage fcvm.SandboxUsageMeter
+	// stats samples the VM for its live stats (ADR-20261214155209 §2), or
+	// is nil when the VMM cannot.
+	stats *sandboxStats
 	// runAction runs one browser action (ADR-20261117065818 §2), or is nil
 	// for a session that takes none; actionLock runs them and profile
 	// saves one at a time, its wait bounded by the caller's context.
@@ -146,6 +153,18 @@ type sandboxActivity struct {
 	usageStopped bool
 	// owner is the VM's claim on the instance's activity tracker entry.
 	owner *sandboxActivityOwner
+	// adopt is the session's adoption state while the successor of a
+	// stopping vmmd may adopt it, nil otherwise (sandbox_adopt.go).
+	adopt *sandboxAdoptState
+	// handoff closes when a stopping vmmd hands the session to its
+	// successor: the stream ends Unavailable and the VM keeps running.
+	handoff   chan struct{}
+	handedOff atomic.Bool
+	// handingOff (under mu) fences a pause or fork while the handover is
+	// recorded; handoffUsage is the usage recorded for the successor, which
+	// the ending stream reports too, so the owner's total never goes back.
+	handingOff   bool
+	handoffUsage *fcvm.AgentRunUsage
 }
 
 // sandboxActivityOwner is one session VM's claim on its instance's activity
@@ -179,7 +198,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{})}
+		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -214,11 +233,29 @@ func (a *sandboxActivity) tryBegin() bool {
 	return true
 }
 
+// tryHold fences a pause while vmmd reads the guest itself, unless one is
+// under way; it marks no activity. release ends the hold.
+func (a *sandboxActivity) tryHold() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pausing || a.handingOff || a.handedOff.Load() {
+		return false
+	}
+	a.holds++
+	return true
+}
+
+func (a *sandboxActivity) release() {
+	a.mu.Lock()
+	a.holds--
+	a.mu.Unlock()
+}
+
 // beginPause fences new calls for a pause, unless one is in flight.
 func (a *sandboxActivity) beginPause() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.inFlight > 0 || a.pausing {
+	if a.inFlight > 0 || a.holds > 0 || a.pausing || a.handingOff || a.handedOff.Load() {
 		return false
 	}
 	a.pausing = true
@@ -236,6 +273,14 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.inFlight--
 	a.lastEnded, a.dirty = now, true
 	a.mu.Unlock()
+}
+
+// lastCallEnded is when the session's last call ended, zero before one has,
+// and whether none is in flight now.
+func (a *sandboxActivity) lastCallEnded() (time.Time, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastEnded, a.inFlight == 0
 }
 
 // report returns the activity to send when it changed since the last one.
@@ -419,6 +464,7 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if meter, ok := s.vmm.(sandboxMeter); ok {
 		act.usage = meter.MeterSandbox(wake.Instance)
 	}
+	act.stats = s.startSandboxStats(wake, act)
 	s.sandboxRuns.Store(wake.Instance, act)
 	defer func() {
 		if !detached {
@@ -459,7 +505,18 @@ func (s *Server) RunSandbox(stream vmmdpb.Vmmd_RunSandboxServer) error {
 	if task != nil {
 		go runSandboxTask(ctx, runner, wake, *task, act)
 	}
+	// A session that a restarted vmmd could reattach is recorded for
+	// adoption (ADR-20261122132055 amendment "adoption across a vmmd
+	// restart"): detachable, no task, no egress proxy, recorder or saved
+	// profile, whose state is not journaled.
+	if first.GetStart().GetDetachable() && task == nil && wake.EgressProxyID == "" && recording == nil && act.saveProfile == nil {
+		s.markSandboxAdoptable(wake, act, wakeMethodFrom(inst.Method))
+	}
 	opErr = s.serveSandbox(ctx, stream, wake.Instance, act)
+	if act.handedOff.Load() {
+		detached = true // The successor adopts the VM.
+		return opErr
+	}
 	// A persistent session's VM outlives a lost stream for a reattach
 	// (ADR-20261122132055 §7).
 	if first.GetStart().GetDetachable() && task == nil && opErr != nil {
@@ -600,6 +657,8 @@ func (s *Server) serveSandbox(ctx context.Context, stream vmmdpb.Vmmd_RunSandbox
 			return err
 		case <-closeSaved:
 			return finishClose()
+		case <-act.handoff:
+			return s.endForHandoff(stream, instance, act)
 		case msg := <-frames:
 			switch {
 			case msg.GetClose() != nil:
@@ -1048,6 +1107,18 @@ func sandboxStartFromProto(start *vmmdpb.RunSandboxStart) (fcvm.SandboxWakeReque
 		}
 		wake.Dialogs = d
 	}
+	if raw := start.GetBrowserRequestRules(); len(raw) > 0 {
+		// ADR-20261214102716 §3: the list and its revision reach the guest's
+		// environment, so they are checked again here.
+		var rr api.SandboxBrowserRequestRulesAction
+		if !wake.Browser || json.Unmarshal(raw, &rr) != nil || rr.Get || rr.Revision < 1 {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules goes with a browser session and is {revision, rules}")
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return fcvm.SandboxWakeRequest{}, invalid("browser_request_rules: " + problem)
+		}
+		wake.RequestRules = raw
+	}
 	if start.GetDocker() {
 		// ADR-20261207161113 §2: the desktop base ships no Docker Engine.
 		if storagekey.IsSandboxDesktopBase(wake.BaseKey) {
@@ -1153,8 +1224,9 @@ func (s *Server) CaptureSandboxSnapshot(ctx context.Context, req *vmmdpb.Capture
 
 // sandboxEgressPolicy validates a start frame's domain policy
 // (ADR-20261117091026 §3) and puts it on the wake: rules only for a web-mode
-// session, each a domain rule, within SandboxEgressRulesMax (deny may hold
-// the account's and the session's).
+// session, each a domain rule or a port or range rule (ADR-20261211105334),
+// within SandboxEgressRulesMax (deny may hold the account's and the
+// session's).
 func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRequest, invalid func(string) *api.Problem) *api.Problem {
 	allow, deny := start.GetEgressAllow(), start.GetEgressDeny()
 	if len(allow)+len(deny) == 0 {
@@ -1163,13 +1235,8 @@ func sandboxEgressPolicy(start *vmmdpb.RunSandboxStart, wake *fcvm.SandboxWakeRe
 	if wake.Network != api.SandboxNetworkWeb {
 		return invalid("egress_allow and egress_deny need network_mode web")
 	}
-	if len(allow) > api.SandboxEgressRulesMax || len(deny) > 2*api.SandboxEgressRulesMax {
-		return invalid("the egress policy holds too many rules")
-	}
-	for _, rule := range append(slices.Clone(allow), deny...) {
-		if !api.ValidSandboxEgressRule(rule) {
-			return invalid("egress policy rule " + strconv.Quote(rule) + " is not a domain rule")
-		}
+	if why := fcvm.ValidSandboxEgressRules(allow, deny); why != "" {
+		return invalid(why)
 	}
 	wake.EgressAllow, wake.EgressDeny = slices.Clone(allow), slices.Clone(deny)
 	return nil
@@ -1273,6 +1340,12 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 	if len(a.GetPdf()) > 0 && a.GetKind() != api.SandboxBrowserActionPDF {
 		return nil, 0, 0, a.GetKind() + " takes no pdf"
 	}
+	if a.GetExtractSelector() != "" && a.GetKind() != api.SandboxBrowserActionExtract {
+		return nil, 0, 0, a.GetKind() + " takes no extract selector"
+	}
+	if len(a.GetRequestRules()) > 0 && a.GetKind() != api.SandboxBrowserActionRequestRules {
+		return nil, 0, 0, a.GetKind() + " takes no request rules"
+	}
 	if d := a.GetDialog(); d != nil {
 		// ADR-20261206152828 §3: flags, before any "--" value.
 		answer := api.SandboxBrowserDialogAnswer{Accept: d.GetAccept(), Text: d.GetText()}
@@ -1292,6 +1365,27 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		return v != "" && utf8.RuneCountInString(v) <= api.SandboxBrowserValueMaxChars && utf8.ValidString(v) &&
 			!strings.ContainsRune(v, 0)
 	}
+	// ADR-20261211201414 §1–§5: the selector, click's button and count,
+	// drag's target and check's state, checked as apid checked them.
+	form := api.SandboxBrowserForm{Selector: a.GetSelector(), ClickCount: int(a.GetClickCount()), ToRef: int(a.GetToRef()),
+		ToSelector: a.GetToSelector(), Checked: a.Checked}
+	if a.GetKind() != api.SandboxBrowserActionMCP && slices.Contains(api.SandboxBrowserActionKinds, a.GetKind()) {
+		if problem := api.ValidateSandboxBrowserForm(a.GetKind(), int(a.GetRef()), a.GetButton(), a.GetWaitFor(), form); problem != "" {
+			return nil, 0, 0, problem
+		}
+	}
+	selectorFlag := func(flag, sel string) {
+		argv = append(argv, flag, base64.StdEncoding.EncodeToString([]byte(sel)))
+	}
+	// target puts the element an action acts on: a CSS selector (base64,
+	// so it never reads as a flag) or a snapshot ref.
+	target := func() bool {
+		if form.Selector != "" {
+			selectorFlag("--selector-b64", form.Selector)
+			return true
+		}
+		return ref()
+	}
 	switch a.GetKind() {
 	case "navigate", "tab_open":
 		if !api.ValidSandboxActionURL(a.GetUrl(), network) {
@@ -1302,11 +1396,31 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--", a.GetUrl())
 	case "click", "hover":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
+		if b := a.GetButton(); b != "" && b != "left" {
+			argv = append(argv, "--button", b)
+		}
+		if n := form.ClickCount; n > 1 {
+			argv = append(argv, "--clicks", strconv.Itoa(n))
+		}
+	case api.SandboxBrowserActionDrag:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		if form.ToSelector != "" {
+			selectorFlag("--to-selector-b64", form.ToSelector)
+		} else {
+			argv = append(argv, "--to-ref", strconv.Itoa(form.ToRef))
+		}
+	case api.SandboxBrowserActionCheck:
+		if !target() {
+			return nil, 0, 0, "ref is out of range"
+		}
+		argv = append(argv, "--checked", strconv.FormatBool(*form.Checked))
 	case "select":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetValues()) == 0 || len(a.GetValues()) > api.SandboxBrowserSelectValuesMax {
@@ -1320,7 +1434,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		argv = append(argv, "--")
 		argv = append(argv, a.GetValues()...)
 	case "upload":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if len(a.GetPaths()) == 0 || len(a.GetPaths()) > api.SandboxBrowserUploadPathsMax {
@@ -1350,9 +1464,11 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 				return nil, 0, 0, "wait_ms must be within the action's timeout"
 			}
 			argv = append(argv, "--ms", strconv.FormatInt(a.GetWaitMs(), 10))
-		case "load":
+		case api.SandboxBrowserWaitSelector:
+			selectorFlag("--selector-b64", form.Selector)
+		case "load", api.SandboxBrowserWaitNetworkIdle:
 		default:
-			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load or ms"
+			return nil, 0, 0, "wait_for must be text, ref_gone, url_contains, load, ms, selector or network_idle"
 		}
 	case "tab_switch", "tab_close":
 		if a.GetTab() < 1 || int(a.GetTab()) > api.SandboxBrowserTabsMax {
@@ -1360,7 +1476,7 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 		}
 		argv = append(argv, "--tab", strconv.Itoa(int(a.GetTab())))
 	case "type":
-		if !ref() {
+		if !target() {
 			return nil, 0, 0, "ref is out of range"
 		}
 		if utf8.RuneCountInString(a.GetText()) > api.SandboxBrowserTypeMaxChars || !utf8.ValidString(a.GetText()) ||
@@ -1429,6 +1545,18 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			return nil, 0, 0, "pdf's options could not be encoded"
 		}
 		argv = append(argv, "--path", path, "--", string(opts))
+	case api.SandboxBrowserActionExtract:
+		// ADR-20261210083758 §2: only the selector reaches the guest, as
+		// base64 so no selector reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "extract takes no screenshot"
+		}
+		if sel := a.GetExtractSelector(); sel != "" {
+			if problem := api.ValidateSandboxBrowserExtractSelector(sel); problem != "" {
+				return nil, 0, 0, problem
+			}
+			argv = append(argv, "--selector-b64", base64.StdEncoding.EncodeToString([]byte(sel)))
+		}
 	case api.SandboxBrowserActionMCP:
 		// ADR-20261202083459 §4: the tool is a flag from a closed set; its
 		// arguments are one JSON object after "--", with only the names
@@ -1444,6 +1572,34 @@ func sandboxActionCommand(a *vmmdpb.RunSandboxAction, plan api.Plan, network str
 			args = "{}"
 		}
 		argv = append(argv, "--tool", a.GetMcpTool(), "--", args)
+	case api.SandboxBrowserActionRequestRules:
+		// ADR-20261214102716 §3: the list reaches the guest as base64 JSON,
+		// so no rule reads as a flag.
+		if a.GetScreenshot() {
+			return nil, 0, 0, "request_rules takes no screenshot"
+		}
+		var rr api.SandboxBrowserRequestRulesAction
+		if json.Unmarshal(a.GetRequestRules(), &rr) != nil {
+			return nil, 0, 0, "request_rules needs its rules or get"
+		}
+		if problem := api.ValidateSandboxBrowserRequestRulesAction(&rr); problem != "" {
+			return nil, 0, 0, problem
+		}
+		if rr.Get {
+			argv = append(argv, "--get")
+			break
+		}
+		rules, err := json.Marshal(rr.Rules)
+		if err != nil {
+			return nil, 0, 0, "request_rules could not be encoded"
+		}
+		if rr.Rules == nil {
+			rules = []byte("[]")
+		}
+		argv = append(argv, "--revision", strconv.FormatInt(rr.Revision, 10), "--rules-b64", base64.StdEncoding.EncodeToString(rules))
+		if rr.Resync {
+			argv = append(argv, "--resync")
+		}
 	default:
 		return nil, 0, 0, "kind must be one of " + strings.Join(api.SandboxBrowserActionKinds, ", ")
 	}
@@ -1607,7 +1763,13 @@ func (s *Server) sandboxActionEnd(ctx context.Context, runner sandboxTaskRunner,
 	if failed != nil {
 		return failed
 	}
-	res, err := runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	var res fcvm.SandboxTaskResult
+	var err error
+	if a.GetKind() == api.SandboxDesktopActionTypeSecret {
+		res, err = s.runTypeSecret(ctx, runner, wake, a, argv, timeout, maxOutput)
+	} else {
+		res, err = runner.RunSandboxTask(ctx, wake.Instance, wake.SandboxID, argv, timeout, maxOutput)
+	}
 	if err != nil {
 		return actionDone(a.GetActionId(), err.Error())
 	}

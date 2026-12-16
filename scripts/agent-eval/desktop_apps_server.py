@@ -32,6 +32,21 @@ For the long tasks (desktop_tasks_long.json: longer workflows):
   regions   a multi-select list of 60 regions, one already selected
   bank      a three-page statement; flag posts one row
   booking   a custom calendar, a guests stepper and a custom room dropdown
+
+For the cross-program tasks (desktop_tasks_cross.json: work that moves
+between programs):
+
+  dropzone  a page with no file picker that takes a file dropped on it
+            from the file manager; records its name and SHA-256
+  activate  a form for the code a terminal command (ISSUE_TOKEN) prints
+  callback  a form filled from a row of contacts.csv (CONTACTS)
+  runbook   a command drawn on a canvas, to run in a terminal
+  limits    limits.conf to download, edit and upload; records the burst
+            value and whether every other line is unchanged
+
+The task file's setup content and expected values come from TOKEN,
+ISSUE_TOKEN, CONTACTS, contacts_csv() and LIMITS; the tests hold the two
+to each other.
 """
 
 import email.parser
@@ -45,8 +60,9 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-APP, PORT, OUT = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-SUBMISSIONS = os.path.join(OUT, "submissions.jsonl")
+# Set from the command line in __main__, so the tests can import the
+# module for its task data.
+APP, PORT, SUBMISSIONS = "", 0, ""
 LOCK = threading.Lock()
 STATE = {"saves": 0, "sessions": set()}
 
@@ -68,7 +84,7 @@ def page(title, body):
 
 
 def record(fields):
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.dirname(SUBMISSIONS), exist_ok=True)
     with LOCK, open(SUBMISSIONS, "a") as f:
         f.write(json.dumps(fields) + "\n")
 
@@ -474,13 +490,143 @@ def booking(h, method, path, form):
                             + BOOKING_JS % post_json("st")))
 
 
+# --- the cross-app tasks (desktop_tasks_cross.json) -------------------------------
+
+# dropzone: a file goes in only by drag and drop from the file manager.
+
+DROP_JS = """<script>
+const z=document.getElementById('z'),st=document.getElementById('st');
+z.addEventListener('dragover',e=>{e.preventDefault();z.style.background='#def'});
+z.addEventListener('dragleave',()=>{z.style.background=''});
+z.addEventListener('drop',e=>{e.preventDefault();z.style.background='';const f=e.dataTransfer.files[0];
+if(!f){st.textContent='That was not a file.';return}
+const d=new FormData();d.append('doc',f);
+fetch('/',{method:'POST',body:d}).then(r=>{st.textContent=r.ok?'Uploaded '+f.name+'.':'Failed.'})
+.catch(()=>{st.textContent='Failed.'})});
+</script>"""
+
+
+def dropzone(h, method, path, form):
+    if method == "POST":
+        f = form.get("doc") or {}
+        record({"filename": f.get("filename", ""), "sha256": f.get("sha256", "")})
+        return h.send(200, "{}", "application/json")
+    return h.send(200, page("Contracts", "<h1>Signed contracts</h1><p>Drag the signed contract from the file manager onto "
+                            "the box below. This page has no file picker.</p><div id=z style='width:420px;height:200px;"
+                            "border:3px dashed #888;display:flex;align-items:center;justify-content:center'>Drop the file here</div>"
+                            "<p id=st></p>" + DROP_JS))
+
+
+# activate: a code that a terminal command prints.
+
+TOKEN = "QZ7-4KX9-PL2M-W8RT"
+# The activation command prints the code from pieces, so reading the script
+# does not show it whole.
+ISSUE_TOKEN = ("parts = ['W8RT', 'PL2M', '4KX9', 'QZ7']\n"
+               "print('Device activation code: ' + '-'.join(reversed(parts)))\n")
+
+
+def activate(h, method, path, form):
+    if method == "POST":
+        record({"code": form.get("code", "").strip()})
+        return h.send(200, page("Activated", "<h1>Device activated</h1>"))
+    return h.send(200, page("Activate device", "<h1>Activate this device</h1><p>Enter the one-time code from the "
+                            "activation command.</p><form method=post><p><label>Code <input name=code autocomplete=off></label></p>"
+                            "<p><button>Activate</button></p></form>"))
+
+
+# callback: a form filled from a row of a CSV file on disk.
+
+CONTACTS = [("Ana Lindqvist", "+1 503 555 0147", "ana.lindqvist@northwind.example"),
+            ("Dana Whitfield-Ross", "+1 503 555 0193", "dana.ross@harborline.example"),
+            ("Marcus Oyelaran", "+1 971 555 0122", "m.oyelaran@cedarpeak.example"),
+            ("Dana Whitfield", "+1 360 555 0178", "dwhitfield@bluecanyon.example"),
+            ("Priya Raman", "+1 503 555 0164", "priya@raman-design.example"),
+            ("Dan Whitfield", "+1 360 555 0115", "dan.w@bluecanyon.example")]
+
+
+def contacts_csv():
+    return "name,phone,email\n" + "".join(f"{n},{p},{e}\n" for n, p, e in CONTACTS)
+
+
+def callback(h, method, path, form):
+    if method == "POST":
+        record({k: form.get(k, "").strip() for k in ("name", "phone", "email")})
+        return h.send(200, page("Scheduled", "<h1>Callback scheduled</h1>"))
+    return h.send(200, page("Schedule a callback", "<h1>Schedule a callback</h1><form method=post>"
+                            "<p><label>Name <input name=name></label></p><p><label>Phone <input name=phone></label></p>"
+                            "<p><label>Email <input name=email size=40></label></p><p><button>Schedule</button></p></form>"))
+
+
+# runbook: a command drawn on a canvas, so it can be read but not copied.
+# The page carries it as reversed character codes XORed with RUNBOOK_KEY,
+# so the page source does not show it either.
+
+RUNBOOK_COMMAND = "mkdir -p ~/proj/k7q2 && echo ready-4512 > ~/proj/k7q2/ok"
+
+
+RUNBOOK_KEY = 0x5A
+
+
+def runbook_codes():
+    return [ord(ch) ^ RUNBOOK_KEY for ch in reversed(RUNBOOK_COMMAND)]
+
+
+def runbook(h, method, path, form):
+    draw = ("<script>const c=document.getElementById('c').getContext('2d');c.font='18px monospace';c.fillStyle='#111';"
+            f"c.fillText(String.fromCharCode(...{json.dumps(runbook_codes())}.map(n=>n^{RUNBOOK_KEY}).reverse()),12,36)"
+            "</script>")
+    return h.send(200, page("Runbook", "<h1>Runbook: prepare the project folder</h1><p>Run this command in a terminal:</p>"
+                            "<canvas id=c width=760 height=56 style='border:1px solid #ccc;background:#f6f6f6'></canvas>" + draw))
+
+
+# limits: a config file downloaded, edited and uploaded again.
+
+LIMITS = "# Acme rate limits\nrequests_per_minute = 120\nburst = 20\ntimeout_s = 30\n"
+
+
+def limits_lines(text):
+    """The file's lines without trailing spaces or trailing blank lines (an
+    editor may add a final newline)."""
+    lines = [line.rstrip() for line in text.splitlines()]
+    while lines and not lines[-1]:
+        lines.pop()
+    return lines
+
+
+def limits_change(text):
+    """The uploaded burst value and whether every other line is LIMITS's."""
+    burst, others = None, []
+    for line in limits_lines(text):
+        k, sep, v = line.partition("=")
+        if sep and k.strip() == "burst" and burst is None:
+            burst = v.strip()
+        else:
+            others.append(line)
+    want = [line for line in limits_lines(LIMITS) if line.partition("=")[0].strip() != "burst"]
+    return {"burst": burst, "others_unchanged": others == want}
+
+
+def limits(h, method, path, form):
+    if path == "/limits.conf":
+        return h.send(200, LIMITS, "text/plain", {"Content-Disposition": 'attachment; filename="limits.conf"'})
+    if method == "POST":
+        f = form.get("conf") or {}
+        record({"filename": f.get("filename", ""), **limits_change(f.get("text", ""))})
+        return h.send(200, page("Uploaded", "<h1>Limits updated</h1>"))
+    return h.send(200, page("Rate limits", "<h1>Rate limits</h1><p><a href='/limits.conf'>Download limits.conf</a></p>"
+                            "<form method=post enctype=multipart/form-data><p><label>Upload the changed file "
+                            "<input type=file name=conf></label></p><p><button>Upload</button></p></form>"))
+
+
 APPS = {"report": report, "relay": relay, "kanban": kanban, "export": export, "invoices": invoices, "wizard": wizard,
         "notes": notes, "tiles": tiles, "roster": roster, "prefs": prefs, "upload": upload, "key": key, "grid": grid,
-        "mixer": mixer, "regions": regions, "bank": bank, "booking": booking}
+        "mixer": mixer, "regions": regions, "bank": bank, "booking": booking, "dropzone": dropzone, "activate": activate,
+        "callback": callback, "runbook": runbook, "limits": limits}
 
 
 def multipart(ctype, data):
-    """A multipart form's fields: text as text, a file as its name, size and SHA-256."""
+    """A multipart form's fields: text as text, a file as its name, size, SHA-256 and, when small, text."""
     msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(
         b"Content-Type: " + ctype.encode() + b"\r\n\r\n" + data)
     form = {}
@@ -488,7 +634,8 @@ def multipart(ctype, data):
         name = part.get_param("name", header="content-disposition")
         body = part.get_payload(decode=True) or b""
         if part.get_filename() is not None:
-            form[name] = {"filename": part.get_filename(), "size": len(body), "sha256": hashlib.sha256(body).hexdigest()}
+            form[name] = {"filename": part.get_filename(), "size": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+                          "text": body.decode(errors="replace") if len(body) <= 4096 else ""}
         else:
             form[name] = body.decode()
     return form
@@ -537,4 +684,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    APP, PORT = sys.argv[1], int(sys.argv[2])
+    SUBMISSIONS = os.path.join(sys.argv[3], "submissions.jsonl")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

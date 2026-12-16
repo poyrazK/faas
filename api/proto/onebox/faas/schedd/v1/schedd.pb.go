@@ -4225,9 +4225,13 @@ type SandboxRunStart struct {
 	// is ready.
 	Docker bool `protobuf:"varint,37,opt,name=docker,proto3" json:"docker,omitempty"`
 	// ADR-20261209094558 §2.4: the session's named volumes, in drive order.
-	NamedVolumes  []*SandboxRunNamedVolume `protobuf:"bytes,38,rep,name=named_volumes,json=namedVolumes,proto3" json:"named_volumes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NamedVolumes []*SandboxRunNamedVolume `protobuf:"bytes,38,rep,name=named_volumes,json=namedVolumes,proto3" json:"named_volumes,omitempty"`
+	// ADR-20261214102716 §3: the browser's effective request rules from its
+	// first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+	// for none. vmmd validates it and passes it to the guest base64.
+	BrowserRequestRules []byte `protobuf:"bytes,47,opt,name=browser_request_rules,json=browserRequestRules,proto3" json:"browser_request_rules,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *SandboxRunStart) Reset() {
@@ -4540,6 +4544,13 @@ func (x *SandboxRunStart) GetNamedVolumes() []*SandboxRunNamedVolume {
 	return nil
 }
 
+func (x *SandboxRunStart) GetBrowserRequestRules() []byte {
+	if x != nil {
+		return x.BrowserRequestRules
+	}
+	return nil
+}
+
 // SandboxNamedVolume is one named volume a sandbox session attaches
 // (ADR-20261209094558 §2.4).
 type SandboxRunNamedVolume struct {
@@ -4771,7 +4782,26 @@ type SandboxRunAction struct {
 	// pdf is a pdf action's workspace file and print options as the JSON of
 	// api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
 	// api.ValidateSandboxBrowserPDF. Empty: the defaults.
-	Pdf           []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
+	Pdf []byte `protobuf:"bytes,26,opt,name=pdf,proto3" json:"pdf,omitempty"`
+	// extract_selector narrows an extract action's page to the elements
+	// it matches (ADR-20261210083758 §2); empty reads the whole page. The
+	// integration, model and schema never reach the VM.
+	ExtractSelector string `protobuf:"bytes,27,opt,name=extract_selector,json=extractSelector,proto3" json:"extract_selector,omitempty"`
+	// ADR-20261211201414: selector names the element instead of ref (§1), or
+	// what a selector wait waits for (§5); button and click_count are a
+	// click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+	// the state a check sets (§4). vmmd validates them with
+	// api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+	Selector   string `protobuf:"bytes,28,opt,name=selector,proto3" json:"selector,omitempty"`
+	Button     string `protobuf:"bytes,29,opt,name=button,proto3" json:"button,omitempty"`
+	ClickCount int32  `protobuf:"varint,30,opt,name=click_count,json=clickCount,proto3" json:"click_count,omitempty"`
+	ToRef      int32  `protobuf:"varint,31,opt,name=to_ref,json=toRef,proto3" json:"to_ref,omitempty"`
+	ToSelector string `protobuf:"bytes,32,opt,name=to_selector,json=toSelector,proto3" json:"to_selector,omitempty"`
+	Checked    *bool  `protobuf:"varint,33,opt,name=checked,proto3,oneof" json:"checked,omitempty"`
+	// ADR-20261214102716 §3: a request_rules action's list and revision, or
+	// a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+	// validates it with api.ValidateSandboxBrowserRequestRulesAction.
+	RequestRules  []byte `protobuf:"bytes,34,opt,name=request_rules,json=requestRules,proto3" json:"request_rules,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4984,6 +5014,62 @@ func (x *SandboxRunAction) GetFullPage() bool {
 func (x *SandboxRunAction) GetPdf() []byte {
 	if x != nil {
 		return x.Pdf
+	}
+	return nil
+}
+
+func (x *SandboxRunAction) GetExtractSelector() string {
+	if x != nil {
+		return x.ExtractSelector
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetSelector() string {
+	if x != nil {
+		return x.Selector
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetButton() string {
+	if x != nil {
+		return x.Button
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetClickCount() int32 {
+	if x != nil {
+		return x.ClickCount
+	}
+	return 0
+}
+
+func (x *SandboxRunAction) GetToRef() int32 {
+	if x != nil {
+		return x.ToRef
+	}
+	return 0
+}
+
+func (x *SandboxRunAction) GetToSelector() string {
+	if x != nil {
+		return x.ToSelector
+	}
+	return ""
+}
+
+func (x *SandboxRunAction) GetChecked() bool {
+	if x != nil && x.Checked != nil {
+		return *x.Checked
+	}
+	return false
+}
+
+func (x *SandboxRunAction) GetRequestRules() []byte {
+	if x != nil {
+		return x.RequestRules
 	}
 	return nil
 }
@@ -13217,7 +13303,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x05scale\x18\x04 \x01(\x01R\x05scale\x12\x16\n" +
 	"\x06mobile\x18\x05 \x01(\bR\x06mobile\x12\x1d\n" +
 	"\n" +
-	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xef\r\n" +
+	"user_agent\x18\x06 \x01(\tR\tuserAgent\"\xa3\x0e\n" +
 	"\x0fSandboxRunStart\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x12\x1d\n" +
@@ -13264,7 +13350,8 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\x12credentials_sealed\x18- \x01(\fR\x11credentialsSealed\x12'\n" +
 	"\x0fcredentials_set\x18. \x01(\tR\x0ecredentialsSet\x12\x16\n" +
 	"\x06docker\x18% \x01(\bR\x06docker\x12Q\n" +
-	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\"\xcb\x01\n" +
+	"\rnamed_volumes\x18& \x03(\v2,.onebox.faas.schedd.v1.SandboxRunNamedVolumeR\fnamedVolumes\x122\n" +
+	"\x15browser_request_rules\x18/ \x01(\fR\x13browserRequestRules\"\xcb\x01\n" +
 	"\x15SandboxRunNamedVolume\x12\x1b\n" +
 	"\tvolume_id\x18\x01 \x01(\tR\bvolumeId\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1d\n" +
@@ -13280,7 +13367,7 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\tmax_chars\x18\x03 \x01(\x05R\bmaxChars\x12\x1d\n" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\x03R\ttimeoutMs\x12(\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\x9a\a\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\x03R\x0emaxOutputBytes\"\xa2\t\n" +
 	"\x10SandboxRunAction\x12\x1b\n" +
 	"\taction_id\x18\x01 \x01(\tR\bactionId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x10\n" +
@@ -13311,7 +13398,19 @@ const file_onebox_faas_schedd_v1_schedd_proto_rawDesc = "" +
 	"\rstorage_state\x18\x17 \x01(\v2-.onebox.faas.schedd.v1.SandboxRunStorageStateR\fstorageState\x12?\n" +
 	"\x04exec\x18\x18 \x01(\v2+.onebox.faas.schedd.v1.SandboxRunExecActionR\x04exec\x12\x1b\n" +
 	"\tfull_page\x18\x19 \x01(\bR\bfullPage\x12\x10\n" +
-	"\x03pdf\x18\x1a \x01(\fR\x03pdf\"D\n" +
+	"\x03pdf\x18\x1a \x01(\fR\x03pdf\x12)\n" +
+	"\x10extract_selector\x18\x1b \x01(\tR\x0fextractSelector\x12\x1a\n" +
+	"\bselector\x18\x1c \x01(\tR\bselector\x12\x16\n" +
+	"\x06button\x18\x1d \x01(\tR\x06button\x12\x1f\n" +
+	"\vclick_count\x18\x1e \x01(\x05R\n" +
+	"clickCount\x12\x15\n" +
+	"\x06to_ref\x18\x1f \x01(\x05R\x05toRef\x12\x1f\n" +
+	"\vto_selector\x18  \x01(\tR\n" +
+	"toSelector\x12\x1d\n" +
+	"\achecked\x18! \x01(\bH\x00R\achecked\x88\x01\x01\x12#\n" +
+	"\rrequest_rules\x18\" \x01(\fR\frequestRulesB\n" +
+	"\n" +
+	"\b_checked\"D\n" +
 	"\x16SandboxRunStorageState\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06remove\x18\x02 \x01(\bR\x06remove\"D\n" +
@@ -14547,6 +14646,7 @@ func file_onebox_faas_schedd_v1_schedd_proto_init() {
 		(*SandboxRunRequest_VolumeVersion)(nil),
 		(*SandboxRunRequest_Network)(nil),
 	}
+	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[46].OneofWrappers = []any{}
 	file_onebox_faas_schedd_v1_schedd_proto_msgTypes[57].OneofWrappers = []any{
 		(*SandboxRunEvent_Placed)(nil),
 		(*SandboxRunEvent_Booted)(nil),

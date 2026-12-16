@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -17,19 +18,25 @@ from urllib.parse import parse_qs, urlsplit
 
 from gregale_sandbox_e2b import (
     CommandExitException,
+    FilesystemEvent,
+    FilesystemEventType,
     InvalidArgumentException,
     NotFoundException,
     PtySize,
     Sandbox,
     SandboxException,
+    SandboxMetrics,
     VolumeAttach,
     SandboxNotFoundException,
     SandboxQuery,
     SandboxState,
     UnsupportedException,
+    VolumeVersionBehindException,
+    WatchHandle,
     WriteEntry,
 )
 from gregale_sandbox_e2b import commands as commands_module
+from gregale_sandbox_e2b import filesystem as filesystem_module
 
 API = "https://api.gregale.test"
 ID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
@@ -63,6 +70,10 @@ class FakeGregale:
         self.kind = "ephemeral"
         self.links: List[Dict[str, Any]] = []
         self.controls: List[str] = []
+        # ADR-20261209094558 amendment 1: resume bodies and agentd's refusal.
+        self.resume_bodies: List[Dict[str, Any]] = []
+        self.refuse_resume = False
+        self.outcome: Optional[Dict[str, str]] = None
         self.fork_req: Optional[Dict[str, Any]] = None
         self.checkpoint_req: Optional[Dict[str, Any]] = None
         self.checkpoint_polls = 0
@@ -78,6 +89,9 @@ class FakeGregale:
         self.inputs: List[Dict[str, Any]] = []
         self.session_env: Optional[Dict[str, str]] = None
         self.code: List[Dict[str, Any]] = []
+        # Stream the first result as an "output" event, as a current gateway does.
+        self.stream_outputs = False
+        self.watches: List[Dict[str, str]] = []
         self.browser_running = False
         self.actions: List[Dict[str, Any]] = []
         self.action_results: Dict[int, Dict[str, Any]] = {}
@@ -96,6 +110,8 @@ class FakeGregale:
             "created_at": "2026-11-05T00:00:00Z",
             "labels": {"team": "evals"},
         }
+        if self.outcome:
+            v["outcome"] = self.outcome
         if self.state in ("queued", "ready", "frozen"):
             v["token"] = "sbx-1"
             v["token_expires_at"] = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat().replace("+00:00", "Z")
@@ -131,7 +147,18 @@ class FakeGregale:
                     self.fork_req = json.loads(text)
                     return js(201, {"forks": [{**self.view(), "id": FORK, "state": "queued", "kind": "ephemeral"}]})
                 self.state = "pausing" if op == "/pause" else "resuming"
+                if op == "/resume":
+                    req = json.loads(text) if text else {}
+                    self.resume_bodies.append(req)
+                    self.outcome = None
+                    if self.refuse_resume and not req.get("accept_older_volume_versions"):
+                        self.state = "paused"
+                        self.outcome = {"code": "sandbox_volume_version_behind", "message": "accept the older version"}
                 return js(202, self.view())
+            if path == f"{base}/browser/request-rules":
+                if method == "PUT":
+                    self.request_rules = json.loads(text)
+                return js(200, {**getattr(self, "request_rules", {}), "revision": 2, "applied_revision": 2, "hits": [{"id": "img", "hits": 3}]})
             if method == "POST" and path == f"{base}/actions":
                 self.actions.append(json.loads(text))
                 return js(202, {"sandbox_id": ID, "seq": len(self.actions), "state": "pending"})
@@ -249,7 +276,8 @@ class FakeGregale:
                 run["error"] = {"name": "ZeroDivisionError", "value": "division by zero", "traceback": "Traceback"}
             if headers.get("Accept") == "text/event-stream":
                 final = dict(run, logs={"stdout": [], "stderr": []})
-                frames = 'event: stdout\ndata: "hi\\n"\n\n' + f"event: result\ndata: {json.dumps(final)}\n\n"
+                outputs = f'event: output\ndata: {json.dumps(run["results"][0])}\n\nevent: stdout\ndata: "late\\n"\n\n' if self.stream_outputs else ""
+                frames = 'event: stdout\ndata: "hi\\n"\n\n' + outputs + f"event: result\ndata: {json.dumps(final)}\n\n"
                 return FakeResponse(200, frames.encode(), "text/event-stream")
             return js(200, run)
         if key == "POST /code/contexts":
@@ -272,6 +300,17 @@ class FakeGregale:
             if rel not in self.files:
                 return js(404, {"code": "sandbox_entry_not_found", "status": 404})
             return js(200, {"path": rel, "type": "file", "size": len(self.files[rel]), "mode": 0o644, "mtime_unix_ms": 0})
+        if key == "GET /files:watch":
+            self.watches.append(query)
+            if rel == "gone":
+                return js(404, {"code": "sandbox_entry_not_found", "status": 404, "detail": "gone does not exist"})
+            frames = (
+                "event: ready\ndata: {}\n\n: keepalive\n\n"
+                'event: change\ndata: {"name":"a.txt","type":"create"}\n\n'
+                'event: change\ndata: {"name":"sub","type":"remove","is_dir":true}\n\n'
+                'event: end\ndata: {"reason":"timeout","events":2}\n\n'
+            )
+            return FakeResponse(200, frames.encode(), "text/event-stream")
         if key == "GET /files:list":
             return js(200, {"entries": [{"path": p, "type": "file", "size": 1, "mode": 0o644, "mtime_unix_ms": 0} for p in self.files]})
         if key == "POST /files:mkdir":
@@ -285,6 +324,18 @@ class FakeGregale:
             return js(200, {})
         if key == "POST /workspace:persist":
             return js(200, {"snapshot_id": "snap-1"})
+        if key == "GET /stats":
+            if getattr(self, "stats_refusal", None):
+                status, code = self.stats_refusal
+                return js(status, {"code": code, "title": "x", "detail": "y"})
+            return js(200, {
+                "sandbox_id": ID, "state": "running", "vcpus": 2, "memory_limit_mb": 2048, "interval_seconds": 5,
+                "history": [
+                    {"at": "2026-12-14T16:00:00Z", "cpu_percent": 10, "memory_bytes": 100, "rx_bytes": 0, "tx_bytes": 0},
+                    {"at": "2026-12-14T16:00:05Z", "cpu_percent": 50, "memory_bytes": 200, "rx_bytes": 7, "tx_bytes": 9},
+                ],
+                "disk": {"used_bytes": 1000, "total_bytes": 4000, "at": "2026-12-14T16:00:05Z"},
+            })
         return js(404, {"code": "not_found"})
 
 
@@ -296,6 +347,26 @@ class ShimTest(unittest.TestCase):
         time_sleep = time.sleep
         self.addCleanup(setattr, time, "sleep", time_sleep)
         time.sleep = lambda s: None  # the fake starts queued; skip the backoff
+
+    # adr: 20261214155209 §2
+    def test_get_metrics_maps_live_stats(self) -> None:
+        sbx = Sandbox.create("base", **self.opts)
+        got = sbx.get_metrics()
+        self.assertEqual(len(got), 2)
+        self.assertEqual(got[1], SandboxMetrics(
+            timestamp=datetime(2026, 12, 14, 16, 0, 5, tzinfo=timezone.utc), cpu_used_pct=50.0, cpu_count=2,
+            mem_used=200, mem_total=2048 * 1024 * 1024, disk_used=1000, disk_total=4000))
+        later = sbx.get_metrics(start=datetime(2026, 12, 14, 16, 0, 1, tzinfo=timezone.utc))
+        self.assertEqual(len(later), 1)
+        for refusal in ((409, "sandbox_not_ready"), (422, "sandbox_unsupported")):
+            self.fake.stats_refusal = refusal
+            self.assertEqual(sbx.get_metrics(), [], refusal)
+        self.fake.stats_refusal = (503, "internal")
+        with self.assertRaises(SandboxException):
+            sbx.get_metrics()
+        self.fake.stats_refusal = None
+        self.fake.state = "paused"
+        self.assertEqual(sbx.get_metrics(), [])
 
     # adr: 20261209094558 §1, §2
     def test_checkpoints_and_named_volumes(self) -> None:
@@ -453,6 +524,21 @@ class ShimTest(unittest.TestCase):
         with self.assertRaises(InvalidArgumentException):
             sbx.browser_answer_dialog(False, "x")
 
+    def test_browser_request_rules(self) -> None:
+        # adr: 20261214102716 §3, §6
+        mock = {"id": "api", "url": "*://api.test/**", "action": "mock", "status": 201, "body": "[]"}
+        sbx = Sandbox.create("base", network="web", browser=True, request_rules=[mock], block_resource_types=["image"], **self.opts)
+        self.assertEqual(self.fake.created["request_rules"], [mock])
+        self.assertEqual(self.fake.created["block_resource_types"], ["image"])
+        with self.assertRaises(InvalidArgumentException):
+            Sandbox.create("base", block_resource_types=["image"], **self.opts)
+        out = sbx.set_browser_request_rules([{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}])
+        self.assertEqual(self.fake.request_rules, {"request_rules": [{"id": "h", "url": "**", "action": "modify", "set_headers": {"X-T": "1"}}]})
+        self.assertEqual(out["applied_revision"], 2)
+        self.assertEqual(sbx.browser_request_rules()["hits"], [{"id": "img", "hits": 3}])
+        sbx.set_browser_request_rules()
+        self.assertEqual(self.fake.request_rules, {}, "no arguments clear the rules")
+
     def test_browser_storage_state(self) -> None:
         # adr: 20261206194509 §5
         state = {
@@ -510,6 +596,39 @@ class ShimTest(unittest.TestCase):
         with self.assertRaisesRegex(SandboxException, "over 1 MiB"):
             sbx.browser_screenshot(full_page=True)
 
+    def test_browser_act(self) -> None:
+        # adr: 20261211201414 §7
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            2: {"exit_code": 0, "result": {"url": "https://a.test/"}},
+            3: {"exit_code": 1, "output": "the element of selector \"#terms\" is not a checkbox, radio button or switch"},
+        }
+        res = sbx.browser_act("click", selector="#row", button="right", click_count=2, screenshot=None)
+        self.assertEqual(res["result"], {"url": "https://a.test/"})
+        sbx.browser_act("drag", ref=3, to_selector="#done")
+        self.assertEqual(self.fake.actions[0], {"kind": "click", "selector": "#row", "button": "right", "click_count": 2})
+        self.assertEqual(self.fake.actions[1], {"kind": "drag", "ref": 3, "to_selector": "#done"})
+        with self.assertRaisesRegex(SandboxException, "not a checkbox"):
+            sbx.browser_act("check", selector="#terms", checked=True)
+
+    def test_browser_extract(self) -> None:
+        # adr: 20261210083758 §4
+        sbx = Sandbox.create("base", network="web", browser=True, **self.opts)
+        integration = "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11"
+        self.fake.action_results = {
+            1: {"exit_code": 0, "result": {"data": {"price": 5}, "url": "https://a.test/", "page_truncated": False,
+                                            "integration_id": integration, "model": "gpt-4o-mini", "usage": {"input_tokens": 9, "output_tokens": 2, "calls": 1}}},
+            2: {"exit_code": 1, "output": '{"code":"sandbox_extract_invalid_output","detail":"the answer does not match the schema"}'},
+        }
+        schema = {"type": "object", "properties": {"price": {"type": "number"}}}
+        out = sbx.browser_extract(schema, integration_id=integration, model="gpt-4o-mini", selector="main")
+        self.assertEqual(self.fake.actions[0], {"kind": "extract", "extract": {"integration_id": integration, "model": "gpt-4o-mini",
+                                                                                "schema": schema, "selector": "main"}})
+        self.assertEqual(out["data"], {"price": 5})
+        with self.assertRaisesRegex(SandboxException, r"does not match the schema \(sandbox_extract_invalid_output\)"):
+            sbx.browser_extract(schema, integration_id=integration, model="m")
+
     def test_foreground_commands_answer_stream_and_raise(self) -> None:
         sbx = Sandbox.create(**self.opts)
         res = sbx.commands.run("ls -la", cwd="/workspace/app", user="root", timeout=5, envs={"A": "b"})
@@ -566,8 +685,53 @@ class ShimTest(unittest.TestCase):
             sbx.files.write("/tmp/big", bytes(300 << 10))
         with self.assertRaises(UnsupportedException):
             sbx.files.list("/etc")
+
+    def test_watch_dir_collects_changes(self) -> None:
+        sbx = Sandbox.create(**self.opts)
+        handle = sbx.files.watch_dir("/workspace/src", recursive=True, timeout=5)
+        deadline = time.time() + 5
+        events: List[FilesystemEvent] = []
+        while len(events) < 2 and time.time() < deadline:
+            events += handle.get_new_events()
+            time.sleep(0.01)
+        handle.stop()
+        self.assertEqual(
+            events,
+            [FilesystemEvent("a.txt", FilesystemEventType.CREATE), FilesystemEvent("sub", FilesystemEventType.REMOVE)],
+        )
+        self.assertEqual(self.fake.watches[0], {"path": "src", "recursive": "true", "timeout_ms": "5000"})
+        with self.assertRaises(NotFoundException):
+            sbx.files.watch_dir("gone")
         with self.assertRaises(UnsupportedException):
-            sbx.files.watch_dir("/workspace", lambda e: None)
+            sbx.files.watch_dir("/etc")
+        # Without a timeout the watch ends after 60 s, as in E2B and the TS shim.
+        sbx.files.watch_dir("/workspace/src").stop()
+        self.assertEqual(self.fake.watches[-1]["timeout_ms"], "60000")
+
+    def test_watch_stop_wakes_an_idle_reader(self) -> None:
+        # A urllib response over a socket that never sends: stop must not wait
+        # for the next keepalive.
+        ours, theirs = socket.socketpair()
+        self.addCleanup(theirs.close)
+
+        class Res:
+            def __init__(self) -> None:
+                self.fp = ours.makefile("rb")
+
+            def __iter__(self) -> Any:
+                return iter(self.fp)
+
+            def close(self) -> None:
+                self.fp.close()
+                ours.close()
+
+        res = Res()
+        handle = WatchHandle(res, filesystem_module._sse_events(res))
+        time.sleep(0.05)  # the reader is now blocked on the socket
+        start = time.time()
+        handle.stop()
+        self.assertLess(time.time() - start, 2)
+        self.assertFalse(handle._thread.is_alive())
 
     def test_connect_list_set_timeout_and_kill(self) -> None:
         first = Sandbox.create(**self.opts)
@@ -658,6 +822,20 @@ class ShimTest(unittest.TestCase):
         forks = back.fork(1, metadata={"run": "a"})
         self.assertEqual(self.fake.fork_req, {"count": 1, "labels": {"run": "a"}})
         self.assertEqual([f.sandbox_id for f in forks], [FORK])
+
+    # adr: 20261209094558 amendment 1 — a resume refused because a written
+    # volume's newer copy went with its node raises at once; the flag sends
+    # the owner's acceptance.
+    def test_connect_needs_accept_for_an_older_volume_version(self) -> None:
+        sbx = Sandbox.create(kind="persistent", **self.opts)
+        sbx.beta_pause()
+        self.fake.refuse_resume = True
+        with self.assertRaisesRegex(VolumeVersionBehindException, "sandbox_volume_version_behind"):
+            Sandbox.connect(ID, **self.opts)
+        self.assertEqual(self.fake.state, "paused")
+        back = Sandbox.connect(ID, accept_older_volume_versions=True, **self.opts)
+        self.assertEqual(self.fake.resume_bodies, [{}, {"accept_older_volume_versions": True}])
+        self.assertTrue(back.is_running())
 
     # adr: 20261122132055 §1 — an answer whose call resumed the session
     # carries a fresh token, which the next calls use without reading the
@@ -758,6 +936,25 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.fake.code[-2:], [{"POST": "/code/contexts/abc123/restart"}, {"DELETE": "/code/contexts/abc123"}])
         with self.assertRaises(UnsupportedException):
             sbx.run_code("1", envs={"A": "1"})
+
+    # adr: 20261027090013 step 14 — a result streamed as an "output" event
+    # reaches on_result as it comes; the rest come once the run ends.
+    def test_run_code_streams_results(self) -> None:
+        self.fake.stream_outputs = True
+        sbx = Sandbox.create("code-interpreter", **self.opts)
+        seen: List[str] = []
+        run = sbx.run_code(
+            "1/0",
+            on_stdout=lambda m: seen.append(f"out:{m.line}"),
+            on_result=lambda r: seen.append(f"result:{r.text}"),
+            on_error=lambda e: seen.append(f"error:{e.name}"),
+        )
+        self.assertEqual(seen, ["out:hi\n", "result:<Figure>", "out:late\n", "result:42", "error:ZeroDivisionError"])
+        self.assertEqual([r.text for r in run.results], ["<Figure>", "42"])
+        self.assertEqual(run.logs.stdout, ["hi\n", "late\n"])
+        only: List[str] = []
+        sbx.run_code("x", on_result=lambda r: only.append(r.text or ""))
+        self.assertEqual(only, ["<Figure>", "42"])
 
     def test_background_commands_take_stdin(self) -> None:
         sbx = Sandbox.create(**self.opts)

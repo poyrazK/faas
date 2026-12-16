@@ -2,7 +2,7 @@
 // nears expiry, and its data-plane calls.
 
 import { Api, ApiError, toSandboxError, type RequestArgs } from './api.js';
-import { SandboxNotFoundError, TimeoutError } from './errors.js';
+import { SandboxError, SandboxNotFoundError, TimeoutError, VolumeVersionBehindError } from './errors.js';
 
 /** A session as the API shows it. */
 export type SandboxView = {
@@ -56,6 +56,8 @@ export class Connection {
   /** The session's environment, sent with every command. */
   readonly envs: Record<string, string>;
   readonly readyTimeoutMs: number;
+  /** Set once a resume was asked for, so a refusal ends the wait. */
+  resumeAsked = false;
   #token?: { value: string; expires: number };
 
   constructor(args: { api: Api; sandboxId: string; envs?: Record<string, string>; readyTimeoutMs?: number }) {
@@ -98,6 +100,12 @@ export class Connection {
         );
       }
       if (states.has(view.state) && this.#token) return view;
+      if (this.resumeAsked && view.state === 'paused' && !view.resume_requested_at && view.outcome) {
+        // The resume was refused and the session is back to paused, saying
+        // why (ADR-20261209094558 amendment 1).
+        const why = `sandbox ${this.sandboxId} did not resume: ${view.outcome.code}${view.outcome.message ? ` (${view.outcome.message})` : ''}`;
+        throw view.outcome.code === 'sandbox_volume_version_behind' ? new VolumeVersionBehindError(why) : new SandboxError(why);
+      }
       if (Date.now() >= deadline) throw new TimeoutError(`sandbox ${this.sandboxId} did not start within ${this.readyTimeoutMs} ms`);
       await sleep(delay);
       delay = Math.min(delay * 2, 2_000);
@@ -151,6 +159,14 @@ export class Connection {
 
   async json<T>(method: string, sub: string, args: RequestArgs = {}): Promise<T> {
     return (await (await this.call(method, sub, args)).json()) as T;
+  }
+
+  async controlBytes(method: string, sub: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    try {
+      return await this.api.controlBytes(method, this.path + sub, args);
+    } catch (err) {
+      throw toSandboxError(err, `${method} ${this.path + sub}`);
+    }
   }
 
   async control<T>(method: string, sub: string, args: RequestArgs = {}): Promise<T> {

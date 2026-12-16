@@ -157,6 +157,7 @@ func (r *requestTelemetryReceiver) RecordConsumerUsage(ctx context.Context, req 
 		ConsumerKey: consumerKey, PlatformTenantID: req.GetPlatformTenantId(),
 		PlatformTenantSurfaceID:              req.GetPlatformTenantSurfaceId(),
 		PlatformTenantJWTAuthorizationRuleID: req.GetPlatformTenantJwtAuthorizationRuleId(),
+		SubjectHash:                          req.GetSubjectHash(),
 		WindowStart:                          time.UnixMilli(req.GetWindowStartUnixMs()).UTC(),
 		RequestCount:                         req.GetRequestCount(), ErrorCount: req.GetErrorCount(), BillableUnits: req.GetBillableUnits(),
 		DiscoveredRoute:        req.GetDiscoveredRoute(),
@@ -721,7 +722,28 @@ func (r *requestTelemetryReceiver) prepareOne(ctx context.Context, req *apidpb.I
 		DeploymentTag:               req.GetDeploymentTag(),
 		DeploymentCreatedAt:         req.GetDeploymentCreatedAt(),
 		ImageDigest:                 req.GetImageDigest(),
+		SubjectDigest:               r.subjectDigest(ctx, accountID.String(), platformTenantID, count, req.GetSubjectHash()),
 	}}
+}
+
+// subjectDigest is the stored digest of an exact row's end user
+// (ADR-20261209093623 slice 3c). It is nil for a row without a tenant, a
+// collapsed row or a store that cannot digest; a failure drops only the user,
+// never the row.
+func (r *requestTelemetryReceiver) subjectDigest(ctx context.Context, accountID, tenantID string, count int, hash string) []byte {
+	if tenantID == "" || count != 1 || !api.ValidSubjectHash(hash) {
+		return nil
+	}
+	digester, ok := r.store.(state.SubjectDigester)
+	if !ok {
+		return nil
+	}
+	digest, err := digester.SubjectDigest(ctx, accountID, hash)
+	if err != nil {
+		slog.WarnContext(ctx, "request telemetry subject digest unavailable", "err", err)
+		return nil
+	}
+	return digest
 }
 
 // Unrecognized evidence from a gateway must not invalidate the request row.

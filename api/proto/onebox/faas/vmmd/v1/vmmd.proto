@@ -171,6 +171,11 @@ service Vmmd {
   // SaveSandboxBrowserProfile saves a browser session's profile now
   // (ADR-20261128180713 §2).
   rpc SaveSandboxBrowserProfile(SaveSandboxBrowserProfileRequest) returns (SaveSandboxBrowserProfileResponse);
+  // SandboxStats returns a running session VM's sampled CPU, memory and
+  // network use, and its last disk reading (ADR-20261214155209 §2). It
+  // never thaws the VM or counts as its activity. NotFound when the node
+  // runs no such session.
+  rpc SandboxStats(SandboxStatsRequest) returns (SandboxStatsResponse);
 
   // WaitJobExit waits for the guest job supervisor's terminal vsock receipt.
   // The caller supplies the deadline on the gRPC context.
@@ -3843,6 +3848,10 @@ message RunSandboxStart {
   // vmmd prepares a writer's from its node copy or newest version and
   // materialises a reader's version once per node; the session cold-boots.
   repeated RunSandboxNamedVolume named_volumes = 40;
+  // ADR-20261214102716 §3: the browser's effective request rules from its
+  // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+  // for none. vmmd validates it and passes it to the guest base64.
+  bytes browser_request_rules = 47;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -3928,6 +3937,25 @@ message RunSandboxAction {
   // api.SandboxBrowserPDF (ADR-20261208072512 §2); vmmd validates it with
   // api.ValidateSandboxBrowserPDF. Empty: the defaults.
   bytes pdf = 26;
+  // extract_selector narrows an extract action's page to the elements
+  // it matches (ADR-20261210083758 §2); empty reads the whole page. The
+  // integration, model and schema never reach the VM.
+  string extract_selector = 27;
+  // ADR-20261211201414: selector names the element instead of ref (§1), or
+  // what a selector wait waits for (§5); button and click_count are a
+  // click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+  // the state a check sets (§4). vmmd validates them with
+  // api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+  string selector = 28;
+  string button = 29;
+  int32 click_count = 30;
+  int32 to_ref = 31;
+  string to_selector = 32;
+  optional bool checked = 33;
+  // ADR-20261214102716 §3: a request_rules action's list and revision, or
+  // a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+  // validates it with api.ValidateSandboxBrowserRequestRulesAction.
+  bytes request_rules = 34;
 }
 
 // RunSandboxStorageState is a storage state action's workspace file and, for
@@ -4382,6 +4410,38 @@ message SaveSandboxBrowserProfileRequest {
 message SaveSandboxBrowserProfileResponse {
   int64 bytes = 1;
   string sha256 = 2;
+}
+
+// SandboxStatsRequest names a session VM (ADR-20261214155209 §2).
+message SandboxStatsRequest {
+  string instance = 1;
+  string sandbox_id = 2;
+}
+
+// SandboxStatsSample is one sampling interval of a session VM.
+// cpu_percent is the interval's CPU time as a share of the VM's vCPUs
+// (100 = every vCPU busy); memory_bytes is private memory (anon + shmem)
+// at its end; rx_bytes and tx_bytes are the bytes the VM received and sent
+// during it.
+message SandboxStatsSample {
+  google.protobuf.Timestamp at = 1;
+  double cpu_percent = 2;
+  int64 memory_bytes = 3;
+  int64 rx_bytes = 4;
+  int64 tx_bytes = 5;
+}
+
+// SandboxStatsResponse is a session VM's samples, oldest first, and its last
+// disk reading. disk_at is unset when the guest has not answered one.
+message SandboxStatsResponse {
+  bool frozen = 1;
+  int32 vcpus = 2;
+  int64 memory_limit_mb = 3;
+  int32 interval_seconds = 4;
+  repeated SandboxStatsSample samples = 5;
+  int64 disk_used_bytes = 6;
+  int64 disk_total_bytes = 7;
+  google.protobuf.Timestamp disk_at = 8;
 }
 
 message PersistSandboxWorkspaceRequest {
@@ -5259,6 +5319,10 @@ message ResolveServiceCallerResponse {
   // Opaque lifetime of this manager's current network owner, including
   // occupied builder/job slots that have no service-caller app identity.
   string network_generation = 8;
+  // The caller's VM has IPv6 egress (ADR-20261213134629 §5). The bridge
+  // resolver drops AAAA answers for a caller without it; an older vmmd
+  // never sets it, so its guests keep IPv4-only answers.
+  bool ipv6 = 9;
 }
 
 message DataRepairRehearsalIdentityRequest {}

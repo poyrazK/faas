@@ -226,6 +226,11 @@ func TestRecommend(t *testing.T) {
 		{"all worse", RecommendInput{Running: true, Results: Results{Control: ctl, Variants: []VariantResult{sig("b", -0.02)}}}, RecommendKeepControl, ""},
 		{"nothing yet", RecommendInput{Running: true, Results: Results{Control: ctl, Variants: []VariantResult{notSig}}}, RecommendKeepRunning, ""},
 		{"stopped flat", RecommendInput{StopReason: StopManual, Results: Results{Control: ctl, Variants: []VariantResult{notSig}}}, RecommendDecide, ""},
+		// ADR-20261215190241 §4: for ai_cost the cheapest significant variant wins.
+		{"ai cost: cheapest of two cheaper", RecommendInput{Kind: ExperimentMetricAICost, Running: true,
+			Results: Results{Control: ctl, Variants: []VariantResult{sig("b", -20), sig("c", -50)}}}, RecommendShipVariant, "c"},
+		{"ai cost: all dearer", RecommendInput{Kind: ExperimentMetricAICost, Running: true,
+			Results: Results{Control: ctl, Variants: []VariantResult{sig("b", 30)}}}, RecommendKeepControl, ""},
 	} {
 		got := Recommend(tc.in)
 		if got.Action != tc.action || got.Variant != tc.ship || got.Summary == "" {
@@ -235,6 +240,9 @@ func TestRecommend(t *testing.T) {
 	got := Recommend(RecommendInput{Kind: ExperimentMetricMean, Running: true, Results: Results{Control: ctl, Variants: []VariantResult{sig("b", 2.5)}}})
 	if !strings.Contains(got.Summary, "per customer") {
 		t.Errorf("mean summary = %q", got.Summary)
+	}
+	if !NumericMetric(ExperimentMetricAICost) || !LowerIsBetter(ExperimentMetricAICost) || LowerIsBetter(ExperimentMetricMean) || !ValidMetricKind(ExperimentMetricAICost) {
+		t.Error("ai_cost is a valid numeric, lower-is-better kind; mean is higher-is-better")
 	}
 }
 
@@ -258,5 +266,38 @@ func TestServeVariant(t *testing.T) {
 		if _, ok := ServeVariant(cfg, tc.flag, tc.rule, tc.variant); ok {
 			t.Errorf("ServeVariant(%s, %s, %s) = true; want false", tc.flag, tc.rule, tc.variant)
 		}
+	}
+}
+
+// ADR-20261215190241 §5: the AI cost guardrail breaches when a variant is
+// clearly dearer than control by more than the tolerance, and waits for
+// enough customers with AI use.
+func TestEvaluateAICostGuardrail(t *testing.T) {
+	arm := func(variant string, n int64, mean, sd float64, withAI int64) Arm {
+		// Sum and SumSq for n units with this mean and sample sd.
+		return Arm{Variant: variant, Exposed: n, Converted: withAI, Sum: mean * float64(n),
+			SumSq: sd*sd*float64(n-1) + mean*mean*float64(n)}
+	}
+	for _, tc := range []struct {
+		name    string
+		variant Arm
+		control Arm
+		want    string
+	}{
+		{"twice as dear", arm("b", 400, 2000, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailBreached},
+		{"within tolerance", arm("b", 400, 1050, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailOK},
+		{"cheaper", arm("b", 400, 500, 300, 400), arm("a", 400, 1000, 300, 400), GuardrailOK},
+		{"too few with AI", arm("b", 400, 2000, 300, 20), arm("a", 400, 1000, 300, 400), GuardrailInsufficientData},
+		{"control spends nothing", arm("b", 400, 2000, 300, 400), arm("a", 400, 0, 0, 0), GuardrailInsufficientData},
+	} {
+		got := EvaluateAICostGuardrail(AICostGuardrailInput{Tolerance: 0.2, Control: "a", Arms: []Arm{tc.control, tc.variant},
+			Alpha: 0.01, MinUnits: 100, MinCustomers: 50})
+		if got.Name != GuardrailAICost || got.Status != tc.want || len(got.Variants) != 1 {
+			t.Errorf("%s: %+v; want %s", tc.name, got, tc.want)
+		}
+	}
+	if (GuardrailSettings{}).AICostOn() || !(GuardrailSettings{AICost: &GuardrailSetting{MaxIncrease: 0.2}}).AICostOn() ||
+		(GuardrailSettings{AICost: &GuardrailSetting{MaxIncrease: 0.2, Disabled: true}}).AICostOn() {
+		t.Error("the AI cost guardrail is on only when set and not disabled")
 	}
 }

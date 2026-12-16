@@ -148,6 +148,9 @@ const (
 	deploymentStatusFailed     = "failed"
 	deploymentStatusCancelled  = "cancelled"
 	deploymentStatusSuperseded = "superseded"
+	// deploymentStatusBuilt ends a build-only deployment: a Compose base image
+	// other services build from, which nothing runs (ADR-20261209221722).
+	deploymentStatusBuilt = "built"
 
 	// streamEventError is the SSE event name emitted by the build
 	// log stream when the upstream closes (5xx mid-stream, network
@@ -3634,6 +3637,18 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 			}
 		}
 	}
+	// Compose secrets declared with file: are read from the checkout and
+	// sent with the deploy, never inside the source (ADR-20261213183620).
+	var fileSecrets composeFileSecretSet
+	if sourceDir != "" && *image == "" {
+		var fileErr error
+		fileSecrets, fileErr = composeFileSecrets(sourceDir, deploySecrets)
+		if fileErr != nil {
+			return printErr("Could not read a Compose secret file", fileErr)
+		}
+		deploySecrets = append(deploySecrets, fileSecrets.pairs...)
+		execution.extraSourceExcludes = append(execution.extraSourceExcludes, fileSecrets.paths...)
+	}
 	if !api.ValidAppSlug(slug) {
 		problem := api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 			"Invalid slug", "slug must be 3–40 chars, lowercase letters, digits, and hyphens")
@@ -4589,7 +4604,7 @@ func cmdDeployTarballToExisting(ctx context.Context, args []string, existingApp 
 
 		var secretOwners projectSecretOwners
 		if len(deploySecrets) > 0 {
-			secretOwners = projectSecretOwnersFor(sourceDir, plan.Workloads)
+			secretOwners = fileSecrets.addTo(projectSecretOwnersFor(sourceDir, plan.Workloads))
 		}
 		plan = withProvidedEnvKeys(plan, deploySecrets, secretOwners)
 		if execution.projectPlan != nil && plan.CanApply {
@@ -9241,6 +9256,9 @@ func terminalExitForDeploymentWithFailureContext(ctx context.Context, c *Client,
 	case deploymentStatusSuperseded:
 		PrintWarn(osStderr, "deployment %s was superseded by a newer deployment before it went live", d.ID)
 		return 2
+	case deploymentStatusBuilt:
+		PrintOK(osStderr, "deployment %s built its image for the services that build from it; nothing runs it", d.ID)
+		return 0
 	}
 	// The SSE terminal frame can carry only the lifecycle status; a failed
 	// build then printed "Deploy failed: build exited 1" without the

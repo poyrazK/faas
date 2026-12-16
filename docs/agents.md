@@ -36,6 +36,7 @@ for a small internal HTTP app and a CLI deploy, verify, and edit loop.
 - [Approve or deny an agent's request](agent-approval-requests.md)
 - [Limit how much an AI coding agent can spend](agent-budget.md)
 - [Which agent changes count against its budget](agent-budget-pricing.md)
+- [Keep a runaway agent in check](agent-guardrails.md)
 - [See what your coding agents did](agent-activity.md)
 - [Undo changes made by an AI coding agent](agent-undo.md)
 
@@ -68,10 +69,14 @@ problem: the client's config, this project's `.mcp.json`, the agent key, your
 connected agents and approval requests waiting for you. Projects made with
 `gregale init` include a `.mcp.json`, so agents opened there are offered
 Gregale (`--no-mcp` leaves it out). For an agent in GitHub Actions, `gregale mcp connect --ci --repo OWNER/NAME`
-mints an agent key, stores it as the repository secret `GREGALE_AGENT_KEY`
-with `gh` (it is never shown), and writes `.github/workflows/gregale-agent.yml`
-for you to commit. The key asks your approval only before billing changes
-unless you pass `--approvals` or changed your account's default. For other
+creates an agent connection with no stored key and writes
+`.github/workflows/gregale-agent.yml` for you to commit. Each run of that
+workflow, on the repository's default branch (or `--branch`), trades GitHub's
+OIDC token for a one-hour token that acts as the connection; pull request runs
+are refused (see [MCP](mcp.md#keyless-ci-agents)). `--key` instead stores an
+agent key as the repository secret `GREGALE_AGENT_KEY` with `gh` (it is never
+shown). The connection asks your approval only before billing changes unless
+you pass `--approvals` or changed your account's default. For other
 clients, add the server yourself:
 
 Claude Code:

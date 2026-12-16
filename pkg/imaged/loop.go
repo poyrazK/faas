@@ -728,6 +728,9 @@ func (l *Loop) runGCTick(ctx context.Context, now time.Time) {
 		if err := l.handler.CollectUpstreamBases(ctx, now); err != nil {
 			l.log.Warn("imaged: collect upstream bases", "err", err)
 		}
+		if err := l.handler.collectReplacedBuiltDeployments(ctx, now); err != nil {
+			l.log.Warn("imaged: collect replaced build-only deployments", "err", err)
+		}
 	}
 
 	pct, err := l.lvUsedPct(ctx)

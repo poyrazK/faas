@@ -73,7 +73,7 @@ Manual dispatch is limited to the configured production and mapped branches.
 
 | Output | Description |
 |---|---|
-| `deployment-id` | The new deployment id (32-char hex). |
+| `deployment-id` | The new deployment id (a UUID). |
 | `app-slug` | Echo of the input `app` slug. |
 | `status` | Observed status: `live` when waiting succeeds, `queued` when waiting is disabled, `skipped` for a superseded push, or the terminal failure/timeout status. |
 | `rollout` | Selected rollout mode: `standard` or `safe`. |

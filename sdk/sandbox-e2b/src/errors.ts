@@ -9,6 +9,20 @@ export class SandboxError extends Error {
   }
 }
 
+/**
+ * Gregale only: a paused session writes a named volume whose newer copy was
+ * lost with its node, so it resumes only from the volume's newest stored
+ * version, without its memory, once you accept that: connect again with
+ * acceptOlderVolumeVersions (ADR-20261209094558 amendment 1).
+ */
+export class VolumeVersionBehindError extends SandboxError {
+  readonly code = 'sandbox_volume_version_behind';
+  constructor(message: string) {
+    super(message);
+    this.name = 'VolumeVersionBehindError';
+  }
+}
+
 /** A session, file or command that does not exist. */
 export class NotFoundError extends SandboxError {
   constructor(message: string) {
@@ -76,6 +90,11 @@ export type CommandResult = {
   error?: string;
   stdout: string;
   stderr: string;
+  /**
+   * Gregale only: the guest cut the output at the plan's cap
+   * (SandboxExecOutputMaxBytes), so stdout and stderr are partial.
+   */
+  truncated?: boolean;
 };
 
 /** A foreground command, or a waited-for background one, exited non-zero. */
@@ -97,5 +116,8 @@ export class CommandExitError extends SandboxError implements CommandResult {
   }
   get stderr(): string {
     return this.#result.stderr;
+  }
+  get truncated(): boolean | undefined {
+    return this.#result.truncated;
   }
 }

@@ -151,7 +151,7 @@ func (f *runFixture) requireWakeMethod(t *testing.T, id, want string) int {
 				t.Fatalf("Run %s used %s, want %s", id, event.Method, want)
 			}
 			f.requireNativeKVMOnlyDevice(t, id)
-			t.Logf("wake witness: run=%s method=%s jail_uid=%d", id, event.Method, event.UID)
+			t.Logf("wake witness: run=%s method=%s jail_uid=%d kvm_only_device=%t", id, event.Method, event.UID, os.Getenv("FAAS_RUN_LIFECYCLE_NATIVE_RECOVERY") == "1")
 			return event.UID
 		}
 	}

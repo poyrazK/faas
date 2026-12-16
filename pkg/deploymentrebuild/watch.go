@@ -188,7 +188,7 @@ func describeDeployment(out Watch, d api.DeploymentResponse, stage state.StageSt
 				break
 			}
 		}
-	case d.Status == string(state.DeployCancelled), d.Status == string(state.DeploySuperseded):
+	case d.Status == string(state.DeployCancelled), d.Status == string(state.DeploySuperseded), d.Status == string(state.DeployBuilt):
 		view.Phase, view.Terminal = d.Status, true
 	case out.BuildStatus == string(state.BuildCancelled):
 		view.Phase, view.Terminal = "cancelled", true

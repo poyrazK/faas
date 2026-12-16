@@ -1,0 +1,87 @@
+rule_files:
+  - faas.rules.yml
+
+evaluation_interval: 30s
+
+tests:
+  - name: received matching counted, no-app 404s and a low gateway counter do not warn
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="2xx",instance="bhs-2"}'
+        values: '0+20x120'
+      # Scanners' 404s for hostnames with no app never get telemetry.
+      - series: 'gateway_requests_total{app="-",plan="-",code="4xx",instance="bhs-2"}'
+        values: '0+30x120'
+      # apid's node_id is the serving instance's node; requests the gateway
+      # answered itself count as unknown. Only the total matters.
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-3"}'
+        values: '0+15x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="unknown"}'
+        values: '0+6x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+      - eval_time: 120m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: counted requests missing from apid warn after 30m
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="2xx",instance="bhs-2"}'
+        values: '0+20x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+10x120'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts:
+          - exp_labels:
+              severity: warn
+              component: gatewayd-internal
+              family: request_telemetry
+            exp_annotations:
+              summary: "Gateways counted requests that never reached apid as telemetry"
+              description: 'Over the last hour apid received 600 fewer requests as telemetry than the gateways counted for apps (more than 100 and more than 5%). No drop counter accounts for them. Analytics totals for the affected apps read low. Compare `sum(increase(gateway_requests_total{app!="-"}[1h]))` with `sum(increase(apid_request_telemetry_received_requests_total[1h]))`, and check gateway restarts without a clean `request telemetry final drain`.'
+              runbook_url: https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md
+
+  - name: a small gap under 5% or 100 requests does not warn
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="2xx",instance="bhs-2"}'
+        values: '0+100x120'
+      # 3% short: 180 an hour, over 100 but under 5%.
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+97x120'
+      - series: 'gateway_requests_total{app="b",plan="free",code="2xx",instance="bhs-3"}'
+        values: '0+0x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: low traffic with a large share missing stays quiet under 100 requests
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="2xx",instance="bhs-2"}'
+        values: '0+2x120'
+      - series: 'apid_request_telemetry_received_requests_total{node_id="bhs-2"}'
+        values: '0+1x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []
+
+  - name: apid unscraped leaves the alert to apid's own alerts
+    interval: 1m
+    input_series:
+      - series: 'gateway_requests_total{app="a",plan="pro",code="2xx",instance="bhs-2"}'
+        values: '0+20x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FaasRequestTelemetryUnaccounted
+        exp_alerts: []

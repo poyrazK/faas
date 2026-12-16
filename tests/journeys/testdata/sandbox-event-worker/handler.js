@@ -21,6 +21,9 @@ export async function handler(event) {
   const via = signed ? "webhook" : "bus";
   const data = envelope.data ?? {};
   const label = data.labels?.e2ej ?? "";
-  console.log(`e2e-sandbox-event via=${via} type=${envelope.type} sandbox=${data.sandbox_id ?? ""} label=${label}`);
+  // The bus event's id: the envelope's on the bus, the payload's event_id on
+  // a webhook (whose envelope id is the delivery's).
+  const eventID = via === "webhook" ? data.event_id ?? "" : envelope.id ?? "";
+  console.log(`e2e-sandbox-event via=${via} type=${envelope.type} sandbox=${data.sandbox_id ?? ""} label=${label} event=${eventID}`);
   return { statusCode: 202, headers: { "content-type": "application/json" }, body: JSON.stringify({ accepted: true }) };
 }

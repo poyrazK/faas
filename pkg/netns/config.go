@@ -133,6 +133,10 @@ type Config struct {
 	VethHost          string     // root-ns end, enslaved to br-tenants
 	VethPeer          string     // netns end, holds HostIP
 	HostIP            netip.Addr // routable identity, 10.100.x.y
+	// IPv6 gives the namespace and its guest IPv6 egress
+	// (ADR-20261213134629): the fixed inner link, a per-VM veth address
+	// derived from HostIP, and NAT66 out the veth.
+	IPv6 bool
 	// PrivateVethHost/PrivateVethPeer are an additive side-link for a
 	// Gregale-owned network. The public veth above remains attached to
 	// br-tenants; this pair is attached to the account-scoped gpn-* bridge.
@@ -171,6 +175,12 @@ type Config struct {
 	// SandboxRegistries, but its DNS goes to the public-names resolver and
 	// the DNS gate admits whatever that resolver answered.
 	SandboxWeb bool
+	// SandboxRuleRanges and SandboxRuleDeny are a web-mode session's allowed
+	// ranges (each with its port) and denied ranges (ADR-20261211105334 §3),
+	// rendered into egress_rule_ranges and egress_rule_deny when the
+	// namespace is built. A live update replaces both.
+	SandboxRuleRanges []SandboxEgressRuleRange
+	SandboxRuleDeny   []netip.Prefix
 	// GuestMAC, when set, is the only MAC the guest may send from: with it,
 	// an ingress guard on the tap accepts only IPv4 from GuestIP and ARP for
 	// GuestIP, both from GuestMAC, and drops every other frame
@@ -481,9 +491,15 @@ func (c Config) SetupCommands() [][]string {
 		// drops Firecracker to the per-instance UID, so persistent tap
 		// ownership must follow that UID or TUNSETIFF fails with EPERM.
 		inNetns(tap...),
+	}
+	if c.IPv6 {
+		// Before the tap comes up (TapIPv6MAC).
+		cmds = append(cmds, inNetns("ip", "link", "set", "dev", c.Tap, "address", TapIPv6MAC))
+	}
+	cmds = append(cmds,
 		inNetns("ip", "addr", "add", TapPrefix, "dev", c.Tap),
 		inNetns("ip", "link", "set", c.Tap, "up"),
-	}
+	)
 	// Install the monetary gate before raising the peer: even ARP and IPv6
 	// autoconfiguration must fit its financed interface-byte bound.
 	if c.EgressBudgetBytes > 0 {
@@ -531,6 +547,7 @@ func (c Config) SetupCommands() [][]string {
 		// 10.100.0.2+, never .1), so no slot-0 collision is possible.
 		inNetns("ip", "route", "add", "default", "via", c.HostBridgeIP.String(), "dev", c.VethPeer),
 	)
+	cmds = append(cmds, c.ipv6SetupCommands()...)
 	return cmds
 }
 
@@ -943,6 +960,9 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressRateRule(nft, "ip")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip"))
+	// ADR-20261211105334: a sandbox session's deny ranges, then its allowed
+	// ranges and resolved port pairs, before the DNS gate.
+	cmds = append(cmds, c.sandboxRuleChainRules(nft, "ip")...)
 	// ADR-031 + ADR-032 per-app egress allowlist. Placed AFTER the
 	// lateral-movement deny but BEFORE the SMTP drop so explicitly
 	// allowlisted destinations can use submission ports 465/587.
@@ -989,6 +1009,7 @@ func (c Config) NftCommands() [][]string {
 	// per-netns `inet faas` table is a follow-up if we want to collapse the
 	// two; see ADR-023 "rejected alternatives" for the trade-off.
 	add("add", "table", "ip6", "faas")
+	cmds = append(cmds, c.ipv6SourceRules(nft)...)
 	cmds = append(cmds, c.quarantineRules(nft, "ip6")...)
 	cmds = append(cmds, c.egressPolicyObjects(nft, "ip6")...)
 	// Same counter object for the v6 chain — faas_cap is scoped per table,
@@ -1054,6 +1075,7 @@ func (c Config) NftCommands() [][]string {
 	cmds = append(cmds, c.egressRateRule(nft, "ip6")...)
 	cmds = append(cmds, c.egressNonTCPRule(nft, "ip6"))
 	cmds = append(cmds, c.egressFlowRule(nft, "ip6"))
+	cmds = append(cmds, c.sandboxRuleChainRules(nft, "ip6")...)
 	if !c.QualificationOnly {
 		if rule := c.ForwardAllowlistRule6(nft); rule != nil {
 			cmds = append(cmds, rule)
@@ -1070,6 +1092,7 @@ func (c Config) NftCommands() [][]string {
 		add("add", "rule", "ip6", "faas", "forward", "iifname", c.Tap,
 			"counter", "name", EgressDenyCounterAllowlist, "goto", EgressDropChain)
 	}
+	cmds = append(cmds, c.ipv6NATRules(nft)...)
 	cmds = append(cmds, c.privateConntrackPolicyCommands(nft)...)
 	cmds = append(cmds, c.RehearsalNftCommands()...)
 	cmds = append(cmds, c.EnvironmentBranchNftCommands()...)
@@ -1088,7 +1111,7 @@ func (c Config) GuestGuardCommands() [][]string {
 	}
 	nx := []string{"ip", "netns", "exec", c.Netns, "nft"}
 	nft := func(parts ...string) []string { return append(append([]string{}, nx...), parts...) }
-	return [][]string{
+	cmds := [][]string{
 		nft("add", "table", "netdev", GuestGuardTable),
 		nft("add", "counter", "netdev", GuestGuardTable, GuestSpoofCounter, "{}"),
 		nft("add", "chain", "netdev", GuestGuardTable, "ingress", "{", "type", "filter", "hook", "ingress", "device", c.Tap,
@@ -1098,8 +1121,9 @@ func (c Config) GuestGuardCommands() [][]string {
 		nft("add", "rule", "netdev", GuestGuardTable, "ingress", "ether", "type", "ip", "ip", "saddr", GuestIP, "accept"),
 		nft("add", "rule", "netdev", GuestGuardTable, "ingress", "ether", "type", "arp", "arp", "saddr", "ether", c.GuestMAC,
 			"arp", "saddr", "ip", GuestIP, "accept"),
-		nft("add", "rule", "netdev", GuestGuardTable, "ingress", "counter", "name", GuestSpoofCounter, "drop"),
 	}
+	cmds = append(cmds, c.ipv6GuardRules(nft)...)
+	return append(cmds, nft("add", "rule", "netdev", GuestGuardTable, "ingress", "counter", "name", GuestSpoofCounter, "drop"))
 }
 
 // Counter and set names for the ADR-361 tenant egress policy.
@@ -1208,6 +1232,7 @@ func (c Config) egressPolicyObjects(nft func(...string) []string, family string)
 	if elems := c.EgressPortElements(); elems != "" {
 		cmds = append(cmds, nft("add", "element", family, "faas", EgressPortsSet, "{", elems, "}"))
 	}
+	cmds = append(cmds, c.sandboxRuleSetsCommands(nft, family)...)
 	return append(cmds, c.egressDropChain(nft, family)...)
 }
 

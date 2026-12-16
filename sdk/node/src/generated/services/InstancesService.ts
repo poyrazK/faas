@@ -26,6 +26,7 @@ export class InstancesService {
   public static listInstances({
     slug,
     history = false,
+    resources = false,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -35,6 +36,10 @@ export class InstancesService {
      * When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default.
      */
     history?: boolean,
+    /**
+     * Include recent workload resource samples on active instances when available.
+     */
+    resources?: boolean,
   }): CancelablePromise<Array<InstanceResponse>> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -44,6 +49,7 @@ export class InstancesService {
       },
       query: {
         'history': history,
+        'resources': resources,
       },
       errors: {
         401: `code: unauthorized`,

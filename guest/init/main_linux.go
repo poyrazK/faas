@@ -198,6 +198,7 @@ func boot() error {
 	}
 	guestStage("pivot")
 	prepareGuestRuntime(slog.Default())
+	configureTenantIPv6(slog.Default())
 	if _, markerErr := fullRootfsMarkerPresent("/"); markerErr != nil {
 		return fmt.Errorf("inspect full-rootfs marker after pivot: %w", markerErr)
 	}
@@ -693,6 +694,7 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	env = StampWorkloadIdentityEnv(env)
 	env = StampEventPublishEnv(env)
 	env = StampOutboundRelayEnv(env)
+	env = StampEmailSubmissionEnv(env)
 	env = StampRuntimeConfigEnv(env)
 	if m.EffectivePort() != api.ProfileBridgePort() {
 		// Collectors would poll the app's own port where the bridge belongs.
@@ -791,6 +793,17 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// that sets them and execs it, under the same pid.
 	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
 		return fmt.Errorf("run app: ulimits: %w", err)
+	}
+	// Compose sysctls, shm_size and tmpfs are in place before it starts,
+	// and cap_add/cap_drop shape its capabilities (ADR-20261213183620).
+	if err := prepareContainerOptions(m.ContainerOptions, ramMB, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
+	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
+		return fmt.Errorf("run app: capabilities: %w", err)
+	}
+	if err := writeEnvironmentConfigFiles(m.ConfigFiles, cmd.Env, secrets, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
 	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
@@ -1252,6 +1265,10 @@ func runBuildOnce(m api.BuildManifest) error {
 		// Staged local build contexts (ADR-20261209090000) leave the build
 		// context first, so flattening and the main context ignore them.
 		if err := extractBuildContexts(m.BuildContext, buildContextsRoot); err != nil {
+			return writeAndPoweroff(m, err, "")
+		}
+		// Images of other services (ADR-20261209221722) staged by builderd.
+		if err := unpackServiceContexts(m, api.DockerfileBuildServiceContextsDir); err != nil {
 			return writeAndPoweroff(m, err, "")
 		}
 		// The legacy packer wraps a self-contained source directory in one

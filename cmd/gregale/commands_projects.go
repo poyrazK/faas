@@ -70,7 +70,7 @@ func cmdProjectsEnvironments(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale projects environments <list|create|delete|protect|unprotect|change|backup-policy|backup-check|backup-alerts|backup-coverage|backup-refresh|inspect|release-sets|releases|qualify|preflight|history|config|secrets|routes|policies|queues|diff|preview|writer-evidence|promote|status|rollback|abort|recover|recover-migration>", "projects environments")
 		return 1
 	}
-	// Environment branches are dark (envbranch.go); hidden, the verb is unknown.
+	// FAAS_ENVIRONMENT_BRANCHES_ENABLED=0 hides branches (envbranch.go); hidden, the verb is unknown.
 	if args[0] == "branch" && environmentBranchCLI() {
 		return cmdProjectsEnvironmentBranch(args[1:])
 	}

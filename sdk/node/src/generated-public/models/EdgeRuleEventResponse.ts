@@ -47,5 +47,9 @@ export type EdgeRuleEventResponse = {
    * CRS inbound anomaly score of a kind=waf detection.
    */
   waf_score?: number;
+  /**
+   * Where in the request a kind=waf detection or a Gregale emergency rule matched, as VARIABLE or VARIABLE:key (ARGS:q, REQUEST_HEADERS:x-api-version, REQUEST_BODY). Never the matched value; a key that may hold it is left off.
+   */
+  waf_locations?: Array<string>;
 };
 

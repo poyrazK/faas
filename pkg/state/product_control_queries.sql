@@ -108,8 +108,10 @@ FOR UPDATE OF c SKIP LOCKED;
 
 -- name: ProductControlResolveTrial :exec
 -- Marks a customer's ended trial resolved, moving them to fallback_plan when
--- given (ADR-20261022180921).
-UPDATE product_control_customers SET trial_resolved_at=sqlc.arg(resolved_at)::timestamptz, plan=COALESCE(sqlc.narg(fallback_plan)::text, plan)
+-- given (ADR-20261022180921), and records the outcome the inbox reports
+-- (amendment 1).
+UPDATE product_control_customers SET trial_resolved_at=sqlc.arg(resolved_at)::timestamptz, plan=COALESCE(sqlc.narg(fallback_plan)::text, plan),
+  trial_outcome=sqlc.arg(trial_outcome)::text
 WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND tenant_id=sqlc.arg(tenant_id) AND trial_resolved_at IS NULL;
 
 -- name: ProductControlAppendTrialFallback :exec
@@ -146,18 +148,39 @@ WHERE account_id=sqlc.arg(account_id) AND app_id=sqlc.arg(app_id) AND tenant_id=
 GROUP BY feature ORDER BY feature;
 
 -- name: ProductControlInsertReceipt :exec
-INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12);
+INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence,
+ max_units,usage_unit,usage_result_field,usage_price_millicents,included_units)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17);
 
 -- name: ProductControlSettleReceipt :exec
 UPDATE product_control_receipts SET resolved_state=sqlc.arg(resolved_state), resolved_at=sqlc.arg(resolved_at),
-succeeded_at=CASE WHEN sqlc.arg(resolved_state)::text='succeeded' THEN sqlc.arg(resolved_at) ELSE succeeded_at END
+succeeded_at=CASE WHEN sqlc.arg(resolved_state)::text='succeeded' THEN sqlc.arg(resolved_at) ELSE succeeded_at END,
+units=sqlc.arg(units), units_reported=sqlc.arg(units_reported), units_capped=sqlc.arg(units_capped), usage_amount_millicents=sqlc.arg(usage_amount_millicents)
 WHERE operation_id=sqlc.arg(operation_id) AND resolved_state='';
+
+-- ADR-20261216100339: a usage feature's month at admission. Unsettled runs
+-- hold their maximum and included allocation; succeeded runs what they
+-- billed; failed, cancelled and waived runs nothing.
+-- name: ProductControlUnitsInUse :one
+SELECT coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.max_units WHEN r.resolved_state='succeeded' THEN r.units ELSE 0 END),0)::bigint AS units_in_use,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.included_units WHEN r.resolved_state='succeeded' THEN least(r.units,r.included_units) ELSE 0 END),0)::bigint AS included_units_used
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.account_id=sqlc.arg(account_id) AND r.app_id=sqlc.arg(app_id) AND r.tenant_id=sqlc.arg(tenant_id) AND r.feature=sqlc.arg(feature) AND r.period=sqlc.arg(period) AND r.max_units>0;
+
+-- name: ProductControlUnitsByFeature :many
+SELECT r.feature,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.max_units WHEN r.resolved_state='succeeded' THEN r.units ELSE 0 END),0)::bigint AS units_in_use,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.included_units WHEN r.resolved_state='succeeded' THEN least(r.units,r.included_units) ELSE 0 END),0)::bigint AS included_units_used
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4 AND r.max_units>0
+GROUP BY r.feature ORDER BY r.feature;
 
 -- name: ProductControlUsage :many
 SELECT feature,revision,plan,count(*)::bigint AS starts,
 count(succeeded_at)::bigint AS succeeded,
-sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN unit_price_millicents ELSE 0 END)::bigint AS amount_millicents
+sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN unit_price_millicents+usage_amount_millicents ELSE 0 END)::bigint AS amount_millicents,
+coalesce(sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN units ELSE 0 END),0)::bigint AS units,
+coalesce(sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN usage_amount_millicents ELSE 0 END),0)::bigint AS usage_amount_millicents
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
 WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4
 GROUP BY feature,revision,plan ORDER BY feature,revision,plan;
