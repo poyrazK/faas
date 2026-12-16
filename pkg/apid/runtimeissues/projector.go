@@ -171,7 +171,7 @@ type failureData struct {
 func (p *Projector) project(ctx context.Context, row state.Event) (string, error) {
 	var data failureData
 	if err := json.Unmarshal(row.Data, &data); err != nil || data.AppID == "" || data.DeploymentID == "" {
-		return OutcomeGone, nil
+		return OutcomeGone, nil //nolint:nilerr // a malformed row can never open an issue; its outcome is the result
 	}
 	app, err := p.store.AppByID(ctx, data.AppID)
 	if errors.Is(err, state.ErrNotFound) {
@@ -254,7 +254,7 @@ func (p *Projector) record(ctx context.Context, app state.App, row state.Event, 
 	if err != nil {
 		// Older than the plan's retention after a long outage, or otherwise
 		// unacceptable: it can never be recorded.
-		return OutcomeRefused, nil
+		return OutcomeRefused, nil //nolint:nilerr // refused is the outcome, not a retryable error
 	}
 	out, err := p.store.RecordIssue(ctx, state.RecordIssueParams{
 		Credential: state.IssueCredential{AccountID: app.AccountID, AppID: app.ID, DeploymentID: data.DeploymentID, Environment: "application"},
@@ -293,7 +293,7 @@ func (p *Projector) queueEvidence(ctx context.Context, app state.App, row state.
 		return nil
 	}
 	if _, err := uuid.Parse(data.InstanceID); err != nil {
-		return nil
+		return nil //nolint:nilerr // no instance means no archive to read; the occurrence stays without lines
 	}
 	key := state.IssueRuntimeLogEvidenceKey{AppID: app.ID, DeploymentID: data.DeploymentID, EventID: eventID}
 	if _, err := evidence.EnqueueIssueRuntimeLogEvidence(ctx, key, app.AccountID, data.InstanceID, row.At, row.At.Add(api.IssueRuntimeLogFirstAttempt)); err != nil {

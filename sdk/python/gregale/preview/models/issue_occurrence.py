@@ -92,10 +92,10 @@ class IssueOccurrence:
     only when its identity reproduces the saved fingerprint. Unsupported versions or mismatches omit the
     explanation."""
     runtime_logs: IssueRuntimeLogs | Unset = UNSET
-    """A runtime failure occurrence's last log lines (ADR-20261215205834): pending until the instance's log archive
-    is read, attached with up to 20 redacted lines from the five minutes before the failure (oldest first), or none
-    when nothing was archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email
-    or tracker tickets."""
+    """A runtime failure occurrence's last log lines: pending until the instance's log archive is read, attached
+    with up to 20 redacted lines from the five minutes before the failure (oldest first), or none when nothing was
+    archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email or tracker
+    tickets."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
