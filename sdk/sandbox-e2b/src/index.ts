@@ -23,4 +23,6 @@ export {
   VolumeVersionBehindError,
 } from './errors.js';
 export { DEFAULT_API_BASE, type ApiOptions } from './api.js';
+export { BROWSER_CDP_PORT, STORAGE_STATE_MAX_BYTES } from './browser.js';
+export type { BrowserAction, BrowserEndpoint, BrowserExtractOpts, BrowserPdf, BrowserPdfOpts, BrowserRequestRules } from './browser.js';
 export { Sandbox as default } from './sandbox.js';
