@@ -121,6 +121,14 @@ gregale product statements credit --app exports --tenant TENANT_UUID --period 20
   --reason 'Service credit for the delayed export'
 ```
 
+To credit the month's plan fee instead, pass `--fee` and no `--operation`: any
+amount up to the fee the statement charged.
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --fee --amount-millicents 1450000 --reason 'Half the September fee: outage'
+```
+
 The reason is shown to your customer. Choose the credit's UUID once and reuse
 it on every retry.
 
@@ -145,7 +153,8 @@ gregale product statements export-credit --app exports --tenant TENANT_UUID --pe
   --document CREDIT_NOTE_UUID
 ```
 
-The Stripe credit note credits the run's line on that invoice, so its tax is
+The Stripe credit note credits the run's line (or, for a fee credit, the plan
+fee's line) on that invoice, so its tax is
 handled the same way. Gregale never refunds: what the customer still owes is
 reduced, and anything they already paid goes to their Stripe customer balance
 for their next invoice. The invoice must be sent or finalized in Stripe first.
