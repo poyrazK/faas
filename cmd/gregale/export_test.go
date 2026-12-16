@@ -3796,3 +3796,5 @@ var (
 	ReportDataAPIScaleOut         = reportDataAPIScaleOut
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
+
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
