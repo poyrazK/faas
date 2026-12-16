@@ -446,6 +446,9 @@ PRIORITY_RULES = [
     # Issues is beta, so they have their own inventory row.
     (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
+    # ADR-20261031193635: environment branches are beta while environments
+    # stay preview, so they have their own inventory row.
+    (r"environment-branch|/environments/\{[^}]*\}/branch|environments branch|^environment branch", "Environment branches: a lazy copy"),
     # Edge rule task guides; without this, rate-limits reads as infra and
     # rule-testing as tooling, and the others match no rule.
     (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),
