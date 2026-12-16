@@ -126,7 +126,8 @@ func reviewProductBillingPG(ctx context.Context, db sqlc.DBTX, scope ProductBill
 	}
 	lines := make([]api.ProductBillingLine, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, api.ProductBillingLine{Feature: r.Feature, Revision: r.Revision, Plan: r.Plan, UnitPriceMillicents: r.UnitPriceMillicents, Starts: r.Starts, Succeeded: r.Succeeded, Failed: r.Failed, Cancelled: r.Cancelled, Waived: r.Waived, Unresolved: r.Unresolved, AmountMillicents: r.AmountMillicents, ChangedAt: r.ChangedAt.Time.UTC()})
+		lines = append(lines, api.ProductBillingLine{Feature: r.Feature, Revision: r.Revision, Plan: r.Plan, UnitPriceMillicents: r.UnitPriceMillicents, Starts: r.Starts, Succeeded: r.Succeeded, Failed: r.Failed, Cancelled: r.Cancelled, Waived: r.Waived, Unresolved: r.Unresolved, AmountMillicents: r.AmountMillicents, ChangedAt: r.ChangedAt.Time.UTC(),
+			Unit: r.UsageUnit, UsagePriceMillicents: r.UsagePriceMillicents, Units: r.Units, IncludedUnits: r.IncludedUnits, UsageAmountMillicents: r.UsageAmountMillicents})
 	}
 	fee, err := productMonthFeePG(ctx, db, scope)
 	if err != nil {
@@ -200,7 +201,9 @@ func (s *PgStore) ReviewProductBilling(ctx context.Context, scope ProductBilling
 }
 
 func productBillingPGEvidence(row sqlc.ProductBillingReceiptRow) (api.ProductReceiptEvidence, error) {
-	out := api.ProductReceiptEvidence{OperationID: pgUUIDString(row.OperationID), TenantID: pgUUIDString(row.TenantID), Receipt: api.ProductOperationReceipt{Revision: row.Revision, Feature: row.Feature, Plan: row.Plan, Currency: row.Currency, Period: row.Period, UnitPriceMillicents: row.UnitPriceMillicents, AdmittedAt: row.AdmittedAt.Time.UTC()}, ResolvedState: api.OperationState(row.ResolvedState), WaiverReason: row.WaiverReason.String}
+	out := api.ProductReceiptEvidence{OperationID: pgUUIDString(row.OperationID), TenantID: pgUUIDString(row.TenantID), Receipt: api.ProductOperationReceipt{Revision: row.Revision, Feature: row.Feature, Plan: row.Plan, Currency: row.Currency, Period: row.Period, UnitPriceMillicents: row.UnitPriceMillicents, AdmittedAt: row.AdmittedAt.Time.UTC(),
+		MaxUnits: row.MaxUnits, Unit: row.UsageUnit, ResultField: row.UsageResultField, UsagePriceMillicents: row.UsagePriceMillicents, IncludedUnits: row.IncludedUnits,
+		Units: row.Units, UnitsReported: row.UnitsReported, UnitsCapped: row.UnitsCapped, UsageAmountMillicents: row.UsageAmountMillicents}, ResolvedState: api.OperationState(row.ResolvedState), WaiverReason: row.WaiverReason.String}
 	if len(row.AdmissionEvidence) > 0 {
 		if err := json.Unmarshal(row.AdmissionEvidence, &out.Receipt.Admission); err != nil {
 			return out, err
@@ -425,7 +428,7 @@ func (s *PgStore) CreditProductReceipt(ctx context.Context, scope ProductBilling
 	if err != nil {
 		return api.ProductBillingDocument{}, err
 	}
-	if req.AmountMillicents > r.Receipt.UnitPriceMillicents-credited {
+	if req.AmountMillicents > r.Receipt.ChargeMillicents()-credited {
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())

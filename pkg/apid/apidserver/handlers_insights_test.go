@@ -102,24 +102,34 @@ func TestInsightsFromRuntimeEvents(t *testing.T) {
 // events (an experiment, an ingest key, a saved insight) is refused up front
 // with the 402 plan problem rather than running with nothing to measure.
 func TestFreePlanRefusesWhatNeedsEvents(t *testing.T) {
-	e, _, _ := flagEventsRuntime(t, api.PlanFree)
-	for _, f := range []string{platformflags.CustomerFlags, platformflags.ProductAnalytics, platformflags.SavedInsights} {
-		(*e.S()).EnablePlatformFlagForAll(f)
-	}
-	base := "/v1/projects/flags-events/environments/production"
-	for _, tc := range []struct {
-		path string
-		body any
-	}{
-		{"/experiments", api.FlagExperimentCreateRequest{Key: "exp", Flag: "checkout", RuleID: "r1", Control: "a", MetricEvent: "order"}},
-		{"/insights/keys", api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"}},
-		{"/insights/saved", map[string]any{"name": "orders", "kind": "events", "query": map[string]any{"event": "order"}}},
+	// "beta flip": product_analytics and saved_insights default on for
+	// Hobby, Pro and Scale only, so Free has them off; the refusal must still
+	// be the 402 plan problem, not the platform flag's 403.
+	for name, released := range map[string][]string{
+		"all flags on": {platformflags.CustomerFlags, platformflags.ProductAnalytics, platformflags.SavedInsights},
+		"beta flip":    {platformflags.CustomerFlags},
 	} {
-		res := e.Do(t, http.MethodPost, base+tc.path, tc.body, nil)
-		if res.Code != http.StatusPaymentRequired || !strings.Contains(res.Body.String(), api.CodePlanFeatureGated) ||
-			!strings.Contains(res.Body.String(), "/docs/flags#limits") {
-			t.Errorf("free POST %s = %d %s; want 402 %s with the flags docs", tc.path, res.Code, res.Body.String(), api.CodePlanFeatureGated)
-		}
+		t.Run(name, func(t *testing.T) {
+			e, _, _ := flagEventsRuntime(t, api.PlanFree)
+			for _, f := range released {
+				(*e.S()).EnablePlatformFlagForAll(f)
+			}
+			base := "/v1/projects/flags-events/environments/production"
+			for _, tc := range []struct {
+				path string
+				body any
+			}{
+				{"/experiments", api.FlagExperimentCreateRequest{Key: "exp", Flag: "checkout", RuleID: "r1", Control: "a", MetricEvent: "order"}},
+				{"/insights/keys", api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"}},
+				{"/insights/saved", map[string]any{"name": "orders", "kind": "events", "query": map[string]any{"event": "order"}}},
+			} {
+				res := e.Do(t, http.MethodPost, base+tc.path, tc.body, nil)
+				if res.Code != http.StatusPaymentRequired || !strings.Contains(res.Body.String(), api.CodePlanFeatureGated) ||
+					!strings.Contains(res.Body.String(), "/docs/flags#limits") {
+					t.Errorf("free POST %s = %d %s; want 402 %s with the flags docs", tc.path, res.Code, res.Body.String(), api.CodePlanFeatureGated)
+				}
+			}
+		})
 	}
 }
 
