@@ -17539,6 +17539,30 @@
     "kind": "operational"
   },
   {
+    "table": "product_control_credit_note_exports",
+    "columns": [
+      "account_id",
+      "amount_minor",
+      "app_id",
+      "completed_at",
+      "created_at",
+      "currency",
+      "customer_balance_minor",
+      "document_id",
+      "invoice_line_id",
+      "livemode",
+      "period",
+      "provider",
+      "provider_credit_note_id",
+      "provider_invoice_id",
+      "statement_id",
+      "status",
+      "tenant_id",
+      "total_minor"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "product_control_customers",
     "columns": [
       "account_id",

@@ -1,9 +1,9 @@
--- filename: 20261215184216200_agent_connection_paused_webhooks.sql
+-- filename: 20261216064421200_agent_connection_paused_webhooks.sql
 -- migration-compat: expand
 
 -- ADR-20261213183141 §4: account receivers may name agent.connection.paused,
 -- the event the failure breaker's notifier queues. Replacing the CHECK locks
--- app_webhooks briefly; it is added NOT VALID and 20261215184216300
+-- app_webhooks briefly; it is added NOT VALID and 20261216064421300
 -- validates it. The marker makes replay a no-op.
 
 -- +goose Up
