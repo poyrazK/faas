@@ -8005,6 +8005,8 @@ type FlagExperiment struct {
 	DenominatorEvent   string
 	Percentile         int32
 	NotifyChannelIds   []pgtype.UUID
+	// Last minute of AI gateway use and issue events folded into the units (ADR-20261215190241); NULL before the first fold.
+	SpendThrough pgtype.Timestamptz
 }
 
 type FlagExperimentLatency struct {
@@ -8015,21 +8017,26 @@ type FlagExperimentLatency struct {
 }
 
 type FlagExperimentUnit struct {
-	ExperimentID    pgtype.UUID
-	CustomerID      pgtype.UUID
-	Variant         string
-	FirstExposedAt  pgtype.Timestamptz
-	ConvertedAt     pgtype.Timestamptz
-	Crossed         bool
-	Requests        int64
-	Errors          int64
-	LatencyRequests int64
-	SlowRequests    int64
-	ValueSum        int64
-	PreValue        pgtype.Float8
-	UnitCustomerID  pgtype.UUID
-	SubjectHash     []byte
-	DenSum          int64
+	ExperimentID     pgtype.UUID
+	CustomerID       pgtype.UUID
+	Variant          string
+	FirstExposedAt   pgtype.Timestamptz
+	ConvertedAt      pgtype.Timestamptz
+	Crossed          bool
+	Requests         int64
+	Errors           int64
+	LatencyRequests  int64
+	SlowRequests     int64
+	ValueSum         int64
+	PreValue         pgtype.Float8
+	UnitCustomerID   pgtype.UUID
+	SubjectHash      []byte
+	DenSum           int64
+	AiRequests       int64
+	AiTokens         int64
+	AiCostMillicents int64
+	IssueEvents      int64
+	IssueDays        int64
 }
 
 // Outbox of flag notifications queued by apid and delivered by meterd (ADR-20261125085913).

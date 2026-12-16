@@ -776,6 +776,48 @@ gregale flag experiment create checkout-v2 ... --max-error-increase 0.01 --max-s
 gregale flag experiment create checkout-v2 ... --no-guardrails
 ```
 
+An AI cost guardrail (in preview, released per account) is off unless you
+set it. It watches the mean AI gateway cost per exposed customer and rolls
+back like the others when a variant costs clearly more than control, by
+more than the tolerance you give:
+
+```bash
+gregale flag experiment create checkout-v2 ... --max-ai-cost-increase 20%
+```
+
+It breaches when a 99% always-valid interval puts the variant's extra cost
+above 20% of control's mean, once each arm has 100 customers, 50 of them
+with AI use, and control spends something.
+
+### AI cost and issues per variant
+
+Results of a customer experiment also show what each variant costs: AI
+gateway use (calls from the project's apps) and issue events (from the
+environment's deployments) per exposed customer, counted from each
+customer's first exposure. Customers without any
+count as 0, so the arms compare like for like.
+
+```text
+AI cost and issues per exposed customer (no significance test):
+VARIANT           EXPOSED  AI COST / CUSTOMER  CHANGE  AI COST    TOKENS  ISSUE EVENTS / CUSTOMER  CHANGE
+legacy (control)  5000     $0.00100            -       $5.00000   9000    0.000                    -
+new               5000     $0.00142            +42.0%  $7.10000   12000   0.005                    -
+```
+
+These figures are descriptive: no p-value. They trail live traffic by about
+five minutes. Subject experiments have none, because AI use and issues name
+a customer, not a subject.
+
+To test whether a variant is cheaper, make AI cost the metric (in preview,
+released per account). Lower is better: the recommendation ships the
+variant that costs significantly less, and keeps control when every
+significant variant costs more.
+
+```bash
+gregale flag experiment create cheaper-prompt --flag prompt --rule weighted \
+  --control v1 --metric-kind ai_cost --start
+```
+
 ### Recommendations and shipping
 
 `gregale flag experiment result get` ends with a recommendation and the
