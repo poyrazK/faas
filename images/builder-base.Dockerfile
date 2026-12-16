@@ -74,7 +74,7 @@ ARG RUNC_SOURCE_SHA256=32286f18899a644ec7c1589688a9600ba54cc65264f23f1f5877ba214
 # both arches would overwrite the same host path (review finding #2 on PR
 # #940). Instead, build guest-init inside the Dockerfile via cross-compile
 # so each arch's binary lands in its own image. The Go builder base is
-# digest-pinned via images/Dockerfile.lock just like alpine:3.22 below.
+# digest-pinned via images/Dockerfile.lock just like alpine:3.23 below.
 # Issue #938: building guest-init inside the image (instead of in the
 # workflow) also keeps each published architecture self-contained without
 # per-arch files in the build context.
@@ -254,8 +254,8 @@ COPY images/builder-resolv.conf /etc/resolv.conf
 
 # Alpine supplies the small, currently supported userland for the builder
 # VM. The image reference is digest-pinned via images/Dockerfile.lock.
-FROM mirror.gcr.io/library/alpine:3.22@sha256:2e0b81d60597f449baa56dc25d355367869d2dca4cd57e866f1e2b52af3eb55f
-# Issue #197 B3.5: the `alpine:3.22` tag is mutable. The digest is
+FROM mirror.gcr.io/library/alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+# Issue #197 B3.5: the `alpine:3.23` tag is mutable. The digest is
 # pinned via images/Dockerfile.lock; `make images-lock-update` resolves
 # the current registry digest and updates BOTH the lock and the FROM
 # line. CI runs `make images-lock-check` to fail any PR that drifts.
