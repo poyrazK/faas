@@ -1,4 +1,4 @@
--- filename: 20261216092813090_object_replication_retry_state.sql
+-- filename: 20261216175120090_object_replication_retry_state.sql
 -- migration-compat: expand
 
 -- +goose Up

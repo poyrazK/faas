@@ -1,4 +1,4 @@
--- filename: 20261216092813270_object_replication_integrity_findings_index.sql
+-- filename: 20261216175120270_object_replication_integrity_findings_index.sql
 -- migration-compat: expand
 
 -- +goose NO TRANSACTION

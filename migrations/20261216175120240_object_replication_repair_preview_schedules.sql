@@ -1,4 +1,4 @@
--- filename: 20261216092813240_object_replication_repair_preview_schedules.sql
+-- filename: 20261216175120240_object_replication_repair_preview_schedules.sql
 -- migration-compat: expand
 
 -- +goose Up

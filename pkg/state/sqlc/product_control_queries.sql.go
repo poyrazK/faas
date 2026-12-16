@@ -238,7 +238,7 @@ func (q *Queries) ProductControlGetHead(ctx context.Context, db DBTX, arg Produc
 }
 
 const productControlGetReceipt = `-- name: ProductControlGetReceipt :one
-SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at,w.reason AS waiver_reason,w.created_at AS waived_at,o.record AS operation_record FROM product_control_receipts r
+SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,w.reason AS waiver_reason,w.created_at AS waived_at,o.record AS operation_record FROM product_control_receipts r
 JOIN apps a ON a.id=r.app_id AND a.account_id=r.account_id
 LEFT JOIN product_control_waivers w USING(operation_id)
 LEFT JOIN customer_operations o ON o.id=r.operation_id AND o.account_id=r.account_id
@@ -253,24 +253,33 @@ type ProductControlGetReceiptParams struct {
 }
 
 type ProductControlGetReceiptRow struct {
-	OperationID         pgtype.UUID
-	AccountID           pgtype.UUID
-	AppID               pgtype.UUID
-	TenantID            pgtype.UUID
-	Revision            string
-	Feature             string
-	Plan                string
-	Currency            string
-	Period              string
-	UnitPriceMillicents int64
-	AdmittedAt          pgtype.Timestamptz
-	SucceededAt         pgtype.Timestamptz
-	AdmissionEvidence   []byte
-	ResolvedState       string
-	ResolvedAt          pgtype.Timestamptz
-	WaiverReason        pgtype.Text
-	WaivedAt            pgtype.Timestamptz
-	OperationRecord     []byte
+	OperationID           pgtype.UUID
+	AccountID             pgtype.UUID
+	AppID                 pgtype.UUID
+	TenantID              pgtype.UUID
+	Revision              string
+	Feature               string
+	Plan                  string
+	Currency              string
+	Period                string
+	UnitPriceMillicents   int64
+	AdmittedAt            pgtype.Timestamptz
+	SucceededAt           pgtype.Timestamptz
+	AdmissionEvidence     []byte
+	ResolvedState         string
+	ResolvedAt            pgtype.Timestamptz
+	MaxUnits              int64
+	UsageUnit             string
+	UsageResultField      string
+	UsagePriceMillicents  int64
+	IncludedUnits         int64
+	Units                 int64
+	UnitsReported         bool
+	UnitsCapped           bool
+	UsageAmountMillicents int64
+	WaiverReason          pgtype.Text
+	WaivedAt              pgtype.Timestamptz
+	OperationRecord       []byte
 }
 
 func (q *Queries) ProductControlGetReceipt(ctx context.Context, db DBTX, arg ProductControlGetReceiptParams) (ProductControlGetReceiptRow, error) {
@@ -292,6 +301,15 @@ func (q *Queries) ProductControlGetReceipt(ctx context.Context, db DBTX, arg Pro
 		&i.AdmissionEvidence,
 		&i.ResolvedState,
 		&i.ResolvedAt,
+		&i.MaxUnits,
+		&i.UsageUnit,
+		&i.UsageResultField,
+		&i.UsagePriceMillicents,
+		&i.IncludedUnits,
+		&i.Units,
+		&i.UnitsReported,
+		&i.UnitsCapped,
+		&i.UsageAmountMillicents,
 		&i.WaiverReason,
 		&i.WaivedAt,
 		&i.OperationRecord,
@@ -317,23 +335,29 @@ func (q *Queries) ProductControlGetRevision(ctx context.Context, db DBTX, arg Pr
 }
 
 const productControlInsertReceipt = `-- name: ProductControlInsertReceipt :exec
-INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+INSERT INTO product_control_receipts(operation_id,account_id,app_id,tenant_id,revision,feature,plan,currency,period,unit_price_millicents,admitted_at,admission_evidence,
+ max_units,usage_unit,usage_result_field,usage_price_millicents,included_units)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 `
 
 type ProductControlInsertReceiptParams struct {
-	OperationID         pgtype.UUID
-	AccountID           pgtype.UUID
-	AppID               pgtype.UUID
-	TenantID            pgtype.UUID
-	Revision            string
-	Feature             string
-	Plan                string
-	Currency            string
-	Period              string
-	UnitPriceMillicents int64
-	AdmittedAt          pgtype.Timestamptz
-	AdmissionEvidence   []byte
+	OperationID          pgtype.UUID
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	TenantID             pgtype.UUID
+	Revision             string
+	Feature              string
+	Plan                 string
+	Currency             string
+	Period               string
+	UnitPriceMillicents  int64
+	AdmittedAt           pgtype.Timestamptz
+	AdmissionEvidence    []byte
+	MaxUnits             int64
+	UsageUnit            string
+	UsageResultField     string
+	UsagePriceMillicents int64
+	IncludedUnits        int64
 }
 
 func (q *Queries) ProductControlInsertReceipt(ctx context.Context, db DBTX, arg ProductControlInsertReceiptParams) error {
@@ -350,6 +374,11 @@ func (q *Queries) ProductControlInsertReceipt(ctx context.Context, db DBTX, arg 
 		arg.UnitPriceMillicents,
 		arg.AdmittedAt,
 		arg.AdmissionEvidence,
+		arg.MaxUnits,
+		arg.UsageUnit,
+		arg.UsageResultField,
+		arg.UsagePriceMillicents,
+		arg.IncludedUnits,
 	)
 	return err
 }
@@ -710,18 +739,31 @@ func (q *Queries) ProductControlSetTrialEnd(ctx context.Context, db DBTX, arg Pr
 
 const productControlSettleReceipt = `-- name: ProductControlSettleReceipt :exec
 UPDATE product_control_receipts SET resolved_state=$1, resolved_at=$2,
-succeeded_at=CASE WHEN $1::text='succeeded' THEN $2 ELSE succeeded_at END
-WHERE operation_id=$3 AND resolved_state=''
+succeeded_at=CASE WHEN $1::text='succeeded' THEN $2 ELSE succeeded_at END,
+units=$3, units_reported=$4, units_capped=$5, usage_amount_millicents=$6
+WHERE operation_id=$7 AND resolved_state=''
 `
 
 type ProductControlSettleReceiptParams struct {
-	ResolvedState string
-	ResolvedAt    pgtype.Timestamptz
-	OperationID   pgtype.UUID
+	ResolvedState         string
+	ResolvedAt            pgtype.Timestamptz
+	Units                 int64
+	UnitsReported         bool
+	UnitsCapped           bool
+	UsageAmountMillicents int64
+	OperationID           pgtype.UUID
 }
 
 func (q *Queries) ProductControlSettleReceipt(ctx context.Context, db DBTX, arg ProductControlSettleReceiptParams) error {
-	_, err := db.Exec(ctx, productControlSettleReceipt, arg.ResolvedState, arg.ResolvedAt, arg.OperationID)
+	_, err := db.Exec(ctx, productControlSettleReceipt,
+		arg.ResolvedState,
+		arg.ResolvedAt,
+		arg.Units,
+		arg.UnitsReported,
+		arg.UnitsCapped,
+		arg.UsageAmountMillicents,
+		arg.OperationID,
+	)
 	return err
 }
 
@@ -771,6 +813,89 @@ func (q *Queries) ProductControlTrialStartsByFeature(ctx context.Context, db DBT
 		return nil, err
 	}
 	return items, nil
+}
+
+const productControlUnitsByFeature = `-- name: ProductControlUnitsByFeature :many
+SELECT r.feature,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.max_units WHEN r.resolved_state='succeeded' THEN r.units ELSE 0 END),0)::bigint AS units_in_use,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.included_units WHEN r.resolved_state='succeeded' THEN least(r.units,r.included_units) ELSE 0 END),0)::bigint AS included_units_used
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4 AND r.max_units>0
+GROUP BY r.feature ORDER BY r.feature
+`
+
+type ProductControlUnitsByFeatureParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	TenantID  pgtype.UUID
+	Period    string
+}
+
+type ProductControlUnitsByFeatureRow struct {
+	Feature           string
+	UnitsInUse        int64
+	IncludedUnitsUsed int64
+}
+
+func (q *Queries) ProductControlUnitsByFeature(ctx context.Context, db DBTX, arg ProductControlUnitsByFeatureParams) ([]ProductControlUnitsByFeatureRow, error) {
+	rows, err := db.Query(ctx, productControlUnitsByFeature,
+		arg.AccountID,
+		arg.AppID,
+		arg.TenantID,
+		arg.Period,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ProductControlUnitsByFeatureRow{}
+	for rows.Next() {
+		var i ProductControlUnitsByFeatureRow
+		if err := rows.Scan(&i.Feature, &i.UnitsInUse, &i.IncludedUnitsUsed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const productControlUnitsInUse = `-- name: ProductControlUnitsInUse :one
+SELECT coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.max_units WHEN r.resolved_state='succeeded' THEN r.units ELSE 0 END),0)::bigint AS units_in_use,
+ coalesce(sum(CASE WHEN w.operation_id IS NOT NULL THEN 0 WHEN r.resolved_state='' THEN r.included_units WHEN r.resolved_state='succeeded' THEN least(r.units,r.included_units) ELSE 0 END),0)::bigint AS included_units_used
+FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
+WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.feature=$4 AND r.period=$5 AND r.max_units>0
+`
+
+type ProductControlUnitsInUseParams struct {
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	TenantID  pgtype.UUID
+	Feature   string
+	Period    string
+}
+
+type ProductControlUnitsInUseRow struct {
+	UnitsInUse        int64
+	IncludedUnitsUsed int64
+}
+
+// ADR-20261216100339: a usage feature's month at admission. Unsettled runs
+// hold their maximum and included allocation; succeeded runs what they
+// billed; failed, cancelled and waived runs nothing.
+func (q *Queries) ProductControlUnitsInUse(ctx context.Context, db DBTX, arg ProductControlUnitsInUseParams) (ProductControlUnitsInUseRow, error) {
+	row := db.QueryRow(ctx, productControlUnitsInUse,
+		arg.AccountID,
+		arg.AppID,
+		arg.TenantID,
+		arg.Feature,
+		arg.Period,
+	)
+	var i ProductControlUnitsInUseRow
+	err := row.Scan(&i.UnitsInUse, &i.IncludedUnitsUsed)
+	return i, err
 }
 
 const productControlUnresolvedTrials = `-- name: ProductControlUnresolvedTrials :many
@@ -847,7 +972,9 @@ func (q *Queries) ProductControlUnresolvedTrials(ctx context.Context, db DBTX, a
 const productControlUsage = `-- name: ProductControlUsage :many
 SELECT feature,revision,plan,count(*)::bigint AS starts,
 count(succeeded_at)::bigint AS succeeded,
-sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN unit_price_millicents ELSE 0 END)::bigint AS amount_millicents
+sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN unit_price_millicents+usage_amount_millicents ELSE 0 END)::bigint AS amount_millicents,
+coalesce(sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN units ELSE 0 END),0)::bigint AS units,
+coalesce(sum(CASE WHEN succeeded_at IS NOT NULL AND w.operation_id IS NULL THEN usage_amount_millicents ELSE 0 END),0)::bigint AS usage_amount_millicents
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
 WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4
 GROUP BY feature,revision,plan ORDER BY feature,revision,plan
@@ -861,12 +988,14 @@ type ProductControlUsageParams struct {
 }
 
 type ProductControlUsageRow struct {
-	Feature          string
-	Revision         string
-	Plan             string
-	Starts           int64
-	Succeeded        int64
-	AmountMillicents int64
+	Feature               string
+	Revision              string
+	Plan                  string
+	Starts                int64
+	Succeeded             int64
+	AmountMillicents      int64
+	Units                 int64
+	UsageAmountMillicents int64
 }
 
 func (q *Queries) ProductControlUsage(ctx context.Context, db DBTX, arg ProductControlUsageParams) ([]ProductControlUsageRow, error) {
@@ -890,6 +1019,8 @@ func (q *Queries) ProductControlUsage(ctx context.Context, db DBTX, arg ProductC
 			&i.Starts,
 			&i.Succeeded,
 			&i.AmountMillicents,
+			&i.Units,
+			&i.UsageAmountMillicents,
 		); err != nil {
 			return nil, err
 		}

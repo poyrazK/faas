@@ -1,4 +1,4 @@
--- filename: 20261216092813140_object_replication_repair_history_index.sql
+-- filename: 20261216175120140_object_replication_repair_history_index.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 

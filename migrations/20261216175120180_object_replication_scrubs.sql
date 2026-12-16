@@ -1,4 +1,4 @@
--- filename: 20261216092813180_object_replication_scrubs.sql
+-- filename: 20261216175120180_object_replication_scrubs.sql
 -- migration-compat: expand
 
 -- +goose Up

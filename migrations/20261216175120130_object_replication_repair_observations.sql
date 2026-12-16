@@ -1,4 +1,4 @@
--- filename: 20261216092813130_object_replication_repair_observations.sql
+-- filename: 20261216175120130_object_replication_repair_observations.sql
 -- migration-compat: expand
 
 -- +goose Up

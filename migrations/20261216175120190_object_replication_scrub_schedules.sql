@@ -1,4 +1,4 @@
--- filename: 20261216092813190_object_replication_scrub_schedules.sql
+-- filename: 20261216175120190_object_replication_scrub_schedules.sql
 -- migration-compat: expand
 
 -- +goose Up

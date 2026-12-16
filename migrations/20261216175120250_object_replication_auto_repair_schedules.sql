@@ -1,4 +1,4 @@
--- filename: 20261216092813250_object_replication_auto_repair_schedules.sql
+-- filename: 20261216175120250_object_replication_auto_repair_schedules.sql
 -- migration-compat: expand
 
 -- +goose Up

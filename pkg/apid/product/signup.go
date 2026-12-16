@@ -74,7 +74,7 @@ func signupPlanTerms(c api.ProductCatalog, name string) api.ProductPlanTerms {
 		MonthlyFeeMillicents: p.MonthlyFeeMillicents, TrialDays: p.TrialDays}
 	for feature, grant := range p.Features {
 		out.Features = append(out.Features, api.ProductPlanFeatureTerms{Name: feature, Label: c.Spec.Features[feature].Label, MonthlyStarts: grant.MonthlyStarts,
-			UnitPriceMillicents: grant.UnitPriceMillicents, RemainingStarts: grant.MonthlyStarts, IncludedStarts: grant.IncludedStarts})
+			UnitPriceMillicents: grant.UnitPriceMillicents, RemainingStarts: grant.MonthlyStarts, IncludedStarts: grant.IncludedStarts}.WithUsage(c.Spec.Features[feature], grant))
 	}
 	sort.Slice(out.Features, func(i, j int) bool { return out.Features[i].Name < out.Features[j].Name })
 	return out

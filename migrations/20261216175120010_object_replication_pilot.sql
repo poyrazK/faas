@@ -1,4 +1,4 @@
--- filename: 20261216092813010_object_replication_pilot.sql
+-- filename: 20261216175120010_object_replication_pilot.sql
 -- migration-compat: expand
 
 -- +goose Up

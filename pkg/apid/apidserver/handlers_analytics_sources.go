@@ -35,11 +35,14 @@ func (sc analyticsSourceScope) flagScope() state.FeatureFlagScope {
 // analyticsSourceScopeFor is insightsScope plus the plan check: event
 // sources and exports need a plan that keeps analytics.
 func (s *server) analyticsSourceScopeFor(w http.ResponseWriter, r *http.Request, acct state.Account) (analyticsSourceScope, bool) {
-	sc, ok := s.insightsScope(w, r, acct)
-	if !ok {
+	// The plan refusal comes before insightsScope's platform flag: after the
+	// beta flip product_analytics is off for Free by its plan rule, and Free
+	// must get 402 plan_feature_gated (ADR-20261210122852 §2).
+	if !analyticsPlanAllows(w, acct) {
 		return analyticsSourceScope{}, false
 	}
-	if !analyticsPlanAllows(w, acct) {
+	sc, ok := s.insightsScope(w, r, acct)
+	if !ok {
 		return analyticsSourceScope{}, false
 	}
 	sources, ok := s.store.(state.AnalyticsSourceStore)

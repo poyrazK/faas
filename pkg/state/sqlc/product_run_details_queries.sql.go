@@ -19,6 +19,12 @@ SELECT r.feature,r.plan,r.period,r.admitted_at,r.resolved_state,r.resolved_at,
  coalesce(o.state='succeeded' AND (coalesce(o.record->'result','null'::jsonb)<>'null'::jsonb OR coalesce(jsonb_array_length(o.record->'artifacts'),0)>0),false)::boolean AS result_available,
  CASE WHEN $1::boolean THEN r.currency ELSE '' END::text AS currency,
  CASE WHEN $1::boolean THEN r.unit_price_millicents ELSE 0 END::bigint AS unit_price_millicents,
+ CASE WHEN $1::boolean THEN r.usage_unit ELSE '' END::text AS usage_unit,
+ CASE WHEN $1::boolean THEN r.max_units ELSE 0 END::bigint AS max_units,
+ CASE WHEN $1::boolean THEN r.units ELSE 0 END::bigint AS units,
+ ($1::boolean AND r.units_reported)::boolean AS units_reported,
+ ($1::boolean AND r.units_capped)::boolean AS units_capped,
+ CASE WHEN $1::boolean THEN r.usage_amount_millicents ELSE 0 END::bigint AS usage_amount_millicents,
  ($1::boolean AND w.operation_id IS NOT NULL)::boolean AS waived
 FROM product_control_receipts r
 LEFT JOIN customer_operations o ON o.id=r.operation_id AND o.account_id=r.account_id AND o.app_id=r.app_id AND o.platform_tenant_id=r.tenant_id
@@ -37,18 +43,24 @@ type ProductRunDetailsParams struct {
 }
 
 type ProductRunDetailsRow struct {
-	Feature             string
-	Plan                string
-	Period              string
-	AdmittedAt          pgtype.Timestamptz
-	ResolvedState       string
-	ResolvedAt          pgtype.Timestamptz
-	Allowance           []byte
-	LiveState           string
-	ResultAvailable     bool
-	Currency            string
-	UnitPriceMillicents int64
-	Waived              bool
+	Feature               string
+	Plan                  string
+	Period                string
+	AdmittedAt            pgtype.Timestamptz
+	ResolvedState         string
+	ResolvedAt            pgtype.Timestamptz
+	Allowance             []byte
+	LiveState             string
+	ResultAvailable       bool
+	Currency              string
+	UnitPriceMillicents   int64
+	UsageUnit             string
+	MaxUnits              int64
+	Units                 int64
+	UnitsReported         bool
+	UnitsCapped           bool
+	UsageAmountMillicents int64
+	Waived                bool
 }
 
 // Select only customer run metadata. Retention matches Operations: active work
@@ -75,6 +87,12 @@ func (q *Queries) ProductRunDetails(ctx context.Context, db DBTX, arg ProductRun
 		&i.ResultAvailable,
 		&i.Currency,
 		&i.UnitPriceMillicents,
+		&i.UsageUnit,
+		&i.MaxUnits,
+		&i.Units,
+		&i.UnitsReported,
+		&i.UnitsCapped,
+		&i.UsageAmountMillicents,
 		&i.Waived,
 	)
 	return i, err
