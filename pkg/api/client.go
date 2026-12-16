@@ -166,8 +166,8 @@ type Client struct {
 	// environmentChangeNotify is told about a held change a call waits
 	// for (WaitForEnvironmentChange).
 	environmentChangeNotify func(EnvironmentChange)
-	approvalPoll   time.Duration
-	readRetries    int // opt-in, restricted JSON reads only (WithReadRetries)
+	approvalPoll            time.Duration
+	readRetries             int // opt-in, restricted JSON reads only (WithReadRetries)
 }
 
 // WithoutConfigGuard returns a client whose env and secret writes open no
