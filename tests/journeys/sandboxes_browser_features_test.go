@@ -34,6 +34,9 @@ func TestSandboxBrowserFeatures(t *testing.T) {
 	if !s.step("create_browser_session", b.create) {
 		return
 	}
+	if j.id == "" {
+		t.Skip("sandbox sessions are not offered here")
+	}
 	if !s.step("serve_test_pages", b.serve) {
 		return
 	}
@@ -114,6 +117,9 @@ type browserFeatures struct {
 	// rules says the session took its create-time request rules; false
 	// where request rules are switched off.
 	rules bool
+	// mocked says rulesLive loaded /page while its mock rule was live, so
+	// the capture buffer holds an /api entry the mock handled.
+	mocked bool
 }
 
 // browserCreateRules are the session's create-time request rules: /api
@@ -353,6 +359,31 @@ func (b *browserFeatures) rulesView(t *testing.T, res httpResult) browserRulesVi
 	return v
 }
 
+// putRules replaces the session's rules and waits until the guest applied
+// revision want. The PUT answers 202 when the guest has not applied them
+// within its wait; the rules route then shows when it has.
+func (b *browserFeatures) putRules(t *testing.T, body map[string]any, want int64) browserRulesView {
+	t.Helper()
+	j := b.j
+	route := "/v1/sandboxes/" + j.id + "/browser/request-rules"
+	res := j.tg.apiCall(http.MethodPut, route, body, j.key)
+	var v browserRulesView
+	if res.err != nil || (res.status != http.StatusOK && res.status != http.StatusAccepted) || json.Unmarshal(res.body, &v) != nil {
+		t.Fatalf("PUT request rules: %s", j.tg.redact(res.String()))
+	}
+	if v.Revision != want {
+		t.Fatalf("the PUT answered %+v; want revision %d", v, want)
+	}
+	for deadline := time.Now().Add(time.Minute); v.AppliedRevision < want; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the guest has not applied revision %d after a minute: %+v", want, v)
+		}
+		time.Sleep(2 * time.Second)
+		v = b.rulesView(t, j.tg.apiCall(http.MethodGet, route, nil, j.key))
+	}
+	return v
+}
+
 // rulesLive: a PUT replaces the rules with a mock of /api while the session
 // runs; the page gets the mock's answer, the server never sees the request,
 // and images load again because the preset is gone.
@@ -360,30 +391,25 @@ func (b *browserFeatures) rulesLive(t *testing.T) {
 	if !b.rules {
 		t.Skip("request rules are switched off here")
 	}
-	j := b.j
 	before := b.seen(t)
-	put := j.tg.apiCall(http.MethodPut, "/v1/sandboxes/"+j.id+"/browser/request-rules", map[string]any{
+	b.putRules(t, map[string]any{
 		"request_rules": []map[string]any{{"id": "mock", "url": "**/api", "action": "mock", "status": 200,
-			"headers": map[string]string{"Content-Type": "text/plain"}, "body": "mocked"}}}, j.key)
-	if v := b.rulesView(t, put); v.Revision != 2 || v.AppliedRevision != 2 {
-		t.Fatalf("the PUT answered %+v; want revision 2 applied", v)
-	}
+			"headers": map[string]string{"Content-Type": "text/plain"}, "body": "mocked"}}}, 2)
+	// An empty body clears the rules; it runs however this check ends, so
+	// the later checks see none.
+	t.Cleanup(func() { b.putRules(t, map[string]any{}, 3) })
 	b.open(t, "/page")
+	b.mocked = true
 	if got := b.title(t); got != "api:mocked" {
 		t.Errorf("the page title is %q, want api:mocked", got)
 	}
 	if s := b.seen(t); s.API != before.API || s.Img <= before.Img {
 		t.Errorf("the server saw %+v after %+v; want no new /api and the image loaded", s, before)
 	}
-	// An empty body clears the rules.
-	clear := j.tg.apiCall(http.MethodPut, "/v1/sandboxes/"+j.id+"/browser/request-rules", map[string]any{}, j.key)
-	if v := b.rulesView(t, clear); v.Revision != 3 || v.AppliedRevision != 3 {
-		t.Errorf("clearing answered %+v; want revision 3 applied", v)
-	}
 }
 
-// capture: the network read finds /api (marked mocked when the live rule
-// handled it) and the console read finds the page's log line.
+// capture: the network read finds /api (marked mocked when rulesLive loaded
+// the page under its mock rule) and the console read finds the page's log line.
 func (b *browserFeatures) capture(t *testing.T) {
 	b.open(t, "/page")
 	network := b.mustAct(t, map[string]any{"kind": "network", "url_contains": "/api", "limit": 50})
@@ -398,7 +424,7 @@ func (b *browserFeatures) capture(t *testing.T) {
 	if json.Unmarshal(network.Result, &read) != nil || len(read.Entries) == 0 {
 		t.Fatalf("the network read found no /api request: %s", tail(string(network.Result), 500))
 	}
-	if b.rules {
+	if b.mocked {
 		marked := false
 		for _, e := range read.Entries {
 			marked = marked || (e.Rule == "mock" && e.Handled == "mocked")
