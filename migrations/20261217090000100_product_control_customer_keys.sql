@@ -1,4 +1,4 @@
--- filename: 20261216190000100_product_control_customer_keys.sql
+-- filename: 20261217090000100_product_control_customer_keys.sql
 -- migration-compat: expand
 --
 -- +goose Up

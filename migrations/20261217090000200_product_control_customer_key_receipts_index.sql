@@ -1,4 +1,4 @@
--- filename: 20261216190000200_product_control_customer_key_receipts_index.sql
+-- filename: 20261217090000200_product_control_customer_key_receipts_index.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 -- +goose Up

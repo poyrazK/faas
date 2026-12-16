@@ -1,4 +1,4 @@
--- filename: 20261216190000300_product_control_key_notification_reads.sql
+-- filename: 20261217090000300_product_control_key_notification_reads.sql
 -- migration-compat: expand
 -- +goose NO TRANSACTION
 
