@@ -33,6 +33,7 @@ from .errors import (
     UnsupportedException,
 )
 from .filesystem import WORKSPACE, Filesystem, workspace_relative
+from . import volume as volume_module
 
 #: The harness presets a template name may be.
 PRESETS = {"codex", "opencode", "claude-code", "code-interpreter", "desktop"}
@@ -1035,6 +1036,23 @@ class Sandbox:
                 raise SandboxException(f"checkpoint {name} failed: {e.get('code', 'unknown')}: {e.get('message', '')}")
             time.sleep(poll)
 
+    @staticmethod
+    def list_checkpoints(**opts: Any) -> List["CheckpointInfo"]:
+        """Gregale only: this account's checkpoints, newest first."""
+        res = volume_module.control(opts, "checkpoints", "GET", "/v1/sandbox-checkpoints")
+        return [_checkpoint(k) for k in res.get("items") or []]
+
+    @staticmethod
+    def get_checkpoint(name: str, **opts: Any) -> "CheckpointInfo":
+        """Gregale only: one checkpoint by name or ID."""
+        return _checkpoint(volume_module.control(opts, f"checkpoint {name}", "GET", f"/v1/sandbox-checkpoints/{quote(name, safe='')}"))
+
+    @staticmethod
+    def delete_checkpoint(name: str, **opts: Any) -> bool:
+        """Gregale only: deletes a checkpoint and its stored memory and disk;
+        False when there is none. Sessions started from it keep running."""
+        return volume_module.delete_resource(opts, f"/v1/sandbox-checkpoints/{quote(name, safe='')}", f"checkpoint {name}")
+
     def create_snapshot(self) -> "SnapshotInfo":
         res = self._conn.json("POST", "/workspace:persist", json_body={})
         return SnapshotInfo(snapshot_id=res["snapshot_id"])
@@ -1084,6 +1102,20 @@ class CheckpointInfo:
     id: str
     name: str
     state: str
+    source_sandbox_id: Optional[str] = None
+    stored_bytes: Optional[int] = None
+    labels: Optional[Dict[str, str]] = None
+    shape: Optional[Dict[str, Any]] = None
+    created_at: Optional[str] = None
+    ready_at: Optional[str] = None
+
+
+def _checkpoint(k: Dict[str, Any]) -> CheckpointInfo:
+    return CheckpointInfo(
+        id=k["id"], name=k["name"], state=k["state"], source_sandbox_id=k.get("source_sandbox_id"),
+        stored_bytes=k.get("stored_bytes"), labels=k.get("labels"), shape=k.get("shape"),
+        created_at=k.get("created_at"), ready_at=k.get("ready_at"),
+    )
 
 
 @dataclass
