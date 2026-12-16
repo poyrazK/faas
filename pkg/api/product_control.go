@@ -107,6 +107,11 @@ type ProductFeatureGrant struct {
 // (ADR-20261021154511).
 const CodeProductPlanPricingUnavailable = "product_plan_pricing_unavailable"
 
+// CodeProductUsagePricingUnavailable refuses a catalog with a usage-priced
+// feature while the product_control_usage_pricing_enabled release gate is
+// off (ADR-20261216100339 amendment 1).
+const CodeProductUsagePricingUnavailable = "product_usage_pricing_unavailable"
+
 // StartPriceMillicents is the price of a start admitted after startsBefore
 // starts of the feature this month.
 func (g ProductFeatureGrant) StartPriceMillicents(startsBefore int64) int64 {

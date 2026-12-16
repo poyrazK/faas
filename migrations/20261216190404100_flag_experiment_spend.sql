@@ -1,9 +1,9 @@
--- filename: 20261216163744100_flag_experiment_spend.sql
+-- filename: 20261216190404100_flag_experiment_spend.sql
 -- Experiments see AI cost and issues per variant (ADR-20261215190241),
 -- slice 1: each unit carries the AI gateway use and the issue events its
 -- customer had after first exposure, folded by the reconciler up to
 -- flag_experiments.spend_through. Additive: the CHECK is added NOT VALID and
--- validated by 20261216163744200.
+-- validated by 20261216190404200.
 -- migration-compat: expand
 
 -- +goose Up
