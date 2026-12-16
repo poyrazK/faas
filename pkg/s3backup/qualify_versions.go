@@ -255,20 +255,30 @@ func (p *backupVersionProbe) cleanup(ctx context.Context) error {
 	}
 	p.marker = marker
 	// Keep the marker in place until the data versions have been removed.
+	var deleteErrors []error
 	for _, id := range dataVersions {
 		if err := p.target.DeleteVersion(ctx, p.key, id); err != nil {
-			return fmt.Errorf("delete probe version %q: %w", id, err)
+			deleteErr := fmt.Errorf("delete probe version %q: %w", id, err)
+			if errors.Is(err, ErrVersionDeleteRejected) {
+				return errors.Join(append(deleteErrors, deleteErr)...)
+			}
+			deleteErrors = append(deleteErrors, deleteErr)
 		}
 	}
+	// A delete with a lost response may already be visible in the inventory.
 	remaining, err := p.inventory(ctx)
-	if err != nil || len(remaining) == 0 {
-		return err
+	if err != nil {
+		return errors.Join(append(deleteErrors, err)...)
+	}
+	if len(remaining) == 0 {
+		return nil
 	}
 	if len(remaining) != 1 || remaining[p.marker] != p.deleteMarker() {
-		return fmt.Errorf("unexpected remaining probe versions: %v", remaining)
+		return errors.Join(append(deleteErrors, fmt.Errorf("unexpected remaining probe versions: %v", remaining))...)
 	}
-	if err := p.deleteVersion(ctx, p.marker); err != nil {
-		return fmt.Errorf("delete probe marker %q: %w", p.marker, err)
+	deleteErr := p.deleteVersion(ctx, p.marker)
+	if err := p.checkInventory(ctx); err != nil {
+		return errors.Join(deleteErr, err)
 	}
-	return p.checkInventory(ctx)
+	return nil
 }

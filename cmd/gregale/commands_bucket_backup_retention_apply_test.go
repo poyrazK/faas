@@ -2,6 +2,8 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -264,6 +266,9 @@ func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
 	slices.Sort(payloadKeys)
 	data.mu.Lock()
 	data.failDelete = payloadKeys[0]
+	outcomeDigest := sha256.Sum256([]byte(payloadKeys[1]))
+	data.failOutcomePut = "gregale-backups/policies/reports/cleanup/" + plan.SHA256 +
+		"/outcomes/" + hex.EncodeToString(outcomeDigest[:]) + ".json"
 	data.mu.Unlock()
 	apply := []string{"bucket", "backup", "retention-apply", path, "--timeout", "10s", "--json",
 		"--confirm", "--plan-sha256", plan.SHA256, "--confirm-legacy-writers-stopped"}
@@ -275,7 +280,8 @@ func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
 		} `json:"outcomes"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 ||
-		!strings.Contains(stderr, "could not confirm deletion") || len(partial.Outcomes) != 2 ||
+		!strings.Contains(stderr, "could not confirm deletion") ||
+		!strings.Contains(stderr, "could not confirm the deletion outcome journal") || len(partial.Outcomes) != 2 ||
 		partial.Outcomes[0].Key != middle.ManifestKey ||
 		partial.Outcomes[1].Key != payloadKeys[1] || partial.Outcomes[1].State != "deleted" {
 		t.Fatalf("cleanup did not report the manifest and successful sibling from the failed batch: %d %s %s (%v)", code, stdout, stderr, err)

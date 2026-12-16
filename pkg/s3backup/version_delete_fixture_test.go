@@ -22,7 +22,7 @@ const (
 )
 
 func TestBackupVersionDeleteQualification(t *testing.T) {
-	for _, mode := range []string{"acknowledged", "lost response", "ignored deletion", "wrong version", "suspended versioning", "lost first put", "lost second put", "lost marker"} {
+	for _, mode := range []string{"acknowledged", "lost response", "ignored deletion", "wrong version", "suspended versioning", "lost first put", "lost second put", "lost marker", "lost cleanup data delete", "lost cleanup marker delete"} {
 		t.Run(mode, func(t *testing.T) {
 			fixture := &backupVersionFixture{
 				t: t, mode: mode, deletes: make(map[string]int),
@@ -248,7 +248,9 @@ func (f *backupVersionFixture) deleteVersion(w http.ResponseWriter, requested st
 		}
 	}
 	f.versions = slices.DeleteFunc(f.versions, func(version backupVersionFixtureObject) bool { return version.ID == actual })
-	if first && f.mode == "lost response" {
+	if first && f.mode == "lost response" ||
+		requested == probeFixtureNewer && f.mode == "lost cleanup data delete" ||
+		requested == probeFixtureMarker && f.mode == "lost cleanup marker delete" {
 		conn, _, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			f.t.Error(err)

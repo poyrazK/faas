@@ -50,7 +50,7 @@ func cmdApplyBucketBackupVersionCleanup(ctx context.Context, raw []byte, digest 
 		if jsonOutput {
 			outputErr = writeJSON(result)
 		} else if applyErr != nil {
-			_, outputErr = fmt.Fprintf(osStdout, "Verified %d completed deletion records for backup %s before cleanup stopped\n",
+			_, outputErr = fmt.Fprintf(osStdout, "Verified %d deletions for backup %s before cleanup stopped\n",
 				len(result.Outcomes), result.BackupID)
 		} else {
 			_, outputErr = fmt.Fprintf(osStdout, "Verified versioned cleanup of backup %s with %d completed deletion records\n",
@@ -141,11 +141,8 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 		}
 	}
 	report, completed, err := recheckBucketBackupVersionCleanup(ctx, journal, plan, retirement, resume)
-	if err != nil {
-		return result, err
-	}
-	// Report the confirmed payload outcomes in plan order, even if a later
-	// deletion or checkpoint fails.
+	// Report the confirmed payload outcomes in plan order, including those
+	// recovered before an error during preflight or apply.
 	defer func() {
 		for _, outcome := range completed.outcomes {
 			if outcome.State != "" {
@@ -153,6 +150,9 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 	}()
+	if err != nil {
+		return result, err
+	}
 	if !policy.Guarded {
 		if err := enableBucketBackupGuardProtocol(ctx, target, plan.Policy, policy, etag); err != nil {
 			return result, err
@@ -172,11 +172,13 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 			}
 		}
 		outcome, err := journal.deleteVersion(ctx, manifest, plan.ManifestSHA256, -1)
+		if !outcome.VerifiedAt.IsZero() {
+			result.ArchiveVersionID = retirement.ArchiveVersionID
+			result.Outcomes = append(result.Outcomes, outcome)
+		}
 		if err != nil {
 			return result, err
 		}
-		result.ArchiveVersionID = retirement.ArchiveVersionID
-		result.Outcomes = append(result.Outcomes, outcome)
 		if err := journal.recordRetirement(ctx, plan, retirement); err != nil {
 			return result, err
 		}
@@ -190,10 +192,10 @@ func applyBucketBackupVersionCleanup(ctx context.Context, target bucketBackupVer
 				continue
 			}
 			outcome, err := journal.deleteVersion(ctx, payload.deletion(), payload.SHA256, payload.SizeBytes)
+			outcomes[i] = outcome
 			if err != nil {
 				return result, err
 			}
-			outcomes[i] = outcome
 		}
 		if !checkpointed {
 			if err := journal.savePayloadBatch(ctx, offset/bucketBackupCleanupBatchSize, outcomes); err != nil {
@@ -272,11 +274,16 @@ func recheckBucketBackupVersionCleanup(ctx context.Context, journal bucketBackup
 			}
 			return bucketBackupCleanupRecheck{err: fmt.Errorf("payload %q version %q is no longer a reviewed reclaim candidate", id.key, id.versionID)}
 		})
+		var failures []error
 		for i, check := range checked {
 			if check.err != nil {
-				return report, progress, check.err
+				failures = append(failures, check.err)
+			} else {
+				progress.outcomes[offset+i] = check.outcome
 			}
-			progress.outcomes[offset+i] = check.outcome
+		}
+		if err := errors.Join(failures...); err != nil {
+			return report, progress, err
 		}
 		offset += len(batch)
 	}

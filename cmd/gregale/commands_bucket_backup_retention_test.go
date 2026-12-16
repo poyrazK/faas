@@ -147,6 +147,7 @@ type retentionTestObjects struct {
 	entries                map[string][]byte
 	allowCleanup           bool
 	failDelete             string
+	failOutcomePut         string
 	failProbeHeadOnce      bool
 	ignoreDeleteConditions bool
 	runsPerPage            int
@@ -311,6 +312,11 @@ func serveBucketBackupRetention(t *testing.T, data *retentionTestObjects, broken
 			if err != nil {
 				t.Error(err)
 				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if key == data.failOutcomePut {
+				data.failOutcomePut = ""
+				writeError(http.StatusForbidden, "AccessDenied")
 				return
 			}
 			data.entries[key] = content

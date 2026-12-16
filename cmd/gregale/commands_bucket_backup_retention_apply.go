@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"slices"
@@ -88,7 +89,7 @@ func cmdBucketBackupRetentionApply(args []string) int {
 		if jsonOutput {
 			outputErr = writeJSON(result)
 		} else if applyErr != nil {
-			_, outputErr = fmt.Fprintf(osStdout, "Verified %d completed deletion records for backup %s before cleanup stopped\n",
+			_, outputErr = fmt.Fprintf(osStdout, "Verified %d deletions for backup %s before cleanup stopped\n",
 				len(result.Outcomes), result.BackupID)
 		} else {
 			_, outputErr = fmt.Fprintf(osStdout, "Verified cleanup of backup %s with %d completed deletion records\n",
@@ -169,10 +170,12 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 		outcome, err := deleteBucketBackupWithJournal(ctx, target, journal, bucketBackupDeletion{
 			Key: bucketBackupManifestKey(plan.BackupID), Identity: *plan.Manifest,
 		})
+		if !outcome.VerifiedAt.IsZero() {
+			result.Outcomes = append(result.Outcomes, outcome)
+		}
 		if err != nil {
 			return result, err
 		}
-		result.Outcomes = append(result.Outcomes, outcome)
 	}
 	// Each reviewed payload has its own key and outcome record. Bound the
 	// work per batch so retries can get past already completed deletions.
@@ -189,7 +192,8 @@ func applyBucketBackupCleanup(ctx context.Context, target bucketBackupCleanupSto
 		for _, item := range outcomes {
 			if item.err != nil {
 				failures = append(failures, item.err)
-			} else {
+			}
+			if !item.outcome.VerifiedAt.IsZero() {
 				result.Outcomes = append(result.Outcomes, item.outcome)
 			}
 		}
@@ -293,9 +297,10 @@ func deleteBucketBackupWithJournal(ctx context.Context, target bucketBackupClean
 	deletion bucketBackupDeletion,
 ) (bucketBackupDeletionOutcome, error) {
 	key := journal + "outcomes/" + bucketBackupDigest([]byte(deletion.Key)) + ".json"
-	outcome, _, err := readBucketBackupRecord[bucketBackupDeletionOutcome](ctx, target, key, bucketBackupPolicyRecordMax)
+	var outcome bucketBackupDeletionOutcome
+	saved, _, err := readBucketBackupRecord[bucketBackupDeletionOutcome](ctx, target, key, bucketBackupPolicyRecordMax)
 	recorded := err == nil
-	if recorded && (outcome.bucketBackupDeletion != deletion || outcome.VerifiedAt.IsZero() || !validBucketBackupDeletionOutcome(outcome.State)) {
+	if recorded && (saved.bucketBackupDeletion != deletion || saved.VerifiedAt.IsZero() || !validBucketBackupDeletionOutcome(saved.State)) {
 		return outcome, errors.New("cleanup outcome differs from the reviewed deletion")
 	}
 	if !recorded && !errors.Is(err, s3backup.ErrMissing) {
@@ -316,7 +321,7 @@ func deleteBucketBackupWithJournal(ctx context.Context, target bucketBackupClean
 			outcome.State = "verified_absent"
 		}
 	} else if recorded {
-		return outcome, nil
+		return saved, nil
 	} else {
 		outcome.State = "verified_absent"
 	}

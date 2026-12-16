@@ -163,7 +163,10 @@ func (j bucketBackupVersionCleanupJournal) requested(ctx context.Context, deleti
 func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 	deletion bucketBackupVersionDeletion, digest string, size int64,
 ) (bucketBackupVersionDeletionOutcome, error) {
-	outcome, recorded, err := j.readOutcome(ctx, deletion)
+	// Only return a populated outcome after the exact version is confirmed
+	// absent. Its record may still fail to persist.
+	var outcome bucketBackupVersionDeletionOutcome
+	saved, recorded, err := j.readOutcome(ctx, deletion)
 	if err != nil {
 		return outcome, err
 	}
@@ -179,7 +182,7 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 	case recorded && (!requested || present):
 		return outcome, errors.New("recorded deletion outcome does not match the observed version")
 	case recorded:
-		return outcome, nil
+		return saved, nil
 	case !present && !requested:
 		return outcome, errors.New("reviewed version disappeared before its deletion was journaled")
 	}
@@ -198,7 +201,7 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 	if err := j.checkGuard(ctx); err != nil {
 		return outcome, err
 	}
-	outcome.State = "verified_absent"
+	state := "verified_absent"
 	if present {
 		if !requested {
 			if err := saveExactVersionCleanupRecord(ctx, j.store, j.base+"requests/"+deletion.recordID()+".json", deletion); err != nil {
@@ -219,10 +222,12 @@ func (j bucketBackupVersionCleanupJournal) deleteVersion(ctx context.Context,
 			return outcome, errors.Join(fmt.Errorf("could not confirm deletion of %q version %q", deletion.Key, deletion.VersionID), deleteErr, verifyErr)
 		}
 		if deleteErr == nil {
-			outcome.State = "deleted"
+			state = "deleted"
 		}
 	}
-	outcome.bucketBackupVersionDeletion, outcome.VerifiedAt = deletion, time.Now().UTC()
+	outcome = bucketBackupVersionDeletionOutcome{
+		bucketBackupVersionDeletion: deletion, State: state, VerifiedAt: time.Now().UTC(),
+	}
 	return outcome, saveExactVersionCleanupRecord(ctx, j.store, j.outcomeKey(deletion), outcome)
 }
 

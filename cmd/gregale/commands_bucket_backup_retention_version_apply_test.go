@@ -33,7 +33,8 @@ type retentionVersionApplyFixture struct {
 	interrupt       retentionVersionDelete
 	failListForKey  string
 	failArchivePut  string
-	failProgressPut string
+	failJournalPut  string
+	failJournalRead string
 	blocked         retentionVersionDelete
 }
 
@@ -164,7 +165,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		t.Fatal("first apply indexed retirement without reading the run receipt")
 	}
 	fixture.blocked = retentionVersionDelete{}
-	fixture.failProgressPut = journal + "progress/0000.json"
+	fixture.failJournalPut = journal + "progress/0000.json"
 	code, stdout, stderr = runVersionedRetentionCLI(t, apply...)
 	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 || !strings.Contains(stderr, "AccessDenied") ||
 		len(partial.Outcomes) != 2 || partial.Outcomes[0].VersionID != manifest.id || partial.Outcomes[1].VersionID != payload.id {
@@ -224,6 +225,83 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			if err != nil || !bytes.Equal(got, []byte(want)) {
 				t.Fatalf("restore %s/%s = %q (%v), want %q", survivor.receipt.ID, name, got, err, want)
 			}
+		}
+	}
+}
+
+func TestBucketBackupVersionedApplyReportsConfirmedDeletionsOnJournalError(t *testing.T) {
+	data, old, middle, latest := seedBucketBackupRetention(t)
+	versions := make(map[string][]retentionTestVersion)
+	const policy = retentionVersionTestPolicy
+	for key := range data.entries {
+		if strings.HasSuffix(key, "/snapshot.json") {
+			delete(data.entries, key)
+		}
+	}
+	putRetentionTestVersion(data, versions, policy+"guard.json", uuid.NewString(),
+		marshalRetentionVersionTest(t, map[string]string{"revision": uuid.NewString()}), false)
+	pinRetentionTestManifest(t, data, versions, &old, "original-old-manifest")
+	pinRetentionTestManifest(t, data, versions, &middle, "original-middle-manifest")
+	pinRetentionTestManifest(t, data, versions, &latest, "original-latest-manifest")
+	data.entries[policy+"latest.json"] = marshalRetentionVersionTest(t, latest)
+	fixture := &retentionVersionApplyFixture{
+		data: data, versions: versions, backupDeletes: make(map[retentionVersionDelete]int),
+	}
+	target := fixture.serve(t)
+	path := filepath.Join(t.TempDir(), "cleanup.json")
+	if code, _, stderr := runCLI(t, "bucket", "backup", "retention-plan", "reports", "--versioned", "--keep-last", "1",
+		"--backup-id", middle.ID, "--out", path, "--endpoint", target.URL, "--region", "test", "--destination", "backups"); code != 0 {
+		t.Fatalf("could not plan cleanup: %d %s", code, stderr)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan retentionTestVersionedPlan
+	if err := json.Unmarshal(raw, &plan); err != nil || len(plan.Payloads) != 2 {
+		t.Fatalf("expected two reclaimable payloads: %s (%v)", raw, err)
+	}
+	digest := sha256.Sum256(raw)
+	digestHex := hex.EncodeToString(digest[:])
+	apply := []string{"bucket", "backup", "retention-apply", path, "--confirm", "--plan-sha256", digestHex,
+		"--confirm-legacy-writers-stopped", "--json"}
+	second := plan.Payloads[1]
+	identity := marshalRetentionVersionTest(t, struct {
+		Key       string `json:"key"`
+		VersionID string `json:"version_id"`
+	}{second.Key, second.VersionID})
+	outcomeDigest := sha256.Sum256(identity)
+	outcomeKey := policy + "cleanup/" + digestHex + "/outcomes/" + hex.EncodeToString(outcomeDigest[:]) + ".json"
+
+	checkPartial := func(wantError string, wantKeys ...string) {
+		t.Helper()
+		code, stdout, stderr := runVersionedRetentionCLI(t, apply...)
+		var result struct {
+			Outcomes []struct {
+				Key string `json:"key"`
+			} `json:"outcomes"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &result); err != nil || code == 0 || !strings.Contains(stderr, wantError) {
+			t.Fatalf("expected partial results and %s: %d %s %s (%v)", wantError, code, stdout, stderr, err)
+		}
+		gotKeys := make([]string, 0, len(result.Outcomes))
+		for _, outcome := range result.Outcomes {
+			gotKeys = append(gotKeys, outcome.Key)
+		}
+		if !slices.Equal(gotKeys, wantKeys) {
+			t.Fatalf("reported deletions %v, want %v", gotKeys, wantKeys)
+		}
+	}
+	fixture.failJournalPut = outcomeKey
+	checkPartial("AccessDenied", middle.ManifestKey, plan.Payloads[0].Key, second.Key)
+	fixture.failJournalRead = outcomeKey
+	checkPartial("ServiceUnavailable", plan.Payloads[0].Key)
+	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code != 0 {
+		t.Fatalf("could not resume the interrupted cleanup: %d %s", code, stderr)
+	}
+	for _, payload := range plan.Payloads {
+		if fixture.backupDeletes[retentionVersionDelete{payload.Key, payload.VersionID}] != 1 {
+			t.Fatalf("retry deleted payload %q again", payload.Key)
 		}
 	}
 }
@@ -314,6 +392,9 @@ func (f *retentionVersionApplyFixture) serve(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodGet && q.Has("versions") && f.failListForKey != "" && q.Get("prefix") == f.failListForKey:
 			f.failListForKey = ""
 			retentionVersionApplyError(w, 503, "ServiceUnavailable")
+		case r.Method == http.MethodGet && object && key == f.failJournalRead:
+			f.failJournalRead = ""
+			retentionVersionApplyError(w, 503, "ServiceUnavailable")
 		case r.Method == http.MethodGet && object && !q.Has("versionId") && len(f.versions[key]) > 0 && !f.versions[key][0].marker:
 			current := f.versions[key][0]
 			w.Header().Set("X-Amz-Version-Id", current.ID)
@@ -351,8 +432,8 @@ func (f *retentionVersionApplyFixture) put(t *testing.T, w http.ResponseWriter, 
 		retentionVersionApplyError(w, 400, "InvalidRequest")
 		return
 	}
-	if f.failProgressPut == key {
-		f.failProgressPut = ""
+	if f.failJournalPut == key {
+		f.failJournalPut = ""
 		retentionVersionApplyError(w, 403, "AccessDenied")
 		return
 	}
