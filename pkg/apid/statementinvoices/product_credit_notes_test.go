@@ -334,7 +334,7 @@ func TestCreditNoteLineKey(t *testing.T) {
 		key   string
 		found bool
 	}{{"pro", 9000, "0", true}, {"starter", 1500, "1", true}, {"starter", 9000, "", false}, {"team", 1500, "", false}} {
-		key, found, err := CreditNoteLineKey(statement, api.ProductOperationReceipt{Feature: "export", Plan: tc.plan, UnitPriceMillicents: tc.price}, unit)
+		key, found, err := CreditNoteLineKey(statement, api.ProductOperationReceipt{Feature: "export", Plan: tc.plan, UnitPriceMillicents: tc.price}, tc.price, unit)
 		if err != nil || key != tc.key || found != tc.found {
 			t.Errorf("%s at %d = %q %v %v", tc.plan, tc.price, key, found, err)
 		}
@@ -372,4 +372,31 @@ func mustAtoi(t *testing.T, s string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// adr: 20261216100339 — a usage run's credit beyond its run price credits
+// its units' line.
+func TestCreditNoteLineKeyUsageUnits(t *testing.T) {
+	line := api.ProductBillingLine{Feature: "export", Plan: "pro", UnitPriceMillicents: 1000, Starts: 1, Succeeded: 1, Unit: "row", UsagePriceMillicents: 10,
+		Units: 500, IncludedUnits: 0, UsageAmountMillicents: 5000, AmountMillicents: 6000}
+	statement := api.ProductBillingDocument{Kind: "statement", Currency: "EUR", AmountMillicents: 6000, Snapshot: &api.ProductBillingReview{Lines: []api.ProductBillingLine{line}}}
+	unit, err := billing.StripeMinorUnit("EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt := api.ProductOperationReceipt{Feature: "export", Plan: "pro", UnitPriceMillicents: 1000, Unit: "row", UsagePriceMillicents: 10, Units: 500, UsageAmountMillicents: 5000}
+	inv, err := billing.ProductControlStatementInvoice(statement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := inv.In(unit).Lines
+	for _, tc := range []struct {
+		credit int64
+		label  string
+	}{{1000, "successful export runs on plan pro"}, {5000, "row units of export on plan pro"}, {6000, "successful export runs on plan pro"}} {
+		key, found, err := CreditNoteLineKey(statement, receipt, tc.credit, unit)
+		if err != nil || !found || lines[mustAtoi(t, key)].Label != tc.label {
+			t.Errorf("credit %d = %q %v %v", tc.credit, key, found, err)
+		}
+	}
 }
