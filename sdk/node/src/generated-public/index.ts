@@ -377,6 +377,7 @@ export type { CreateOutboundAIRouteRequest } from './models/CreateOutboundAIRout
 export type { CreateOutboundCredentialKeyRequest } from './models/CreateOutboundCredentialKeyRequest.js';
 export type { CreateOutboundIntegrationRequest } from './models/CreateOutboundIntegrationRequest.js';
 export type { CreatePreviewRequest } from './models/CreatePreviewRequest.js';
+export type { CreateRouteSplitRequest } from './models/CreateRouteSplitRequest.js';
 export type { CreateScenarioObjectsRequest } from './models/CreateScenarioObjectsRequest.js';
 export type { CreateScenarioPostgresRequest } from './models/CreateScenarioPostgresRequest.js';
 export type { CreateSecretGroupLinkRequest } from './models/CreateSecretGroupLinkRequest.js';
@@ -1915,7 +1916,12 @@ export type { RouteHealthTransitionWebhookPayload } from './models/RouteHealthTr
 export type { RouteMonitorCustomerImpact } from './models/RouteMonitorCustomerImpact.js';
 export type { RouteMonitorWebhookEscalation } from './models/RouteMonitorWebhookEscalation.js';
 export type { RouteMonitorWebhookPayload } from './models/RouteMonitorWebhookPayload.js';
+export type { RouteResourceAttribution } from './models/RouteResourceAttribution.js';
+export type { RouteResourceSplit } from './models/RouteResourceSplit.js';
+export type { RouteResourcesResponse } from './models/RouteResourcesResponse.js';
 export type { RouteRow } from './models/RouteRow.js';
+export type { RouteSplit } from './models/RouteSplit.js';
+export type { RouteSplitsResponse } from './models/RouteSplitsResponse.js';
 export type { RunBudgetKind } from './models/RunBudgetKind.js';
 export type { RunBudgetRefusal } from './models/RunBudgetRefusal.js';
 export type { RunStoredWorkflowTestsRequest } from './models/RunStoredWorkflowTestsRequest.js';
