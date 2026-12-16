@@ -79,6 +79,13 @@ func printSecretUpdateNextSteps(app, scope, wakeID string, keys ...string) {
 		_, _ = fmt.Fprintf(osStdout, "Follow the requested restart:\n  %s app restart status %s --wake-id %s --wait\n", recoveryCLI(), recoveryArgument(app), recoveryArgument(wakeID))
 		return
 	}
+	if !verifyProductionScope(scope) {
+		// `app restart --fresh` restarts every workload of the app, which a
+		// change to one non-production scope (possibly never deployed) does
+		// not need. A secret command's --restart restarts only its scope.
+		_, _ = fmt.Fprintf(osStdout, "Scope %s picks this up on its next cold boot; a scope with nothing running needs no restart. To restart only this scope, pass --restart to the secret command.\n", oneLine(scope))
+		return
+	}
 	_, _ = fmt.Fprintln(osStdout, "To apply on a fresh boot, review the serving deployment scope first. A restart affects the app's active workloads.")
 	_, _ = fmt.Fprintf(osStdout, "  %s app restart %s --fresh --wait\n", recoveryCLI(), recoveryArgument(app))
 }
