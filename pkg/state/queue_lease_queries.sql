@@ -678,13 +678,17 @@ SELECT EXISTS(SELECT 1 FROM managed_realtime_channel_messages m
 
 -- Ordinary IDs have an indexed exact lookup. The digest form of a long
 -- or non-identifier call ID also needs to check aliases on the same thread.
--- name: AgentInboxReplyWaits :many
+-- name: AgentInboxQueueOwners :many
 SELECT w.id,w.operation,w.tool_call_id FROM agent_queue_calls w
- WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id) AND w.wait_until IS NOT NULL
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
  AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean)
 UNION ALL
 SELECT w.id,w.operation,w.tool_call_id FROM agent_result_calls w
- WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id) AND w.wait_until IS NOT NULL
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean)
+UNION ALL
+SELECT w.pool_id,'worker_pool'::text,w.tool_call_id FROM agent_worker_pool_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
  AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean);
 
 -- name: AgentInboxCall :one
@@ -695,33 +699,37 @@ INSERT INTO agent_inbox_calls(endpoint_id,reply_key,account_id,operation,tool_ca
  issued_at,issuer_org,issuer_account,issuer_revision)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
 
--- The longest sleep and GitHub subscription last 30 days. Keep their
--- authority through the additional 48-hour inbox retry window.
+-- A publication and its terminal receipt commit together. Acknowledging a
+-- transport retry must still work after the realtime history has been pruned.
+-- name: AnswerAgentInboxCall :exec
+UPDATE agent_inbox_calls SET answered_at=clock_timestamp()
+ WHERE endpoint_id=$1 AND reply_key=$2 AND answered_at IS NULL;
+
+-- Keep authority for as long as a delivery worker can still see a callback.
+-- Protect a freshly delivered result through its 48-hour resolution window.
 -- name: SweepAgentInboxCalls :exec
 DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
- SELECT endpoint_id,reply_key FROM agent_inbox_calls
- WHERE created_at < statement_timestamp() - interval '32 days'
- ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED);
+ SELECT c.endpoint_id,c.reply_key FROM agent_inbox_calls c
+ WHERE c.created_at < statement_timestamp() - interval '32 days'
+ AND c.issued_at < statement_timestamp() - interval '32 days'
+ AND (c.answered_at IS NULL OR c.answered_at < statement_timestamp() - interval '48 hours')
+ AND NOT EXISTS (SELECT 1 FROM agent_inbox_pending_callbacks p
+   WHERE p.endpoint_id=c.endpoint_id AND p.tool_call_id=c.tool_call_id
+   AND p.thread_id=replace(split_part(c.reply_key,':',2),'~',':'))
+ AND NOT EXISTS (SELECT 1 FROM agent_github_subscriptions g
+   WHERE g.endpoint_id=c.endpoint_id AND g.tool_call_id=c.tool_call_id
+   AND g.thread_id=replace(split_part(c.reply_key,':',2),'~',':') AND g.expires_at > statement_timestamp())
+ ORDER BY c.created_at LIMIT 2048 FOR UPDATE OF c SKIP LOCKED);
 
--- Calls already in flight when upgrading have no reservation yet. Do not
--- let a new waiter take their result. Only inspect the pending links in
--- this lane and compare their normalized message IDs in the application.
+-- Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
+-- have only wire metadata and a deterministic schedule ID, not a call link.
 -- name: AgentPendingReplies :many
-SELECT tool_call_id FROM agent_run_callbacks
- WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
+SELECT p.tool_call_id,p.operation,''::text AS schedule_id
+ FROM agent_inbox_pending_callbacks p
+ WHERE p.endpoint_id=sqlc.arg(endpoint_id)::uuid AND p.thread_id=sqlc.arg(lane)::text
+ AND (p.tool_call_id=sqlc.arg(suffix)::text OR sqlc.arg(digest)::boolean)
 UNION ALL
-SELECT tool_call_id FROM agent_sandbox_task_calls
- WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
-UNION ALL
-SELECT coalesce(tool_call_id,'')::text FROM sandbox_actions
- WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(lane)::text AND delivered_at IS NULL
-UNION ALL
-SELECT (t.callback->>'tool_call_id')::text FROM execution_task_invocations t
- WHERE t.callback_key IS NOT NULL AND t.delivered_at IS NULL
- AND t.callback->>'endpoint_id'=sqlc.arg(endpoint_id)::uuid::text AND t.callback->>'thread_id'=sqlc.arg(lane)::text
-UNION ALL
-SELECT (p.policy->'callback'->>'tool_call_id')::text FROM execution_workflow_pipelines p
- JOIN agent_execution_workflows w ON w.id=p.job_id
- WHERE w.account_id=sqlc.arg(account_id)::uuid AND p.policy ? 'callback' AND p.delivered_at IS NULL
- AND p.policy->'callback'->>'endpoint_id'=sqlc.arg(endpoint_id)::uuid::text
- AND p.policy->'callback'->>'thread_id'=sqlc.arg(lane)::text;
+SELECT ''::text,'gregale_sleep'::text,s.schedule_id FROM managed_realtime_schedules s
+ WHERE s.endpoint_id=sqlc.arg(endpoint_id)::uuid AND s.channel=sqlc.arg(channel)::text
+ AND s.status IN ('pending','paused') AND s.schedule_id LIKE 'agent-sleep-%'
+ AND s.metadata->>'thread_id'=sqlc.arg(lane)::text AND s.metadata->>'message_id'=sqlc.arg(message_id)::text;

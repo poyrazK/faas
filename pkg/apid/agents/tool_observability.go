@@ -98,6 +98,8 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 	if problem == nil && h.WorkQueues != nil && len(inv.ID) <= 512 && !strings.ContainsRune(inv.ID, 0) {
 		owner, err := h.WorkQueues.AgentWaitOwner(ctx, g.EndpointID, g.ThreadID, inv.ID)
 		switch {
+		case errors.Is(err, state.ErrAgentQueueCall):
+			problem = toolCallConflict()
 		case err != nil:
 			problem = api.ErrCapacity("could not check pending tool calls")
 		case owner != "" && inv.Operation != "gregale_"+owner:
@@ -106,10 +108,11 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 			inv.reserved = true
 		}
 	}
+	var handled bool
 	if problem == nil && deferredTool(inv.Operation) {
-		ctx, g, problem = h.reserveDeferred(ctx, g, inv, caller)
+		ctx, g, handled, problem = h.reserveDeferred(ctx, g, inv, caller)
 	}
-	if problem == nil {
+	if problem == nil && !handled {
 		problem = handle(ctx, g, inv, caller)
 	}
 	status, outcome := obs.outcome(problem)

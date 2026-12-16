@@ -38,39 +38,42 @@ func deferredTool(tool string) bool {
 
 // The reservation commits before any external action. Never keep a transaction
 // open while dispatching. A crash leaves an idempotent retry, not a free key.
-func (h *Handler) reserveDeferred(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) (context.Context, CallbackToken, *api.Problem) {
+func (h *Handler) reserveDeferred(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) (context.Context, CallbackToken, bool, *api.Problem) {
 	store := h.deferredStore()
 	if store == nil || (caller == nil && inv.Operation != toolSleep) {
-		return ctx, g, nil
+		return ctx, g, false, nil
 	}
 	if strings.ContainsRune(inv.ID, 0) {
-		return ctx, g, api.ErrValidation("invalid tool call ID")
+		return ctx, g, false, api.ErrValidation("invalid tool call ID")
 	}
 	raw, err := json.Marshal([]any{inv.Operation, inv.ID, inv.CallID, inv.Arguments})
 	if err != nil {
-		return ctx, g, api.ErrValidation("invalid tool invocation")
+		return ctx, g, false, api.ErrValidation("invalid tool invocation")
 	}
 	hash := sha256.Sum256(raw)
 	call, err := store.ReserveAgentDeferredReply(ctx, state.AgentDeferredReply{
 		Grant: inboxGrant(g), EndpointID: g.EndpointID, ThreadID: g.ThreadID, CallID: inv.ID, Operation: inv.Operation, Digest: hex.EncodeToString(hash[:])})
 	if errors.Is(err, state.ErrAgentQueueCall) {
-		return ctx, g, toolCallConflict()
+		return ctx, g, false, toolCallConflict()
 	}
 	if err != nil {
-		return ctx, g, api.ErrCapacity("could not reserve the deferred tool result")
+		return ctx, g, false, api.ErrCapacity("could not reserve the deferred tool result")
 	}
 	if !call.Grant.IssuedAt.Equal(g.IssuedAt) {
 		// A newly issued URL cannot revive a revoked operation.
 		g.IssuedAt = call.Grant.IssuedAt
 		live, err := h.threadExists(ctx, g)
 		if err != nil {
-			return ctx, g, api.ErrCapacity("could not check original callback")
+			return ctx, g, false, api.ErrCapacity("could not check original callback")
 		}
 		if !live {
-			return ctx, g, errCallbackGone
+			return ctx, g, false, errCallbackGone
 		}
 	}
-	return state.WithAgentDeferredReply(ctx, call), g, nil
+	if call.Handled {
+		return ctx, g, true, nil
+	}
+	return state.WithAgentDeferredReply(ctx, call), g, false, nil
 }
 
 // An artifact transfer is delivered by the sandbox action worker.
@@ -89,6 +92,11 @@ func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation,
 	}
 	call, err := store.AgentDeferredReply(ctx, g.EndpointID, g.ThreadID, id)
 	if errors.Is(err, state.ErrNotFound) {
+		// Only drain legacy links within the reservation retention window.
+		// A missing record after cleanup must never strip an issuer.
+		if !g.IssuedAt.After(h.now().Add(-32 * 24 * time.Hour)) {
+			return ctx, g, state.ErrNotFound
+		}
 		return ctx, g, nil
 	}
 	if err != nil {

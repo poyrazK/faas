@@ -484,21 +484,12 @@ func agentQueueDeadline(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, no
 		if usage.Waiting >= api.AgentQueueMaxWaitersPerAccount {
 			return deadline, ErrQuotaExceeded
 		}
-		key := agentinbox.ReplyKey(in.ThreadID, in.CallID)
-		if err := guardAgentInboxReply(ctx, tx, in.EndpointID, key, true); err != nil {
-			return deadline, err
-		}
-		pending, err := sqlc.New().AgentPendingReplies(ctx, tx, sqlc.AgentPendingRepliesParams{
-			AccountID: mustPgUUID(in.AccountID), EndpointID: mustPgUUID(in.EndpointID), Lane: in.ThreadID})
-		if err != nil {
-			return deadline, err
-		}
-		for _, call := range pending {
-			if agentinbox.ReplyKey(in.ThreadID, call) == key {
-				return deadline, ErrAgentQueueCall
-			}
-		}
 		deadline = agentQueueTime(now.Add(time.Duration(in.Wait) * time.Second))
+	}
+	// A non-waiting write also commits its effects before publishing the
+	// receipt. Reserve the normalized result key inside this transaction.
+	if err := guardAgentInboxReply(ctx, tx, in.EndpointID, agentinbox.ReplyKey(in.ThreadID, in.CallID), true); err != nil {
+		return deadline, err
 	}
 	return deadline, nil
 }

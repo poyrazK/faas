@@ -62,18 +62,27 @@ Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
 
-Apply `20261216164000000_agent_inbox_calls.sql` before upgrading API replicas.
-Once all writers are upgraded, a deferred call reserves its result message
-ID in the thread before dispatch. A parked waiter or another publisher
-cannot take that ID. A conflicting batch fails as a whole. For a transport
-retry, reuse the same tool call ID, operation, arguments and issuer.
+Apply migrations through `20261216172500000_agent_inbox_reply_lifecycle.sql`
+before upgrading API replicas. Once all writers are upgraded, a deferred
+call reserves its result message ID before dispatch. Queue and worker pool
+writes check the same ID before committing. A conflicting batch fails as a
+whole. For a transport retry, reuse the original tool call ID, operation,
+arguments and issuer. If the call has a pending callback or an answer,
+the API acknowledges the retry without starting work again.
 
-The reservation keeps a request fingerprint and the original grant for
-32 days, covering a 30-day subscription or sleep and the inbox retry window.
-It stores neither the callback URL nor the arguments. Delivery and private
-resolution check the original issuer's membership. Older pending callbacks
-can still drain, but the upgrade cannot reconstruct issuer details that
-were never saved. Drain those calls before relying on issuer revalidation.
+Reservations retain a request fingerprint and the original grant for at
+least 32 days. They contain neither callback URLs nor arguments. A pending
+callback keeps its reservation until delivery settles. The inbox records
+the answer in the same transaction as publication, so a refusal stays
+terminal after message history expires. A delayed answer keeps its record
+for at least 48 hours after publication.
+
+Delivery and private resolution check the original issuer's membership.
+The upgrade recognizes pending callbacks and one-shot sleeps from older
+hosts. A retry cannot replace the original callback with a fresh token.
+Legacy callbacks without a reservation can drain for up to 32 days from
+issuance. Drain them before relying on issuer revalidation, since the
+upgrade cannot reconstruct issuer details that were never saved.
 
 For a private tool result or event, the decoded inbox data contains only
 `{"gregale_inbox_payload":"<uuid>"}`. The consumer group and trigger

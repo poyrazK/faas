@@ -165,10 +165,7 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if out.Status == "waiting" {
 		return nil
 	}
-	if in.Wait > 0 {
-		ctx = state.WithAgentWaitDelivery(ctx, in)
-	}
-	return h.answerQueueTool(ctx, g, inv, out)
+	return h.answerQueueTool(state.WithAgentQueueDelivery(ctx, in), g, inv, out)
 }
 
 func queueToolError(err error) string {
@@ -256,7 +253,7 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 	if inv.Operation == toolWaitForResults {
 		operation = toolWaitForResults
 	}
-	ctx = state.WithAgentWaitDelivery(ctx, in)
+	ctx = state.WithAgentQueueDelivery(ctx, in)
 	if err := h.appendToolReply(ctx, g, operation, in.CallID, post); err != nil {
 		// A prior append can outlive both its acknowledgement and the
 		// claim. The stale reply cannot replace the original inbox result.

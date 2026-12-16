@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -174,6 +175,9 @@ func checkPoolAdmission(ctx context.Context, tx pgx.Tx, o AgentQueueRequest) err
 	if _, err := resultCallByKey(ctx, tx, o); err == nil {
 		return ErrAgentQueueCall
 	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err := guardAgentInboxReply(ctx, tx, o.EndpointID, agentinbox.ReplyKey(o.ThreadID, o.CallID), true); err != nil {
 		return err
 	}
 	usage, err := q.AgentPoolUsage(ctx, tx, mustPgUUID(o.AccountID))

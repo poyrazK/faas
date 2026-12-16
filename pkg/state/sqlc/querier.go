@@ -185,14 +185,13 @@ type Querier interface {
 	// ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 	AgentFailedWork(ctx context.Context, db DBTX, arg AgentFailedWorkParams) ([]AgentFailedWorkRow, error)
 	AgentInboxCall(ctx context.Context, db DBTX, arg AgentInboxCallParams) (AgentInboxCall, error)
-	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
 	// Ordinary IDs have an indexed exact lookup. The digest form of a long
 	// or non-identifier call ID also needs to check aliases on the same thread.
-	AgentInboxReplyWaits(ctx context.Context, db DBTX, arg AgentInboxReplyWaitsParams) ([]AgentInboxReplyWaitsRow, error)
-	// Calls already in flight when upgrading have no reservation yet. Do not
-	// let a new waiter take their result. Only inspect the pending links in
-	// this lane and compare their normalized message IDs in the application.
-	AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]string, error)
+	AgentInboxQueueOwners(ctx context.Context, db DBTX, arg AgentInboxQueueOwnersParams) ([]AgentInboxQueueOwnersRow, error)
+	AgentInboxReplyExists(ctx context.Context, db DBTX, arg AgentInboxReplyExistsParams) (bool, error)
+	// Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
+	// have only wire metadata and a deterministic schedule ID, not a call link.
+	AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPendingRepliesParams) ([]AgentPendingRepliesRow, error)
 	AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPoolCallByKeyParams) (AgentWorkerPoolCall, error)
 	AgentPoolProgress(ctx context.Context, db DBTX, poolID pgtype.UUID) (AgentPoolProgressRow, error)
 	AgentPoolUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentPoolUsageRow, error)
@@ -271,6 +270,9 @@ type Querier interface {
 	// carries it.
 	AnalyticsUnitFlagCustomers(ctx context.Context, db DBTX, arg AnalyticsUnitFlagCustomersParams) ([]AnalyticsUnitFlagCustomersRow, error)
 	AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg AnalyticsUnitFlagSubjectsParams) ([]AnalyticsUnitFlagSubjectsRow, error)
+	// A publication and its terminal receipt commit together. Acknowledging a
+	// transport retry must still work after the realtime history has been pruned.
+	AnswerAgentInboxCall(ctx context.Context, db DBTX, arg AnswerAgentInboxCallParams) error
 	AppBasicAuthVerifier(ctx context.Context, db DBTX, sealedSha256 []byte) (string, error)
 	AppBindingRefreshInventory(ctx context.Context, db DBTX, arg AppBindingRefreshInventoryParams) ([]AppBindingRefreshInventoryRow, error)
 	AppBindingRuntimeInventory(ctx context.Context, db DBTX, arg AppBindingRuntimeInventoryParams) ([]AppBindingRuntimeInventoryRow, error)
@@ -10580,8 +10582,8 @@ type Querier interface {
 	// consumer group redelivers under a new item identifier (ADR-1322).
 	SupersedeTriggerRecordItems(ctx context.Context, db DBTX, arg SupersedeTriggerRecordItemsParams) (int64, error)
 	SuppressMCPReminder(ctx context.Context, db DBTX, arg SuppressMCPReminderParams) error
-	// The longest sleep and GitHub subscription last 30 days. Keep their
-	// authority through the additional 48-hour inbox retry window.
+	// Keep authority for as long as a delivery worker can still see a callback.
+	// Protect a freshly delivered result through its 48-hour resolution window.
 	SweepAgentInboxCalls(ctx context.Context, db DBTX) error
 	SweepAgentInboxPayloads(ctx context.Context, db DBTX) error
 	SweepAgentQueueCalls(ctx context.Context, db DBTX, cutoff pgtype.Timestamptz) error

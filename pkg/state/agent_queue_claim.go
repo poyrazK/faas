@@ -227,7 +227,23 @@ func extendAgentClaim(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, acct
 // AgentWaitOwner also covers waits that have leased work but still need
 // their inbox append acknowledged.
 func (s *PgStore) AgentWaitOwner(ctx context.Context, endpoint, thread, call string) (string, error) {
-	owner, err := sqlc.New().AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: mustPgUUID(endpoint), ThreadID: thread, ToolCallID: call, ReplyKey: agentinbox.ReplyKey(thread, call)})
+	q := sqlc.New()
+	ep, key := mustPgUUID(endpoint), agentinbox.ReplyKey(thread, call)
+	// A literal digest can alias a longer ID. Reject it before dispatching
+	// even tools outside the queue transaction.
+	if _, suffix, digest := agentinbox.SplitReplyKey(key); digest {
+		rows, err := q.AgentInboxQueueOwners(ctx, s.pool, sqlc.AgentInboxQueueOwnersParams{
+			EndpointID: ep, ThreadID: thread, Suffix: suffix, Digest: true})
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			if row.ToolCallID != call && agentinbox.ReplyKey(thread, row.ToolCallID) == key {
+				return "", ErrAgentQueueCall
+			}
+		}
+	}
+	owner, err := q.AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: ep, ThreadID: thread, ToolCallID: call, ReplyKey: key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

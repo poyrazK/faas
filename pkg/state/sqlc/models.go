@@ -646,6 +646,7 @@ type AgentInboxCall struct {
 	IssuerAccount  string
 	IssuerRevision int64
 	CreatedAt      pgtype.Timestamptz
+	AnsweredAt     pgtype.Timestamptz
 }
 
 type AgentInboxPayload struct {
@@ -655,6 +656,13 @@ type AgentInboxPayload struct {
 	EndpointID pgtype.UUID
 	Body       []byte
 	CreatedAt  pgtype.Timestamptz
+}
+
+type AgentInboxPendingCallback struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+	Operation  string
 }
 
 type AgentKeyBudget struct {

@@ -7,19 +7,28 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-type waitDeliveryKey struct{}
-type waitDelivery struct{ call, operation, resume string }
+type queueDeliveryKey struct{}
+type queueDelivery struct{ call, operation, resume string }
 
-// WithAgentWaitDelivery marks a reply verified by the queue store. It is
+// WithAgentQueueDelivery marks a reply verified by the queue store. It is
 // never populated from a callback body or its caller-provided metadata.
-func WithAgentWaitDelivery(ctx context.Context, in AgentQueueRequest) context.Context {
-	return context.WithValue(ctx, waitDeliveryKey{}, waitDelivery{in.CallID, in.Operation, in.ResumeID})
+func WithAgentQueueDelivery(ctx context.Context, in AgentQueueRequest) context.Context {
+	// These variants share a persisted operation or a pool receipt.
+	op := in.Operation
+	switch op {
+	case AgentEnqueueBatch, AgentEnqueueAfter:
+		op = AgentEnqueue
+	case AgentPoolCreate, AgentPoolScale, AgentPoolPause, AgentPoolDelete:
+		op = "worker_pool"
+	}
+	return context.WithValue(ctx, queueDeliveryKey{}, queueDelivery{in.CallID, op, in.ResumeID})
 }
 
 // Scheduled deliveries may have no idempotency key. The consumer still
@@ -64,6 +73,7 @@ type deferredReplyKey struct{}
 type AgentDeferredReply struct {
 	Grant                                           AgentInboxGrant
 	EndpointID, ThreadID, CallID, Operation, Digest string
+	Handled                                         bool // An earlier attempt already queued or answered the call.
 }
 
 func WithAgentDeferredReply(ctx context.Context, r AgentDeferredReply) context.Context {
@@ -80,7 +90,7 @@ func (s *PgStore) AgentDeferredReply(ctx context.Context, endpoint, thread, call
 }
 
 func deferredReply(row sqlc.AgentInboxCall, thread string) AgentDeferredReply {
-	return AgentDeferredReply{EndpointID: row.EndpointID.String(), ThreadID: thread, CallID: row.ToolCallID, Operation: row.Operation, Digest: row.RequestDigest,
+	return AgentDeferredReply{Handled: row.AnsweredAt.Valid, EndpointID: row.EndpointID.String(), ThreadID: thread, CallID: row.ToolCallID, Operation: row.Operation, Digest: row.RequestDigest,
 		Grant: AgentInboxGrant{AccountID: row.AccountID.String(), IssuedAt: row.IssuedAt.Time.UTC(), IssuerOrg: row.IssuerOrg, IssuerAccount: row.IssuerAccount, IssuerRevision: row.IssuerRevision}}
 }
 
@@ -103,9 +113,27 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 				return ErrAgentQueueCall
 			}
 			r = old
-			return nil
+			if r.Handled {
+				return nil
+			}
 		}
-		if err := checkAgentWaitAndHistory(ctx, tx, r.EndpointID, key, true); err != nil {
+
+		// A pre-upgrade callback already owns its original issued_at. Never
+		// graft a retry's token or issuer onto that link. A matching retry
+		// also needs no second dispatch while an upgraded call is pending.
+		if err := pendingAgentReply(ctx, tx, ep, key, &r); err != nil || r.Handled {
+			return err
+		}
+		if existing.Operation != "" {
+			// An older replica might have published without setting answered_at.
+			used, err := agentReplyExists(ctx, tx, ep, key)
+			if err != nil || !used {
+				return err
+			}
+			r.Handled = true
+			return q.AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: ep, ReplyKey: key})
+		}
+		if err := checkAgentQueueAndHistory(ctx, tx, r.EndpointID, key, true); err != nil {
 			return err
 		}
 		return q.InsertAgentInboxCall(ctx, tx, sqlc.InsertAgentInboxCallParams{
@@ -114,6 +142,59 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 			IssuerOrg: r.Grant.IssuerOrg, IssuerAccount: r.Grant.IssuerAccount, IssuerRevision: r.Grant.IssuerRevision})
 	})
 	return r, err
+}
+
+// A nil retry means a new queue or pool mutation. In that case any
+// outstanding callback at this wire address is a conflict.
+func pendingAgentReply(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key string, retry *AgentDeferredReply) error {
+	thread, suffix, digest := agentinbox.SplitReplyKey(key)
+	rows, err := sqlc.New().AgentPendingReplies(ctx, tx, sqlc.AgentPendingRepliesParams{
+		EndpointID: ep, Lane: thread, Suffix: suffix, Digest: digest,
+		Channel: api.AgentInboxChannel, MessageID: agentinbox.ResultPrefix + suffix})
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.ScheduleID != "" {
+			if retry == nil || retry.Operation != "gregale_sleep" || row.ScheduleID != agentinbox.SleepID(thread, retry.CallID) {
+				return ErrAgentQueueCall
+			}
+		} else {
+			if agentinbox.ReplyKey(thread, row.ToolCallID) != key {
+				continue
+			}
+			if retry == nil || retry.CallID != row.ToolCallID || !pendingOperationMatches(retry.Operation, row.Operation) {
+				return ErrAgentQueueCall
+			}
+		}
+		retry.Handled = true
+	}
+	return nil
+}
+
+// The sandbox action table records the worker action instead of the RAP name.
+func pendingOperationMatches(tool, op string) bool {
+	switch {
+	case strings.HasPrefix(op, "gregale_"):
+		return tool == op
+	case op == api.SandboxExecActionArtifactSave:
+		return tool == "gregale_save_artifact"
+	case op == api.SandboxExecActionArtifactImport:
+		return tool == "gregale_get_artifact" || tool == "gregale_import_dependency_artifact"
+	case api.IsSandboxExecActionKind(op):
+		return tool == "gregale_sandbox"
+	case slices.Contains(api.SandboxDesktopActionKinds, op):
+		return tool == "gregale_desktop"
+	default:
+		return tool == "gregale_browser"
+	}
+}
+
+func agentReplyExists(ctx context.Context, tx pgx.Tx, ep pgtype.UUID, key string) (bool, error) {
+	thread, suffix, _ := agentinbox.SplitReplyKey(key)
+	return sqlc.New().AgentInboxReplyExists(ctx, tx, sqlc.AgentInboxReplyExistsParams{
+		EndpointID: ep, Channel: api.AgentInboxChannel, TargetMessageID: key,
+		Lane: thread, MessageID: agentinbox.ResultPrefix + suffix})
 }
 
 func lockAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string) (sqlc.AgentInboxCall, error) {
@@ -144,27 +225,31 @@ func guardAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string, 
 		if admitting {
 			return ErrAgentQueueCall
 		}
-		if sleep, ok := ctx.Value(agentSleepKey{}).(string); ok && row.Operation == "gregale_sleep" && sleep == agentinbox.SleepID(thread, row.ToolCallID) {
-			return nil
+		sleep, _ := ctx.Value(agentSleepKey{}).(string)
+		if row.Operation != "gregale_sleep" || sleep != agentinbox.SleepID(thread, row.ToolCallID) {
+			owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply)
+			if !ok || owner.Operation != row.Operation || owner.CallID != row.ToolCallID || owner.Digest != row.RequestDigest ||
+				owner.EndpointID != endpoint || owner.ThreadID != thread {
+				return ErrConflict
+			}
 		}
-		owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply)
-		if !ok || owner.Operation != row.Operation || owner.CallID != row.ToolCallID || owner.Digest != row.RequestDigest ||
-			owner.EndpointID != endpoint || owner.ThreadID != thread {
-			return ErrConflict
-		}
-		return nil
+		// The append transaction rolls this back on every failed publication.
+		return sqlc.New().AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: row.EndpointID, ReplyKey: key})
 	}
-	return checkAgentWaitAndHistory(ctx, tx, endpoint, key, admitting)
+	if admitting {
+		if err := pendingAgentReply(ctx, tx, mustPgUUID(endpoint), key, nil); err != nil {
+			return err
+		}
+	}
+	return checkAgentQueueAndHistory(ctx, tx, endpoint, key, admitting)
 }
 
-func checkAgentWaitAndHistory(ctx context.Context, tx pgx.Tx, endpoint, key string, admitting bool) error {
+func checkAgentQueueAndHistory(ctx context.Context, tx pgx.Tx, endpoint, key string, admitting bool) error {
 	thread, suffix, digest := agentinbox.SplitReplyKey(key)
 	q := sqlc.New()
 	ep := mustPgUUID(endpoint)
 	if admitting {
-		used, err := q.AgentInboxReplyExists(ctx, tx, sqlc.AgentInboxReplyExistsParams{
-			EndpointID: ep, Channel: api.AgentInboxChannel, TargetMessageID: key,
-			Lane: thread, MessageID: agentinbox.ResultPrefix + suffix})
+		used, err := agentReplyExists(ctx, tx, ep, key)
 		if err != nil {
 			return err
 		}
@@ -172,12 +257,12 @@ func checkAgentWaitAndHistory(ctx context.Context, tx pgx.Tx, endpoint, key stri
 			return ErrAgentQueueCall
 		}
 	}
-	rows, err := q.AgentInboxReplyWaits(ctx, tx, sqlc.AgentInboxReplyWaitsParams{
+	rows, err := q.AgentInboxQueueOwners(ctx, tx, sqlc.AgentInboxQueueOwnersParams{
 		EndpointID: ep, ThreadID: thread, Suffix: suffix, Digest: digest})
 	if err != nil {
 		return err
 	}
-	delivery, verified := ctx.Value(waitDeliveryKey{}).(waitDelivery)
+	delivery, verified := ctx.Value(queueDeliveryKey{}).(queueDelivery)
 	for _, row := range rows {
 		if agentinbox.ReplyKey(thread, row.ToolCallID) != key {
 			continue

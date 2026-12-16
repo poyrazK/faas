@@ -135,5 +135,5 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	if err != nil {
 		return api.ErrCapacity("could not encode worker pool")
 	}
-	return h.answerTool(ctx, g, inv, string(body))
+	return h.answerTool(state.WithAgentQueueDelivery(ctx, *o), g, inv, string(body))
 }

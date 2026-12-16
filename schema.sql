@@ -39295,6 +39295,7 @@ CREATE TABLE public.agent_inbox_calls (
     issuer_account text NOT NULL,
     issuer_revision bigint NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    answered_at timestamp with time zone,
     CONSTRAINT agent_inbox_calls_reply_key_check CHECK (((octet_length(reply_key) >= 1) AND (octet_length(reply_key) <= 128))),
     CONSTRAINT agent_inbox_calls_request_digest_check CHECK ((length(request_digest) = 64))
 );
@@ -39313,6 +39314,141 @@ CREATE TABLE public.agent_inbox_payloads (
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     CONSTRAINT agent_inbox_payloads_body_check CHECK (((octet_length(body) >= 1) AND (octet_length(body) <= 8192)))
 );
+
+
+--
+-- Name: agent_run_callbacks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_callbacks (
+    run_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    tool_call_id text NOT NULL,
+    provider_call_id text,
+    issued_at timestamp with time zone NOT NULL,
+    delivered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_callbacks_provider_call_id_check CHECK (((provider_call_id IS NULL) OR ((char_length(provider_call_id) >= 1) AND (char_length(provider_call_id) <= 512)))),
+    CONSTRAINT agent_run_callbacks_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT agent_run_callbacks_tool_call_id_check CHECK (((char_length(tool_call_id) >= 1) AND (char_length(tool_call_id) <= 512)))
+);
+
+
+--
+-- Name: TABLE agent_run_callbacks; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_callbacks IS 'ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.';
+
+
+--
+-- Name: agent_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_sandbox_task_calls (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    tool_call_id text NOT NULL,
+    issued_at timestamp with time zone NOT NULL,
+    delivered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_sandbox_task_calls_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT agent_sandbox_task_calls_tool_call_id_check CHECK (((char_length(tool_call_id) >= 1) AND (char_length(tool_call_id) <= 512)))
+);
+
+
+--
+-- Name: TABLE agent_sandbox_task_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_sandbox_task_calls IS 'ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.';
+
+
+--
+-- Name: execution_task_invocations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_task_invocations (
+    execution_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    version_id uuid NOT NULL,
+    request_digest bytea NOT NULL,
+    callback_key bytea,
+    callback jsonb DEFAULT '{}'::jsonb NOT NULL,
+    delivered_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    CONSTRAINT execution_task_invocations_callback_check CHECK (((jsonb_typeof(callback) = 'object'::text) AND (octet_length((callback)::text) <= 4096))),
+    CONSTRAINT execution_task_invocations_callback_key_check CHECK (((callback_key IS NULL) OR (octet_length(callback_key) = 32))),
+    CONSTRAINT execution_task_invocations_check CHECK (((callback_key IS NULL) = (callback = '{}'::jsonb))),
+    CONSTRAINT execution_task_invocations_request_digest_check CHECK ((octet_length(request_digest) = 32))
+);
+
+
+--
+-- Name: execution_workflow_pipelines; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.execution_workflow_pipelines (
+    job_id uuid NOT NULL,
+    policy jsonb NOT NULL,
+    deadline_at timestamp with time zone NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    cancel_requested boolean DEFAULT false NOT NULL,
+    completion jsonb,
+    delivered_at timestamp with time zone,
+    journal jsonb DEFAULT '{"sequence": 0}'::jsonb NOT NULL,
+    CONSTRAINT execution_pipeline_completion_chk CHECK (((completion IS NULL) OR ((jsonb_typeof(completion) = 'object'::text) AND (octet_length((completion)::text) <= 1048576)))),
+    CONSTRAINT execution_workflow_pipelines_journal_check CHECK (((jsonb_typeof(journal) = 'object'::text) AND (octet_length((journal)::text) <= 262144))),
+    CONSTRAINT execution_workflow_pipelines_policy_check CHECK (((jsonb_typeof(policy) = 'object'::text) AND (octet_length((policy)::text) <= 65536)))
+);
+
+
+--
+-- Name: agent_inbox_pending_callbacks; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.agent_inbox_pending_callbacks AS
+ SELECT agent_run_callbacks.endpoint_id,
+    agent_run_callbacks.thread_id,
+    agent_run_callbacks.tool_call_id,
+    'gregale_run'::text AS operation
+   FROM public.agent_run_callbacks
+  WHERE (agent_run_callbacks.delivered_at IS NULL)
+UNION ALL
+ SELECT agent_sandbox_task_calls.endpoint_id,
+    agent_sandbox_task_calls.thread_id,
+    agent_sandbox_task_calls.tool_call_id,
+    'gregale_browse'::text AS operation
+   FROM public.agent_sandbox_task_calls
+  WHERE (agent_sandbox_task_calls.delivered_at IS NULL)
+UNION ALL
+ SELECT sandbox_actions.endpoint_id,
+    sandbox_actions.thread_id,
+    sandbox_actions.tool_call_id,
+    sandbox_actions.kind AS operation
+   FROM public.sandbox_actions
+  WHERE ((sandbox_actions.endpoint_id IS NOT NULL) AND (sandbox_actions.delivered_at IS NULL))
+UNION ALL
+ SELECT e.id AS endpoint_id,
+    (t.callback ->> 'thread_id'::text) AS thread_id,
+    (t.callback ->> 'tool_call_id'::text) AS tool_call_id,
+    'gregale_task'::text AS operation
+   FROM (public.execution_task_invocations t
+     JOIN public.managed_realtime_endpoints e ON (((e.account_id = t.account_id) AND ((e.id)::text = (t.callback ->> 'endpoint_id'::text)))))
+  WHERE ((t.callback_key IS NOT NULL) AND (t.delivered_at IS NULL))
+UNION ALL
+ SELECT e.id AS endpoint_id,
+    ((p.policy -> 'callback'::text) ->> 'thread_id'::text) AS thread_id,
+    ((p.policy -> 'callback'::text) ->> 'tool_call_id'::text) AS tool_call_id,
+    'gregale_pipeline'::text AS operation
+   FROM ((public.execution_workflow_pipelines p
+     JOIN public.agent_execution_workflows w ON ((w.id = p.job_id)))
+     JOIN public.managed_realtime_endpoints e ON (((e.account_id = w.account_id) AND ((e.id)::text = ((p.policy -> 'callback'::text) ->> 'endpoint_id'::text)))))
+  WHERE ((p.policy ? 'callback'::text) AND (p.delivered_at IS NULL));
 
 
 --
@@ -39745,33 +39881,6 @@ COMMENT ON COLUMN public.agent_run_approvals.released_at IS 'ADR-20261027090016 
 
 
 --
--- Name: agent_run_callbacks; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.agent_run_callbacks (
-    run_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    endpoint_id uuid NOT NULL,
-    thread_id text NOT NULL,
-    tool_call_id text NOT NULL,
-    provider_call_id text,
-    issued_at timestamp with time zone NOT NULL,
-    delivered_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT agent_run_callbacks_provider_call_id_check CHECK (((provider_call_id IS NULL) OR ((char_length(provider_call_id) >= 1) AND (char_length(provider_call_id) <= 512)))),
-    CONSTRAINT agent_run_callbacks_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
-    CONSTRAINT agent_run_callbacks_tool_call_id_check CHECK (((char_length(tool_call_id) >= 1) AND (char_length(tool_call_id) <= 512)))
-);
-
-
---
--- Name: TABLE agent_run_callbacks; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.agent_run_callbacks IS 'ADR-20261030125501 gregale_run links written by apid: the thread and tool call a finished agent run answers.';
-
-
---
 -- Name: agent_run_capability_decisions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39997,31 +40106,6 @@ CREATE TABLE public.agent_sandbox_spend (
 --
 
 COMMENT ON TABLE public.agent_sandbox_spend IS 'ADR-20261209153953 §3: an agent key''s measured sandbox use per UTC month; apid is the only writer.';
-
-
---
--- Name: agent_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.agent_sandbox_task_calls (
-    sandbox_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    endpoint_id uuid NOT NULL,
-    thread_id text NOT NULL,
-    tool_call_id text NOT NULL,
-    issued_at timestamp with time zone NOT NULL,
-    delivered_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT agent_sandbox_task_calls_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
-    CONSTRAINT agent_sandbox_task_calls_tool_call_id_check CHECK (((char_length(tool_call_id) >= 1) AND (char_length(tool_call_id) <= 512)))
-);
-
-
---
--- Name: TABLE agent_sandbox_task_calls; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON TABLE public.agent_sandbox_task_calls IS 'ADR-20261116182615 gregale_browse links written by apid: the thread and tool call a finished sandbox task answers.';
 
 
 --
@@ -52722,26 +52806,6 @@ CREATE TABLE public.execution_run_reservations (
 
 
 --
--- Name: execution_task_invocations; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.execution_task_invocations (
-    execution_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    version_id uuid NOT NULL,
-    request_digest bytea NOT NULL,
-    callback_key bytea,
-    callback jsonb DEFAULT '{}'::jsonb NOT NULL,
-    delivered_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT execution_task_invocations_callback_check CHECK (((jsonb_typeof(callback) = 'object'::text) AND (octet_length((callback)::text) <= 4096))),
-    CONSTRAINT execution_task_invocations_callback_key_check CHECK (((callback_key IS NULL) OR (octet_length(callback_key) = 32))),
-    CONSTRAINT execution_task_invocations_check CHECK (((callback_key IS NULL) = (callback = '{}'::jsonb))),
-    CONSTRAINT execution_task_invocations_request_digest_check CHECK ((octet_length(request_digest) = 32))
-);
-
-
---
 -- Name: execution_task_versions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -52803,25 +52867,6 @@ CREATE TABLE public.execution_usage_ledger (
 --
 
 COMMENT ON COLUMN public.execution_usage_ledger.memory_mb IS 'Allocated memory of the run (executions.memory_mb); billing uses (memory_mb + 8) MB per running second. NULL on rows recorded before ADR-171 amendment 1.';
-
-
---
--- Name: execution_workflow_pipelines; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.execution_workflow_pipelines (
-    job_id uuid NOT NULL,
-    policy jsonb NOT NULL,
-    deadline_at timestamp with time zone NOT NULL,
-    due_at timestamp with time zone NOT NULL,
-    cancel_requested boolean DEFAULT false NOT NULL,
-    completion jsonb,
-    delivered_at timestamp with time zone,
-    journal jsonb DEFAULT '{"sequence": 0}'::jsonb NOT NULL,
-    CONSTRAINT execution_pipeline_completion_chk CHECK (((completion IS NULL) OR ((jsonb_typeof(completion) = 'object'::text) AND (octet_length((completion)::text) <= 1048576)))),
-    CONSTRAINT execution_workflow_pipelines_journal_check CHECK (((jsonb_typeof(journal) = 'object'::text) AND (octet_length((journal)::text) <= 262144))),
-    CONSTRAINT execution_workflow_pipelines_policy_check CHECK (((jsonb_typeof(policy) = 'object'::text) AND (octet_length((policy)::text) <= 65536)))
-);
 
 
 --

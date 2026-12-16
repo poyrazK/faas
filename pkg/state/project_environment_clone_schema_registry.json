@@ -24529,6 +24529,7 @@
     "table": "agent_inbox_calls",
     "columns": [
       "account_id",
+      "answered_at",
       "created_at",
       "endpoint_id",
       "issued_at",
