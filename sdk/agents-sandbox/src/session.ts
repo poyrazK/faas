@@ -4,6 +4,7 @@
 // nears expiry; the token is never part of the session's state.
 
 import { randomBytes } from 'node:crypto';
+import { DesktopRuns } from './desktop-runs.js';
 import { readFile as readLocalFile, readdir, stat as statLocal } from 'node:fs/promises';
 import { join as joinLocal } from 'node:path';
 import { applyDiff, type Editor, type ToolOutputImage } from '@openai/agents-core';
@@ -719,6 +720,14 @@ export class GregaleSandboxSession implements SandboxSession<GregaleSandboxSessi
 
   get sandboxId(): string {
     return this.state.sandboxId;
+  }
+
+  /**
+   * Gregale only: hosted computer-use runs on a desktop session
+   * (ADR-20261215080439). run() starts one and waits for its answer.
+   */
+  get desktopRuns(): DesktopRuns {
+    return new DesktopRuns(this.#api, this.sandboxId);
   }
 
   // ---- lifecycle -------------------------------------------------------
