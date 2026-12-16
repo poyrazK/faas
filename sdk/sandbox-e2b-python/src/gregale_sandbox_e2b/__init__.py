@@ -21,6 +21,7 @@ from .errors import (
     SandboxNotFoundException,
     TimeoutException,
     UnsupportedException,
+    VolumeVersionBehindException,
 )
 from .filesystem import (
     OUTSIDE_MAX_BYTES,
@@ -90,6 +91,7 @@ __all__ = [
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",
+    "VolumeVersionBehindException",
     "WriteEntry",
     "WriteInfo",
 ]

@@ -16,6 +16,10 @@ faas_sandbox_egress_policy: true
 faas_sandbox_egress_address_rules: true
 # ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
 faas_sandbox_network_update: true
+# ADR-20261209094558: reusable checkpoints and named volumes. Off until the
+# switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
+faas_sandbox_checkpoints: false
+faas_sandbox_named_volumes: false
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
