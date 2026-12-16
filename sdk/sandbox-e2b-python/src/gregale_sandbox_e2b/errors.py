@@ -69,6 +69,9 @@ class CommandResult:
     stderr: str
     exit_code: int
     error: Optional[str] = None
+    #: Gregale only: the guest cut the output at the plan's cap
+    #: (SandboxExecOutputMaxBytes), so stdout and stderr are partial.
+    truncated: bool = False
 
 
 class CommandExitException(SandboxException):
@@ -80,3 +83,4 @@ class CommandExitException(SandboxException):
         self.stderr = result.stderr
         self.exit_code = result.exit_code
         self.error = result.error
+        self.truncated = result.truncated

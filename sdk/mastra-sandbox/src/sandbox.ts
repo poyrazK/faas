@@ -20,7 +20,7 @@ import {
   type SandboxStartResult,
   type WriteFilesOptions,
 } from '@mastra/core/workspace';
-import { CommandExitError, Sandbox, UnsupportedError, type SandboxOpts } from '@gregale/sandbox-e2b';
+import { CommandExitError, Sandbox, SandboxNotFoundError, UnsupportedError, type SandboxOpts } from '@gregale/sandbox-e2b';
 import { randomUUID } from 'node:crypto';
 
 export interface GregaleSandboxOptions extends Omit<MastraSandboxOptions, 'processes'> {
@@ -101,15 +101,24 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
 
   /**
    * Creates a session, or reconnects to the one this sandbox already had
-   * (or sandboxId named). Sandbox.connect resumes a paused session.
+   * (or sandboxId named). Sandbox.connect resumes a paused session. A
+   * session this sandbox created that has since ended (idle expiry, its
+   * lifetime, a kill elsewhere) is replaced with a new one; a sandboxId the
+   * caller named that has ended fails the start.
    */
   override async start(): Promise<SandboxStartResult> {
-    const existing = this.#sandbox?.sandboxId ?? this.#preferredId;
+    const own = this.#sandbox?.sandboxId;
+    const existing = own ?? this.#preferredId;
     if (existing) {
-      this.#sandbox = await Sandbox.connect(existing, this.#opts);
-      this.#preferredId = undefined;
-      this.#createdAt ??= new Date();
-      return { outcome: 'connected' };
+      try {
+        this.#sandbox = await Sandbox.connect(existing, this.#opts);
+        this.#preferredId = undefined;
+        this.#createdAt ??= new Date();
+        return { outcome: 'connected' };
+      } catch (err) {
+        if (!own || !(err instanceof SandboxNotFoundError)) throw err;
+        this.#sandbox = undefined;
+      }
     }
     this.#sandbox = await Sandbox.create(this.#template, this.#opts);
     this.#createdAt = new Date();
@@ -132,10 +141,10 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
 
   /** Ends the session; its /workspace goes with it unless it was persisted. */
   override async destroy(): Promise<void> {
-    const sandbox = this.#sandbox;
-    this.#sandbox = undefined;
-    if (sandbox) {
-      await sandbox.kill();
+    if (this.#sandbox) {
+      // Forget the session only once it is gone, so a failed kill can be retried.
+      await this.#sandbox.kill();
+      this.#sandbox = undefined;
       return;
     }
     if (this.#preferredId) {
@@ -151,7 +160,7 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
     const cwd = options.cwd ?? this.workingDirectory;
     const envs = { ...definedEnv(this.getEnv()), ...definedEnv(options.env) };
     const started = Date.now();
-    let res: { exitCode: number; stdout: string; stderr: string; error?: string };
+    let res: { exitCode: number; stdout: string; stderr: string; error?: string; truncated?: boolean };
     try {
       res = await this.instance.commands.run(full, {
         ...(cwd ? { cwd } : {}),
@@ -163,7 +172,7 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
       });
     } catch (err) {
       if (err instanceof CommandExitError) {
-        res = { exitCode: err.exitCode, stdout: err.stdout, stderr: err.stderr, error: err.error };
+        res = { exitCode: err.exitCode, stdout: err.stdout, stderr: err.stderr, error: err.error, truncated: err.truncated };
       } else if (options.abortSignal?.aborted || isAbort(err)) {
         throw new SandboxAbortError('command', options.abortSignal?.reason ?? err);
       } else {
@@ -179,6 +188,12 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
       command: full,
       ...(args.length ? { args: [...args] } : {}),
     };
+    if (res.truncated) {
+      // The guest cut the output at the plan's cap; say so where the model reads it.
+      result.stderr = `${result.stderr}\n[output truncated: the command printed more than the plan's output cap]`;
+      result.stdoutTruncated = true;
+      result.stderrTruncated = true;
+    }
     if (res.error === 'the command timed out') {
       return { ...result, success: false, exitCode: TIMED_OUT_EXIT_CODE, timedOut: true, stderr: `${res.stderr}\nProcess timed out after ${timeoutMs ?? 60_000}ms` };
     }

@@ -28,7 +28,7 @@ from deepagents.backends.protocol import (
     FileUploadResponse,
 )
 from deepagents.backends.sandbox import BaseSandbox
-from gregale_sandbox_e2b import CommandExitException, NotFoundException, SandboxException
+from gregale_sandbox_e2b import CommandExitException, NotFoundException, SandboxException, SandboxNotFoundException
 
 DEFAULT_TIMEOUT_S = 300
 """A command's default timeout in seconds: the Hobby plan's cap
@@ -51,6 +51,9 @@ def _output(stdout: str, stderr: str) -> str:
 
 def _file_error(err: Exception) -> str:
     """A Deep Agents file error code where one fits, else the message."""
+    if isinstance(err, SandboxNotFoundException):
+        # The session has ended: not a missing file the agent should recreate.
+        return f"the sandbox session has ended: {err}"
     if isinstance(err, NotFoundException):
         return FILE_NOT_FOUND
     text = str(err).lower()
@@ -108,12 +111,14 @@ class GregaleSandbox(BaseSandbox):
         except SandboxException as err:
             return ExecuteResponse(output=f"Error: {err}", exit_code=1, truncated=False)
         output = _output(result.stdout, result.stderr)
+        # The guest cut the output at the plan's cap (SandboxExecOutputMaxBytes).
+        truncated = bool(getattr(result, "truncated", False))
         if result.error == "the command timed out":
             prefix = f"Command timed out after {limit} seconds"
-            return ExecuteResponse(output=f"{prefix}\n{output}" if output else prefix, exit_code=TIMED_OUT_EXIT_CODE, truncated=False)
+            return ExecuteResponse(output=f"{prefix}\n{output}" if output else prefix, exit_code=TIMED_OUT_EXIT_CODE, truncated=truncated)
         if result.error and result.exit_code < 0:
             output = f"{output}\nError: {result.error}" if output else f"Error: {result.error}"
-        return ExecuteResponse(output=output, exit_code=result.exit_code, truncated=False)
+        return ExecuteResponse(output=output, exit_code=result.exit_code, truncated=truncated)
 
     def upload_files(self, files: List[Tuple[str, bytes]]) -> List[FileUploadResponse]:
         """Writes each file, creating its parent directories; one failure does not stop the rest."""

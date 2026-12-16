@@ -20,8 +20,8 @@ const agent = new Agent({ name: 'coder', instructions: 'Work in /workspace.', mo
 
 | Mastra | Gregale |
 |---|---|
-| `start()` | `Sandbox.create(template)` the first time (`outcome: 'created'`). Later starts, or a first start with `sandboxId`, run `Sandbox.connect` instead, which resumes a paused session (`outcome: 'connected'`) |
-| `executeCommand(command, args, { cwd, env, timeout, onStdout, onStderr, abortSignal })` | `POST /v1/sandboxes/{id}/exec` running `bash -l -c`, with `args` shell-quoted, `cwd` or the `workingDirectory`, and the `setEnv` overlay merged under `env`. Output streams to the callbacks. A non-zero exit returns `success: false`. A timed-out command returns `exitCode: 124, timedOut: true` |
+| `start()` | `Sandbox.create(template)` the first time (`outcome: 'created'`). Later starts, or a first start with `sandboxId`, run `Sandbox.connect` instead, which resumes a paused session (`outcome: 'connected'`). If a session this sandbox created has ended (idle expiry, lifetime, a kill elsewhere), start creates a new one. A `sandboxId` you named that has ended fails the start |
+| `executeCommand(command, args, { cwd, env, timeout, onStdout, onStderr, abortSignal })` | `POST /v1/sandboxes/{id}/exec` running `bash -l -c`, with `args` shell-quoted, `cwd` or the `workingDirectory`, and the `setEnv` overlay merged under `env`. Output streams to the callbacks. A non-zero exit returns `success: false`. A timed-out command returns `exitCode: 124, timedOut: true`. Output cut at the plan's cap sets `stdoutTruncated` and `stderrTruncated` and notes it in `stderr` |
 | `writeFiles(files)` | `PUT …/files` inside `/workspace`, parents created. Elsewhere it goes through a command, up to 256 KiB a file. A `mode` is set with `chmod` |
 | `networking.getPortUrl(port)` | `POST …/ports`. A private port's URL carries its short-lived preview token as `?gregale_preview_token=`, so treat the URL as a credential until the token expires |
 | `stop()` | pauses a `kind: 'persistent'` session. An ephemeral session cannot pause, so stop leaves it to freeze when idle |

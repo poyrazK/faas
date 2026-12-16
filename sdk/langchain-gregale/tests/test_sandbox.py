@@ -52,6 +52,7 @@ class FakeGregale:
         self.execs: List[Dict[str, Any]] = []
         self.exec_answer: Dict[str, Any] = {"stdout": "", "stderr": "", "exit_code": 0, "wall_time_s": 0.01}
         self.files: Dict[str, bytes] = {}
+        self.ended = False
 
     def view(self) -> Dict[str, Any]:
         return {
@@ -80,6 +81,8 @@ class FakeGregale:
             self.execs.append(json.loads(body or b"{}"))
             return js(200, self.exec_answer)
         if parts.path == f"{base}/files":
+            if self.ended:
+                return js(404, {"code": "sandbox_not_found", "detail": "the session has ended"})
             if method == "PUT":
                 self.files[query["path"]] = body or b""
                 return FakeResponse(204)
@@ -124,6 +127,23 @@ class ThroughTheShimTest(unittest.TestCase):
         res = self.backend.execute("sleep 99", timeout=5)
         self.assertEqual(res.exit_code, 124)
         self.assertEqual(res.output, "Command timed out after 5 seconds\ntick\n")
+
+    def test_output_cut_at_the_plan_cap_is_marked_truncated(self) -> None:
+        self.fake.exec_answer = {"stdout": "x" * 10, "stderr": "", "exit_code": 0, "output_truncated": True, "wall_time_s": 0.01}
+        self.assertTrue(self.backend.execute("yes").truncated)
+        self.fake.exec_answer = {"stdout": "x", "stderr": "", "exit_code": 1, "output_truncated": True, "wall_time_s": 0.01}
+        failed = self.backend.execute("yes; false")
+        self.assertEqual((failed.exit_code, failed.truncated), (1, True))
+        self.fake.exec_answer = {"stdout": "x", "stderr": "", "exit_code": 0, "wall_time_s": 0.01}
+        self.assertFalse(self.backend.execute("echo x").truncated)
+
+    def test_an_ended_session_is_not_a_missing_file(self) -> None:
+        self.fake.ended = True
+        [down] = self.backend.download_files(["/workspace/a.txt"])
+        [up] = self.backend.upload_files([("/workspace/a.txt", b"x")])
+        for err in (down.error, up.error):
+            self.assertNotEqual(err, FILE_NOT_FOUND)
+            self.assertIn("sandbox session has ended", err)
 
     def test_files_round_trip_inside_the_workspace(self) -> None:
         up = self.backend.upload_files([("/workspace/a/b.txt", b"hello"), ("relative.txt", b"x")])

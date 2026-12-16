@@ -23,7 +23,7 @@ finally:
 
 | Deep Agents | Gregale |
 |---|---|
-| `execute(command, timeout=…)` | `POST /v1/sandboxes/{id}/exec` running `bash -l -c command`. Output is stdout, then any stderr in a `<stderr>` tag. A timed-out command answers exit code 124 and the output so far |
+| `execute(command, timeout=…)` | `POST /v1/sandboxes/{id}/exec` running `bash -l -c command`. Output is stdout, then any stderr in a `<stderr>` tag. A timed-out command answers exit code 124 and the output so far. Output cut at the plan's cap (`SandboxExecOutputMaxBytes`) sets `truncated` |
 | `upload_files` | `PUT …/files` inside `/workspace`, parents created. Elsewhere, a command, up to 256 KiB a file |
 | `download_files` | `GET …/files` inside `/workspace`. Elsewhere, a command, up to 256 KiB a file |
 | `ls`, `read`, `write`, `edit`, `glob`, `grep` | Deep Agents' `BaseSandbox` builds these from the three above. `read` and `edit` run a small Python script, and every Gregale preset has `python3` |

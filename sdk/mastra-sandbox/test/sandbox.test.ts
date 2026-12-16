@@ -24,6 +24,10 @@ class FakeGregale {
   files = new Map<string, string>();
   paused = 0;
   deleted = 0;
+  /** The session has ended: calls answer 404 sandbox_not_found until the next create. */
+  gone = false;
+  /** DELETE fails this many times first. */
+  failDeletes = 0;
   /** What POST …/exec answers. */
   answer: Record<string, unknown> = { stdout: '', stderr: '', exit_code: 0, wall_time_s: 0.01 };
 
@@ -41,14 +45,22 @@ class FakeGregale {
     });
     if (method === 'POST' && url.pathname === '/v1/sandboxes') {
       this.creates.push(JSON.parse(String(init.body)));
+      this.gone = false;
       return json(201, view());
     }
     if (!url.pathname.startsWith(base)) return json(404, { code: 'not_found', detail: url.pathname });
+    if (this.gone && !(method === 'POST' && url.pathname === '/v1/sandboxes')) {
+      return json(404, { code: 'sandbox_not_found', detail: 'the session has ended' });
+    }
     if (method === 'GET' && sub === '') {
       this.reads++;
       return json(200, view());
     }
     if (method === 'DELETE' && sub === '') {
+      if (this.failDeletes > 0) {
+        this.failDeletes--;
+        return json(400, { code: 'validation', detail: 'try again' });
+      }
       this.deleted++;
       return new Response(null, { status: 204 });
     }
@@ -113,6 +125,43 @@ test('a persistent session pauses on stop and a sandboxId reattaches', async () 
   assert.equal(fake.creates.length, 0);
   await sbx._stop();
   assert.equal(fake.paused, 1);
+});
+
+test('a session this sandbox made that has ended is replaced; a named one fails', async () => {
+  const fake = new FakeGregale();
+  const sbx = sandbox(fake);
+  await sbx.start();
+  await sbx._stop();
+  fake.gone = true; // idle expiry or its lifetime ended it; the next create brings one back
+  assert.deepEqual(await sbx.start(), { outcome: 'created' });
+  assert.equal(fake.creates.length, 2);
+  assert.equal(sbx.status, 'running');
+
+  const gone = new FakeGregale();
+  gone.gone = true;
+  await assert.rejects(sandbox(gone, { sandboxId: ID }).start(), /ended/);
+  assert.equal(gone.creates.length, 0);
+});
+
+test('a failed destroy can be retried', async () => {
+  const fake = new FakeGregale();
+  const sbx = sandbox(fake);
+  await sbx.start();
+  fake.failDeletes = 1;
+  await assert.rejects(sbx._destroy());
+  await sbx._destroy();
+  assert.equal(fake.deleted, 1);
+});
+
+test('output cut at the plan cap is marked truncated', async () => {
+  const fake = new FakeGregale();
+  const sbx = sandbox(fake);
+  fake.answer = { stdout: 'x', stderr: '', exit_code: 0, output_truncated: true, wall_time_s: 0.01 };
+  const res = await sbx.executeCommand('yes');
+  assert.equal(res.stdoutTruncated, true);
+  assert.match(res.stderr, /output truncated/);
+  fake.answer = { stdout: 'x', stderr: '', exit_code: 0, wall_time_s: 0.01 };
+  assert.equal((await sbx.executeCommand('echo x')).stdoutTruncated, undefined);
 });
 
 test('executeCommand sends quoted args, cwd, the env overlay and the timeout', async () => {
