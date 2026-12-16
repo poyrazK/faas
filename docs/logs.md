@@ -204,7 +204,8 @@ and is part of every line in `gregale logs my-api --json`.
 ## Log drains
 
 A log drain forwards your app's runtime lines to your own logging service as
-they are written. Drains are available on Hobby and above.
+they are written, as JSON or OTLP over HTTP. Drains are available on Hobby and
+above.
 
 ```sh
 LOG_TOKEN='Bearer …' gregale logs drain create --app my-api \
@@ -212,46 +213,8 @@ LOG_TOKEN='Bearer …' gregale logs drain create --app my-api \
 gregale logs drain health my-api <drain-id>
 ```
 
-- `--kind http_json` (the default) posts each line as one JSON object;
-  `--kind otlp` sends OTLP/HTTP log records in batches of up to 100 lines,
-  as does the Datadog integration.
-- OTLP records use the standard fields, so your backend can link lines to
-  traces, filter by level and group by app without custom mapping: the
-  request's trace id is the record's `traceId`; the line's level (the same
-  detection as `gregale logs --level`: a structured `"level"` field, a marker
-  such as `[error]` or `level=warn`, or a crash line such as `Traceback` or
-  `panic:`) is `severityText` and `severityNumber` (`ERROR`, `WARN` or
-  `INFO`), and Datadog drains send it as `status`; and the
-  resource carries `service.name` (the app's slug), `service.instance.id`,
-  `service.version` (the deployed commit), `deployment.environment.name` and
-  `cloud.region`. The `faas.*` record attributes (app, deployment, request
-  and trace ids) are still sent.
-- A drain picks up where it left off after a restart or a change: lines
-  still held by the running instances are forwarded once, and lines that
-  were no longer available are counted as gaps in `health`.
-- The credential is read from an environment variable, stored encrypted, and
-  shown masked.
-- The destination must be a public `https://` or `http://` URL; private,
-  loopback and link-local addresses are refused, including ones a hostname
-  resolves to later.
-- `health` shows the queue, delivered and failed counts and the last error.
-  Lines a destination keeps refusing are retried and then dead-lettered, so a
-  broken drain never holds up your app.
-- Drains follow your current plan. The plan's limits apply when you create a
-  drain and again when logs are delivered: if you move to a plan with fewer
-  drains (or to Free, which has none), your oldest enabled drains keep
-  delivering up to the new limits and the rest pause, with `health` showing
-  them as `inactive`. A company app's drains follow the organization's plan
-  once the organization pays for its apps. Disable or delete drains to choose
-  which ones deliver; upgrading resumes them all. You can list, read, disable
-  and delete drains on every plan; creating, enabling or changing one needs a
-  plan that includes drains.
-- Many destinations (Sumo Logic and Loggly, for example) put their ingestion
-  token in the URL, so only whoever may change a drain sees its full URL: you
-  in a browser session or with an `admin` or `deploy:write` key, and on a
-  company app the organization's owners and admins. Everyone else (viewers,
-  developers, `apps:read` keys) sees the destination without its path and
-  query, as `https://collectors.example.com/***`.
+What a drain sends, how it retries, its health and the limits per plan are in
+[Send logs to another service](logs-drains.md).
 
 ## Limits
 
@@ -262,6 +225,6 @@ gregale logs drain health my-api <drain-id>
 - Each instance can write a limited amount of log output per UTC hour:
   Free 16 MiB, Hobby 64 MiB, Pro 256 MiB, Scale 1 GiB. Past it, Gregale
   writes one line saying so and drops the rest of the hour's output.
-- A log drain delivers at most 1 MiB of lines a second (bursts to 4 MiB);
-  lines past that are dropped and counted in `health`.
+- A log drain delivers at most 1 MiB of lines a second; see
+  [drain limits](logs-drains.md#drains-per-plan).
 - Logs have no separate charge. Bytes a drain delivers count toward the app's monthly egress, like the app's own traffic ([plans](plans.md#what-each-limit-means)).
