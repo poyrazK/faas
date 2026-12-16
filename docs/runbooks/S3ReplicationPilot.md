@@ -320,7 +320,15 @@ read more findings. Policy `status` includes the latest source audit summary.
 
 Prometheus alerts after five minutes of confirmed gaps on an enabled policy
 after backfill enumeration. A gap remains visible across audit segments until
-a newer completed segment covers that key with conclusive evidence.
+a newer completed segment covers that key with conclusive evidence. The
+following command lists outstanding findings and their replay audit IDs.
+
+```sh
+./s3-bucket-replicator source-audit --policy POLICY_UUID --open-gaps
+```
+
+The list includes findings from earlier audit segments. Pass the returned
+`next_after` value with `--after KEY` to continue.
 
 ### Schedule source coverage audits
 
@@ -347,8 +355,11 @@ Disable source scheduling with
 
 Give the source worker's database role SELECT and UPDATE on
 `object_replication_source_audit_schedules` in addition to the permissions
-for manual source audits. The role that configures the schedule also
-needs INSERT on that table.
+for manual source audits. Give manual and scheduled source audit writers
+SELECT, INSERT, UPDATE, and DELETE on `object_replication_source_open_gaps`
+table, which they update when an audit closes. Operators who only list open gaps
+need SELECT on that table. The role that configures the schedule also needs
+INSERT on the schedules table.
 
 The freshness deadline is one interval after the latest of schedule
 configuration, backfill completion, and the most recent eligible source
@@ -359,8 +370,9 @@ last completed coverage scan. Use the policy's `source_audit` and
 
 ### Replay confirmed source gaps
 
-Use the ID from a completed source audit to preview a batch of confirmed gaps.
-Add `--apply` to enqueue eligible versions in the normal copy queue.
+Use a finding's `audit_id` from `source-audit --open-gaps` to preview a batch
+of confirmed gaps from that completed audit. Add `--apply` to enqueue eligible
+versions in the normal copy queue.
 
 ```sh
 ./s3-bucket-replicator source-replay --policy POLICY_UUID --audit-id AUDIT_UUID --limit 25
@@ -736,7 +748,8 @@ role with SELECT access to `object_buckets`, `object_replication_policies`,
 `object_replication_audit_schedules`, `object_replication_source_audits`,
 `object_replication_source_audit_schedules`, `object_replication_scrubs`, and
 `object_replication_scrub_schedules`. Set `GREGALE_REPLICATION_DATABASE_URL` for that process to the read-only role's
-connection string.
+connection string. Scrapes use the gap count saved with the completed audit.
+The exporter role needs access only to the listed tables.
 
 If the copy worker uses explicit table grants, give its role SELECT, INSERT,
 and UPDATE access to `object_replication_repair_observations`. Repair completion

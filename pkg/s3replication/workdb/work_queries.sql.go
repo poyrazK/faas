@@ -20,6 +20,9 @@ WITH next AS (
           SELECT 1 FROM object_replication_repairs r
           WHERE r.policy_id=w.policy_id AND r.object_key=w.object_key AND r.state IN ('pending','blocked')
             AND w.upload_id IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL
+            AND NOT (r.state='blocked' AND r.error_code='multipart_unsupported'
+                     AND r.source_version_id<>w.source_version_id AND r.upload_id IS NULL
+                     AND r.multipart_checkpoint IS NULL AND r.multipart_corruption_checkpoint IS NULL)
       )
       AND NOT EXISTS (
           SELECT 1 FROM object_replication_work x

@@ -154,6 +154,14 @@ WHERE r.id=sqlc.arg(id)::text::uuid AND r.policy_id=sqlc.arg(policy_id)::text::u
   AND h.target_version_id=r.missing_target_version_id AND h.target_etag IS NOT NULL
   AND (r.scrub_id IS NULL OR h.target_etag=r.corruption_target_etag);
 
+-- name: SupersedeUnsupportedReplicationRepair :exec
+UPDATE object_replication_repairs
+SET state='superseded',error_code='',finished_at=now()
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=sqlc.arg(object_key)::text
+  AND source_version_id<>sqlc.arg(replacement_version)::text::uuid
+  AND state='blocked' AND error_code='multipart_unsupported' AND upload_id IS NULL
+  AND multipart_checkpoint IS NULL AND multipart_corruption_checkpoint IS NULL;
+
 -- name: RetryBlockedReplicationRepair :execrows
 UPDATE object_replication_repairs
 SET state='pending', available_at=CASE WHEN multipart_size_bytes IS NULL AND scrub_id IS NULL THEN now() ELSE available_at END,

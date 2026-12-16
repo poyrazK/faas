@@ -94,3 +94,37 @@ func (s Store) SourceAuditReport(ctx context.Context, policyID, auditID, after s
 	}
 	return report, tx.Commit(ctx)
 }
+
+type SourceOpenGap struct {
+	Key             string `json:"key"`
+	SourceVersionID string `json:"source_version_id"`
+	AuditID         string `json:"audit_id"`
+}
+
+type SourceOpenGapReport struct {
+	PolicyID  string          `json:"policy_id"`
+	Findings  []SourceOpenGap `json:"findings"`
+	NextAfter string          `json:"next_after,omitempty"`
+}
+
+// SourceOpenGaps lists unresolved findings with the completed audit IDs needed for replay.
+func (s Store) SourceOpenGaps(ctx context.Context, policyID, after string) (SourceOpenGapReport, error) {
+	if after != "" && !validListedSourceKey(after) {
+		return SourceOpenGapReport{}, errors.New("invalid source gap continuation key")
+	}
+	rows, err := workdb.New().ListReplicationSourceOpenGaps(ctx, s.Pool, workdb.ListReplicationSourceOpenGapsParams{
+		PolicyID: policyID, AfterKey: after, PageSize: auditReportPageSize + 1,
+	})
+	if err != nil {
+		return SourceOpenGapReport{}, err
+	}
+	report := SourceOpenGapReport{PolicyID: policyID, Findings: make([]SourceOpenGap, 0, min(len(rows), auditReportPageSize))}
+	if len(rows) > auditReportPageSize {
+		rows = rows[:auditReportPageSize]
+		report.NextAfter = rows[len(rows)-1].ObjectKey
+	}
+	for _, row := range rows {
+		report.Findings = append(report.Findings, SourceOpenGap{Key: row.ObjectKey, SourceVersionID: row.SourceVersionID, AuditID: row.AuditID})
+	}
+	return report, nil
+}

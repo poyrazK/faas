@@ -151,7 +151,36 @@ func auditPlacement() (s3replication.APIPlacement, error) {
 	return s3replication.APIPlacement{Client: api.NewClient(base, token)}, nil
 }
 
-func runSourceAudit(ctx context.Context, store s3replication.Store, policyID string, flags auditFlags) error {
+type sourceAuditFlags struct {
+	auditFlags
+	openGaps bool
+}
+
+func (a *sourceAuditFlags) register(flags *flag.FlagSet) {
+	a.auditFlags.register(flags)
+	flags.BoolVar(&a.openGaps, "open-gaps", false, "list unresolved source gaps and their replay audit IDs")
+}
+
+func (a sourceAuditFlags) validate(flags *flag.FlagSet) error {
+	if a.openGaps {
+		if a.once || a.scheduled || a.report || a.id != "" {
+			return errors.New("--open-gaps accepts --policy and --after")
+		}
+		a.after = ""
+	}
+	return a.auditFlags.validate(flags)
+}
+
+func runSourceAudit(ctx context.Context, store s3replication.Store, policyID string, flags sourceAuditFlags) error {
+	if flags.openGaps {
+		report, err := store.SourceOpenGaps(ctx, policyID, flags.after)
+		if err != nil {
+			return err
+		}
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	}
 	auditID := flags.id
 	if !flags.report {
 		placement, err := auditPlacement()
@@ -160,7 +189,7 @@ func runSourceAudit(ctx context.Context, store s3replication.Store, policyID str
 		}
 		runner := s3replication.SourceAuditRunner{Store: store, Placement: placement}
 		if flags.scheduled {
-			return runScheduledAudits(ctx, runner.RunScheduled, policyID, flags)
+			return runScheduledAudits(ctx, runner.RunScheduled, policyID, flags.auditFlags)
 		}
 		auditID, err = runner.Start(ctx, policyID)
 		if err != nil {

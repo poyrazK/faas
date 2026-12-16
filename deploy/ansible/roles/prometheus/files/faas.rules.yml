@@ -11636,7 +11636,7 @@ groups:
           family: s3_replication
         annotations:
           summary: "S3 replication policy {{ $labels.policy_id }} has source coverage gaps"
-          description: "The last completed source audit found current versions without a matching replica head or actionable copy work. Review the source audit report."
+          description: "Completed source audits found unresolved versions without a matching replica head or actionable copy work. Run source-audit --open-gaps to find their replay audit IDs."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/S3ReplicationPilot.md#audit-source-coverage"
 
       - alert: FaasS3ReplicationScrubOverdue

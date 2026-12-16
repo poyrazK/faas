@@ -43,7 +43,7 @@ var (
 	metricSourceAuditAfterBackfill = replicationMetric("source_audit_after_backfill", "Whether the last completed source coverage audit started after backfill enumeration")
 	metricSourceAuditScheduled     = replicationMetric("source_audit_schedule_enabled", "Whether a source coverage audit cadence is configured")
 	metricSourceAuditDeadline      = replicationMetric("source_audit_freshness_deadline_timestamp_seconds", "Deadline for a fresh source coverage audit, or zero when waiting for backfill or disabled")
-	metricSourceAuditKeys          = replicationMetric("source_audit_keys", "Current source keys by coverage state from the last completed source audit", "state")
+	metricSourceAuditKeys          = replicationMetric("source_audit_keys", "Source keys by coverage state from the last completed audit, including unresolved gaps from earlier audits", "state")
 	metricScrubCompleted           = replicationMetric("scrub_last_completed_timestamp_seconds", "Last completed replica checksum scrub, or zero")
 	metricScrubBytes               = replicationMetric("scrub_bytes_read", "Bytes read during the last completed replica checksum scrub")
 	metricScrubObjects             = replicationMetric("scrub_objects", "Replica objects by outcome from the last completed checksum scrub", "outcome")

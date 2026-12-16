@@ -260,6 +260,9 @@ WITH queue AS (
                 SELECT 1 FROM object_replication_repairs r
                 WHERE r.policy_id=w.policy_id AND r.object_key=w.object_key AND r.state IN ('pending','blocked')
                   AND w.upload_id IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL
+                  AND NOT (r.state='blocked' AND r.error_code='multipart_unsupported'
+                           AND r.source_version_id<>w.source_version_id AND r.upload_id IS NULL
+                           AND r.multipart_checkpoint IS NULL AND r.multipart_corruption_checkpoint IS NULL)
              ) THEN 'key_wait'
              WHEN EXISTS (
                 SELECT 1 FROM object_replication_work x
@@ -406,7 +409,7 @@ const replicationMetricSourceAudits = `-- name: ReplicationMetricSourceAudits :m
 SELECT p.id::text AS policy_id, c.completed_at, coalesce(s.interval_seconds,0)::int AS interval_seconds,
        coalesce(c.started_at>=b.completed_at,false)::boolean AS after_backfill,
        coalesce(c.replicated,0)::bigint AS replicated, coalesce(c.queued,0)::bigint AS queued,
-       coalesce(c.blocked,0)::bigint AS blocked, open_gaps.count AS gaps,
+       coalesce(c.blocked,0)::bigint AS blocked, coalesce(c.open_gaps,0)::bigint AS gaps,
        coalesce(c.deferred,0)::bigint AS deferred, coalesce(c.unverified,0)::bigint AS unverified,
        coalesce(c.current_skipped,0)::bigint AS current_skipped,
        (CASE WHEN s.interval_seconds>0 AND b.completed_at IS NOT NULL THEN
@@ -422,32 +425,11 @@ FROM object_replication_policies p
 LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
 LEFT JOIN object_replication_source_audit_schedules s ON s.policy_id=p.id
 LEFT JOIN LATERAL (
-    SELECT started_at,completed_at,replicated,queued,blocked,deferred,unverified,current_skipped
+    SELECT started_at,completed_at,replicated,queued,blocked,open_gaps,deferred,unverified,current_skipped
     FROM object_replication_source_audits
     WHERE policy_id=p.id AND completed_at IS NOT NULL
     ORDER BY started_at DESC,id DESC LIMIT 1
 ) c ON true
-CROSS JOIN LATERAL (
-    -- A later, completed window supersedes a gap only inside its observed
-    -- key range and only if it did not defer or fail to verify that key.
-    SELECT count(DISTINCT f.object_key)::bigint AS count
-    FROM object_replication_source_audits a
-    JOIN object_replication_source_audit_findings f ON f.audit_id=a.id AND f.code='gap'
-    WHERE a.policy_id=p.id AND a.completed_at IS NOT NULL
-      AND (b.completed_at IS NULL OR c.started_at<b.completed_at OR a.started_at>=b.completed_at)
-      AND NOT EXISTS (
-          SELECT 1 FROM object_replication_source_audits newer
-          WHERE newer.policy_id=a.policy_id AND newer.completed_at IS NOT NULL
-            AND (newer.started_at,newer.id)>(a.started_at,a.id)
-            AND f.object_key COLLATE "C">coalesce(newer.start_after_key,CASE WHEN NOT newer.continued THEN '' END) COLLATE "C"
-            AND (newer.key_marker='' AND NOT newer.interrupted
-                 OR f.object_key COLLATE "C"<=newer.last_reviewed_key COLLATE "C")
-            AND NOT EXISTS (
-                SELECT 1 FROM object_replication_source_audit_findings n
-                WHERE n.audit_id=newer.id AND n.object_key=f.object_key AND n.code IN ('deferred','unverified')
-            )
-      )
-) open_gaps
 WHERE $1::text='' OR p.id=NULLIF($1::text,'')::uuid
 `
 

@@ -2,6 +2,7 @@ package s3replication
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -130,5 +131,54 @@ WHERE r.id=$1`, job.ID).Scan(&uploadID, &guardedNative)
 	clean := runScrub()
 	if clean.Verified != 1 || clean.Mismatches != 0 || len(clean.Findings) != 0 {
 		t.Fatalf("follow-up scrub did not verify the recovered multipart version: %+v", clean)
+	}
+}
+
+func TestUnsupportedMultipartRepairYieldsToVerifiedReplacement(t *testing.T) {
+	store, f, placement, req, original, source := prepareMissingReplica(t)
+	ctx := t.Context()
+	job, err := (RepairRunner{Store: store, Placement: placement}).Plan(ctx, req, true)
+	if err != nil || job.State != "pending" {
+		t.Fatalf("missing replica repair was not queued: %+v, %v", job, err)
+	}
+
+	// Re-create a blocked repair with a preparation still awaiting
+	// reconciliation. Its destination must continue to fence the key.
+	mustExec(t, store.Pool, `
+UPDATE object_replication_repairs
+SET state='blocked',error_code='multipart_unsupported',size_bytes=0,available_at='infinity',
+    multipart_size_bytes=$2,multipart_available_at=now(),multipart_checkpoint='{"preparing":{}}'
+WHERE id=$1`, job.ID, singlePutLimit+1)
+
+	// A newer source can replace the recorded destination when it still
+	// holds the fenced version, as with a checksum repair.
+	f.mu.Lock()
+	f.buckets[f.policy.TargetBucket][req.Key] = []fixtureObject{
+		{version: original, data: []byte("original replica payload")},
+	}
+	f.mu.Unlock()
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: f.policy}
+	replacement, err := seed.put(ctx, req.Key, source.ETag, strings.NewReader("replacement"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := Worker{Store: store, Placement: placement}
+	if worked, err := worker.RunOnce(ctx, req.PolicyID); err != nil || worked {
+		t.Fatalf("an unresolved preparation must fence the replacement: %t, %v", worked, err)
+	}
+	mustExec(t, store.Pool, "UPDATE object_replication_repairs SET multipart_checkpoint=NULL WHERE id=$1", job.ID)
+	metrics := scrapeReplication(t, NewMetricsHandler(store), f.policy)
+	if got := metrics.value(t, "queue_items", "origin", "live", "state", "ready"); got != 1 {
+		t.Fatalf("unadmitted unsupported repair still fences queue metrics: %v", got)
+	}
+	runRepairTestWorker(t, worker, req.PolicyID)
+	var state, sourceVersion string
+	err = store.Pool.QueryRow(ctx, `
+SELECT r.state,h.source_version_id::text
+FROM object_replication_repairs r
+JOIN object_replication_heads h ON h.policy_id=r.policy_id AND h.object_key=r.object_key
+WHERE r.id=$1`, job.ID).Scan(&state, &sourceVersion)
+	if err != nil || state != "superseded" || sourceVersion != replacement.ID {
+		t.Fatalf("verified replacement did not retire the unsupported repair: %s, %s, %v", state, sourceVersion, err)
 	}
 }

@@ -60,7 +60,7 @@ func (r SourceAuditRunner) RunPage(ctx context.Context, policyID, auditID string
 		}
 		// Publish the saved observations even if the provider fails on
 		// the page that would have closed the window.
-		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), auditPageTimeout)
 		defer finishCancel()
 		rows, finishErr := q.FinishExpiredReplicationSourceAudit(finishCtx, pool, workdb.FinishExpiredReplicationSourceAuditParams{
 			PolicyID: policyID, AuditID: auditID, ExpectedPages: scan.Pages, WindowSeconds: int32(sourceAuditWindow / time.Second),

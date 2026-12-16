@@ -1255,3 +1255,23 @@ func (q *Queries) SaveReplicationRepairMultipartProgress(ctx context.Context, db
 	}
 	return result.RowsAffected(), nil
 }
+
+const supersedeUnsupportedReplicationRepair = `-- name: SupersedeUnsupportedReplicationRepair :exec
+UPDATE object_replication_repairs
+SET state='superseded',error_code='',finished_at=now()
+WHERE policy_id=$1::text::uuid AND object_key=$2::text
+  AND source_version_id<>$3::text::uuid
+  AND state='blocked' AND error_code='multipart_unsupported' AND upload_id IS NULL
+  AND multipart_checkpoint IS NULL AND multipart_corruption_checkpoint IS NULL
+`
+
+type SupersedeUnsupportedReplicationRepairParams struct {
+	PolicyID           string
+	ObjectKey          string
+	ReplacementVersion string
+}
+
+func (q *Queries) SupersedeUnsupportedReplicationRepair(ctx context.Context, db DBTX, arg SupersedeUnsupportedReplicationRepairParams) error {
+	_, err := db.Exec(ctx, supersedeUnsupportedReplicationRepair, arg.PolicyID, arg.ObjectKey, arg.ReplacementVersion)
+	return err
+}

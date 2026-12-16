@@ -15172,6 +15172,7 @@
       "interrupted",
       "key_marker",
       "last_reviewed_key",
+      "open_gaps",
       "pages",
       "policy_id",
       "queued",
@@ -15181,6 +15182,17 @@
       "unverified",
       "version_marker",
       "versions_scanned"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "object_replication_source_open_gaps",
+    "columns": [
+      "audit_id",
+      "audit_started_at",
+      "object_key",
+      "policy_id",
+      "source_version_id"
     ],
     "kind": "operational"
   },

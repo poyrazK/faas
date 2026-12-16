@@ -13185,6 +13185,7 @@ type ObjectReplicationSourceAudit struct {
 	Continued       bool
 	StartAfterKey   pgtype.Text
 	Interrupted     bool
+	OpenGaps        int64
 }
 
 type ObjectReplicationSourceAuditBoundary struct {
@@ -13206,6 +13207,14 @@ type ObjectReplicationSourceAuditSchedule struct {
 	ConfiguredAt    pgtype.Timestamptz
 	LeaseToken      pgtype.UUID
 	LeaseUntil      pgtype.Timestamptz
+}
+
+type ObjectReplicationSourceOpenGap struct {
+	PolicyID        pgtype.UUID
+	ObjectKey       string
+	AuditID         pgtype.UUID
+	SourceVersionID pgtype.UUID
+	AuditStartedAt  pgtype.Timestamptz
 }
 
 type ObjectReplicationWork struct {

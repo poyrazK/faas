@@ -354,6 +354,11 @@ func TestPartialSourceAuditKeepsUnresolvedGapsVisible(t *testing.T) {
 	if got := secondMetrics.value(t, "source_audit_keys", "state", "gap"); got != 1 {
 		t.Fatalf("continuation exported %v gaps even though the earlier key still has an eligible replay", got)
 	}
+	open, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	want := SourceOpenGap{Key: first.Findings[0].Key, SourceVersionID: first.Findings[0].SourceVersionID, AuditID: id}
+	if err != nil || len(open.Findings) != 1 || open.Findings[0] != want || open.NextAfter != "" {
+		t.Fatalf("open gap report lost the original replay audit: %+v, %v", open, err)
+	}
 	if _, err := (SourceReplayRunner{Store: store, Placement: placement}).PlanBatch(ctx,
 		SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, true); err != nil {
 		t.Fatal(err)
@@ -369,6 +374,10 @@ func TestPartialSourceAuditKeepsUnresolvedGapsVisible(t *testing.T) {
 	}
 	if got := scrapeReplication(t, NewMetricsHandler(store), policy).value(t, "source_audit_keys", "state", "gap"); got != 0 {
 		t.Fatalf("conclusively rechecked gap is still exported: %v", got)
+	}
+	open, err = store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(open.Findings) != 0 {
+		t.Fatalf("open gap report retained the resolved finding: %+v, %v", open, err)
 	}
 }
 

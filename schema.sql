@@ -8573,6 +8573,22 @@ $$;
 
 
 --
+-- Name: checkpoint_replication_source_gaps(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.checkpoint_replication_source_gaps() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM publish_replication_source_gaps(NEW);
+    SELECT count(*) INTO NEW.open_gaps
+    FROM object_replication_source_open_gaps g WHERE g.policy_id=NEW.policy_id;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: clear_cron_clone_pause(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30780,6 +30796,88 @@ BEGIN
         jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
         NULL, 'app:' || OLD.app_id::text);
     RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: object_replication_source_audits; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.object_replication_source_audits (
+    id uuid NOT NULL,
+    policy_id uuid NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    key_marker text DEFAULT ''::text NOT NULL,
+    version_marker text DEFAULT ''::text NOT NULL,
+    last_reviewed_key text DEFAULT ''::text NOT NULL,
+    pages bigint DEFAULT 0 NOT NULL,
+    versions_scanned bigint DEFAULT 0 NOT NULL,
+    current_skipped bigint DEFAULT 0 NOT NULL,
+    replicated bigint DEFAULT 0 NOT NULL,
+    queued bigint DEFAULT 0 NOT NULL,
+    blocked bigint DEFAULT 0 NOT NULL,
+    gaps bigint DEFAULT 0 NOT NULL,
+    deferred bigint DEFAULT 0 NOT NULL,
+    unverified bigint DEFAULT 0 NOT NULL,
+    continued boolean DEFAULT false NOT NULL,
+    start_after_key text,
+    interrupted boolean DEFAULT false NOT NULL,
+    open_gaps bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT object_replication_source_audits_blocked_check CHECK ((blocked >= 0)),
+    CONSTRAINT object_replication_source_audits_check CHECK (((key_marker <> ''::text) OR (version_marker = ''::text))),
+    CONSTRAINT object_replication_source_audits_current_skipped_check CHECK ((current_skipped >= 0)),
+    CONSTRAINT object_replication_source_audits_deferred_check CHECK ((deferred >= 0)),
+    CONSTRAINT object_replication_source_audits_gaps_check CHECK ((gaps >= 0)),
+    CONSTRAINT object_replication_source_audits_open_gaps_check CHECK ((open_gaps >= 0)),
+    CONSTRAINT object_replication_source_audits_pages_check CHECK ((pages >= 0)),
+    CONSTRAINT object_replication_source_audits_queued_check CHECK ((queued >= 0)),
+    CONSTRAINT object_replication_source_audits_replicated_check CHECK ((replicated >= 0)),
+    CONSTRAINT object_replication_source_audits_unverified_check CHECK ((unverified >= 0)),
+    CONSTRAINT object_replication_source_audits_versions_scanned_check CHECK ((versions_scanned >= 0))
+);
+
+
+--
+-- Name: publish_replication_source_gaps(public.object_replication_source_audits); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_replication_source_gaps(scan public.object_replication_source_audits) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    lower_key text := coalesce(scan.start_after_key, CASE WHEN NOT scan.continued THEN '' END);
+    backfill_completed_at timestamptz;
+BEGIN
+    SELECT b.completed_at INTO backfill_completed_at
+    FROM object_replication_backfills b WHERE b.policy_id=scan.policy_id;
+
+    -- Once a post-backfill audit publishes, only observations from that
+    -- phase are eligible for the coverage alert.
+    IF scan.started_at>=backfill_completed_at THEN
+        DELETE FROM object_replication_source_open_gaps g
+        WHERE g.policy_id=scan.policy_id AND g.audit_started_at<backfill_completed_at;
+    END IF;
+
+    -- A bounded segment can retire a finding only inside its observed
+    -- range. Recorded deferred and unverified results leave it open.
+    DELETE FROM object_replication_source_open_gaps g
+    WHERE g.policy_id=scan.policy_id AND g.object_key>lower_key COLLATE "C"
+      AND (scan.key_marker='' AND NOT scan.interrupted OR g.object_key<=scan.last_reviewed_key COLLATE "C")
+      AND NOT EXISTS (
+          SELECT 1 FROM object_replication_source_audit_findings f
+          WHERE f.audit_id=scan.id AND f.object_key=g.object_key
+      );
+
+    INSERT INTO object_replication_source_open_gaps
+        (policy_id,object_key,audit_id,source_version_id,audit_started_at)
+    SELECT scan.policy_id,f.object_key,scan.id,f.source_version_id,scan.started_at
+    FROM object_replication_source_audit_findings f
+    WHERE f.audit_id=scan.id AND f.code='gap'
+    ON CONFLICT (policy_id,object_key) DO UPDATE
+    SET audit_id=excluded.audit_id,source_version_id=excluded.source_version_id,audit_started_at=excluded.audit_started_at;
+
 END;
 $$;
 
@@ -61801,39 +61899,15 @@ CREATE TABLE public.object_replication_source_audit_schedules (
 
 
 --
--- Name: object_replication_source_audits; Type: TABLE; Schema: public; Owner: -
+-- Name: object_replication_source_open_gaps; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.object_replication_source_audits (
-    id uuid NOT NULL,
+CREATE TABLE public.object_replication_source_open_gaps (
     policy_id uuid NOT NULL,
-    started_at timestamp with time zone DEFAULT now() NOT NULL,
-    completed_at timestamp with time zone,
-    key_marker text DEFAULT ''::text NOT NULL,
-    version_marker text DEFAULT ''::text NOT NULL,
-    last_reviewed_key text DEFAULT ''::text NOT NULL,
-    pages bigint DEFAULT 0 NOT NULL,
-    versions_scanned bigint DEFAULT 0 NOT NULL,
-    current_skipped bigint DEFAULT 0 NOT NULL,
-    replicated bigint DEFAULT 0 NOT NULL,
-    queued bigint DEFAULT 0 NOT NULL,
-    blocked bigint DEFAULT 0 NOT NULL,
-    gaps bigint DEFAULT 0 NOT NULL,
-    deferred bigint DEFAULT 0 NOT NULL,
-    unverified bigint DEFAULT 0 NOT NULL,
-    continued boolean DEFAULT false NOT NULL,
-    start_after_key text,
-    interrupted boolean DEFAULT false NOT NULL,
-    CONSTRAINT object_replication_source_audits_blocked_check CHECK ((blocked >= 0)),
-    CONSTRAINT object_replication_source_audits_check CHECK (((key_marker <> ''::text) OR (version_marker = ''::text))),
-    CONSTRAINT object_replication_source_audits_current_skipped_check CHECK ((current_skipped >= 0)),
-    CONSTRAINT object_replication_source_audits_deferred_check CHECK ((deferred >= 0)),
-    CONSTRAINT object_replication_source_audits_gaps_check CHECK ((gaps >= 0)),
-    CONSTRAINT object_replication_source_audits_pages_check CHECK ((pages >= 0)),
-    CONSTRAINT object_replication_source_audits_queued_check CHECK ((queued >= 0)),
-    CONSTRAINT object_replication_source_audits_replicated_check CHECK ((replicated >= 0)),
-    CONSTRAINT object_replication_source_audits_unverified_check CHECK ((unverified >= 0)),
-    CONSTRAINT object_replication_source_audits_versions_scanned_check CHECK ((versions_scanned >= 0))
+    object_key text NOT NULL COLLATE pg_catalog."C",
+    audit_id uuid NOT NULL,
+    source_version_id uuid NOT NULL,
+    audit_started_at timestamp with time zone NOT NULL
 );
 
 
@@ -89127,6 +89201,14 @@ ALTER TABLE ONLY public.object_replication_source_audits
 
 
 --
+-- Name: object_replication_source_open_gaps object_replication_source_open_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_replication_source_open_gaps
+    ADD CONSTRAINT object_replication_source_open_gaps_pkey PRIMARY KEY (policy_id, object_key);
+
+
+--
 -- Name: object_replication_work object_replication_work_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -105186,6 +105268,20 @@ CREATE INDEX object_replication_source_audit_latest_idx ON public.object_replica
 
 
 --
+-- Name: object_replication_source_open_gaps_finding_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_replication_source_open_gaps_finding_idx ON public.object_replication_source_open_gaps USING btree (audit_id, object_key);
+
+
+--
+-- Name: object_replication_source_open_gaps_phase_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX object_replication_source_open_gaps_phase_idx ON public.object_replication_source_open_gaps USING btree (policy_id, audit_started_at);
+
+
+--
 -- Name: object_s3_copy_source_epochs_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -117188,6 +117284,13 @@ CREATE TRIGGER object_replication_observe AFTER UPDATE OF state, attempts ON pub
 --
 
 CREATE TRIGGER object_replication_repair_observe AFTER UPDATE OF state ON public.object_replication_repairs FOR EACH ROW WHEN (((new.state = 'completed'::text) AND (new.state <> old.state) AND (new.finished_at IS NOT NULL))) EXECUTE FUNCTION public.observe_object_replication_repair();
+
+
+--
+-- Name: object_replication_source_audits object_replication_source_publish_open_gaps; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER object_replication_source_publish_open_gaps BEFORE UPDATE OF completed_at ON public.object_replication_source_audits FOR EACH ROW WHEN (((old.completed_at IS NULL) AND (new.completed_at IS NOT NULL))) EXECUTE FUNCTION public.checkpoint_replication_source_gaps();
 
 
 --
@@ -132288,6 +132391,22 @@ ALTER TABLE ONLY public.object_replication_source_audit_schedules
 
 ALTER TABLE ONLY public.object_replication_source_audits
     ADD CONSTRAINT object_replication_source_audits_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.object_replication_policies(id) ON DELETE CASCADE;
+
+
+--
+-- Name: object_replication_source_open_gaps object_replication_source_open_gaps_audit_id_object_key_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_replication_source_open_gaps
+    ADD CONSTRAINT object_replication_source_open_gaps_audit_id_object_key_fkey FOREIGN KEY (audit_id, object_key) REFERENCES public.object_replication_source_audit_findings(audit_id, object_key);
+
+
+--
+-- Name: object_replication_source_open_gaps object_replication_source_open_gaps_policy_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.object_replication_source_open_gaps
+    ADD CONSTRAINT object_replication_source_open_gaps_policy_id_fkey FOREIGN KEY (policy_id) REFERENCES public.object_replication_policies(id) ON DELETE CASCADE;
 
 
 --

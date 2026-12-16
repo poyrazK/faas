@@ -340,6 +340,11 @@ SET source_version_id=excluded.source_version_id,target_version_id=excluded.targ
 		}); err != nil {
 			return err
 		}
+		if err := q.SupersedeUnsupportedReplicationRepair(ctx, tx, workdb.SupersedeUnsupportedReplicationRepairParams{
+			PolicyID: w.ID, ObjectKey: w.Key, ReplacementVersion: w.SourceVersion,
+		}); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

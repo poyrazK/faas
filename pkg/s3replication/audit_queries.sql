@@ -226,6 +226,12 @@ FROM object_replication_source_audit_findings
 WHERE audit_id=sqlc.arg(audit_id)::text::uuid AND object_key>sqlc.arg(after_key)::text
 ORDER BY object_key LIMIT sqlc.arg(page_size)::int;
 
+-- name: ListReplicationSourceOpenGaps :many
+SELECT g.object_key,g.audit_id::text AS audit_id,g.source_version_id::text AS source_version_id
+FROM object_replication_source_open_gaps g
+WHERE g.policy_id=sqlc.arg(policy_id)::text::uuid AND g.object_key>sqlc.arg(after_key)::text COLLATE "C"
+ORDER BY g.object_key LIMIT sqlc.arg(page_size)::int;
+
 -- name: ListReplicationSourceReplayGaps :many
 SELECT object_key,source_version_id::text AS source_version_id
 FROM object_replication_source_audit_findings

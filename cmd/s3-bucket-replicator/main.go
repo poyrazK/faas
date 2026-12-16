@@ -53,7 +53,7 @@ func run(ctx context.Context, args []string) error {
 	var scratch string
 	var workID int64
 	var audit auditFlags
-	var sourceAudit auditFlags
+	var sourceAudit sourceAuditFlags
 	var sourceReplay sourceReplayFlags
 	var scrub scrubFlags
 	var scrubSchedule scrubScheduleFlags
