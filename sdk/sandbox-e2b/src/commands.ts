@@ -37,7 +37,7 @@ export type ProcessInfo = { pid: number; tag?: string; cmd: string; args: string
 export type { CommandResult };
 
 type ExecResponse = { stdout: string; stderr: string; exit_code: number; timed_out?: boolean; killed?: boolean; output_truncated?: boolean; wall_time_s: number };
-type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number };
+type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number; signal?: number };
 
 /** A terminal's size. */
 export type PtySize = { cols: number; rows: number };
@@ -84,6 +84,7 @@ export class CommandHandle {
   #stdoutOffset = 0;
   #stderrOffset = 0;
   #exitCode?: number;
+  #signal?: number;
   #disconnected = false;
   #wait?: Promise<CommandResult>;
 
@@ -122,6 +123,11 @@ export class CommandHandle {
 
   get error(): string | undefined {
     return undefined;
+  }
+
+  /** Gregale only: the signal that ended the command, once it has ended by one. */
+  get signal(): number | undefined {
+    return this.#signal;
   }
 
   /** Waits for the command to end. A non-zero exit throws CommandExitError. */
@@ -173,7 +179,10 @@ export class CommandHandle {
         await this.#onStderr?.(stderr);
       }
       if (!out.running && !progressed) {
-        this.#exitCode = out.exit_code ?? 0;
+        if (out.signal) this.#signal = out.signal;
+        // A finished command always carries exit_code; without one, report
+        // the signal's code rather than a success.
+        this.#exitCode = out.exit_code ?? (out.signal ? 128 + out.signal : -1);
         return { exitCode: this.#exitCode, stdout: this.#stdout, stderr: this.#stderr };
       }
       if (this.#disconnected) return { exitCode: -1, stdout: this.#stdout, stderr: this.#stderr, error: 'disconnected' };
