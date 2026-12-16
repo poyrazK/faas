@@ -116,7 +116,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 			"manifest_version_id": old.ManifestVersionID},
 	})
 	bumpGuard()
-	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "frozen base of a resumable run") ||
+	if code, _, stderr := runBackupRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "frozen base of a resumable run") ||
 		len(fixture.backupDeletes) != 0 {
 		t.Fatalf("stale plan reached a backup deletion: %d %s %+v", code, stderr, fixture.backupDeletes)
 	}
@@ -129,7 +129,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	fixture.failArchivePut = archiveKey
 	fixture.failListForKey = "gregale-backups/" + cold.ID + "/"
 	fixture.interrupt = manifest
-	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
+	if code, _, stderr := runBackupRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "could not confirm deletion") {
 		t.Fatalf("expected the first apply to stop after the manifest delete: %d %s", code, stderr)
 	}
 	retirementKey := policy + "runs/" + old.RunID + "/version-retirement.json"
@@ -149,7 +149,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 		} `json:"outcomes"`
 	}
 	fixture.blocked = payload
-	code, stdout, stderr := runVersionedRetentionCLI(t, apply...)
+	code, stdout, stderr := runBackupRetentionCLI(t, apply...)
 	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 || !strings.Contains(stderr, "AccessDenied") ||
 		len(partial.Outcomes) != 1 || partial.Outcomes[0].VersionID != manifest.id ||
 		fixture.backupDeletes[manifest] != 1 || fixture.backupDeletes[payload] != 1 || len(data.entries[retirementKey]) == 0 {
@@ -166,7 +166,7 @@ func TestBucketBackupVersionedApplyResumesAfterManifestDeletion(t *testing.T) {
 	}
 	fixture.blocked = retentionVersionDelete{}
 	fixture.failJournalPut = journal + "progress/0000.json"
-	code, stdout, stderr = runVersionedRetentionCLI(t, apply...)
+	code, stdout, stderr = runBackupRetentionCLI(t, apply...)
 	if err := json.Unmarshal([]byte(stdout), &partial); err != nil || code == 0 || !strings.Contains(stderr, "AccessDenied") ||
 		len(partial.Outcomes) != 2 || partial.Outcomes[0].VersionID != manifest.id || partial.Outcomes[1].VersionID != payload.id {
 		t.Fatalf("failed batch checkpoint hid confirmed deletions: %d %s %s (%v)", code, stdout, stderr, err)
@@ -275,7 +275,7 @@ func TestBucketBackupVersionedApplyReportsConfirmedDeletionsOnJournalError(t *te
 
 	checkPartial := func(wantError string, wantKeys ...string) {
 		t.Helper()
-		code, stdout, stderr := runVersionedRetentionCLI(t, apply...)
+		code, stdout, stderr := runBackupRetentionCLI(t, apply...)
 		var result struct {
 			Outcomes []struct {
 				Key string `json:"key"`
@@ -296,7 +296,7 @@ func TestBucketBackupVersionedApplyReportsConfirmedDeletionsOnJournalError(t *te
 	checkPartial("AccessDenied", middle.ManifestKey, plan.Payloads[0].Key, second.Key)
 	fixture.failJournalRead = outcomeKey
 	checkPartial("ServiceUnavailable", plan.Payloads[0].Key)
-	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code != 0 {
+	if code, _, stderr := runBackupRetentionCLI(t, apply...); code != 0 {
 		t.Fatalf("could not resume the interrupted cleanup: %d %s", code, stderr)
 	}
 	for _, payload := range plan.Payloads {
@@ -348,7 +348,7 @@ func TestBucketBackupVersionedApplyRetiresLegacyNullVersions(t *testing.T) {
 
 	data.entries[expired] = bytes.Repeat([]byte("!"), len(payload))
 	versions[expired][0].body = data.entries[expired]
-	if code, _, stderr := runVersionedRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "reviewed checksum or size") ||
+	if code, _, stderr := runBackupRetentionCLI(t, apply...); code == 0 || !strings.Contains(stderr, "reviewed checksum or size") ||
 		fixture.backupDeletes[retentionVersionDelete{expired, "null"}] != 0 {
 		t.Fatalf("legacy cleanup accepted bytes that differ from the manifest: %d %s", code, stderr)
 	}
@@ -518,7 +518,7 @@ func retentionVersionApplyError(w http.ResponseWriter, status int, code string) 
 }
 
 // JSON problems are written directly to os.Stderr by the CLI.
-func runVersionedRetentionCLI(t *testing.T, args ...string) (int, string, string) {
+func runBackupRetentionCLI(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
 	output, err := os.CreateTemp(t.TempDir(), "stderr")
 	if err != nil {

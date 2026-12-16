@@ -272,7 +272,7 @@ func TestBucketBackupRetentionBatchesUnversionedPayloadRequests(t *testing.T) {
 	data.mu.Unlock()
 	apply := []string{"bucket", "backup", "retention-apply", path, "--timeout", "10s", "--json",
 		"--confirm", "--plan-sha256", plan.SHA256, "--confirm-legacy-writers-stopped"}
-	code, stdout, stderr = runCLI(t, apply...)
+	code, stdout, stderr = runBackupRetentionCLI(t, apply...)
 	var partial struct {
 		Outcomes []struct {
 			Key   string `json:"key"`
