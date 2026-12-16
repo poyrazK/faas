@@ -3,11 +3,11 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-ALTER TABLE release_database_switches ADD COLUMN release_promotion_epoch timestamptz;
+ALTER TABLE release_database_switches ADD COLUMN IF NOT EXISTS release_promotion_epoch timestamptz;
 
 -- The epoch changes when traffic leaves and later returns to the same revision.
 -- +goose StatementBegin
-CREATE FUNCTION database_switch_owns_release(uuid) RETURNS boolean
+CREATE OR REPLACE FUNCTION database_switch_owns_release(uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
     SELECT EXISTS (
         SELECT 1 FROM release_database_switches sw JOIN deployments d ON d.id = sw.target_deployment_id
@@ -21,7 +21,7 @@ $$;
 -- Old apid replicas may still run the previous claim query during an upgrade.
 -- Skip just the reserved switch so those replicas can keep working on legacy jobs.
 -- +goose StatementBegin
-CREATE FUNCTION guard_reserved_database_switch_lease() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_reserved_database_switch_lease() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
@@ -34,14 +34,14 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER guard_reserved_database_switch_lease
+CREATE OR REPLACE TRIGGER guard_reserved_database_switch_lease
     BEFORE UPDATE OF lease_token ON release_database_switches
     FOR EACH ROW EXECUTE FUNCTION guard_reserved_database_switch_lease();
 
 -- Catch a stale worker that acquired a lease before the migration. The
 -- upgraded worker writes the recovery activation in this same transaction.
 -- +goose StatementBegin
-CREATE FUNCTION guard_reserved_database_switch_activation() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_reserved_database_switch_activation() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
     recovery_activated_at timestamptz;
@@ -58,14 +58,14 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER guard_reserved_database_switch_activation
+CREATE OR REPLACE TRIGGER guard_reserved_database_switch_activation
     BEFORE UPDATE OF state ON managed_postgres_cutovers
     FOR EACH ROW EXECUTE FUNCTION guard_reserved_database_switch_activation();
 
 -- Older checked rollback workers replace the entire receipt. Reject their
 -- writes so any traffic changes made in the same transaction roll back.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_progressive_rollback() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_progressive_rollback() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF OLD.receipt->'progressive' = 'true'::jsonb
@@ -78,7 +78,7 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER preserve_progressive_rollback
+CREATE OR REPLACE TRIGGER preserve_progressive_rollback
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_progressive_rollback();
 

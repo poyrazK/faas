@@ -5726,8 +5726,8 @@ type DeploymentRollbackOperation struct {
 	UpdatedAt                   pgtype.Timestamptz
 	ProjectRollbackID           pgtype.UUID
 	ProductionVerifyAfter       pgtype.Timestamptz
-	ProgressiveRouteComparisons []byte
 	RollbackHealthAfter         pgtype.Timestamptz
+	ProgressiveRouteComparisons []byte
 }
 
 type DeploymentRolloutStage struct {
@@ -17323,6 +17323,7 @@ type ProjectRollbackHttpRecovery struct {
 	NextNotifyAt         pgtype.Timestamptz
 	PredecessorID        pgtype.UUID
 	TargetPercent        pgtype.Int4
+	GatewayBootAcks      []byte
 }
 
 type ProjectRollbackOperation struct {

@@ -20001,6 +20001,7 @@
       "expires_at",
       "first_success_at",
       "gateways_applied_at",
+      "gateway_boot_acks",
       "generation",
       "next_notify_at",
       "operation_id",

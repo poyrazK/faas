@@ -2,7 +2,7 @@
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE release_database_switch_recoveries ADD COLUMN release_review_hash text;
+ALTER TABLE release_database_switch_recoveries ADD COLUMN IF NOT EXISTS release_review_hash text;
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

@@ -14,18 +14,21 @@ import (
 var ErrProgressiveRollbackGatewaysUnavailable = errors.New("state: serving gateways must support progressive rollback")
 
 // Require a fresh report from the current boot of every serving gateway.
-// Lock the reports across the traffic commit so a concurrent replacement
-// cannot reset a gateway's capability between this check and publication.
+// Membership changes take the exclusive roster lock. Acquire the shared
+// lock in its own statement so the membership read sees any commit it waited
+// for. Report row locks also keep gateway boots stable through publication.
 func checkProgressiveRollbackGateways(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('gregale.progressive-gateway-roster.v1:' || 'compute_nodes'::regclass::oid::text, 0))`); err != nil {
+		return err
+	}
 	var ready bool
 	err := tx.QueryRow(ctx, `
 		WITH serving AS MATERIALIZED (
 			SELECT n.name FROM compute_nodes n WHERE `+projectRollbackServingGateway+`
-			ORDER BY n.name FOR SHARE
 		), capable AS MATERIALIZED (
 			SELECT o.node_name FROM serving n JOIN gateway_traffic_runtime_observations o ON o.node_name=n.name
 			WHERE o.progressive_rollback_boot=o.boot_id
-			  AND o.reported_at BETWEEN statement_timestamp()-$1::double precision*interval '1 second' AND statement_timestamp()
+			  AND o.reported_at BETWEEN clock_timestamp()-$1::double precision*interval '1 second' AND clock_timestamp()
 			ORDER BY o.node_name FOR SHARE OF o
 		)
 		SELECT EXISTS (SELECT 1 FROM serving)
@@ -47,7 +50,8 @@ func startProgressiveRollbackRouting(ctx context.Context, tx pgx.Tx, op api.Roll
 	err := tx.QueryRow(ctx, `
 		UPDATE project_rollback_http_recovery r
 		SET generation=nextval('deployment_route_generation_seq'),target_percent=$2,predecessor_id=$3,
-		    routing_committed_at=$4,acknowledged_gateways='{}',gateways_applied_at=NULL,first_success_at=NULL,
+		    routing_committed_at=$4,acknowledged_gateways='{}',gateway_boot_acks='{}'::jsonb,
+		    gateways_applied_at=NULL,first_success_at=NULL,
 		    expected_gateways=ARRAY(SELECT n.name FROM compute_nodes n WHERE `+projectRollbackServingGateway+` ORDER BY n.name),
 		    expires_at=clock_timestamp()+$5::double precision*interval '1 second',
 		    next_notify_at=clock_timestamp()+interval '10 seconds'
@@ -77,7 +81,9 @@ func readProgressiveRollbackRouting(ctx context.Context, q sqlc.DBTX, id string,
 	out := &api.RollbackRouting{Generation: generation}
 	err := q.QueryRow(ctx, `
 		WITH route AS (
-		    SELECT r.generation, r.acknowledged_gateways, r.gateways_applied_at, r.target_percent,
+		    SELECT r.generation, r.gateways_applied_at, r.target_percent,
+		           CASE WHEN r.target_percent=0 AND r.gateways_applied_at IS NOT NULL THEN r.acknowledged_gateways
+		                ELSE `+projectRollbackValidGatewayAcks+` END AS acknowledged_gateways,
 		           r.expires_at <= clock_timestamp() AS expired, `+rollbackHTTPRouteCurrent+` AS current,
 		           CASE WHEN r.gateways_applied_at IS NULL OR r.target_percent>0 THEN `+projectRollbackPendingGateways+`
 		                ELSE r.expected_gateways END AS expected

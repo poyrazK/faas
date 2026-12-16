@@ -1,7 +1,7 @@
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-ALTER TABLE app_rollback_protections ADD COLUMN undo_until timestamptz;
+ALTER TABLE app_rollback_protections ADD COLUMN IF NOT EXISTS undo_until timestamptz;
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION project_rollback_protects_artifact(key text) RETURNS boolean

@@ -12,7 +12,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func observeProjectRollbackRoute(ctx context.Context, pool *pgxpool.Pool, inv invalidator, raw, node string, log *slog.Logger) {
+func observeProjectRollbackRoute(ctx context.Context, pool *pgxpool.Pool, inv invalidator, raw, node string, session *trafficRuntimeSession, log *slog.Logger) {
 	route, err := db.ParseDeploymentRouteChangedPayload(raw)
 	if err != nil {
 		log.Warn("gatewayd: bad project rollback route notification", "err", err)
@@ -31,8 +31,20 @@ func observeProjectRollbackRoute(ctx context.Context, pool *pgxpool.Pool, inv in
 	}
 	store := state.NewPgStore(pool)
 	ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	expires, err := store.AcknowledgeProjectRollbackHTTPRoute(ackCtx, route, node)
-	cancel()
+	defer cancel()
+	var expires time.Time
+	if route.TargetPercent != nil {
+		if session == nil {
+			return
+		}
+		epoch, lost := session.current()
+		if lost || epoch.Generation == 0 {
+			return
+		}
+		expires, err = store.AcknowledgeProjectRollbackSplit(ackCtx, route, epoch)
+	} else {
+		expires, err = store.AcknowledgeProjectRollbackHTTPRoute(ackCtx, route, node)
+	}
 	if err != nil {
 		if !errors.Is(err, state.ErrNotFound) {
 			log.Warn("gatewayd: acknowledge project rollback route", "generation", route.Generation, "err", err)

@@ -25,6 +25,14 @@ const projectRollbackPendingGateways = `ARRAY(
 	ORDER BY n.name
 )`
 
+// Split acknowledgements belong to the process that installed the weights.
+// Full-route receipts retain their existing node-name protocol.
+const projectRollbackValidGatewayAcks = `(CASE WHEN r.target_percent IS NULL THEN r.acknowledged_gateways ELSE ARRAY(
+	SELECT g FROM unnest(r.acknowledged_gateways) AS g
+	JOIN gateway_traffic_runtime_observations o ON o.node_name=g
+	WHERE r.gateway_boot_acks->>g = o.boot_id::text
+) END)`
+
 // A later serving period of the same deployment is a different cutover.
 // Service-mode cutovers use the handoff's checked rollback ID through drain.
 const projectRollbackRouteCurrent = `
@@ -104,7 +112,7 @@ func startProjectRollbackHTTPRecovery(ctx context.Context, tx pgx.Tx, id string)
 	err := tx.QueryRow(ctx, `
 		UPDATE project_rollback_http_recovery r
 		SET generation = nextval('deployment_route_generation_seq'),
-		    target_percent = NULL, predecessor_id = NULL,
+		    target_percent = NULL, predecessor_id = NULL, gateway_boot_acks = NULL,
 		    acknowledged_gateways = '{}', gateways_applied_at = NULL,
 		    routing_committed_at = CASE WHEN r.service THEN clock_timestamp() ELSE d.rollout_completed_at END,
 		    expected_gateways = ARRAY(SELECT n.name FROM compute_nodes n
@@ -162,7 +170,8 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 			FROM project_rollback_http_recovery r
 			WHERE r.generation = ANY($1::bigint[])
 		), pending AS (
-			SELECT r.generation, `+projectRollbackPendingGateways+` AS gateways
+			SELECT r.generation, `+projectRollbackPendingGateways+` AS gateways,
+			       `+projectRollbackValidGatewayAcks+` AS valid_acks
 			FROM project_rollback_http_recovery r JOIN due USING (generation)
 			WHERE due.watching AND (r.gateways_applied_at IS NULL OR r.target_percent > 0)
 		), scheduled AS (
@@ -171,9 +180,9 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 			                          THEN clock_timestamp() + interval '10 seconds' END,
 			    expected_gateways = coalesce(pending.gateways, r.expected_gateways),
 			    acknowledged_gateways = CASE WHEN pending.gateways IS NULL THEN r.acknowledged_gateways
-			        ELSE ARRAY(SELECT g FROM unnest(r.acknowledged_gateways) AS g WHERE g = ANY(pending.gateways)) END,
+			        ELSE ARRAY(SELECT g FROM unnest(pending.valid_acks) AS g WHERE g = ANY(pending.gateways)) END,
 			    gateways_applied_at = CASE WHEN pending.gateways IS NULL THEN r.gateways_applied_at
-			        WHEN cardinality(pending.gateways) > 0 AND pending.gateways <@ r.acknowledged_gateways
+			        WHEN cardinality(pending.gateways) > 0 AND pending.gateways <@ pending.valid_acks
 			        THEN coalesce(r.gateways_applied_at, clock_timestamp()) END
 			FROM due LEFT JOIN pending USING (generation) WHERE r.generation = due.generation
 			RETURNING r.app_id, r.target_id, r.generation, r.next_notify_at, r.predecessor_id, r.target_percent, r.gateways_applied_at
@@ -193,6 +202,18 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 // the exact target in its routing caches. Old notification-only ACKs cannot
 // advance this receipt.
 func (s *PgStore) AcknowledgeProjectRollbackHTTPRoute(ctx context.Context, route db.DeploymentRouteChangedPayload, node string) (time.Time, error) {
+	return s.acknowledgeProjectRollbackHTTPRoute(ctx, route, node, "")
+}
+
+// AcknowledgeProjectRollbackSplit records installation by a specific boot.
+func (s *PgStore) AcknowledgeProjectRollbackSplit(ctx context.Context, route db.DeploymentRouteChangedPayload, epoch GatewayTrafficEpoch) (time.Time, error) {
+	if route.TargetPercent == nil || epoch.BootID == "" || epoch.NodeName == "" {
+		return time.Time{}, ErrInvalidArgument
+	}
+	return s.acknowledgeProjectRollbackHTTPRoute(ctx, route, epoch.NodeName, epoch.BootID)
+}
+
+func (s *PgStore) acknowledgeProjectRollbackHTTPRoute(ctx context.Context, route db.DeploymentRouteChangedPayload, node, boot string) (time.Time, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return time.Time{}, err
@@ -216,27 +237,32 @@ func (s *PgStore) AcknowledgeProjectRollbackHTTPRoute(ctx context.Context, route
 	var expires time.Time
 	err = tx.QueryRow(ctx, `
 		WITH matched AS (
-			SELECT r.rollback_id, r.acknowledged_gateways,
+			SELECT r.rollback_id, `+projectRollbackValidGatewayAcks+` AS valid_acks,
 			       CASE WHEN r.gateways_applied_at IS NULL OR r.target_percent > 0 THEN `+projectRollbackPendingGateways+`
 			            ELSE r.expected_gateways END AS expected
 			FROM project_rollback_http_recovery r
 			WHERE r.rollback_id = $1
 			  AND EXISTS (SELECT 1 FROM compute_nodes WHERE name = $2 AND lifecycle <> 'retired')
 			  AND NOT EXISTS (SELECT 1 FROM compute_node_db_logins WHERE login = session_user AND node_name <> $2)
+			  AND (r.target_percent IS NULL OR EXISTS (
+			          SELECT FROM gateway_traffic_runtime_observations o WHERE o.node_name=$2
+			            AND o.boot_id=nullif($3,'')::uuid AND o.progressive_rollback_boot=o.boot_id))
 			  AND r.expires_at > clock_timestamp() AND `+rollbackHTTPRouteCurrent+`
 		), accepted AS (
-			SELECT rollback_id, expected, ARRAY(
-				SELECT g FROM unnest(expected) AS g WHERE g = $2 OR g = ANY(acknowledged_gateways)
+			SELECT rollback_id, expected, valid_acks, ARRAY(
+				SELECT g FROM unnest(expected) AS g WHERE g = $2 OR g = ANY(valid_acks)
 			) AS acknowledged
 			FROM matched WHERE $2 = ANY(expected)
 		)
 		UPDATE project_rollback_http_recovery r
 		SET expected_gateways = accepted.expected, acknowledged_gateways = accepted.acknowledged,
+		    gateway_boot_acks = CASE WHEN r.target_percent IS NOT NULL THEN
+		        coalesce(r.gateway_boot_acks, '{}'::jsonb) || jsonb_build_object($2::text, $3::text) END,
 		    gateways_applied_at = CASE WHEN accepted.expected <@ accepted.acknowledged
-		        THEN CASE WHEN accepted.expected <@ r.acknowledged_gateways
+		        THEN CASE WHEN accepted.expected <@ accepted.valid_acks
 		             THEN coalesce(r.gateways_applied_at, clock_timestamp()) ELSE clock_timestamp() END END
 		FROM accepted WHERE r.rollback_id = accepted.rollback_id
-		RETURNING r.expires_at`, rollbackID, node).Scan(&expires)
+		RETURNING r.expires_at`, rollbackID, node, boot).Scan(&expires)
 	if err != nil {
 		return time.Time{}, mapErr(err)
 	}

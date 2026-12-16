@@ -201,7 +201,11 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 					PredecessorID: current.ID, TargetPercent: &percent, Generation: route.Generation}
 			}
 			ack := func(route db.DeploymentRouteChangedPayload, node string) error {
-				_, err := s.AcknowledgeProjectRollbackHTTPRoute(ctx, route, node)
+				if route.TargetPercent == nil {
+					_, err := s.AcknowledgeProjectRollbackHTTPRoute(ctx, route, node)
+					return err
+				}
+				_, err := s.AcknowledgeProjectRollbackSplit(ctx, route, epochs[node])
 				return err
 			}
 			confirm := func(route db.DeploymentRouteChangedPayload) {
@@ -284,18 +288,45 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				confirm(firstRoute)
 			}
 			if scenario == "pass" {
+				const replaced = "rollback-ack-b"
+				previous := epochs[replaced]
+				epoch, err := s.RegisterGatewayTrafficEpoch(ctx, replaced, uuid.NewString(), previous.Generation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				epochs[replaced] = epoch
+				reportGateway(t, epoch)
+				if stage := read().ActiveRollbackStage(); stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 1 {
+					t.Fatalf("replacement inherited its predecessor's acknowledgement: %+v", stage.Routing)
+				}
+				if _, err := s.AcknowledgeProjectRollbackSplit(ctx, firstRoute, previous); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("previous boot could acknowledge the split: %v", err)
+				}
+				if err := ack(firstRoute, replaced); err != nil {
+					t.Fatal(err)
+				}
+				if stage := read().ActiveRollbackStage(); !stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 2 {
+					t.Fatalf("replacement acknowledgement did not confirm the split: %+v", stage.Routing)
+				}
 				exec(`INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,role,lifecycle,gateway_target_url)
 					VALUES('rollback-ack-new','unix:///run/test.sock',2,1024,10,512,'compute-only','active','tcp://127.0.0.1:8080')`)
 				if stage := read().ActiveRollbackStage(); stage.Routing.Confirmed() || stage.Routing.ExpectedGateways != 3 {
 					t.Fatalf("gateway joined without acknowledgement %+v", stage.Routing)
 				}
-				if err := ack(firstRoute, "rollback-ack-new"); err != nil {
+				joined, err := s.RegisterGatewayTrafficEpoch(ctx, "rollback-ack-new", uuid.NewString(), 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				epochs[joined.NodeName] = joined
+				reportGateway(t, joined)
+				if err := ack(firstRoute, joined.NodeName); err != nil {
 					t.Fatal(err)
 				}
 				if stage := read().ActiveRollbackStage(); !stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 3 {
 					t.Fatalf("new gateway did not join the barrier %+v", stage.Routing)
 				}
 				exec("UPDATE compute_nodes SET lifecycle='retired' WHERE name='rollback-ack-new'")
+				delete(epochs, joined.NodeName)
 			}
 			weights(10)
 			stop := func(code string) {

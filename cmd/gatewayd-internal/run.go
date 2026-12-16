@@ -2120,8 +2120,12 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// stream (spec §4.1): an instance state change evicts the app's cached
 	// target so the next request re-resolves via an idempotent wake; an app or
 	// domain change flushes the host→app routes.
+	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
+	if err != nil {
+		return err
+	}
 	invalidationsReady := make(chan struct{})
-	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, osGetenv("FAAS_NODE_NAME"))
+	go watchInvalidations(ctx, pool, backend, log, invalidationsReady, cfg.NodeName, deps.trafficSession)
 	deps.invalidationsReady = invalidationsReady
 
 	if runtimeGatewaySession != "" {
@@ -2670,10 +2674,6 @@ func runOnPool(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) error 
 	// matcher here (rather than leaving a typed-nil interface in PGBackend),
 	// then start the durable repair loop alongside LISTEN/NOTIFY.
 	backend.WithEdgeRules(deps.edgeRulesMatcher)
-	deps.trafficSession, err = newTrafficRuntimeSession(ctx, pgStore, cfg.NodeName)
-	if err != nil {
-		return err
-	}
 	repairStore := &gatewayPolicyRepairStore{PgStore: pgStore, session: deps.trafficSession}
 	go watchDurableEdgeRuleChanges(ctx, repairStore, backend, log, cfg.NodeName)
 	go watchDurableCorsPresetChanges(ctx, repairStore, backend, log, cfg.NodeName)

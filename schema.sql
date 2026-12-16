@@ -7777,32 +7777,6 @@ $$;
 
 
 --
--- Name: capture_legacy_database_switch_promotion(); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.capture_legacy_database_switch_promotion() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    IF NEW.release_promotion_epoch IS NULL AND NEW.release_switched_at IS NOT NULL
-       AND NEW.activated_at IS NULL AND NEW.phase IN ('switching', 'aborting')
-       AND cardinality(NEW.undone_deployment_ids) > 0
-       AND NOT EXISTS (SELECT 1 FROM release_database_switch_recoveries WHERE switch_id = NEW.id)
-    THEN
-        SELECT greatest(d.promoted_at, d.rollout_completed_at) INTO NEW.release_promotion_epoch
-        FROM apps a JOIN deployments d ON d.app_id = a.id
-        WHERE a.id = NEW.app_id AND a.managed_postgres_admission_cutover_id = NEW.cutover_id
-          AND a.managed_postgres_admission_fenced_at = NEW.fenced_at
-          AND d.id = NEW.target_deployment_id AND d.deleted_at IS NULL
-          AND d.status = 'live' AND d.traffic_percent = 100
-          AND greatest(d.promoted_at, d.rollout_completed_at) BETWEEN NEW.fenced_at AND NEW.release_switched_at;
-    END IF;
-    RETURN NEW;
-END;
-$$;
-
-
---
 -- Name: capture_native_postgres_storage_alert(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -17925,6 +17899,8 @@ END $$;
 CREATE FUNCTION public.guard_database_switch_cutover_release() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
+DECLARE
+    owner_delete_pending boolean;
 BEGIN
     IF NEW.state = OLD.state THEN
         RETURN NEW;
@@ -17938,17 +17914,28 @@ BEGIN
         RAISE check_violation USING CONSTRAINT = 'guard_database_switch_release_activation',
             MESSAGE = 'database switch must own the published release before activating the database';
     END IF;
-    IF NEW.state IN ('cancelling', 'cancelled') AND EXISTS (
-        SELECT FROM release_database_switches sw
+    IF NEW.state IN ('cancelling', 'cancelled') THEN
+        SELECT coalesce(o.deleted_pending OR
+            ((o.personal_org OR NOT coalesce(o.resource_ownership_enabled, false)) AND owner.status = 'deleted_pending'), false)
+          INTO owner_delete_pending
+        FROM release_database_switches sw
         JOIN apps a ON a.id = sw.app_id
         JOIN deployments d ON d.id = sw.target_deployment_id AND d.app_id = a.id
+        LEFT JOIN orgs o ON o.id = a.org_id
+        LEFT JOIN accounts owner ON owner.id = a.account_id
         WHERE sw.app_id = NEW.app_id AND sw.cutover_id = NEW.id AND cardinality(sw.undone_deployment_ids) > 0
           AND a.status <> 'deleted' AND a.managed_postgres_admission_cutover_id = NEW.id
           AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
-          AND (greatest(d.promoted_at, d.rollout_completed_at) < a.managed_postgres_admission_fenced_at) IS NOT TRUE
-    ) THEN
-        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_cancellation',
-            MESSAGE = 'the rollback target still serves and cancellation cannot lift the database fence';
+          AND (greatest(d.promoted_at, d.rollout_completed_at) < a.managed_postgres_admission_fenced_at) IS NOT TRUE;
+        IF FOUND THEN
+            -- Owner cleanup shares one UPDATE across apps, including on
+            -- older workers. Leave only the unsafe row in place.
+            IF owner_delete_pending THEN
+                RETURN NULL;
+            END IF;
+            RAISE check_violation USING CONSTRAINT = 'guard_database_switch_cancellation',
+                MESSAGE = 'the rollback target still serves and cancellation cannot lift the database fence';
+        END IF;
     END IF;
     RETURN NEW;
 END;
@@ -21810,6 +21797,38 @@ BEGIN
  INSERT INTO production_lifecycle_reviews(app_id,deployment_id,decision,recovery,scope,evidence) VALUES(NEW.app_id,NEW.id,coalesce(fence->'decision',jsonb_build_object('mode','report','status','report_only','reasons',jsonb_build_array('lifecycle_transaction_review_unavailable'))),coalesce((fence->>'recovery')::boolean,false),coalesce(nullif(NEW.scope,''),'default'),lifecycle_history_evidence(NEW.app_id,NEW.id,coalesce(fence->'decision','{}'::jsonb)));
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: guard_progressive_gateway_membership(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_progressive_gateway_membership() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    before_name text;
+    after_name text;
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.active AND OLD.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(OLD.gateway_target_url), '') IS NOT NULL
+    THEN
+        before_name := OLD.name;
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.lifecycle IN ('active', 'recovering') AND NEW.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(NEW.gateway_target_url), '') IS NOT NULL
+    THEN
+        after_name := NEW.name;
+    END IF;
+    IF before_name IS DISTINCT FROM after_name THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended('gregale.progressive-gateway-roster.v1:' || TG_RELID::text, 0));
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -47993,8 +48012,8 @@ CREATE TABLE public.deployment_rollback_operations (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     project_rollback_id uuid,
     production_verify_after timestamp with time zone,
-    progressive_route_comparisons jsonb DEFAULT '{}'::jsonb NOT NULL,
     rollback_health_after timestamp with time zone,
+    progressive_route_comparisons jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT deployment_rollback_operations_check CHECK ((target_deployment_id <> current_deployment_id)),
     CONSTRAINT deployment_rollback_operations_check1 CHECK (((receipt ?& ARRAY['id'::text, 'app_id'::text, 'scope'::text, 'target_deployment_id'::text, 'current_deployment_id'::text, 'status'::text]) AND ((receipt ->> 'id'::text) = (id)::text) AND ((receipt ->> 'app_id'::text) = (app_id)::text) AND ((receipt ->> 'scope'::text) = scope) AND ((receipt ->> 'target_deployment_id'::text) = (target_deployment_id)::text) AND ((receipt ->> 'current_deployment_id'::text) = (current_deployment_id)::text) AND ((receipt ->> 'status'::text) = status))),
     CONSTRAINT deployment_rollback_operations_public_receipt_check CHECK (((jsonb_typeof(receipt) = 'object'::text) AND (octet_length(((receipt - '_release_review'::text))::text) <= 16384) AND ((NOT (receipt ? '_release_review'::text)) OR (jsonb_typeof((receipt -> '_release_review'::text)) = ANY (ARRAY['array'::text, 'null'::text]))))),
@@ -69162,7 +69181,8 @@ CREATE TABLE public.project_rollback_http_recovery (
     expires_at timestamp with time zone,
     next_notify_at timestamp with time zone,
     predecessor_id uuid,
-    target_percent integer
+    target_percent integer,
+    gateway_boot_acks jsonb
 );
 
 
@@ -114821,6 +114841,13 @@ CREATE TRIGGER guard_legacy_project_rollback_pause BEFORE UPDATE OF status, traf
 --
 
 CREATE TRIGGER guard_managed_postgres_accounting_intent BEFORE UPDATE OF accounting_required ON public.managed_postgres_databases FOR EACH ROW EXECUTE FUNCTION public.guard_managed_postgres_accounting_intent();
+
+
+--
+-- Name: compute_nodes guard_progressive_gateway_membership; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_progressive_gateway_membership BEFORE INSERT OR DELETE OR UPDATE OF name, lifecycle, role, gateway_target_url ON public.compute_nodes FOR EACH ROW EXECUTE FUNCTION public.guard_progressive_gateway_membership();
 
 
 --

@@ -6,7 +6,7 @@ SET LOCAL lock_timeout = '5s';
 -- Old workers replace the public receipt when they finish readiness, change
 -- status or move traffic. The receipt save is in the traffic transaction.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_rollback_request_protections() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_rollback_request_protections() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF (OLD.receipt ? 'verification'
@@ -31,43 +31,51 @@ BEGIN
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER preserve_rollback_request_protections
+CREATE OR REPLACE TRIGGER preserve_rollback_request_protections
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_rollback_request_protections();
 
--- Unreserved switches started by the previous worker can already have a
--- saved publication checkpoint. Pin their serving epoch at the legacy
--- checkpoint write or the next claim. A target that was live before the
--- fence or that returned to service after the checkpoint cannot qualify.
--- Reserved switches must always publish with their own atomic epoch.
+ALTER TABLE gateway_traffic_runtime_observations
+    ADD COLUMN IF NOT EXISTS progressive_rollback_boot uuid;
+
+-- Hold the serving roster stable through a progressive traffic commit.
+-- Acquire the lock only when membership changes. Heartbeats and address
+-- updates that leave the same member serving do not contend on this lock.
 -- +goose StatementBegin
-CREATE FUNCTION capture_legacy_database_switch_promotion() RETURNS trigger
+CREATE OR REPLACE FUNCTION guard_progressive_gateway_membership() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+    before_name text;
+    after_name text;
 BEGIN
-    IF NEW.release_promotion_epoch IS NULL AND NEW.release_switched_at IS NOT NULL
-       AND NEW.activated_at IS NULL AND NEW.phase IN ('switching', 'aborting')
-       AND cardinality(NEW.undone_deployment_ids) > 0
-       AND NOT EXISTS (SELECT 1 FROM release_database_switch_recoveries WHERE switch_id = NEW.id)
+    IF TG_OP <> 'INSERT' AND OLD.active AND OLD.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(OLD.gateway_target_url), '') IS NOT NULL
     THEN
-        SELECT greatest(d.promoted_at, d.rollout_completed_at) INTO NEW.release_promotion_epoch
-        FROM apps a JOIN deployments d ON d.app_id = a.id
-        WHERE a.id = NEW.app_id AND a.managed_postgres_admission_cutover_id = NEW.cutover_id
-          AND a.managed_postgres_admission_fenced_at = NEW.fenced_at
-          AND d.id = NEW.target_deployment_id AND d.deleted_at IS NULL
-          AND d.status = 'live' AND d.traffic_percent = 100
-          AND greatest(d.promoted_at, d.rollout_completed_at) BETWEEN NEW.fenced_at AND NEW.release_switched_at;
+        before_name := OLD.name;
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.lifecycle IN ('active', 'recovering') AND NEW.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(NEW.gateway_target_url), '') IS NOT NULL
+    THEN
+        after_name := NEW.name;
+    END IF;
+    IF before_name IS DISTINCT FROM after_name THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended('gregale.progressive-gateway-roster.v1:' || TG_RELID::text, 0));
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
     END IF;
     RETURN NEW;
 END;
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER capture_legacy_database_switch_promotion
-    BEFORE UPDATE OF lease_token, release_switched_at ON release_database_switches
-    FOR EACH ROW EXECUTE FUNCTION capture_legacy_database_switch_promotion();
+CREATE OR REPLACE TRIGGER guard_progressive_gateway_membership
+    BEFORE INSERT OR DELETE OR UPDATE OF name, lifecycle, role, gateway_target_url ON compute_nodes
+    FOR EACH ROW EXECUTE FUNCTION guard_progressive_gateway_membership();
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
-DROP TRIGGER capture_legacy_database_switch_promotion ON release_database_switches;
-DROP FUNCTION capture_legacy_database_switch_promotion();
+DROP TRIGGER guard_progressive_gateway_membership ON compute_nodes;
+DROP FUNCTION guard_progressive_gateway_membership();
+ALTER TABLE gateway_traffic_runtime_observations DROP COLUMN progressive_rollback_boot;
 DROP TRIGGER preserve_rollback_request_protections ON deployment_rollback_operations;
 DROP FUNCTION preserve_rollback_request_protections();

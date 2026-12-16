@@ -2,7 +2,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE app_rollback_protections (
+CREATE TABLE IF NOT EXISTS app_rollback_protections (
     deployment_id uuid PRIMARY KEY REFERENCES deployments(id) ON DELETE CASCADE,
     app_id uuid NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
     health text DEFAULT 'unknown' NOT NULL CHECK (health IN ('unknown','healthy','failed')),
@@ -13,8 +13,8 @@ CREATE TABLE app_rollback_protections (
     storage_keys text[] DEFAULT '{}' NOT NULL,
     layer_bytes bigint DEFAULT 0 NOT NULL
 );
-CREATE INDEX app_rollback_protections_recent ON app_rollback_protections (app_id, observed_at DESC);
-CREATE INDEX app_rollback_protections_keys ON app_rollback_protections USING gin (storage_keys);
+CREATE INDEX IF NOT EXISTS app_rollback_protections_recent ON app_rollback_protections (app_id, observed_at DESC);
+CREATE INDEX IF NOT EXISTS app_rollback_protections_keys ON app_rollback_protections USING gin (storage_keys);
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION project_rollback_protects_artifact(key text) RETURNS boolean

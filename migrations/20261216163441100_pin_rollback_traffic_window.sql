@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Old workers must not remove or rewrite a longer observation window when
 -- saving the receipt in the same transaction as a traffic shift.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_rollback_traffic_window() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_rollback_traffic_window() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -20,7 +20,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER preserve_rollback_traffic_window
+CREATE OR REPLACE TRIGGER preserve_rollback_traffic_window
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_rollback_traffic_window();
 

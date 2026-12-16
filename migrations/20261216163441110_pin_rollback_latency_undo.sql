@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Keep the consent and the first latency recovery decision intact across
 -- mixed-version workers, including writers that merge the receipt.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_rollback_latency_undo() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_rollback_latency_undo() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -41,7 +41,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER preserve_rollback_latency_undo
+CREATE OR REPLACE TRIGGER preserve_rollback_latency_undo
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_rollback_latency_undo();
 

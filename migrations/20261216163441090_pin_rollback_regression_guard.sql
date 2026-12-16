@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- Older workers replace the receipt and may omit fields they do not recognize.
 -- Reject that write so their traffic changes roll back in the same transaction.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_rollback_regression_guard() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_rollback_regression_guard() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -21,7 +21,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER preserve_rollback_regression_guard
+CREATE OR REPLACE TRIGGER preserve_rollback_regression_guard
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_rollback_regression_guard();
 

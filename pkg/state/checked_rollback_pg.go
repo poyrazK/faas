@@ -354,7 +354,7 @@ func (s *PgStore) CommitCheckedRollback(ctx context.Context, snapshot api.Rollba
 }
 
 func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.RollbackOperation, probes []api.DatabaseSwitchProbe) (api.RollbackOperation, error) {
-	tx, err := s.pool.Begin(ctx)
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return snapshot, err
 	}

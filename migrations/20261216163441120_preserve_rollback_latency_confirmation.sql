@@ -5,7 +5,7 @@ SET LOCAL lock_timeout = '5s';
 -- An older worker cannot distinguish missing evidence from a recovery.
 -- Let its lease expire so an upgraded worker can classify the observation.
 -- +goose StatementBegin
-CREATE FUNCTION preserve_rollback_latency_confirmation() RETURNS trigger
+CREATE OR REPLACE FUNCTION preserve_rollback_latency_confirmation() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
@@ -23,7 +23,7 @@ END;
 $$;
 -- +goose StatementEnd
 
-CREATE TRIGGER preserve_rollback_latency_confirmation
+CREATE OR REPLACE TRIGGER preserve_rollback_latency_confirmation
     BEFORE UPDATE OF receipt ON deployment_rollback_operations
     FOR EACH ROW EXECUTE FUNCTION preserve_rollback_latency_confirmation();
 
