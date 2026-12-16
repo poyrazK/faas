@@ -74,3 +74,21 @@ func TestParseDeploymentReviewLink(t *testing.T) {
 		}
 	}
 }
+
+// A local API (tests, `gregale dev`) hands out the same API-origin links as
+// production, so its own diagnostics link must parse on that connection.
+func TestParseFixReviewLinkLoopbackAPIOrigin(t *testing.T) {
+	const slug = "pr-42-shop-api"
+	failed, sha := strings.Repeat("1", 32), strings.Repeat("a", 40)
+	for _, host := range []string{"gregale.dev", "api.gregale.dev"} {
+		for _, base := range []string{"http://127.0.0.1:4321", "http://localhost:8080"} {
+			link := api.PreviewFailureDiagnosticsURL(host, slug, failed)
+			if got, err := ParseFixReviewLink(link, base, sha); err != nil || got.Request.FailedDeploymentID != failed {
+				t.Fatalf("%s on %s: %+v, %v", link, base, got, err)
+			}
+		}
+	}
+	if _, err := ParseFixReviewLink(api.PreviewFailureDiagnosticsURL("api.example.org", slug, failed), "http://127.0.0.1:4321", sha); err == nil {
+		t.Fatal("a foreign API origin was accepted on a local connection")
+	}
+}
