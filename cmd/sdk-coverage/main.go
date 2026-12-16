@@ -161,6 +161,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/handoff":       true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -237,6 +238,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/credits":                           true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/handoff":      true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	// ADR-1701: internal Product Control pilot; mirror spec compliance exclusions.
@@ -1816,6 +1818,9 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/self/limits":                              "AgentConnectionLimits",
+	"GET /v1/agent-connections/{id}/limits":                              "AgentConnectionLimits",
+	"PUT /v1/agent-connections/{id}/limits":                              "SetAgentConnectionLimits",
 	"PUT /v1/agent-connections/{id}/github-actions":                      "SetAgentConnectionGitHubActions", // literal hyphen; operationId setAgentConnectionGitHubActions
 	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
 	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",

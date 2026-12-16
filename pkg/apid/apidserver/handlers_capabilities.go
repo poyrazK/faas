@@ -143,6 +143,27 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 	if !s.environmentBranchesEnabled() {
 		hidden = mergeHiddenCapabilities(hidden, []string{environmentBranchesCapability})
 	}
+	return mergeHiddenCapabilities(hidden, s.sandboxSwitchesHidden())
+}
+
+// Sandbox checkpoints and named volumes (ADR-20261209094558) are internal
+// capabilities with flags of their own, and their routes also answer
+// sandbox_unsupported while apid's switch is off. The view hides them then
+// too, so the CLI and the MCP server drop their commands and tools.
+const (
+	sandboxCheckpointsCapability  = "sandbox-checkpoints"
+	sandboxNamedVolumesCapability = "sandbox-named-volumes"
+)
+
+func (s *server) sandboxSwitchesHidden() []string {
+	h := s.sandboxAPI
+	var hidden []string
+	if h == nil || !h.Persistent || !h.Checkpoints {
+		hidden = append(hidden, sandboxCheckpointsCapability)
+	}
+	if h == nil || !h.Persistent || !h.NamedVolumes {
+		hidden = append(hidden, sandboxNamedVolumesCapability)
+	}
 	return hidden
 }
 

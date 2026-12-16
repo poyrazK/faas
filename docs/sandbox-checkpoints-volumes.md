@@ -31,6 +31,13 @@ checkpoint is `ready`, which means its capture is in object storage; pass
   until `state` is `ready`. A `failed` checkpoint says why in `error`.
 - **From the Agents SDK:** `await session.checkpoint('warm-env')` resolves
   once it is ready.
+- **From the E2B-compatible SDKs:** `await sandbox.createCheckpoint('warm-env')`
+  (TypeScript) or `sandbox.create_checkpoint("warm-env")` (Python) waits until
+  it is ready. `Sandbox.listCheckpoints()`, `getCheckpoint(name)` and
+  `deleteCheckpoint(name)` manage them (`list_checkpoints`, `get_checkpoint`,
+  `delete_checkpoint` in Python), and the `Volume` class manages named
+  volumes: `create`, `get`, `list`, `listVersions`, `publish`, `grow` and
+  `delete`.
 - **Which sessions.** The session must be running (ready or frozen). It must
   have no session environment variables set, or the checkpoint fails with
   `session_env_set`, so clear them before you checkpoint.
@@ -153,6 +160,12 @@ code as its outcome. You choose what happens next:
   From the API, `POST /v1/sandboxes/{id}/resume` with
   `{"accept_older_volume_versions": true}`. From the Agents SDK,
   `client.resume(state, { clientOptions: { acceptOlderVolumeVersions: true } })`.
+  From the E2B-compatible SDKs,
+  `Sandbox.connect(id, { acceptOlderVolumeVersions: true })` (TypeScript) or
+  `Sandbox.connect(id, accept_older_volume_versions=True)` (Python); without
+  it, `connect` raises `VolumeVersionBehindError`
+  (`VolumeVersionBehindException` in Python). The MCP tool
+  `gregale_resume_sandbox` takes `accept_older_volume_versions`.
 - **Delete** the session.
 
 A call to a paused session's ports or files never accepts on your behalf. The
