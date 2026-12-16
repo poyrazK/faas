@@ -112,11 +112,35 @@ func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
 	expired := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	app, err := store.CreateApp(ctx, state.App{
 		AccountID: acct.ID, Slug: "reviewed-preview-pr-42", Visibility: api.AppVisibilityInternal,
-		PreviewOfSlug: "reviewed-preview", PreviewPrNumber: 42, PreviewPrState: state.PreviewPrStateClosed, PreviewExpiresAt: &expired,
+		PreviewOfSlug: "reviewed-preview", PreviewPrNumber: 42, PreviewPrState: state.PreviewPrStateOpen, PreviewExpiresAt: &expired,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	attempt := strings.Repeat("d", 32)
+	submit := state.ContextWithDeploymentSubmission(ctx, attempt)
+	limits := api.MustLimitsFor(acct.Plan)
+	input := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindPreview, PRNumber: 42}
+	inFlight := state.ContextWithReviewedPRPreview(submit, app, time.Hour, limits)
+	refreshed, err := store.RefreshPRPreview(ctx, app.ID, expired.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateDeployment(inFlight, input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("in-flight submission overwrote a changed expiry: %v", err)
+	}
+
+	// The close webhook commits after an apply looked up the open lease.
+	inFlight = state.ContextWithReviewedPRPreview(submit, refreshed, time.Hour, limits)
+	closeDeadline := time.Now().UTC().Add(state.PRPreviewClosedGrace).Truncate(time.Microsecond)
+	closed, err := store.ClosePRPreview(ctx, app.ID, closeDeadline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateDeployment(inFlight, input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("in-flight submission reopened a closed preview: %v", err)
+	}
+
 	// Run after lease renewal. A late transactional failure must roll back
 	// the lease, the deployment, and the receipt together.
 	_, err = pool.Exec(ctx, `CREATE FUNCTION reject_preview_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -126,20 +150,16 @@ func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	attempt := strings.Repeat("d", 32)
-	submit := state.ContextWithDeploymentSubmission(ctx, attempt)
-	limits := api.MustLimitsFor(acct.Plan)
-	input := state.Deployment{AppID: app.ID, Kind: state.DeploymentKindPreview, PRNumber: 42}
-	if _, err := store.CreateDeployment(state.ContextWithReviewedPRPreview(submit, 0, limits), input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
-		t.Fatalf("review without renewal permission accepted an expired preview: %v", err)
+	if _, err := store.CreateDeployment(state.ContextWithReviewedPRPreview(submit, closed, 0, limits), input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("review without renewal permission accepted a closed preview: %v", err)
 	}
-	renew := state.ContextWithReviewedPRPreview(submit, time.Hour, limits)
+	renew := state.ContextWithReviewedPRPreview(submit, closed, time.Hour, limits)
 	if _, err := store.CreateDeployment(renew, input); err == nil || !strings.Contains(err.Error(), "preview renewal commit fault") {
 		t.Fatalf("acceptance with a deferred write failure: %v", err)
 	}
 	unchanged, err := store.AppByID(ctx, app.ID)
 	if err != nil || unchanged.PreviewPrState != state.PreviewPrStateClosed || unchanged.PreviewExpiresAt == nil ||
-		!unchanged.PreviewExpiresAt.Equal(expired) {
+		!unchanged.PreviewExpiresAt.Equal(closeDeadline) {
 		t.Fatalf("failed acceptance changed the lease: %s, %v, %v", unchanged.PreviewPrState, unchanged.PreviewExpiresAt, err)
 	}
 	if _, err := store.DeploymentSubmission(ctx, app.ID, attempt); !errors.Is(err, state.ErrNotFound) {

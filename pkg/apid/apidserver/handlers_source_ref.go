@@ -472,7 +472,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			if firstPreview.ReopenPRPreview {
 				renewFor = previewCreateDefaultTTL
 			}
-			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, renewFor, limits)
+			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, app, renewFor, limits)
 		}
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
@@ -572,7 +572,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			var quota *state.QuotaError
 			switch {
 			case errors.Is(err, state.ErrReviewedPRPreviewChanged):
-				api.WriteProblem(w, api.ErrSourceRefStale("the first preview has closed or expired; review the pull request again"))
+				api.WriteProblem(w, api.ErrSourceRefStale("the first preview lease changed before acceptance; review the pull request again"))
 				return
 			case errors.As(err, &quota):
 				api.WriteProblem(w, previewQuotaProblem(quota, acct.Plan))
