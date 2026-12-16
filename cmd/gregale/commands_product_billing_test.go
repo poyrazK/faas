@@ -31,6 +31,8 @@ func TestProductBillingCommandContract(t *testing.T) {
 		{"handoff-status", []string{"--document", document}, "GET", "documents/" + document + "/handoff", nil},
 		{"export", []string{"--document", document, "--provider", "paddle", "--customer", "ctm_01acme"}, "POST", "documents/" + document + "/invoice", map[string]any{"tenant_id": tenant, "provider": "paddle", "customer": "ctm_01acme"}},
 		{"export-status", []string{"--document", document}, "GET", "documents/" + document + "/invoice", nil},
+		{"export-credit", []string{"--document", document}, "POST", "documents/" + document + "/credit-note", map[string]any{"tenant_id": tenant}},
+		{"export-credit-status", []string{"--document", document}, "GET", "documents/" + document + "/credit-note", nil},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
 			calls := 0
@@ -71,7 +73,7 @@ func TestProductBillingCommandContract(t *testing.T) {
 		})
 	}
 	for _, flags := range [][]string{{"finalize"}, {"credit", "--id", credit, "--operation", operation, "--amount-millicents", "-1", "--reason", "credit"}, {"credit", "--operation", operation, "--amount-millicents", "5000", "--reason", "credit"}, {"waive", "--operation", operation}, {"handoff", "--document", document},
-		{"export", "--document", document}, {"export", "--document", document, "--provider", "chargebee"}, {"export", "--provider", "stripe"}} {
+		{"export", "--document", document}, {"export", "--document", document, "--provider", "chargebee"}, {"export", "--provider", "stripe"}, {"export-credit"}, {"export-credit-status"}} {
 		args := append([]string{"statements", flags[0], "--app", "exports", "--tenant", tenant}, flags[1:]...)
 		if _, err := main.ParseProductCommand(args); err == nil {
 			t.Errorf("accepted unsafe billing command: %q", args)
