@@ -78,11 +78,11 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 					if err != nil || !bytes.Contains(data, []byte(`"passed": true`)) {
 						t.Errorf("the second receipt should be ready before the third target starts: %v %s", err, data)
 					}
-					dir, err := os.Open(proof)
+					dir, err := os.OpenFile(proof, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 					if err != nil {
 						t.Error(err)
 					} else {
-						defer dir.Close()
+						defer func() { _ = dir.Close() }()
 						if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 							t.Error("the first target lost its directory lock while waiting for cleanup")
 						}

@@ -23,7 +23,7 @@ func (s *Service) RunRestoreDrillSchedule(ctx context.Context, accountID, source
 		return zero, false, ErrUnsupported
 	}
 	if err := req.Validate(); err != nil {
-		return zero, false, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return zero, false, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	source, err := customerDatabase(ctx, s.store, accountID, sourceID)
 	if err != nil {
