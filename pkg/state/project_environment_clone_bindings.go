@@ -47,6 +47,13 @@ func cloneablePostgresAccess(access string) bool {
 	return access == "read_write" || access == "read_only" || access == "migration"
 }
 
+// uncloneablePostgresAccess lists the real login access a stage cannot copy.
+// Any other value, such as an empty access from an incomplete row, is a
+// binding that is not ready, not an unsupported login.
+func uncloneablePostgresAccess(access string) bool {
+	return access == "data_api" || access == "auth" || access == "session" || access == "replica_only"
+}
+
 // ProjectEnvironmentCloneBindings contains frozen resource definitions for a
 // worker. It contains no passwords, access keys or encrypted credential material.
 // It is account/project scoped and is not an API response type.
@@ -161,7 +168,7 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 		if binding.RestoreWindowSeconds <= 0 {
 			return definitions, ErrProjectEnvironmentCloneRestoreWindowUnavailable
 		}
-		if !cloneablePostgresAccess(binding.Access) {
+		if uncloneablePostgresAccess(binding.Access) && cloneBindingEnvironmentKeyRE.MatchString(binding.EnvironmentKey) {
 			return definitions, &ProjectEnvironmentCloneBindingAccessError{EnvironmentKey: binding.EnvironmentKey, Access: binding.Access}
 		}
 		if !validClonePostgresBinding(binding) || (i > 0 && definitions.Postgres[i-1].ID == binding.ID) || keys[binding.EnvironmentKey] {

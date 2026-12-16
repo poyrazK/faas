@@ -20,6 +20,7 @@ func TestCloneCoordinatorNamesBindingRefusals(t *testing.T) {
 		{fmt.Errorf("capture: %w", state.ErrProjectEnvironmentCloneBindingCapture), "binding_capture_refused"},
 		{state.ErrProjectEnvironmentCloneRestoreWindowUnavailable, "binding_capture_refused"},
 		{state.ErrConflict, "clone_fence_rejected"},
+		{state.ErrProjectEnvironmentCloneBindingCapture, "binding_capture_refused"},
 	} {
 		if got := apidserver.CloneCoordinatorErrorCode(tc.err); got != tc.want {
 			t.Errorf("code(%v) = %q, want %q", tc.err, got, tc.want)
