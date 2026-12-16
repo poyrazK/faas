@@ -261,6 +261,13 @@ func (p *Projector) record(ctx context.Context, app state.App, row state.Event, 
 		Event:      normalized, Fingerprint: fp, Title: title, PayloadHash: issues.PayloadDigest(event),
 		GroupingVersion: issues.GroupingVersionFor(normalized), Limits: lim, Now: now, EnforceResourcePolicy: true,
 	})
+	if err == nil {
+		// A retried tick reads a duplicate whose evidence may not be queued
+		// yet; queueing is idempotent.
+		if err := p.queueEvidence(ctx, app, row, data, event.EventID); err != nil {
+			return "", err
+		}
+	}
 	switch {
 	case err == nil && out.Duplicate:
 		return OutcomeDuplicate, nil
@@ -275,6 +282,24 @@ func (p *Projector) record(ctx context.Context, app state.App, row state.Event, 
 		return OutcomeGone, nil
 	}
 	return "", fmt.Errorf("record issue: %w", err)
+}
+
+// queueEvidence waits for the instance's archived log lines (slice 2). A
+// restart-loop park names no instance, and a store without Issues evidence
+// records occurrences without lines.
+func (p *Projector) queueEvidence(ctx context.Context, app state.App, row state.Event, data failureData, eventID string) error {
+	evidence, ok := p.store.(state.IssueRuntimeLogEvidenceStore)
+	if !ok || row.Kind == kindRestartLoop {
+		return nil
+	}
+	if _, err := uuid.Parse(data.InstanceID); err != nil {
+		return nil
+	}
+	key := state.IssueRuntimeLogEvidenceKey{AppID: app.ID, DeploymentID: data.DeploymentID, EventID: eventID}
+	if _, err := evidence.EnqueueIssueRuntimeLogEvidence(ctx, key, app.AccountID, data.InstanceID, row.At, row.At.Add(api.IssueRuntimeLogFirstAttempt)); err != nil {
+		return fmt.Errorf("queue log evidence: %w", err)
+	}
+	return nil
 }
 
 // Occurrence maps a runtime failure event to its Issues occurrence. The

@@ -11,6 +11,44 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const enqueueIssueRuntimeLogEvidence = `-- name: EnqueueIssueRuntimeLogEvidence :execrows
+INSERT INTO issue_runtime_log_evidence (app_id, deployment_id, event_id, account_id, instance_id, failed_at, next_attempt_at)
+SELECT e.app_id, e.deployment_id, e.event_id, $1::uuid, $2::uuid,
+       $3::timestamptz, $4::timestamptz
+  FROM issue_events e
+ WHERE e.app_id = $5::uuid AND e.deployment_id = $6::uuid AND e.event_id = $7::uuid
+ON CONFLICT (app_id, deployment_id, event_id) DO NOTHING
+`
+
+type EnqueueIssueRuntimeLogEvidenceParams struct {
+	AccountID     pgtype.UUID
+	InstanceID    pgtype.UUID
+	FailedAt      pgtype.Timestamptz
+	NextAttemptAt pgtype.Timestamptz
+	AppID         pgtype.UUID
+	DeploymentID  pgtype.UUID
+	EventID       pgtype.UUID
+}
+
+// ADR-20261215205834 slice 2: a recorded runtime occurrence waits for its
+// instance's archived log lines. Only an occurrence that was stored is
+// queued, and a retry or a second apid queues nothing more.
+func (q *Queries) EnqueueIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg EnqueueIssueRuntimeLogEvidenceParams) (int64, error) {
+	result, err := db.Exec(ctx, enqueueIssueRuntimeLogEvidence,
+		arg.AccountID,
+		arg.InstanceID,
+		arg.FailedAt,
+		arg.NextAttemptAt,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.EventID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listDeploymentLivenessFailures = `-- name: ListDeploymentLivenessFailures :many
 SELECT id, at, data
   FROM events
@@ -52,6 +90,102 @@ func (q *Queries) ListDeploymentLivenessFailures(ctx context.Context, db DBTX, a
 	for rows.Next() {
 		var i ListDeploymentLivenessFailuresRow
 		if err := rows.Scan(&i.ID, &i.At, &i.Data); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDueIssueRuntimeLogEvidence = `-- name: ListDueIssueRuntimeLogEvidence :many
+SELECT app_id, deployment_id, event_id, account_id, instance_id, failed_at, attempts
+  FROM issue_runtime_log_evidence
+ WHERE status = 'pending' AND next_attempt_at <= $1::timestamptz
+ ORDER BY next_attempt_at, event_id
+ LIMIT $2::integer
+`
+
+type ListDueIssueRuntimeLogEvidenceParams struct {
+	Now      pgtype.Timestamptz
+	RowLimit int32
+}
+
+type ListDueIssueRuntimeLogEvidenceRow struct {
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	EventID      pgtype.UUID
+	AccountID    pgtype.UUID
+	InstanceID   pgtype.UUID
+	FailedAt     pgtype.Timestamptz
+	Attempts     int32
+}
+
+// The pending evidence due for an archive read, soonest first.
+func (q *Queries) ListDueIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg ListDueIssueRuntimeLogEvidenceParams) ([]ListDueIssueRuntimeLogEvidenceRow, error) {
+	rows, err := db.Query(ctx, listDueIssueRuntimeLogEvidence, arg.Now, arg.RowLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDueIssueRuntimeLogEvidenceRow{}
+	for rows.Next() {
+		var i ListDueIssueRuntimeLogEvidenceRow
+		if err := rows.Scan(
+			&i.AppID,
+			&i.DeploymentID,
+			&i.EventID,
+			&i.AccountID,
+			&i.InstanceID,
+			&i.FailedAt,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIssueRuntimeLogEvidence = `-- name: ListIssueRuntimeLogEvidence :many
+SELECT deployment_id, event_id, status, lines
+  FROM issue_runtime_log_evidence
+ WHERE app_id = $1::uuid AND event_id = ANY($2::uuid[])
+`
+
+type ListIssueRuntimeLogEvidenceParams struct {
+	AppID    pgtype.UUID
+	EventIds []pgtype.UUID
+}
+
+type ListIssueRuntimeLogEvidenceRow struct {
+	DeploymentID pgtype.UUID
+	EventID      pgtype.UUID
+	Status       string
+	Lines        []byte
+}
+
+// The log evidence of the occurrences an issue detail page shows.
+func (q *Queries) ListIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg ListIssueRuntimeLogEvidenceParams) ([]ListIssueRuntimeLogEvidenceRow, error) {
+	rows, err := db.Query(ctx, listIssueRuntimeLogEvidence, arg.AppID, arg.EventIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListIssueRuntimeLogEvidenceRow{}
+	for rows.Next() {
+		var i ListIssueRuntimeLogEvidenceRow
+		if err := rows.Scan(
+			&i.DeploymentID,
+			&i.EventID,
+			&i.Status,
+			&i.Lines,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -164,4 +298,37 @@ func (q *Queries) RuntimeFailureNodeServedOtherDeployment(ctx context.Context, d
 	var served bool
 	err := row.Scan(&served)
 	return served, err
+}
+
+const settleIssueRuntimeLogEvidence = `-- name: SettleIssueRuntimeLogEvidence :execrows
+UPDATE issue_runtime_log_evidence
+   SET status = $1::text, lines = $2::jsonb, attempts = attempts + 1,
+       next_attempt_at = $3::timestamptz, updated_at = now()
+ WHERE app_id = $4::uuid AND deployment_id = $5::uuid
+   AND event_id = $6::uuid AND status = 'pending'
+`
+
+type SettleIssueRuntimeLogEvidenceParams struct {
+	Status        string
+	Lines         []byte
+	NextAttemptAt pgtype.Timestamptz
+	AppID         pgtype.UUID
+	DeploymentID  pgtype.UUID
+	EventID       pgtype.UUID
+}
+
+// Attach the lines, record that none were archived, or schedule another read.
+func (q *Queries) SettleIssueRuntimeLogEvidence(ctx context.Context, db DBTX, arg SettleIssueRuntimeLogEvidenceParams) (int64, error) {
+	result, err := db.Exec(ctx, settleIssueRuntimeLogEvidence,
+		arg.Status,
+		arg.Lines,
+		arg.NextAttemptAt,
+		arg.AppID,
+		arg.DeploymentID,
+		arg.EventID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

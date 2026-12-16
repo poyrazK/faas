@@ -686,6 +686,41 @@ saved fingerprint under the saved grouping version. Unsupported versions or
 mismatches show an unavailable notice; expired occurrences have no explanation.
 This describes group identity, without establishing an incident's root cause.
 
+### Runtime failure occurrences
+
+Runtime failures (ADR-20261215205834) arrive with `source_kind: "runtime"` and
+`grouping_strategy: "runtime-v1"` (grouping version 5). The `exception_type`
+is the failure kind, and it alone is the group identity within an app:
+
+| `exception_type` | Failure | `error_code` |
+|---|---|---|
+| `RuntimeOutOfMemory` | the workload cgroup killed the app; `message` names peak and plan MB | none |
+| `RuntimeBootFailed` | a release's VM failed to start | none |
+| `RuntimeLivenessFailed` | the health probe failed and the instance was restarted | probe reason, such as `liveness_timeout` |
+| `RuntimeRestartLoop` | three restarts in 300 s stopped the deployment | `liveness_exhausted` |
+
+`tags.instance_id` names the failed instance. The grouping explanation reports
+`strategy: "runtime-v1"` and `basis: "runtime-kind"`. Failed boots and
+liveness failures on a server that ran no other deployment within ten minutes
+are treated as platform faults and open nothing; `liveness_conn_err` never
+counts.
+
+In issue detail, each runtime occurrence that names an instance carries
+`events[].runtime_logs`:
+
+```json
+{"status": "attached", "lines": [
+  {"at": "2026-12-16T10:04:59.120Z", "stream": "stderr", "line": "FATAL: heap out of memory"}
+]}
+```
+
+`status` is `pending` until the instance's archive is read (from about six
+minutes after the failure), `attached` with up to 20 lines from the five
+minutes before the failure (oldest first, each redacted and capped at 1 KiB),
+or `none` when nothing was archived within 15 minutes. Restart-loop
+occurrences carry no lines. Lines expire with their occurrence and are never
+sent in webhooks, Slack, email or tracker tickets.
+
 ### Reversible manual grouping
 
 Open **Merge or split issue groups** in the dashboard to combine fingerprint

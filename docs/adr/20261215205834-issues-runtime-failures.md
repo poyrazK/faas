@@ -109,8 +109,10 @@ holds only HTTP rows on production; runtime-line forwarding into it is off.
 2. Log evidence from the archive.
 3. Docs (`docs/issues.md`, the reference and the r135 note in the beta ADR),
    and a journey step: deploy an app that allocates past its plan, see a
-   `RuntimeOutOfMemory` issue with log lines; deploy one that exits at start,
-   see `RuntimeBootFailed`.
+   `RuntimeOutOfMemory` issue with log lines (`TestIssuesRuntimeFailures`).
+   Boot and liveness failures are covered by unit and store tests only: the
+   node rule counts them only when the same node booted another deployment in
+   the window, which a journey cannot arrange.
 4. On production, owner account first, then the flag's default on after the
    journey passes.
 

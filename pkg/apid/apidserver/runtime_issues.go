@@ -35,6 +35,19 @@ func (s *server) startRuntimeIssueProjector(ctx context.Context, reg prometheus.
 		return
 	}
 	p := runtimeissues.NewProjector(store, s.runtimeIssuesReleased, time.Now, reg, log)
-	p.Released = func() bool { return s.platformFlagOn(platformflags.IssueRuntimeFailures) }
+	released := func() bool { return s.platformFlagOn(platformflags.IssueRuntimeFailures) }
+	p.Released = released
 	go p.Run(ctx)
+	// Slice 2: the instance's last archived log lines, on a second pass.
+	evidence, ok := s.store.(state.IssueRuntimeLogEvidenceStore)
+	if !ok {
+		return
+	}
+	var archive runtimeissues.ArchiveReader
+	if reader, ok := s.logArchive.(runtimeissues.ArchiveReader); ok && s.logArchive != nil {
+		archive = reader
+	}
+	a := runtimeissues.NewAttacher(evidence, archive, time.Now, reg, log)
+	a.Released = released
+	go a.Run(ctx)
 }

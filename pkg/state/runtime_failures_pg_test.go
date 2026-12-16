@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,4 +120,71 @@ func TestRuntimeFailureReaderPG(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkRuntimeFailureReader(t, ctx, s, appID, ins.DeploymentID, instanceID, node.ID)
+}
+
+// ADR-20261215205834 slice 2: a runtime occurrence's log evidence is queued
+// once, settles once, shows in issue detail, and goes with the occurrence.
+func TestIssueRuntimeLogEvidencePG(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	account, app := seedPgAccountAndApp(t, s, ctx)
+	deployment := seedPgDeployment(t, s, ctx, app)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	event := api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "RuntimeOutOfMemory", SourceKind: "runtime", GroupingStrategy: "runtime-v1"}
+	response, err := s.RecordIssue(ctx, state.RecordIssueParams{Credential: state.IssueCredential{AccountID: account.ID, AppID: app.ID, DeploymentID: deployment.ID, Environment: "application"},
+		Event: event, Fingerprint: strings.Repeat("c", 64), Title: "Out of memory", PayloadHash: strings.Repeat("d", 64), GroupingVersion: 5, Limits: api.PlanPro.IssueLimits(), Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := state.IssueRuntimeLogEvidenceKey{AppID: app.ID, DeploymentID: deployment.ID, EventID: event.EventID}
+	instance := uuid.NewString()
+	for i, want := range []bool{true, false} {
+		queued, err := s.EnqueueIssueRuntimeLogEvidence(ctx, key, account.ID, instance, now, now.Add(time.Minute))
+		if err != nil || queued != want {
+			t.Fatalf("enqueue %d = %v, %v; want %v", i, queued, err, want)
+		}
+	}
+	unknown := key
+	unknown.EventID = uuid.NewString()
+	if queued, err := s.EnqueueIssueRuntimeLogEvidence(ctx, unknown, account.ID, instance, now, now); err != nil || queued {
+		t.Fatalf("an occurrence that was never stored queued evidence: %v, %v", queued, err)
+	}
+	detail := func() *api.IssueRuntimeLogs {
+		t.Helper()
+		d, err := s.GetIssueDetail(ctx, app.ID, response.IssueID, now.Add(-time.Minute), now.Add(time.Minute), state.IssueDetailCursors{})
+		if err != nil || len(d.Events) != 1 {
+			t.Fatalf("detail: %d events, %v", len(d.Events), err)
+		}
+		return d.Events[0].RuntimeLogs
+	}
+	if got := detail(); got == nil || got.Status != api.IssueRuntimeLogsPending || len(got.Lines) != 0 {
+		t.Fatalf("pending evidence = %+v", got)
+	}
+	if due, err := s.ListDueIssueRuntimeLogEvidence(ctx, now, 10); err != nil || len(due) != 0 {
+		t.Fatalf("evidence due before its first attempt: %d, %v", len(due), err)
+	}
+	due, err := s.ListDueIssueRuntimeLogEvidence(ctx, now.Add(2*time.Minute), 10)
+	if err != nil || len(due) != 1 || due[0].InstanceID != instance || due[0].AccountID != account.ID || !due[0].FailedAt.Equal(now) {
+		t.Fatalf("due = %+v, %v", due, err)
+	}
+	lines := []api.IssueRuntimeLogLine{{At: now.Add(-time.Second), Stream: "stderr", Line: "killed"}}
+	if err := s.SettleIssueRuntimeLogEvidence(ctx, key, api.IssueRuntimeLogsAttached, lines, now); err != nil {
+		t.Fatal(err)
+	}
+	// A second apid settling the same evidence changes nothing.
+	if err := s.SettleIssueRuntimeLogEvidence(ctx, key, api.IssueRuntimeLogsNone, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got := detail(); got == nil || got.Status != api.IssueRuntimeLogsAttached || len(got.Lines) != 1 || got.Lines[0].Line != "killed" {
+		t.Fatalf("attached evidence = %+v", got)
+	}
+	if due, _ := s.ListDueIssueRuntimeLogEvidence(ctx, now.Add(time.Hour), 10); len(due) != 0 {
+		t.Fatalf("settled evidence is still due: %d", len(due))
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM issue_events WHERE app_id=$1`, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM issue_runtime_log_evidence WHERE app_id=$1`, app.ID).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("evidence outlived its occurrence: %d, %v", left, err)
+	}
 }
