@@ -24,7 +24,7 @@ func (q *Queries) ProductBillingCredited(ctx context.Context, db DBTX, operation
 }
 
 const productBillingDocument = `-- name: ProductBillingDocument :one
-SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at FROM product_control_billing_documents
+SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at, credit_target FROM product_control_billing_documents
 WHERE account_id=$1 AND app_id=$2 AND tenant_id=$3 AND period=$4 AND id=$5
 `
 
@@ -59,12 +59,13 @@ func (q *Queries) ProductBillingDocument(ctx context.Context, db DBTX, arg Produ
 		&i.Reason,
 		&i.Snapshot,
 		&i.CreatedAt,
+		&i.CreditTarget,
 	)
 	return i, err
 }
 
 const productBillingDocuments = `-- name: ProductBillingDocuments :many
-SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at FROM product_control_billing_documents
+SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at, credit_target FROM product_control_billing_documents
 WHERE account_id=$1 AND app_id=$2 AND tenant_id=$3 AND period=$4 AND id::text>$5::text
 ORDER BY id::text LIMIT $6
 `
@@ -108,6 +109,7 @@ func (q *Queries) ProductBillingDocuments(ctx context.Context, db DBTX, arg Prod
 			&i.Reason,
 			&i.Snapshot,
 			&i.CreatedAt,
+			&i.CreditTarget,
 		); err != nil {
 			return nil, err
 		}
@@ -135,6 +137,19 @@ func (q *Queries) ProductBillingExportInvoice(ctx context.Context, db DBTX, arg 
 	var invoice_id string
 	err := row.Scan(&invoice_id)
 	return invoice_id, err
+}
+
+const productBillingFeeCredited = `-- name: ProductBillingFeeCredited :one
+SELECT coalesce(-sum(amount_millicents),0)::bigint FROM product_control_billing_documents
+WHERE statement_id=$1 AND kind='credit_note' AND credit_target='fee'
+`
+
+// ADR-20261215162338 amendment 1: what a statement's plan fee was already credited.
+func (q *Queries) ProductBillingFeeCredited(ctx context.Context, db DBTX, statementID pgtype.UUID) (int64, error) {
+	row := db.QueryRow(ctx, productBillingFeeCredited, statementID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const productBillingGetHandoff = `-- name: ProductBillingGetHandoff :one
@@ -179,8 +194,8 @@ func (q *Queries) ProductBillingGetHandoff(ctx context.Context, db DBTX, arg Pro
 }
 
 const productBillingInsertDocument = `-- name: ProductBillingInsertDocument :exec
-INSERT INTO product_control_billing_documents(id,account_id,app_id,tenant_id,period,kind,currency,amount_millicents,statement_id,operation_id,reason,snapshot,created_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+INSERT INTO product_control_billing_documents(id,account_id,app_id,tenant_id,period,kind,currency,amount_millicents,statement_id,operation_id,reason,snapshot,created_at,credit_target)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 `
 
 type ProductBillingInsertDocumentParams struct {
@@ -197,6 +212,7 @@ type ProductBillingInsertDocumentParams struct {
 	Reason           string
 	Snapshot         []byte
 	CreatedAt        pgtype.Timestamptz
+	CreditTarget     string
 }
 
 func (q *Queries) ProductBillingInsertDocument(ctx context.Context, db DBTX, arg ProductBillingInsertDocumentParams) error {
@@ -214,6 +230,7 @@ func (q *Queries) ProductBillingInsertDocument(ctx context.Context, db DBTX, arg
 		arg.Reason,
 		arg.Snapshot,
 		arg.CreatedAt,
+		arg.CreditTarget,
 	)
 	return err
 }
@@ -527,7 +544,7 @@ func (q *Queries) ProductBillingScopeExists(ctx context.Context, db DBTX, arg Pr
 }
 
 const productBillingStatement = `-- name: ProductBillingStatement :one
-SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at FROM product_control_billing_documents
+SELECT id, account_id, app_id, tenant_id, period, kind, currency, amount_millicents, statement_id, operation_id, reason, snapshot, created_at, credit_target FROM product_control_billing_documents
 WHERE account_id=$1 AND app_id=$2 AND tenant_id=$3 AND period=$4 AND kind='statement'
 `
 
@@ -560,6 +577,7 @@ func (q *Queries) ProductBillingStatement(ctx context.Context, db DBTX, arg Prod
 		&i.Reason,
 		&i.Snapshot,
 		&i.CreatedAt,
+		&i.CreditTarget,
 	)
 	return i, err
 }

@@ -1079,6 +1079,40 @@ func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db
 	return column_1, err
 }
 
+const countOpenSandboxSessionsByKey = `-- name: CountOpenSandboxSessionsByKey :one
+SELECT count(*)::integer FROM sandbox_sessions
+ WHERE created_by_key_id=$1::text::uuid AND closed_at IS NULL
+`
+
+// ADR-20261213183141 §1: the sessions an agent connection created that have
+// not ended. Locks nothing; the caller holds the account's admission lock.
+func (q *Queries) CountOpenSandboxSessionsByKey(ctx context.Context, db DBTX, keyID string) (int32, error) {
+	row := db.QueryRow(ctx, countOpenSandboxSessionsByKey, keyID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOpenSandboxSessionsByRunTokens = `-- name: CountOpenSandboxSessionsByRunTokens :one
+SELECT count(*)::integer FROM sandbox_sessions
+ WHERE created_by_key_id=$1::text::uuid AND closed_at IS NULL
+   AND created_by_run_token_id = ANY($2::uuid[])
+`
+
+type CountOpenSandboxSessionsByRunTokensParams struct {
+	KeyID    string
+	TokenIds []pgtype.UUID
+}
+
+// ADR-20261213183141 §2: the open sessions one keyless CI run's tokens
+// created.
+func (q *Queries) CountOpenSandboxSessionsByRunTokens(ctx context.Context, db DBTX, arg CountOpenSandboxSessionsByRunTokensParams) (int32, error) {
+	row := db.QueryRow(ctx, countOpenSandboxSessionsByRunTokens, arg.KeyID, arg.TokenIds)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countPersistentSandboxSessions = `-- name: CountPersistentSandboxSessions :one
 SELECT count(*)::bigint FROM sandbox_sessions
  WHERE account_id=$1::text::uuid AND kind='persistent'
@@ -4533,7 +4567,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,forked_from,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.network_mode, src.idle_timeout_sec,
   $2::timestamptz, $3::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
   src.egress_allow, src.egress_deny, src.vcpu, src.volume_gb, src.id, NULLIF($4::text, '')::uuid,
@@ -4544,19 +4578,20 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, src.ram_mb, src.netw
   -- ADR-20261208174206 §6: the fork restores its source's memory, so it
   -- trusts the same CA and holds the same placeholders.
   src.credentials_sealed,src.credentials_set,src.credentials,
-  $5::text::uuid
- FROM sandbox_sessions src WHERE src.id=$6::text::uuid AND src.account_id=$7::text::uuid
+  $5::text::uuid, $6::text::uuid
+ FROM sandbox_sessions src WHERE src.id=$7::text::uuid AND src.account_id=$8::text::uuid
 RETURNING id::text AS id
 `
 
 type InsertSandboxForkParams struct {
-	Kind           string
-	ExpiresAt      pgtype.Timestamptz
-	Labels         []byte
-	ForkCaptureID  string
-	CreatedByKeyID pgtype.Text
-	SourceID       string
-	AccountID      string
+	Kind                string
+	ExpiresAt           pgtype.Timestamptz
+	Labels              []byte
+	ForkCaptureID       string
+	CreatedByKeyID      pgtype.Text
+	CreatedByRunTokenID pgtype.Text
+	SourceID            string
+	AccountID           string
 }
 
 // A fork is a new session with its source's machine, network, image and
@@ -4573,6 +4608,7 @@ func (q *Queries) InsertSandboxFork(ctx context.Context, db DBTX, arg InsertSand
 		arg.Labels,
 		arg.ForkCaptureID,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -4586,7 +4622,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   image_ref,image_job_id,template_id,browser,desktop_resolution,egress_allow,egress_deny,vcpu,volume_gb,checkpoint_id,fork_capture_id,egress_proxy_id,max_actions,
   locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.network_mode,
   coalesce($2::integer, src.idle_timeout_sec),
   $3::timestamptz, $4::jsonb, src.image_ref, src.image_job_id, src.template_id, src.browser, src.desktop_resolution,
@@ -4595,22 +4631,24 @@ SELECT src.account_id, src.tenant_id, $1::text, src.preset, k.ram_mb, src.networ
   src.device, src.viewport_width, src.viewport_height, src.viewport_scale, src.viewport_mobile, src.user_agent,
   src.browser_capture_bodies,src.browser_dialogs,src.browser_request_rules,src.browser_request_rules_revision,src.browser_request_rules_applied,src.docker,src.requires_app_read,src.pinned_template_rootfs_key,src.pinned_template_start_cmd,
   src.pinned_template_ready_cmd,src.pinned_template_ready_timeout_s,src.pinned_registry_rootfs_key,
-  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid
+  src.credentials_sealed,src.credentials_set,src.credentials,$7::text::uuid,
+  $8::text::uuid
  FROM sandbox_sessions src JOIN sandbox_checkpoints k ON k.id=$5::text::uuid AND k.source_session_id=src.id
- WHERE src.id=$8::text::uuid AND src.account_id=$9::text::uuid
+ WHERE src.id=$9::text::uuid AND src.account_id=$10::text::uuid
 RETURNING id::text AS id
 `
 
 type InsertSandboxFromCheckpointParams struct {
-	Kind           string
-	IdleTimeoutSec pgtype.Int4
-	ExpiresAt      pgtype.Timestamptz
-	Labels         []byte
-	CheckpointID   string
-	CaptureID      string
-	CreatedByKeyID pgtype.Text
-	SourceID       string
-	AccountID      string
+	Kind                string
+	IdleTimeoutSec      pgtype.Int4
+	ExpiresAt           pgtype.Timestamptz
+	Labels              []byte
+	CheckpointID        string
+	CaptureID           string
+	CreatedByKeyID      pgtype.Text
+	CreatedByRunTokenID pgtype.Text
+	SourceID            string
+	AccountID           string
 }
 
 // ADR-20261209094558 §1.4: a session from a checkpoint is a new session
@@ -4630,6 +4668,7 @@ func (q *Queries) InsertSandboxFromCheckpoint(ctx context.Context, db DBTX, arg 
 		arg.CheckpointID,
 		arg.CaptureID,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 		arg.SourceID,
 		arg.AccountID,
 	)
@@ -4748,7 +4787,7 @@ INSERT INTO sandbox_sessions (account_id,tenant_id,kind,preset,ram_mb,network_mo
   max_actions,locale,timezone,geo_latitude,geo_longitude,geo_accuracy_m,device,viewport_width,viewport_height,viewport_scale,viewport_mobile,user_agent,
   browser_capture_bodies,browser_dialogs,browser_request_rules,browser_request_rules_revision,browser_request_rules_applied,docker,requires_app_read,pinned_template_rootfs_key,pinned_template_start_cmd,pinned_template_ready_cmd,pinned_template_ready_timeout_s,pinned_registry_rootfs_key,
   template_build_id,template_start_cmd,template_ready_cmd,template_ready_timeout_s,
-  credentials_sealed,credentials_set,credentials,created_by_key_id)
+  credentials_sealed,credentials_set,credentials,created_by_key_id,created_by_run_token_id)
 VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $5::integer,$6::text,$7::integer,$8::timestamptz,
   $9::jsonb,$10::text::uuid,$11::text,$12::text::uuid,
@@ -4768,7 +4807,7 @@ VALUES ($1::text::uuid,$2::text::uuid,$3::text,$4::text,
   $46::text::uuid,$47::text,
   $48::text,$49::integer,
   $50::bytea,$51::text::uuid,$52::jsonb,
-  $53::text::uuid)
+  $53::text::uuid,$54::text::uuid)
 RETURNING id::text AS id
 `
 
@@ -4826,6 +4865,7 @@ type InsertSandboxSessionParams struct {
 	CredentialsSet              pgtype.Text
 	Credentials                 []byte
 	CreatedByKeyID              pgtype.Text
+	CreatedByRunTokenID         pgtype.Text
 }
 
 func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertSandboxSessionParams) (string, error) {
@@ -4883,6 +4923,7 @@ func (q *Queries) InsertSandboxSession(ctx context.Context, db DBTX, arg InsertS
 		arg.CredentialsSet,
 		arg.Credentials,
 		arg.CreatedByKeyID,
+		arg.CreatedByRunTokenID,
 	)
 	var id string
 	err := row.Scan(&id)

@@ -95,6 +95,12 @@ export class Api {
     return (res.status === 204 ? undefined : await res.json()) as T;
   }
 
+  /** A control-plane call whose answer is bytes, such as an action's kept screenshot or PDF. */
+  async controlBytes(method: string, path: string, args: RequestArgs = {}): Promise<Uint8Array> {
+    const res = await this.send(method, path, this.#apiKey, { accept: '*/*', ...args });
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   async data(method: string, path: string, token: string, args: RequestArgs = {}): Promise<Response> {
     return await this.send(method, path, token, args);
   }

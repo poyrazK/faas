@@ -10404,3 +10404,22 @@ Verification: `TestPGDatabaseFullCloneOfComposeShapedProjectPublishes`
 `default` scope, two live deployments and a migration binding; the stage's
 `DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy;
 `TestPGCheckpointCloneRefusesMigrationLogins`.
+
+## Amendment 2026-12-15: binding refusals are named
+
+The windmill refusal above took a per-trait rehearsal to find because a
+binding the clone could not capture surfaced as the generic `conflict` at
+admission and `clone_fence_rejected` in the coordinator.
+
+- A login whose access a stage cannot copy (`data_api`, `auth`, `session`,
+  `replica_only`) is an inventory blocker at admission, as the missing restore
+  window is: field `resource_coverage.managed_postgres_bindings.<KEY>`, code
+  `postgres_access_unsupported`. No target is created.
+- Any other binding capture refusal (a binding not ready, for example while a
+  credential rotates) answers 409 `full_environment_clone_unavailable` with
+  field `source.resource_bindings`, code `binding_capture_refused`.
+- The coordinator records `postgres_access_unsupported` or
+  `binding_capture_refused` for these instead of `clone_fence_rejected`.
+
+Verification: `TestPGDatabaseFullCloneNamesUnsupportedLogin`,
+`TestCloneCoordinatorNamesBindingRefusals` (pkg/apid/apidserver).

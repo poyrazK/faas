@@ -3,11 +3,13 @@
 // moves by changing the import and the API key.
 
 import { Api, toSandboxError, type ApiOptions } from './api.js';
+import * as browser from './browser.js';
 import { CodeInterpreter, type Context, type Execution, type RunCodeOpts } from './code.js';
 import { Commands, Pty } from './commands.js';
 import { Connection, PAUSED, sleep, type SandboxView } from './connection.js';
 import { InvalidArgumentError, NotFoundError, SandboxError, SandboxNotFoundError, TimeoutError, UnsupportedError } from './errors.js';
 import { Filesystem, WORKSPACE, workspaceRelative } from './filesystem.js';
+import { controlCall, deleted } from './volume.js';
 
 /** The harness presets a template name may be. */
 const PRESETS = new Set(['codex', 'opencode', 'claude-code', 'code-interpreter', 'desktop']);
@@ -141,6 +143,28 @@ export type SandboxOpts = ConnectionOpts & {
   viewport?: Viewport;
   /** The browser's user agent, over the device's; {chrome} is its version. */
   userAgent?: string;
+  /**
+   * Gregale only: boot with the headless browser running (ADR-20261201180101);
+   * `sandbox.browser()` connects to it and the browser* calls drive it. Give
+   * the session at least 1024 MB and `network: 'web'` for pages on the web.
+   */
+  browser?: boolean;
+  /** A saved browser profile the browser starts with (and, read_write, saves back to). Needs `browser`. */
+  browserProfile?: { name: string; mode?: 'read_write' | 'read_only'; org?: string };
+  /** Keep response bodies for `browserNetworkBody` (ADR-20261206083500). Needs `browser`. */
+  captureBodies?: boolean;
+  /**
+   * How the browser answers pages' JavaScript dialogs (ADR-20261206152828
+   * §2): OK on alerts and Cancel on questions when omitted; a Playwright
+   * script that answers its own wants `leave`. Needs `browser`.
+   */
+  dialogs?: 'accept' | 'dismiss' | 'leave';
+  /** Request rules from the browser's first page, as `setBrowserRequestRules` takes them (ADR-20261214102716). Needs `browser`. */
+  requestRules?: Record<string, unknown>[];
+  /** Resource types the browser never loads, such as image or font. Needs `browser`. */
+  blockResourceTypes?: string[];
+  /** Logins (a Playwright storageState) loaded once the browser runs, on top of a profile's (ADR-20261206194509). Needs `browser`. */
+  storageState?: Record<string, unknown> | string | Uint8Array;
 };
 
 export type ForkOpts = ConnectionOpts & Pick<SandboxOpts, 'portVisibility' | 'readyTimeoutMs'> & {
@@ -347,6 +371,7 @@ export class Sandbox {
     await this.#conn.waitReady({ signal: opts.signal });
     if (opts.envs && Object.keys(opts.envs).length > 0) await this.setEnvs(opts.envs, { signal: opts.signal });
     for (const port of opts.ports ?? []) await this.exposePort(port);
+    if (opts.storageState !== undefined) await this.browserLoadStorageState(opts.storageState);
   }
 
   /**
@@ -652,8 +677,166 @@ export class Sandbox {
     return metricsFrom(stats, opts.start, opts.end);
   }
 
+  /** Gregale only: this account's checkpoints, newest first. */
+  static async listCheckpoints(opts: ConnectionOpts = {}): Promise<CheckpointInfo[]> {
+    return (await controlCall<{ items: CheckpointInfo[] }>(opts, 'checkpoints', 'GET', '/v1/sandbox-checkpoints')).items;
+  }
+
+  /** Gregale only: one checkpoint by name or ID. */
+  static async getCheckpoint(name: string, opts: ConnectionOpts = {}): Promise<CheckpointInfo> {
+    return await controlCall<CheckpointInfo>(opts, `checkpoint ${name}`, 'GET', `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`);
+  }
+
+  /**
+   * Gregale only: deletes a checkpoint and its stored memory and disk;
+   * false when there is none. Sessions started from it keep running.
+   */
+  static async deleteCheckpoint(name: string, opts: ConnectionOpts = {}): Promise<boolean> {
+    return await deleted(opts, `/v1/sandbox-checkpoints/${encodeURIComponent(name)}`, `checkpoint ${name}`);
+  }
+
   async getMcpUrl(): Promise<never> {
     throw new UnsupportedError('getMcpUrl', 'sandbox MCP gateways are not available on Gregale');
+  }
+
+  get #browser(): browser.BrowserDeps {
+    return { conn: this.#conn, commands: this.commands, files: this.files, keepPort: (view) => this.#ports.set(view.port, view) };
+  }
+
+  /**
+   * Gregale only: starts the sandbox's headless Chromium, if it is not
+   * running, and exposes its DevTools protocol privately
+   * (ADR-20261201180101 §1). Connect with Playwright:
+   * `chromium.connectOverCDP(b.cdpUrl, { headers: b.headers })`. Pages reach
+   * the web only in a session created with `network: 'web'`; downloads land
+   * in /workspace/downloads. Each call mints a fresh preview token. Create
+   * the session with `browser: true` (and at least 1024 MB) to boot with the
+   * browser running.
+   */
+  async browser(opts: { timeoutMs?: number } = {}): Promise<browser.BrowserEndpoint> {
+    return browser.startBrowser(this.#browser, opts.timeoutMs);
+  }
+
+  /**
+   * Gregale only: runs one browser action to its end and returns it (`seq`,
+   * `kind`, `result` with the page snapshot, `screenshot_url`, …); a failed
+   * action throws its output. `fields` are the actions API's, in snake case:
+   * url, ref, selector, text, submit, key, direction, values, wait_for,
+   * wait_ms, paths, tab, max_chars, screenshot, full_page, dialog, button,
+   * click_count, to_ref, to_selector, checked (ADR-20261211201414). For
+   * example `browserAct('click', { selector: '#row', click_count: 2 })` or
+   * `browserAct('wait', { wait_for: 'network_idle' })`.
+   */
+  async browserAct(kind: string, fields: Record<string, unknown> = {}, opts: { signal?: AbortSignal } = {}): Promise<browser.BrowserAction> {
+    const body = Object.fromEntries(Object.entries({ ...fields, kind }).filter(([, v]) => v !== undefined));
+    return browser.browserAction(this.#browser, body, opts.signal);
+  }
+
+  /** Gregale only: a JPEG of the browser's viewport, or with `fullPage` of the whole page (each side at most 16384 px, at most 1 MiB). */
+  async browserScreenshot(opts: { fullPage?: boolean } = {}): Promise<Uint8Array> {
+    return browser.screenshot(this.#browser, opts.fullPage);
+  }
+
+  /**
+   * Gregale only: prints the active tab to a PDF with Playwright's
+   * page.pdf() options, under /workspace (page.pdf by default); Gregale keeps
+   * a copy for a day after the session ends (ADR-20261208072512). Answers
+   * `{ path, bytes, pdfUrl, data }`, data being the kept copy.
+   */
+  async browserPdf(opts: browser.BrowserPdfOpts = {}): Promise<browser.BrowserPdf> {
+    return browser.printPdf(this.#browser, opts);
+  }
+
+  /**
+   * Gregale only: the browser's recent requests in the order they last
+   * changed: `{ entries, next_after, dropped, pending }`. Secret header and
+   * URL parameter values read [redacted]; page on with `after: next_after`.
+   * A request listed while pending is listed again once it ends, so keep
+   * entries by seq.
+   */
+  async browserNetwork(opts: { limit?: number; after?: number; urlContains?: string; errorsOnly?: boolean } = {}): Promise<Record<string, unknown>> {
+    return browser.browserCapture(this.#browser, {
+      kind: 'network',
+      limit: opts.limit,
+      after: opts.after || undefined,
+      url_contains: opts.urlContains || undefined,
+      errors_only: opts.errorsOnly || undefined,
+    });
+  }
+
+  /** Gregale only: the browser's recent console messages, uncaught exceptions and log entries, oldest first: `{ entries, next_after, dropped }`. */
+  async browserConsole(opts: { limit?: number; after?: number; level?: 'all' | 'warning' | 'error' } = {}): Promise<Record<string, unknown>> {
+    return browser.browserCapture(this.#browser, { kind: 'console', limit: opts.limit, after: opts.after || undefined, level: opts.level });
+  }
+
+  /**
+   * Gregale only: one request's response body, at most 128 KiB: `{ entry,
+   * mime_type, encoding, body, truncated }`, base64 for binary bodies. Needs
+   * a session created with `captureBodies: true`.
+   */
+  async browserNetworkBody(entry: number): Promise<Record<string, unknown>> {
+    return browser.browserCapture(this.#browser, { kind: 'network_body', entry });
+  }
+
+  /** Gregale only: writes the captured requests as a HAR 1.2 file under /workspace: `{ path, entries, bytes }`. */
+  async browserHar(path?: string): Promise<Record<string, unknown>> {
+    return browser.browserCapture(this.#browser, { kind: 'har', path });
+  }
+
+  /**
+   * Gregale only: answers the JavaScript dialog open on the active tab
+   * (ADR-20261206152828 §3), OK with `accept`, and `text` for a prompt.
+   * Answers the snapshot action's result; its dialogs list the one answered.
+   */
+  async browserAnswerDialog(accept: boolean, text?: string): Promise<Record<string, unknown>> {
+    return browser.answerDialog(this.#browser, accept, text);
+  }
+
+  /**
+   * Gregale only: loads logins, a Playwright storageState as an object or
+   * its JSON, on top of the browser's own: `{ cookies, origins, skipped }`.
+   * The file passes through a temporary /workspace file; Gregale keeps no copy.
+   */
+  async browserLoadStorageState(state: Record<string, unknown> | string | Uint8Array): Promise<Record<string, unknown>> {
+    return browser.loadStorageState(this.#browser, state);
+  }
+
+  /**
+   * Gregale only: the browser's logins as a Playwright storageState (cookies
+   * and the localStorage of visited origins). It holds session cookies: keep
+   * it like a password.
+   */
+  async browserStorageState(): Promise<Record<string, unknown>> {
+    return browser.exportStorageState(this.#browser);
+  }
+
+  /**
+   * Gregale only: has a model read the page, or what `selector` matches, and
+   * answer JSON matching `schema`, through one of the account's AI gateway
+   * integrations, billed to that integration's provider account
+   * (ADR-20261210083758). Answers `{ data, url, title, page_truncated, … }`;
+   * data is what a model read and can be wrong.
+   */
+  async browserExtract(schema: Record<string, unknown>, opts: browser.BrowserExtractOpts): Promise<Record<string, unknown>> {
+    return browser.extract(this.#browser, schema, opts);
+  }
+
+  /** Gregale only: the browser's request rules and, while it runs, each rule's hits (ADR-20261214102716). */
+  async browserRequestRules(): Promise<browser.BrowserRequestRules> {
+    return this.#conn.control<browser.BrowserRequestRules>('GET', '/browser/request-rules', { timeoutMs: 30_000 });
+  }
+
+  /**
+   * Gregale only: replaces the running browser's request rules; with neither
+   * field it clears them. Each rule is `{ id, url (glob), resource_types,
+   * methods, action }` with modify or mock fields. `applied_revision` below
+   * `revision` means the browser takes them once its queued actions end.
+   */
+  async setBrowserRequestRules(rules: { requestRules?: Record<string, unknown>[]; blockResourceTypes?: string[] } = {}): Promise<browser.BrowserRequestRules> {
+    const json: Record<string, unknown> = {};
+    if (rules.requestRules?.length) json.request_rules = rules.requestRules;
+    if (rules.blockResourceTypes?.length) json.block_resource_types = rules.blockResourceTypes;
+    return this.#conn.control<browser.BrowserRequestRules>('PUT', '/browser/request-rules', { json, timeoutMs: 30_000 });
   }
 
   /**
@@ -694,6 +877,12 @@ export type CheckpointInfo = {
   name: string;
   state: 'saving' | 'ready' | 'failed';
   error?: { code: string; message: string };
+  source_sandbox_id?: string;
+  labels?: Record<string, string>;
+  stored_bytes?: number;
+  shape?: { kind: string; preset: string; image?: string; ram_mb: number; vcpu?: number; network_mode: string; volume_gb?: number; browser?: boolean; docker?: boolean };
+  created_at?: string;
+  ready_at?: string;
 };
 
 function sandboxOpts(a?: string | SandboxOpts, b?: SandboxOpts): SandboxOpts {
@@ -728,6 +917,7 @@ export type SandboxCredential = {
 
 /** The create request for opts, as POST /v1/sandboxes takes it. */
 function createBody(opts: SandboxOpts): Record<string, unknown> {
+  checkBrowserOpts(opts);
   const template = opts.template ?? 'base';
   // A name that is not a preset is one of the account's templates.
   const source = opts.checkpoint
@@ -769,6 +959,14 @@ function createBody(opts: SandboxOpts): Record<string, unknown> {
     device: opts.device || undefined,
     viewport: opts.viewport,
     user_agent: opts.userAgent || undefined,
+    browser: opts.browser || undefined,
+    browser_profile: opts.browserProfile
+      ? { name: opts.browserProfile.name, mode: opts.browserProfile.mode || undefined, org: opts.browserProfile.org || undefined }
+      : undefined,
+    capture_bodies: opts.captureBodies || undefined,
+    dialogs: opts.dialogs || undefined,
+    request_rules: opts.requestRules?.length ? opts.requestRules : undefined,
+    block_resource_types: opts.blockResourceTypes?.length ? opts.blockResourceTypes : undefined,
     volumes: opts.volumes?.length
       ? opts.volumes.map((v) => ({ volume: v.volume, mount_path: v.mountPath, mode: v.mode ?? 'rw', version: v.version || undefined }))
       : undefined,
@@ -791,4 +989,23 @@ export function metricsFrom(stats: StatsView, start?: Date | number, end?: Date 
       diskTotal: stats.disk?.total_bytes ?? 0,
     }))
     .filter((m) => +m.timestamp >= from && +m.timestamp <= to);
+}
+
+/** Refuses browser options on a session without the browser, as apid would. */
+function checkBrowserOpts(opts: SandboxOpts): void {
+  if (opts.dialogs !== undefined && !['accept', 'dismiss', 'leave'].includes(opts.dialogs)) {
+    throw new InvalidArgumentError("dialogs is 'accept', 'dismiss' or 'leave'");
+  }
+  if (opts.browser) return;
+  const needs = (
+    [
+      ['browserProfile', opts.browserProfile],
+      ['captureBodies', opts.captureBodies],
+      ['dialogs', opts.dialogs],
+      ['requestRules', opts.requestRules?.length],
+      ['blockResourceTypes', opts.blockResourceTypes?.length],
+      ['storageState', opts.storageState !== undefined],
+    ] as const
+  ).filter(([, v]) => v);
+  if (needs.length) throw new InvalidArgumentError(`${needs.map(([k]) => k).join(', ')} need browser: true`);
 }

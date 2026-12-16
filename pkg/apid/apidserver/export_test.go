@@ -21,6 +21,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/issueslack"
 	"github.com/onebox-faas/faas/pkg/apid/operatorobs"
 	"github.com/onebox-faas/faas/pkg/apid/postgresexport"
+	"github.com/onebox-faas/faas/pkg/apid/sandboxes"
 	"github.com/onebox-faas/faas/pkg/apid/secretrotation"
 	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
@@ -3116,6 +3117,9 @@ func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Con
 // ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
 var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
 
+// CloneCoordinatorErrorCode is the stable failure category a clone records.
+var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
+
 // ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
 // linker, and managed_postgres_notice_email_enabled on when enabled.
 func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
@@ -3148,4 +3152,14 @@ func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice man
 // value (ADR-20261214155209 amendment 1).
 func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
 	return validateSandboxRunningBillingMode(value)
+}
+
+// CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
+// account with apid's persistent-session, checkpoint and named-volume
+// switches set (ADR-20261209094558).
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes}}
+	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
+	return recorder
 }
