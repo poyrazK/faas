@@ -46,18 +46,27 @@ const (
 	sandboxManifestJSON = `{"kind":"sandbox","version":1}`
 )
 
-// platformLayer is one platform drive1: a single mode marker under
-// upper/etc/faas.
+// platformLayer is one platform drive1: platform files under
+// upper/etc/faas, the first of them guest-init's mode marker.
 type platformLayer struct {
-	key, label, marker, content string
+	key, label string
+	files      []platformFile
+	sizeMB     int
+}
+
+// platformFile is one file of a platform layer, under upper/etc/faas.
+type platformFile struct {
+	name, content string
 }
 
 func agentRunLayer(arch string) platformLayer {
-	return platformLayer{key: storagekey.AgentRunLayerForArch(arch), label: agentLayerLabel, marker: "agent.json", content: agentManifestJSON}
+	return platformLayer{key: storagekey.AgentRunLayerForArch(arch), label: agentLayerLabel,
+		files: []platformFile{{name: "agent.json", content: agentManifestJSON}}, sizeMB: agentLayerMB}
 }
 
 func sandboxLayer(arch string) platformLayer {
-	return platformLayer{key: storagekey.SandboxLayerForArch(arch), label: sandboxLayerLabel, marker: "sandbox.json", content: sandboxManifestJSON}
+	return platformLayer{key: storagekey.SandboxLayerForArch(arch), label: sandboxLayerLabel,
+		files: []platformFile{{name: "sandbox.json", content: sandboxManifestJSON}}, sizeMB: agentLayerMB}
 }
 
 // stagedLayerPublisher is implemented by *rootfs.Builder.
@@ -217,7 +226,7 @@ func (h *Handler) ensurePlatformLayer(ctx context.Context, layer platformLayer) 
 	if err := writePlatformLayerTree(staging, layer, lchown); err != nil {
 		return err
 	}
-	identity, err := publisher.PublishStagedLayer(ctx, be, key, staging, layer.label, agentLayerMB)
+	identity, err := publisher.PublishStagedLayer(ctx, be, key, staging, layer.label, layer.sizeMB)
 	if err != nil {
 		return fmt.Errorf("imaged: publish %s %s: %w", layer.label, key, err)
 	}
@@ -226,9 +235,12 @@ func (h *Handler) ensurePlatformLayer(ctx context.Context, layer platformLayer) 
 }
 
 // writePlatformLayerTree lays out drive1 as guest-init's overlay expects:
-// upper/etc/faas/<marker>, root-owned like the base's /etc it overlays.
+// upper/etc/faas/<file>, root-owned like the base's /etc it overlays.
 // imaged runs unprivileged with CAP_CHOWN, as tar ownership already needs.
 func writePlatformLayerTree(staging string, layer platformLayer, lchown func(string, int, int) error) error {
+	if len(layer.files) == 0 {
+		return fmt.Errorf("imaged: %s has no files", layer.label)
+	}
 	upper := filepath.Join(staging, "upper")
 	dirs := []string{upper, filepath.Join(upper, "etc"), filepath.Join(upper, "etc", "faas")}
 	for _, dir := range dirs {
@@ -239,14 +251,18 @@ func writePlatformLayerTree(staging string, layer platformLayer, lchown func(str
 			return fmt.Errorf("imaged: %s mode %s: %w", layer.label, dir, err)
 		}
 	}
-	marker := filepath.Join(dirs[2], layer.marker)
-	if err := os.WriteFile(marker, []byte(layer.content), 0o644); err != nil {
-		return fmt.Errorf("imaged: %s marker: %w", layer.label, err)
+	paths := append([]string(nil), dirs...)
+	for _, file := range layer.files {
+		path := filepath.Join(dirs[2], file.name)
+		if err := os.WriteFile(path, []byte(file.content), 0o644); err != nil {
+			return fmt.Errorf("imaged: %s %s: %w", layer.label, file.name, err)
+		}
+		if err := os.Chmod(path, 0o644); err != nil {
+			return fmt.Errorf("imaged: %s %s mode: %w", layer.label, file.name, err)
+		}
+		paths = append(paths, path)
 	}
-	if err := os.Chmod(marker, 0o644); err != nil {
-		return fmt.Errorf("imaged: %s marker mode: %w", layer.label, err)
-	}
-	for _, path := range append(dirs, marker) {
+	for _, path := range paths {
 		if err := lchown(path, 0, 0); err != nil {
 			return fmt.Errorf("imaged: %s ownership %s: %w", layer.label, path, err)
 		}
