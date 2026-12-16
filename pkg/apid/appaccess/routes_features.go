@@ -114,6 +114,13 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"DELETE /v1/apps/{slug}/consumer-billing-policy": authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/consumer-billing-policy":    authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/consumer-billing-policy":    authz.OrgActionManageAppSecurity,
+	// Customer authentication links and credential field definitions govern app access.
+	"GET /v1/apps/{slug}/auth-customers":                       authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/auth-customers":                       authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/auth-customers":                    authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/consumer-credential-fields":           authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/consumer-credential-fields/{name}":    authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/consumer-credential-fields/{name}": authz.OrgActionManageAppSecurity,
 	// consumer-credit-packs
 	"GET /v1/apps/{slug}/consumer-credit-packs": authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/consumer-credit-packs": authz.OrgActionManageAppSecurity,
@@ -592,6 +599,9 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/issue-tracker-linear-connection": authz.OrgActionReadApp,
 	"PUT /v1/apps/{slug}/issue-tracker-linear-connection": authz.OrgActionManageAppSecurity,
 	// issues
+	"GET /v1/apps/{slug}/issues/{issue_id}/customers":                                     authz.OrgActionReadAppLogs,
+	"POST /v1/apps/{slug}/issues/{issue_id}/customers":                                    authz.OrgActionConfigureApp,
+	"DELETE /v1/apps/{slug}/issues/{issue_id}/customers/{customer}":                       authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/issues":                                                          authz.OrgActionReadAppLogs,
 	"POST /v1/apps/{slug}/issues/bulk-actions":                                            authz.OrgActionConfigureApp,
 	"GET /v1/apps/{slug}/issues/{issue_id}":                                               authz.OrgActionReadAppLogs,
