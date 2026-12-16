@@ -13185,6 +13185,26 @@ var (
 	// person is in the interactive view, until they leave or the request is
 	// this old, so a request nobody answered never holds a session.
 	SandboxDesktopHelpHoldSec = 1800
+	// Hosted computer-use runs on a desktop (ADR-20261215080439 §9). A run's
+	// goal is at most SandboxDesktopRunGoalMaxChars; it takes max_steps model
+	// turns, SandboxDesktopRunDefaultSteps unless asked, at most
+	// SandboxDesktopRunMaxSteps. A session takes SandboxDesktopRunsPerSessionMax
+	// runs in its life, one at a time. Each model call asks for at most
+	// SandboxDesktopRunMaxOutputTokens and has SandboxDesktopRunCallTimeoutSec.
+	// A wait member pauses at most SandboxDesktopRunWaitMaxSec; a run waiting
+	// for a person checks the guest every SandboxDesktopRunHelpPollSec. A
+	// step's note in the trace is cut to SandboxDesktopRunNoteMaxChars, and a
+	// text answer to SandboxDesktopRunAnswerMaxBytes.
+	SandboxDesktopRunGoalMaxChars    = 8_000
+	SandboxDesktopRunDefaultSteps    = 40
+	SandboxDesktopRunMaxSteps        = 100
+	SandboxDesktopRunsPerSessionMax  = 20
+	SandboxDesktopRunMaxOutputTokens = 16_000
+	SandboxDesktopRunCallTimeoutSec  = 180
+	SandboxDesktopRunWaitMaxSec      = 30
+	SandboxDesktopRunHelpPollSec     = 15
+	SandboxDesktopRunNoteMaxChars    = 2_000
+	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed
