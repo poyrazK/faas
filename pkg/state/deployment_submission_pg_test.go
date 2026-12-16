@@ -141,6 +141,18 @@ func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
 		t.Fatalf("in-flight submission reopened a closed preview: %v", err)
 	}
 
+	// The next apply observed an already-closed lease while GitHub reported
+	// the PR open. A new close can land before the reopen delivery.
+	inFlight = state.ContextWithReviewedPRPreview(submit, closed, time.Hour, limits)
+	closedAgain, err := store.ClosePRPreview(ctx, app.ID, closeDeadline.Add(time.Minute))
+	if err != nil || closedAgain.PreviewPrState != closed.PreviewPrState || closedAgain.PreviewExpiresAt == nil ||
+		!closedAgain.PreviewExpiresAt.Equal(closeDeadline) || closedAgain.PreviewCloseRevision <= closed.PreviewCloseRevision {
+		t.Fatalf("second close should change only the close revision: %+v, %v", closedAgain, err)
+	}
+	if _, err := store.CreateDeployment(inFlight, input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+		t.Fatalf("in-flight submission ignored a second close: %v", err)
+	}
+
 	// Run after lease renewal. A late transactional failure must roll back
 	// the lease, the deployment, and the receipt together.
 	_, err = pool.Exec(ctx, `CREATE FUNCTION reject_preview_renewal() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -150,10 +162,10 @@ func TestDeploymentSubmissionPGRenewsReviewedPreviewAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CreateDeployment(state.ContextWithReviewedPRPreview(submit, closed, 0, limits), input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
+	if _, err := store.CreateDeployment(state.ContextWithReviewedPRPreview(submit, closedAgain, 0, limits), input); !errors.Is(err, state.ErrReviewedPRPreviewChanged) {
 		t.Fatalf("review without renewal permission accepted a closed preview: %v", err)
 	}
-	renew := state.ContextWithReviewedPRPreview(submit, closed, time.Hour, limits)
+	renew := state.ContextWithReviewedPRPreview(submit, closedAgain, time.Hour, limits)
 	if _, err := store.CreateDeployment(renew, input); err == nil || !strings.Contains(err.Error(), "preview renewal commit fault") {
 		t.Fatalf("acceptance with a deferred write failure: %v", err)
 	}

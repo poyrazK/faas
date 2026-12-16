@@ -48,7 +48,7 @@ func newServiceTCPTargetResolver(store state.Store) gateway.ServiceTCPTargetReso
 		if err != nil {
 			return gateway.ServiceTCPTarget{}, false, fmt.Errorf("service TCP: resolve address: %w", err)
 		}
-		if app.Status == state.AppDeleted || !state.SameAppResourceOwner(caller, app) {
+		if app.Status == state.AppDeleted || !state.SameAppResourceOwner(caller, app) || routeOnlyApp(app) {
 			return gateway.ServiceTCPTarget{}, false, nil
 		}
 		resolved, routable, err := (pgRouter{store: store}).toApp(ctx, app)

@@ -1971,6 +1971,9 @@ type App struct {
 	//                  tombstoned (deleted_at set). The slug is
 	//                  free for reuse.
 	PreviewPrState string
+	// PreviewCloseRevision advances on every processed PR close, including
+	// when the preview is already closed and its grace deadline is preserved.
+	PreviewCloseRevision int64
 	// PreviewExpiresAt is the wall-clock time the teardown
 	// janitor should reap the preview, regardless of GitHub state.
 	// Computed at provision time as created_at + 7 days; the

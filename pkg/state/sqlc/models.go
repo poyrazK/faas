@@ -1685,6 +1685,7 @@ type App struct {
 	ManagedKind                       pgtype.Text
 	GithubNativePreviewRequired       bool
 	PreviewPrivate                    bool
+	PreviewCloseRevision              int64
 }
 
 type AppApiRoute struct {

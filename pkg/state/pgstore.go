@@ -3359,8 +3359,8 @@ func (s *PgStore) SetPreviewPrState(ctx context.Context, appID, prState string) 
 }
 
 // ClosePRPreview atomically starts the post-close grace period. A duplicate
-// webhook delivery leaves an already-closed preview's deadline unchanged;
-// stale or torn-down rows cannot be reopened by a delayed close event.
+// webhook delivery leaves an already-closed preview's deadline unchanged.
+// Each processed close advances the revision used to fence preview renewal.
 func (s *PgStore) ClosePRPreview(ctx context.Context, appID string, expiresAt time.Time) (App, error) {
 	var a App
 	row := s.pool.QueryRow(ctx, `
@@ -27935,7 +27935,8 @@ func scanAppInto(a *App, row pgx.Row) error {
 		&onlyAllowDeclaredRoutes, &declaredRoutesBytes, &visibility,
 		&a.RetryPolicyJSON, &securityPolicy, &orgID,
 		&a.RequestRateLimitRPS, &a.RequestRateLimitBurst, &egressPorts,
-		&a.PlatformTenantRequired, &a.EgressAllowlistRevision, &a.SandboxTemplate, &a.RouteOfAppID, &a.ManagedKind, &a.PreviewPrivate); err != nil {
+		&a.PlatformTenantRequired, &a.EgressAllowlistRevision, &a.SandboxTemplate, &a.RouteOfAppID, &a.ManagedKind, &a.PreviewPrivate,
+		&a.PreviewCloseRevision); err != nil {
 		return mapErr(err)
 	}
 	a.EgressPorts = egressPortsFromDB(egressPorts)
@@ -28144,7 +28145,7 @@ const appsSelectColumns = `
 	coalesce(route_of_app_id::text, ''),
 	-- ADR-20261206194000: an app created for Gregale Auth.
 	coalesce(managed_kind, ''),
-	preview_private`
+	preview_private, preview_close_revision`
 
 // Compile-time anchor: the const is interpolated only inside SQL raw-string
 // literals (the 9 SELECT/RETURNING sites), which golangci-lint's `unused`

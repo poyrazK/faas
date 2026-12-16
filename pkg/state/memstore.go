@@ -6180,13 +6180,16 @@ func (m *MemStore) SetPreviewPrState(_ context.Context, appID, prState string) (
 		return App{}, ErrNotFound
 	}
 	a.PreviewPrState = prState
+	if prState == PreviewPrStateClosed && a.PreviewPrNumber > 0 {
+		a.PreviewCloseRevision++
+	}
 	m.apps[appID] = a
 	return a, nil
 }
 
 // ClosePRPreview atomically starts the post-close grace period. Duplicate
-// close deliveries preserve the first deadline, and stale/torn-down rows
-// cannot be revived by delayed webhook events.
+// close deliveries preserve the first deadline. Each processed close advances
+// the revision used to fence preview renewal.
 func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt time.Time) (App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -6200,6 +6203,7 @@ func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt tim
 		a.PreviewExpiresAt = &expiry
 	}
 	a.PreviewPrState = PreviewPrStateClosed
+	a.PreviewCloseRevision++
 	m.apps[appID] = a
 	return a, nil
 }

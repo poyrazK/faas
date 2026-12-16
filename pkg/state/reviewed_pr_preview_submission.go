@@ -17,11 +17,12 @@ var ErrReviewedPRPreviewChanged = errors.New("reviewed pull request preview chan
 type reviewedPRPreviewKey struct{}
 
 type reviewedPRPreview struct {
-	appID          string
-	observedState  string
-	observedExpiry *time.Time
-	renewFor       time.Duration
-	limits         api.Limits
+	appID                 string
+	observedState         string
+	observedExpiry        *time.Time
+	observedCloseRevision int64
+	renewFor              time.Duration
+	limits                api.Limits
 }
 
 // ContextWithReviewedPRPreview checks the lease when the submission is accepted.
@@ -30,12 +31,14 @@ type reviewedPRPreview struct {
 func ContextWithReviewedPRPreview(ctx context.Context, observed App, renewFor time.Duration, limits api.Limits) context.Context {
 	return context.WithValue(ctx, reviewedPRPreviewKey{}, reviewedPRPreview{
 		appID: observed.ID, observedState: observed.PreviewPrState,
-		observedExpiry: cloneTimePtr(observed.PreviewExpiresAt), renewFor: renewFor, limits: limits,
+		observedExpiry: cloneTimePtr(observed.PreviewExpiresAt), observedCloseRevision: observed.PreviewCloseRevision,
+		renewFor: renewFor, limits: limits,
 	})
 }
 
 func (p reviewedPRPreview) needsRenewal(d Deployment, app App, now time.Time) (bool, error) {
-	if app.ID != p.appID || d.submissionAttemptID == "" || d.Kind != DeploymentKindPreview || d.PRNumber == 0 || d.PRNumber != app.PreviewPrNumber ||
+	if app.ID != p.appID || app.PreviewCloseRevision != p.observedCloseRevision ||
+		d.submissionAttemptID == "" || d.Kind != DeploymentKindPreview || d.PRNumber == 0 || d.PRNumber != app.PreviewPrNumber ||
 		app.PreviewOfSlug == "" || app.Status != AppActive || app.Visibility != api.AppVisibilityInternal {
 		return false, ErrReviewedPRPreviewChanged
 	}

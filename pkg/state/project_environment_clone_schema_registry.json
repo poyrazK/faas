@@ -3753,6 +3753,7 @@
       "owner_home_node_id",
       "park_transition_id",
       "platform_tenant_required",
+      "preview_close_revision",
       "preview_destroy_commented_at",
       "preview_expires_at",
       "preview_of_slug",
