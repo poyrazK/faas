@@ -23,11 +23,25 @@ import (
 func TestCheckedRollbackProgressive(t *testing.T) {
 	s, pool, _ := pgStoreWithPool(t)
 	ctx := t.Context()
+	epochs := make(map[string]state.GatewayTrafficEpoch)
+	reportGateway := func(t *testing.T, epoch state.GatewayTrafficEpoch) {
+		t.Helper()
+		if err := s.ReportGatewayTrafficRuntime(t.Context(), epoch, state.GatewayTrafficFeatures{
+			RateCounterMode: "unwired", RetryCounterMode: "unwired", ProgressiveRollback: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, node := range []string{"rollback-ack-a", "rollback-ack-b"} {
 		if _, err := pool.Exec(ctx, `INSERT INTO compute_nodes(name,target_url,vpcpus,mem_mb,max_concurrency,admission_ceiling_mb,role,lifecycle,gateway_target_url)
 			VALUES($1,'unix:///run/test.sock',2,1024,10,512,'compute-only','active','tcp://127.0.0.1:8080')`, node); err != nil {
 			t.Fatal(err)
 		}
+		epoch, err := s.RegisterGatewayTrafficEpoch(ctx, node, uuid.NewString(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		epochs[node] = epoch
 	}
 	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
@@ -147,7 +161,26 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			if err = state.FinishRollbackPreCutover(ctx, s, claimed, probes(), ""); err != nil {
 				t.Fatal(err)
 			}
+			for _, epoch := range epochs {
+				reportGateway(t, epoch)
+			}
 			ready := read()
+			if scenario == "pass" {
+				// An old binary can refresh reported_at, but it cannot report
+				// support for the new boot after replacing a capable gateway.
+				const node = "rollback-ack-b"
+				epoch, err := s.RegisterGatewayTrafficEpoch(ctx, node, uuid.NewString(), epochs[node].Generation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				epochs[node] = epoch
+				exec("UPDATE gateway_traffic_runtime_observations SET reported_at=clock_timestamp() WHERE node_name=$1", node)
+				if got, err := s.CommitCheckedRollback(ctx, ready); !errors.Is(err, state.ErrProgressiveRollbackGatewaysUnavailable) || got.ActiveRollbackStage() != nil {
+					t.Fatalf("old gateway authorized a split: %+v %v", got, err)
+				}
+				weights(0)
+				reportGateway(t, epoch)
+			}
 			ten, err := s.CommitCheckedRollback(ctx, ready)
 			if err != nil || ten.ActiveRollbackStage() == nil || ten.AuditID != "" || ten.Verification.Current != nil {
 				t.Fatalf("10 percent: %+v %v", ten, err)
@@ -732,7 +765,7 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 	g := got.LiveTraffic
 	var due time.Time
 	deadline := state.RollbackAutoUndoDeadline(got)
-	if err := pool.QueryRow(ctx, "select production_verify_after from deployment_rollback_operations where id=$1", got.ID).Scan(&due); err != nil ||
+	if err := pool.QueryRow(ctx, "select rollback_health_after from deployment_rollback_operations where id=$1", got.ID).Scan(&due); err != nil ||
 		due.Before(g.WindowEnd.Add(api.RouteHealthWindow+api.RouteHealthIngestionLag)) || got.AutoUndoNextCheckAt == nil ||
 		!got.AutoUndoNextCheckAt.Equal(due) || got.AutoUndoDeadline == nil || !got.AutoUndoDeadline.Equal(deadline) {
 		t.Fatalf("confirmation scheduled before another window settles: %v %v", due, err)
@@ -753,7 +786,7 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 	if scenario == "guard_latency_undo_expired" {
 		got.UndoUntil = new(time.Now().Add(-time.Second))
 	}
-	exec("update deployment_rollback_operations set receipt=$2,production_verify_after=clock_timestamp() where id=$1", got.ID, got)
+	exec("update deployment_rollback_operations set receipt=$2,rollback_health_after=clock_timestamp() where id=$1", got.ID, got)
 	undoClaim := claim()
 	read := func() api.RollbackOperation {
 		t.Helper()
@@ -800,7 +833,7 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 		if _, _, err := s.FinishRollbackLatencyConfirmation(ctx, c, observation, readErr); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("retry left the previous lease usable: %v", err)
 		}
-		exec("update deployment_rollback_operations set production_verify_after=clock_timestamp() where id=$1", got.ID)
+		exec("update deployment_rollback_operations set rollback_health_after=clock_timestamp() where id=$1", got.ID)
 		return claim()
 	}
 	undoClaim = retry(undoClaim, state.RollbackTrafficObservation{}, errors.New("telemetry read unavailable"), "auto_undo_latency_read_failed", time.Now().Add(14*time.Second))

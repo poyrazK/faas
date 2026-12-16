@@ -363,9 +363,11 @@ top-level `routing` and `restoration` report confirmation at 100% and
 after a withdrawal, respectively. During a split the operation stays
 `ready`. API clients can set
 `progressive` to true on an exact checked rollback. This enables all
-four verification options. Upgrade the database, gateways, and rollback
-workers before enabling progressive requests. This mode requires
-PostgreSQL and a public request-mode HTTP app.
+four verification options. Each traffic shift requires a fresh capability
+report from every serving gateway. If a gateway is still on an older build,
+the operation reports `rollback_progressive_gateways_unavailable`. An active
+split returns to its predecessor through the normal withdrawal checks.
+This mode requires PostgreSQL and a public request-mode HTTP app.
 
 At 10% and 50%, `comparison` shows target and predecessor 5xx rates, p95
 latency, and sample counts for each monitored route in the same two

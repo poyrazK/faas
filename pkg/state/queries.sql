@@ -10936,7 +10936,8 @@ UPDATE gateway_traffic_runtime_observations SET reported_at = clock_timestamp(),
     security_revocation = sqlc.arg(security_revocation)::boolean,
     managed_http = sqlc.arg(managed_http)::boolean,
     managed_circuit = sqlc.arg(managed_circuit)::boolean,
-    edge_header_secrets_boot = CASE WHEN sqlc.arg(edge_header_secrets)::boolean THEN boot_id END
+    edge_header_secrets_boot = CASE WHEN sqlc.arg(edge_header_secrets)::boolean THEN boot_id END,
+    progressive_rollback_boot = CASE WHEN sqlc.arg(progressive_rollback)::boolean THEN boot_id END
 WHERE node_name = sqlc.arg(node_name)::text AND generation = sqlc.arg(generation)::bigint AND boot_id = sqlc.arg(boot_id)::uuid;
 
 -- name: RetireGatewayTrafficRuntime :execrows

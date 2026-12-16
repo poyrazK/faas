@@ -5727,6 +5727,7 @@ type DeploymentRollbackOperation struct {
 	ProjectRollbackID           pgtype.UUID
 	ProductionVerifyAfter       pgtype.Timestamptz
 	ProgressiveRouteComparisons []byte
+	RollbackHealthAfter         pgtype.Timestamptz
 }
 
 type DeploymentRolloutStage struct {
@@ -8136,6 +8137,7 @@ type GatewayTrafficRuntimeObservation struct {
 	ResponseCachePublicationBoot         pgtype.UUID
 	ResponseCacheGroupPublicationBoot    pgtype.UUID
 	ResponseCachePreparedPublicationBoot pgtype.UUID
+	ProgressiveRollbackBoot              pgtype.UUID
 }
 
 type GdprRequest struct {

@@ -17919,6 +17919,84 @@ END $$;
 
 
 --
+-- Name: guard_database_switch_cutover_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_database_switch_cutover_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.state = OLD.state THEN
+        RETURN NEW;
+    END IF;
+
+    IF NEW.state = 'activated' AND EXISTS (
+        SELECT FROM release_database_switches sw
+        WHERE sw.app_id = NEW.app_id AND sw.cutover_id = NEW.id
+          AND cardinality(sw.undone_deployment_ids) > 0 AND NOT database_switch_owns_release(sw.id)
+    ) THEN
+        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_release_activation',
+            MESSAGE = 'database switch must own the published release before activating the database';
+    END IF;
+    IF NEW.state IN ('cancelling', 'cancelled') AND EXISTS (
+        SELECT FROM release_database_switches sw
+        JOIN apps a ON a.id = sw.app_id
+        JOIN deployments d ON d.id = sw.target_deployment_id AND d.app_id = a.id
+        WHERE sw.app_id = NEW.app_id AND sw.cutover_id = NEW.id AND cardinality(sw.undone_deployment_ids) > 0
+          AND a.status <> 'deleted' AND a.managed_postgres_admission_cutover_id = NEW.id
+          AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+          AND (greatest(d.promoted_at, d.rollout_completed_at) < a.managed_postgres_admission_fenced_at) IS NOT TRUE
+    ) THEN
+        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_cancellation',
+            MESSAGE = 'the rollback target still serves and cancellation cannot lift the database fence';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_database_switch_release_publication(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_database_switch_release_publication() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    switch_lease text;
+    lease_expires timestamptz;
+    switch_phase text;
+    cutover_state text;
+BEGIN
+    IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.deleted_at IS NOT NULL
+       OR (OLD.status = 'live' AND OLD.traffic_percent = NEW.traffic_percent
+           AND OLD.deleted_at IS NULL AND greatest(OLD.promoted_at, OLD.rollout_completed_at)
+               IS NOT DISTINCT FROM greatest(NEW.promoted_at, NEW.rollout_completed_at))
+    THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT sw.lease_token, sw.lease_until, sw.phase, c.state
+      INTO switch_lease, lease_expires, switch_phase, cutover_state
+    FROM apps a JOIN release_database_switches sw ON sw.app_id = a.id
+    JOIN managed_postgres_cutovers c ON c.id = sw.cutover_id
+    WHERE a.id = NEW.app_id AND a.managed_postgres_admission_cutover_id = c.id
+      AND sw.target_deployment_id = NEW.id AND cardinality(sw.undone_deployment_ids) > 0
+    FOR SHARE OF c;
+    IF FOUND AND cutover_state <> 'activated'
+       AND (cutover_state IN ('cancelling', 'cancelled') OR switch_phase <> 'switching'
+            OR switch_lease IS NULL OR lease_expires IS NULL OR lease_expires <= clock_timestamp()
+            OR switch_lease IS DISTINCT FROM current_setting('faas.database_switch_publisher', true))
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_release_publication',
+            MESSAGE = 'the fenced rollback target must be published by its database switch';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_deployment_layer_artifacts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -22349,7 +22427,8 @@ CREATE FUNCTION public.guard_reserved_database_switch_lease() RETURNS trigger
 BEGIN
     IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
        AND current_setting('faas.database_switch_recovery_worker', true) IS DISTINCT FROM 'on'
-       AND EXISTS (SELECT 1 FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
+       AND (EXISTS (SELECT FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
+            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0))
     THEN
         RETURN NULL;
     END IF;
@@ -47915,6 +47994,7 @@ CREATE TABLE public.deployment_rollback_operations (
     project_rollback_id uuid,
     production_verify_after timestamp with time zone,
     progressive_route_comparisons jsonb DEFAULT '{}'::jsonb NOT NULL,
+    rollback_health_after timestamp with time zone,
     CONSTRAINT deployment_rollback_operations_check CHECK ((target_deployment_id <> current_deployment_id)),
     CONSTRAINT deployment_rollback_operations_check1 CHECK (((receipt ?& ARRAY['id'::text, 'app_id'::text, 'scope'::text, 'target_deployment_id'::text, 'current_deployment_id'::text, 'status'::text]) AND ((receipt ->> 'id'::text) = (id)::text) AND ((receipt ->> 'app_id'::text) = (app_id)::text) AND ((receipt ->> 'scope'::text) = scope) AND ((receipt ->> 'target_deployment_id'::text) = (target_deployment_id)::text) AND ((receipt ->> 'current_deployment_id'::text) = (current_deployment_id)::text) AND ((receipt ->> 'status'::text) = status))),
     CONSTRAINT deployment_rollback_operations_public_receipt_check CHECK (((jsonb_typeof(receipt) = 'object'::text) AND (octet_length(((receipt - '_release_review'::text))::text) <= 16384) AND ((NOT (receipt ? '_release_review'::text)) OR (jsonb_typeof((receipt -> '_release_review'::text)) = ANY (ARRAY['array'::text, 'null'::text]))))),
@@ -52679,6 +52759,7 @@ CREATE TABLE public.gateway_traffic_runtime_observations (
     response_cache_publication_boot uuid,
     response_cache_group_publication_boot uuid,
     response_cache_prepared_publication_boot uuid,
+    progressive_rollback_boot uuid,
     CONSTRAINT gateway_traffic_runtime_observations_check CHECK (((NOT managed_circuit) OR managed_http)),
     CONSTRAINT gateway_traffic_runtime_observations_check1 CHECK ((((retry_counter_mode = ANY (ARRAY['shared'::text, 'redis'::text])) AND (retry_backend_id <> ''::text)) OR ((retry_counter_mode = ANY (ARRAY['local'::text, 'unwired'::text])) AND (retry_backend_id = ''::text)))),
     CONSTRAINT gateway_traffic_runtime_observations_generation_check CHECK ((generation > 0)),
@@ -99518,6 +99599,13 @@ CREATE UNIQUE INDEX deployment_rollback_active_scope ON public.deployment_rollba
 
 
 --
+-- Name: deployment_rollback_operations_health_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollback_operations_health_due ON public.deployment_rollback_operations USING btree (rollback_health_after, id) WHERE ((status = 'complete'::text) AND (rollback_health_after IS NOT NULL));
+
+
+--
 -- Name: deployment_rollback_operations_production_due_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -112339,13 +112427,6 @@ CREATE TRIGGER capture_instance_capacity BEFORE INSERT OR UPDATE OF capacity_ram
 
 
 --
--- Name: release_database_switches capture_legacy_database_switch_promotion; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER capture_legacy_database_switch_promotion BEFORE UPDATE OF lease_token, release_switched_at ON public.release_database_switches FOR EACH ROW EXECUTE FUNCTION public.capture_legacy_database_switch_promotion();
-
-
---
 -- Name: project_release_activation_receipts capture_project_activation_baseline_snapshot; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -114551,6 +114632,20 @@ CREATE TRIGGER github_webhook_secrets_notify_trg AFTER INSERT OR UPDATE ON publi
 --
 
 CREATE TRIGGER guard_cron_environment_scope BEFORE INSERT OR UPDATE OF deployment_scope, environment_id, app_id ON public.crons FOR EACH ROW EXECUTE FUNCTION public.guard_cron_environment_scope();
+
+
+--
+-- Name: managed_postgres_cutovers guard_database_switch_cutover_release; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_database_switch_cutover_release BEFORE UPDATE OF state ON public.managed_postgres_cutovers FOR EACH ROW EXECUTE FUNCTION public.guard_database_switch_cutover_release();
+
+
+--
+-- Name: deployments guard_database_switch_release_publication; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_database_switch_release_publication BEFORE UPDATE OF status, traffic_percent, promoted_at, rollout_completed_at ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_database_switch_release_publication();
 
 
 --

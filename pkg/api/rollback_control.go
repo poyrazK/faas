@@ -8,8 +8,9 @@ import (
 )
 
 const (
-	CodeRollbackCancelled      = "rollback_cancelled"
-	CodeRollbackCutoverExpired = "rollback_cutover_expired"
+	CodeRollbackCancelled                      = "rollback_cancelled"
+	CodeRollbackCutoverExpired                 = "rollback_cutover_expired"
+	CodeRollbackProgressiveGatewaysUnavailable = "rollback_progressive_gateways_unavailable"
 )
 
 // CutoverExpired covers partial stages until full cutover. A deadline must never

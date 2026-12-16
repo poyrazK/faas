@@ -5201,6 +5201,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	}
 	if deps.pgStore != nil && servingListenerReady {
 		managedHTTP := guestServiceProxy != nil && serviceProxyAddr != ""
+		_, progressiveRollback := deps.backend.(*gateway.PGBackend)
 		// A hand-off's successor registers its own process; the old
 		// generation stops reporting so it cannot contest that registration.
 		stopTrafficObserver := startTrafficRuntimeObserver(handoffCtx, deps.trafficSession, state.GatewayTrafficFeatures{
@@ -5213,6 +5214,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			// gateway reports that it opens them (ADR-20261108110000).
 			EdgeHeaderSecrets: deps.edgeRulesMatcher != nil &&
 				(deps.edgeRulesMatcher.headerSecretOpener != nil || deps.edgeRulesMatcher.headerSecretsInject),
+			ProgressiveRollback: progressiveRollback,
 		}, readyProbe.ReadyFunc(), log)
 		defer stopTrafficObserver()
 	}

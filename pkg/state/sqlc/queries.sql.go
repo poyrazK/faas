@@ -109797,24 +109797,26 @@ UPDATE gateway_traffic_runtime_observations SET reported_at = clock_timestamp(),
     security_revocation = $7::boolean,
     managed_http = $8::boolean,
     managed_circuit = $9::boolean,
-    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END
-WHERE node_name = $11::text AND generation = $12::bigint AND boot_id = $13::uuid
+    edge_header_secrets_boot = CASE WHEN $10::boolean THEN boot_id END,
+    progressive_rollback_boot = CASE WHEN $11::boolean THEN boot_id END
+WHERE node_name = $12::text AND generation = $13::bigint AND boot_id = $14::uuid
 `
 
 type ReportGatewayTrafficRuntimeParams struct {
-	RetryEnabled       bool
-	RateCounterMode    string
-	RetryCounterMode   string
-	RetryBackendID     string
-	DeadlineSigning    bool
-	PolicySnapshot     bool
-	SecurityRevocation bool
-	ManagedHttp        bool
-	ManagedCircuit     bool
-	EdgeHeaderSecrets  bool
-	NodeName           string
-	Generation         int64
-	BootID             pgtype.UUID
+	RetryEnabled        bool
+	RateCounterMode     string
+	RetryCounterMode    string
+	RetryBackendID      string
+	DeadlineSigning     bool
+	PolicySnapshot      bool
+	SecurityRevocation  bool
+	ManagedHttp         bool
+	ManagedCircuit      bool
+	EdgeHeaderSecrets   bool
+	ProgressiveRollback bool
+	NodeName            string
+	Generation          int64
+	BootID              pgtype.UUID
 }
 
 func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg ReportGatewayTrafficRuntimeParams) (int64, error) {
@@ -109829,6 +109831,7 @@ func (q *Queries) ReportGatewayTrafficRuntime(ctx context.Context, db DBTX, arg 
 		arg.ManagedHttp,
 		arg.ManagedCircuit,
 		arg.EdgeHeaderSecrets,
+		arg.ProgressiveRollback,
 		arg.NodeName,
 		arg.Generation,
 		arg.BootID,

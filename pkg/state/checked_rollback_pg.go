@@ -56,7 +56,8 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 }
 func saveCheckedRollback(ctx context.Context, tx pgx.Tx, r api.RollbackOperation) error {
 	if startRollbackHealth(&r) {
-		if err := scheduleRollbackCheck(ctx, tx, r.ID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE deployment_rollback_operations
+			SET rollback_health_after=clock_timestamp() WHERE id=$1`, r.ID); err != nil {
 			return err
 		}
 	}
@@ -409,6 +410,11 @@ func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.Rollba
 	}
 	if err != nil {
 		return r, err
+	}
+	if r.Progressive {
+		if err = checkProgressiveRollbackGateways(ctx, tx); err != nil {
+			return r, err
+		}
 	}
 	if r.PreCutoverHealth != nil {
 		app, appErr := appByIDDB(ctx, tx, r.AppID)

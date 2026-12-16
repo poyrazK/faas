@@ -248,7 +248,8 @@ func publishActivatedCutover(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c 
 	n, err := q.ActivateManagedPostgresCutover(ctx, tx, sqlc.ActivateManagedPostgresCutoverParams{Now: healthTimestamp(now), ID: c.ID, AccountID: c.AccountID})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.ConstraintName == "guard_reserved_database_switch_activation" {
+		if errors.As(err, &pgErr) && (pgErr.ConstraintName == "guard_reserved_database_switch_activation" ||
+			pgErr.ConstraintName == "guard_database_switch_release_activation") {
 			return ActivatedCutover{}, activationBlocked(ActivationReleaseChanged)
 		}
 		return ActivatedCutover{}, activationStep("activate", err)

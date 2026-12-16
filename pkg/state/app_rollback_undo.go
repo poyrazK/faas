@@ -224,14 +224,14 @@ func checkAppRollbackUndoTx(ctx context.Context, tx pgx.Tx, r *api.RollbackOpera
 	if source.AutoUndoStatus == "pending" || req.lease != nil {
 		var due *time.Time
 		var now time.Time
-		err = tx.QueryRow(ctx, `select production_verify_after,clock_timestamp() from deployment_rollback_operations where id=$1`, sourceID).Scan(&due, &now)
+		err = tx.QueryRow(ctx, `select rollback_health_after,clock_timestamp() from deployment_rollback_operations where id=$1`, sourceID).Scan(&due, &now)
 		if err != nil {
 			return err
 		}
 		if due == nil || req.checkAutomatic(source, r, *due, now) != nil {
 			return ErrAppRollbackUndoChanged
 		}
-		if _, err = tx.Exec(ctx, `update deployment_rollback_operations set production_verify_after=null where id=$1`, sourceID); err != nil {
+		if _, err = tx.Exec(ctx, `update deployment_rollback_operations set rollback_health_after=null where id=$1`, sourceID); err != nil {
 			return err
 		}
 	}

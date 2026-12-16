@@ -202,6 +202,12 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	if errors.Is(err, state.ErrRollbackCutoverExpired) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
 	}
+	if errors.Is(err, state.ErrProgressiveRollbackGatewaysUnavailable) {
+		return "failed", api.CodeRollbackProgressiveGatewaysUnavailable, []api.BindingCheckFinding{{
+			Code: api.CodeRollbackProgressiveGatewaysUnavailable, DeploymentID: target.ID,
+			Message: "Progressive rollback requires a current capability report from every serving gateway.",
+		}}, nil
+	}
 	if errors.Is(err, state.ErrRollbackMonitorChanged) {
 		return "failed", "rollback_monitor_changed", nil, nil
 	}

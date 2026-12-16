@@ -496,6 +496,12 @@ func (w *Worker) abort(ctx context.Context, sw state.DatabaseSwitch) state.Datab
 	if sw.CutoverID != "" && cutoverErr == nil && c.State != managedpostgres.CutoverCancelled {
 		if c.State != managedpostgres.CutoverCancelling {
 			if _, err := w.Cutovers.Cancel(ctx, sw.AccountID, sw.CutoverID); err != nil {
+				if errors.Is(err, managedpostgres.ErrDatabaseSwitchReleaseStillServing) {
+					sw.LastErrorCode = "release_reconciliation_required"
+					sw.FailureDetail = "The rollback target still serves and its publication could not be attributed to this switch. Restore the pre-switch release to let cancellation lift the database fence."
+					sw.RetryAt = w.now().Add(transientBackoffCeiling)
+					return sw
+				}
 				return w.retry(sw, errorCode(err))
 			}
 		}

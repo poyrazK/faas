@@ -157,7 +157,8 @@ type RollbackHealthStore interface {
 	RecheckRollbackHealth(context.Context, string, string, string, string) (api.RollbackOperation, error)
 }
 
-// Reuse the indexed production work queue. Each claim leases just one round.
+// Keep these jobs separate from the production verification queue used by
+// older apid releases. Each claim leases just one round.
 // The lease is checked again under the operation lock when recording evidence.
 func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]RollbackHealthClaim, error) {
 	rows, err := s.pool.Query(ctx, `
@@ -172,20 +173,20 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
    cross join lateral (select coalesce(op.receipt->'stages'->1->'routing' is not null and not (op.receipt ? 'routing')
        and op.receipt->'verification'->'current'->>'status'='checking',false) as waiting,
        (op.receipt#>>'{verification,current,started_at}')::timestamptz as started_at) gate
-   where op.status='complete' and op.production_verify_after<=now()
+   where op.status='complete' and op.rollback_health_after<=now()
      and (op.receipt->'verification'->'current'->>'status'='checking' or op.receipt->>'auto_undo_status'='pending'
           or op.receipt->'live_traffic'->>'status'='checking')
      and (not gate.waiting or route.gateways_applied_at is not null
           or gate.started_at + interval '5 minutes' <= clock_timestamp())
-   order by op.production_verify_after,op.id limit $1 for update of op skip locked
+   order by op.rollback_health_after,op.id limit $1 for update of op skip locked
   )
   update deployment_rollback_operations r
-  set production_verify_after=clock_timestamp()+interval '45 seconds',
+  set rollback_health_after=clock_timestamp()+interval '45 seconds',
       receipt=case when due.routing is null then r.receipt else
         jsonb_set(r.receipt,'{verification,current,started_at}',to_jsonb(due.verification_started_at))
         || jsonb_build_object('routing',due.routing) end
   from due, apps a where r.id=due.id and a.id=r.app_id
-  returning r.receipt,a.account_id::text,r.production_verify_after,due.gateway_timeout`, limit)
+  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -337,7 +338,7 @@ func (s *PgStore) writeRollbackHealth(ctx context.Context, account, app, id stri
 		return r, mapErr(err)
 	}
 	var due *time.Time
-	if err = tx.QueryRow(ctx, `select receipt,production_verify_after from deployment_rollback_operations where id=$1 and app_id=$2 for update`, id, app).Scan(&r, &due); err != nil {
+	if err = tx.QueryRow(ctx, `select receipt,rollback_health_after from deployment_rollback_operations where id=$1 and app_id=$2 for update`, id, app).Scan(&r, &due); err != nil {
 		return r, mapErr(err)
 	}
 	if _, err = q.LockCheckedRollbackScope(ctx, tx, sqlc.LockCheckedRollbackScopeParams{AppID: mustPgUUID(app), Scopes: servingLaneScopes(api.DefaultEnvScope)}); err != nil {
@@ -392,7 +393,7 @@ func (s *PgStore) writeRollbackHealth(ctx context.Context, account, app, id stri
 	if err != nil {
 		return r, err
 	}
-	_, err = tx.Exec(ctx, `update deployment_rollback_operations set production_verify_after=$2,updated_at=$3,
+	_, err = tx.Exec(ctx, `update deployment_rollback_operations set rollback_health_after=$2,updated_at=$3,
   receipt=(receipt - 'auto_undo_next_check_at') || $4::jsonb where id=$1`, id, next, r.UpdatedAt, raw)
 	if err != nil {
 		return r, err

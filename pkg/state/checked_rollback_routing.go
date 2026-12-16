@@ -11,6 +11,35 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+var ErrProgressiveRollbackGatewaysUnavailable = errors.New("state: serving gateways must support progressive rollback")
+
+// Require a fresh report from the current boot of every serving gateway.
+// Lock the reports across the traffic commit so a concurrent replacement
+// cannot reset a gateway's capability between this check and publication.
+func checkProgressiveRollbackGateways(ctx context.Context, tx pgx.Tx) error {
+	var ready bool
+	err := tx.QueryRow(ctx, `
+		WITH serving AS MATERIALIZED (
+			SELECT n.name FROM compute_nodes n WHERE `+projectRollbackServingGateway+`
+			ORDER BY n.name FOR SHARE
+		), capable AS MATERIALIZED (
+			SELECT o.node_name FROM serving n JOIN gateway_traffic_runtime_observations o ON o.node_name=n.name
+			WHERE o.progressive_rollback_boot=o.boot_id
+			  AND o.reported_at BETWEEN statement_timestamp()-$1::double precision*interval '1 second' AND statement_timestamp()
+			ORDER BY o.node_name FOR SHARE OF o
+		)
+		SELECT EXISTS (SELECT 1 FROM serving)
+		   AND NOT EXISTS (SELECT name FROM serving EXCEPT SELECT node_name FROM capable)`,
+		api.TrafficRuntimeObservationFreshness.Seconds()).Scan(&ready)
+	if err != nil {
+		return err
+	}
+	if !ready {
+		return ErrProgressiveRollbackGatewaysUnavailable
+	}
+	return nil
+}
+
 func startProgressiveRollbackRouting(ctx context.Context, tx pgx.Tx, op api.RollbackOperation, percent int, committedAt time.Time) (*api.RollbackRouting, error) {
 	route := db.DeploymentRouteChangedPayload{AppID: op.AppID, DeploymentID: op.TargetDeploymentID,
 		PredecessorID: op.CurrentDeploymentID, TargetPercent: &percent}

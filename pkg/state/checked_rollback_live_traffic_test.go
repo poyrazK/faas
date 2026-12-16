@@ -208,7 +208,7 @@ func TestCheckedRollbackLiveTraffic(t *testing.T) {
 				if g.Status != "checking" || g.Reason != "insufficient_traffic" || got.AutoUndoStatus != "" {
 					t.Fatalf("unsafe sparse traffic %+v", g)
 				}
-				exec(`update deployment_rollback_operations set production_verify_after=now(),receipt=jsonb_set(receipt,'{live_traffic,deadline}',to_jsonb(now()-interval '1 second')) where id=$1`, op.ID)
+				exec(`update deployment_rollback_operations set rollback_health_after=now(),receipt=jsonb_set(receipt,'{live_traffic,deadline}',to_jsonb(now()-interval '1 second')) where id=$1`, op.ID)
 				got, err = s.FinishRollbackTraffic(ctx, claim(op.ID), o)
 				if err != nil || got.Verification.Current.Code != "live_traffic_timeout" || got.AutoUndoStatus != "skipped" {
 					t.Fatalf("timeout %+v %v", got, err)
