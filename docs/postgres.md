@@ -1286,8 +1286,8 @@ plan and run ID.
 Named receipts include `project_id`, `environment_id` and `source_status`.
 A changed or recreated environment keeps its original receipt and reports
 what changed. Use `failure_phase`, `source_code` and `next_action` to decide
-what to do next. Hosted starts require the operator to enable
-`FAAS_POSTGRES_APP_REHEARSAL=1` on APID.
+what to do next. Ask your platform operator if hosted rehearsals are
+available in your workspace.
 
 ### Verify the rehearsal probe on the live deployment
 
