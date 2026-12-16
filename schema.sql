@@ -39536,6 +39536,7 @@ CREATE TABLE public.api_consumer_identities (
     email text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    member_id uuid,
     email_verified boolean DEFAULT false NOT NULL,
     CONSTRAINT api_consumer_identities_email_chk CHECK ((char_length(email) <= 254)),
     CONSTRAINT api_consumer_identities_issuer_chk CHECK (((char_length(issuer) >= 1) AND (char_length(issuer) <= 2048))),
@@ -39548,6 +39549,62 @@ CREATE TABLE public.api_consumer_identities (
 --
 
 COMMENT ON TABLE public.api_consumer_identities IS 'OAuth identities (issuer + subject) of an app''s API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).';
+
+
+--
+-- Name: api_consumer_member_usage_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_usage_days (
+    consumer_id uuid NOT NULL,
+    member_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    errors bigint DEFAULT 0 NOT NULL,
+    billable_units bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_consumer_member_usage_days_counts_chk CHECK (((requests >= 0) AND (errors >= 0) AND (errors <= requests) AND (billable_units >= 0)))
+);
+
+
+--
+-- Name: api_consumer_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_members (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    role text NOT NULL,
+    status text NOT NULL,
+    email text DEFAULT ''::text NOT NULL,
+    identity_id uuid,
+    monthly_unit_cap bigint DEFAULT 0 NOT NULL,
+    invite_token_hash bytea,
+    invite_expires_at timestamp with time zone,
+    invited_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    joined_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    CONSTRAINT api_consumer_members_active_chk CHECK (((status <> 'active'::text) OR ((joined_at IS NOT NULL) AND (removed_at IS NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_cap_chk CHECK ((monthly_unit_cap >= 0)),
+    CONSTRAINT api_consumer_members_email_chk CHECK ((char_length(email) <= 320)),
+    CONSTRAINT api_consumer_members_invited_chk CHECK (((status <> 'invited'::text) OR ((invite_token_hash IS NOT NULL) AND (invite_expires_at IS NOT NULL) AND (email <> ''::text)))),
+    CONSTRAINT api_consumer_members_owner_chk CHECK (((role <> 'owner'::text) OR (status = 'active'::text))),
+    CONSTRAINT api_consumer_members_removed_chk CHECK (((status <> 'removed'::text) OR ((removed_at IS NOT NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_role_chk CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))),
+    CONSTRAINT api_consumer_members_status_chk CHECK ((status = ANY (ARRAY['invited'::text, 'active'::text, 'removed'::text])))
+);
+
+
+--
+-- Name: TABLE api_consumer_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_members IS 'People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.';
 
 
 --
@@ -39681,8 +39738,10 @@ CREATE TABLE public.api_consumer_plans (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     alert_thresholds_percent integer[] DEFAULT '{}'::integer[] NOT NULL,
     route_limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    max_members integer DEFAULT 1 NOT NULL,
     CONSTRAINT api_consumer_plans_alert_thresholds_chk CHECK (((cardinality(alert_thresholds_percent) <= 5) AND (1 <= ALL (alert_thresholds_percent)) AND (100 >= ALL (alert_thresholds_percent)) AND ((cardinality(alert_thresholds_percent) = 0) OR (max_units_per_month > 0)))),
     CONSTRAINT api_consumer_plans_limits_chk CHECK (((max_requests_per_minute >= 0) AND (max_units_per_month >= 0))),
+    CONSTRAINT api_consumer_plans_max_members_chk CHECK (((max_members >= 1) AND (max_members <= 100))),
     CONSTRAINT api_consumer_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))
 );
 
@@ -44889,6 +44948,7 @@ CREATE TABLE public.consumer_keys (
     consumer_id uuid,
     environment_id uuid,
     source_key_id uuid,
+    member_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
@@ -78361,6 +78421,22 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 
 --
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_pkey PRIMARY KEY (consumer_id, member_id, day);
+
+
+--
+-- Name: api_consumer_members api_consumer_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: api_consumer_meter_usage_minutes api_consumer_meter_usage_minutes_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -96104,6 +96180,55 @@ CREATE UNIQUE INDEX api_consumer_identities_app_subject_uniq ON public.api_consu
 --
 
 CREATE INDEX api_consumer_identities_consumer_idx ON public.api_consumer_identities USING btree (consumer_id);
+
+
+--
+-- Name: api_consumer_member_usage_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_day_idx ON public.api_consumer_member_usage_days USING btree (day);
+
+
+--
+-- Name: api_consumer_member_usage_days_member_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_member_idx ON public.api_consumer_member_usage_days USING btree (member_id, day);
+
+
+--
+-- Name: api_consumer_members_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_app_idx ON public.api_consumer_members USING btree (app_id);
+
+
+--
+-- Name: api_consumer_members_email_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_email_uq ON public.api_consumer_members USING btree (consumer_id, lower(email)) WHERE ((status <> 'removed'::text) AND (email <> ''::text));
+
+
+--
+-- Name: api_consumer_members_identity_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_identity_uq ON public.api_consumer_members USING btree (consumer_id, identity_id) WHERE ((status <> 'removed'::text) AND (identity_id IS NOT NULL));
+
+
+--
+-- Name: api_consumer_members_invite_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_invite_uq ON public.api_consumer_members USING btree (invite_token_hash) WHERE (invite_token_hash IS NOT NULL);
+
+
+--
+-- Name: api_consumer_members_owner_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_owner_uq ON public.api_consumer_members USING btree (consumer_id) WHERE (role = 'owner'::text);
 
 
 --
@@ -119875,6 +120000,38 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 ALTER TABLE ONLY public.api_consumer_identities
     ADD CONSTRAINT api_consumer_identities_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --
