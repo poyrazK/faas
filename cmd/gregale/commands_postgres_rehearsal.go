@@ -216,25 +216,19 @@ func cmdPostgresRehearsalRun(args []string) int {
 	if !request.Valid() {
 		return printErr("Invalid reviewed plan", api.ErrValidation("regenerate the ready rehearsal plan with an HTTP check"))
 	}
-	ctx := context.Background()
-	if *wait {
-		var stop context.CancelFunc
-		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
-		defer stop()
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
 	result, err := client.StartPostgresAppRehearsal(ctx, plan.App, *run, request)
 	if err != nil {
 		var apiErr *api.APIError
-		if *wait && (!errors.As(err, &apiErr) || apiErr.Problem.Status >= http.StatusInternalServerError) {
-			return reportUnconfirmedPostgresRehearsalSubmission(plan.App, *run, err)
+		if errors.As(err, &apiErr) && apiErr.Problem.Status >= 400 &&
+			apiErr.Problem.Status < 500 && apiErr.Problem.Status != http.StatusRequestTimeout {
+			return printErr("Could not start rehearsal "+*run, err)
 		}
-		return printErr("Could not start rehearsal "+*run, err)
+		return reportUnconfirmedPostgresRehearsalSubmission(plan.App, *run, err)
 	}
 	if err := verifyPostgresRehearsalReceipt(result, plan.App, *run, &request); err != nil {
-		if *wait {
-			return reportUnconfirmedPostgresRehearsalSubmission(plan.App, *run, err)
-		}
-		return printErr("Could not verify rehearsal "+*run, err)
+		return reportUnconfirmedPostgresRehearsalSubmission(plan.App, *run, err)
 	}
 	if !*wait {
 		return renderPostgresAppRehearsal(result)

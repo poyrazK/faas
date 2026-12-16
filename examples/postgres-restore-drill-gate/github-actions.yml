@@ -55,5 +55,5 @@ jobs:
         if: ${{ !cancelled() && steps.drill.outputs.report-file != '' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.verification-artifact-id && format('-{0}', inputs.verification-artifact-id) || '' }}
+          name: postgres-restore-drill-report-${{ github.run_id }}-${{ github.run_attempt }}${{ inputs.verification-artifact-id && format('-{0}', inputs.verification-artifact-id) || '' }}-${{ steps.drill.outputs.report-id }}
           path: ${{ steps.drill.outputs.report-file }}

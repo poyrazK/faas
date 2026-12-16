@@ -92,6 +92,7 @@ scope before updating the policy.
 | `status` | Live verdict such as `passed`, `stale`, `blocked`, or `unavailable`. A receipt, input, or request error yields `error`. |
 | `code` | Stable reason such as `restore_drill_fresh`, `restore_drill_schedule_revision_changed`, or `restore_drill_verification_receipt_target_mismatch`. |
 | `report-file` | Path to a version 1 JSON report with the verdict, next action, and revision, age, and run metadata when available. |
+| `report-id` | Unique suffix for the report artifact, including when several gates read the same evidence artifact. |
 
 Only `passed` succeeds. A policy produces `restore_drill_policy_passed`
 or `restore_drill_policy_blocked` and includes each database verdict in the

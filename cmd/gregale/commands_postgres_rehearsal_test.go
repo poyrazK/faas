@@ -573,15 +573,17 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 	if err := os.WriteFile(file, encoded, 0600); err != nil {
 		t.Fatal(err)
 	}
-	var puts, gets atomic.Int32
+	var puts, gets, submissionProblem atomic.Int32
+	var attempted atomic.Value
 	var holdStatus, loseSubmission, completeSubmission atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/apps/checkout/postgres/app-recovery-rehearsals/"+runID {
+		id, found := strings.CutPrefix(r.URL.Path, "/v1/apps/checkout/postgres/app-recovery-rehearsals/")
+		if !found || !api.ValidPostgresAppRehearsalID(id) || (r.Method != http.MethodPut && id != runID) {
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		result := api.PostgresAppRehearsal{ID: runID, App: "checkout", SourceDatabaseID: databaseID, DeploymentID: releaseID, PointInTime: point}
+		result := api.PostgresAppRehearsal{ID: id, App: "checkout", SourceDatabaseID: databaseID, DeploymentID: releaseID, PointInTime: point}
 		if environmentID != "" {
 			result.Scope, result.ProjectID, result.EnvironmentID = scope, projectID, environmentID
 			result.SourceStatus = "current"
@@ -589,6 +591,7 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 		switch r.Method {
 		case http.MethodPut:
 			puts.Add(1)
+			attempted.Store(id)
 			var request api.StartPostgresAppRehearsalRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !request.Valid() ||
 				request.AppID != appID || request.SourceDatabaseID != databaseID || request.SourceBindingID != bindingID ||
@@ -596,6 +599,10 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 				request.SourceScope() != scope || request.ProjectID != projectID || request.EnvironmentID != environmentID ||
 				!request.PointInTime.Equal(point) || request.ExpectedSHA256 != digest || request.ProbePath != "/proof" {
 				t.Errorf("approved request did not match the reviewed plan: %+v (%v)", request, err)
+			}
+			if status := int(submissionProblem.Swap(0)); status != 0 {
+				api.WriteProblem(w, api.NewProblem(status, "rehearsal_submission_fixture", "Submission fixture", "The fixture returned a submission problem."))
+				return
 			}
 			if loseSubmission.Swap(false) {
 				w.WriteHeader(http.StatusAccepted)
@@ -708,6 +715,34 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 		t.Fatalf("retry did not reuse a completed receipt: exit=%d, writes=%d, reads=%d: %s", exit, puts.Load(), gets.Load(), &stdout)
 	}
 	checkWait("complete", "passed", "")
+
+	automatic := []string{"--json", "postgres", "rehearsal", "run", "--plan", file, "--yes"}
+	for _, status := range []int{0, http.StatusRequestTimeout} {
+		stdout.Reset()
+		if status == 0 {
+			loseSubmission.Store(true)
+		} else {
+			submissionProblem.Store(int32(status))
+		}
+		if exit := main.Run(automatic); exit == 0 || gets.Load() != reads {
+			t.Fatalf("unconfirmed submission looked accepted: exit=%d reads=%d", exit, gets.Load())
+		}
+		var result struct {
+			ID         string `json:"id"`
+			WaitStatus string `json:"wait_status"`
+			NextAction string `json:"next_action"`
+		}
+		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil ||
+			!api.ValidPostgresAppRehearsalID(result.ID) || result.ID != attempted.Load() || result.ID == runID ||
+			result.WaitStatus != "submission_unconfirmed" || result.NextAction != "retry_submission" {
+			t.Fatalf("lost the generated retry ID after status %d: %s (%v)", status, &stdout, err)
+		}
+	}
+	stdout.Reset()
+	submissionProblem.Store(http.StatusConflict)
+	if exit := main.Run(automatic); exit == 0 || stdout.Len() != 0 {
+		t.Fatalf("a rejected submission produced a recovery receipt: exit=%d output=%s", exit, &stdout)
+	}
 }
 
 func TestPostgresRehearsalWaitCLI(t *testing.T) {

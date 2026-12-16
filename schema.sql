@@ -24916,6 +24916,27 @@ $$;
 
 
 --
+-- Name: managed_postgres_restore_drill_schedule_revision_grace(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.managed_postgres_restore_drill_schedule_revision_grace() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+BEGIN
+    IF NEW.schedule_id IS DISTINCT FROM OLD.schedule_id
+        AND NEW.check_definitions IS NOT NULL
+        AND NEW.revision_started_at IS NOT DISTINCT FROM OLD.revision_started_at THEN
+        NEW.revision_started_at := NEW.next_due_at - make_interval(secs => NEW.every_seconds);
+        NEW.last_run_id := NULL;
+        NEW.checked_run_id := NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: managed_postgres_usage_subject(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -115157,6 +115178,13 @@ CREATE TRIGGER managed_postgres_resource_owner BEFORE INSERT OR UPDATE OF org_id
 --
 
 CREATE TRIGGER managed_postgres_restore_drill_legacy_cleanup BEFORE UPDATE OF step ON public.managed_postgres_restore_drills FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_restore_drill_legacy_cleanup();
+
+
+--
+-- Name: managed_postgres_restore_drill_schedules managed_postgres_restore_drill_schedule_revision_grace; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER managed_postgres_restore_drill_schedule_revision_grace BEFORE UPDATE OF schedule_id ON public.managed_postgres_restore_drill_schedules FOR EACH ROW EXECUTE FUNCTION public.managed_postgres_restore_drill_schedule_revision_grace();
 
 
 --

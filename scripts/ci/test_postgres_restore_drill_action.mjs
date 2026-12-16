@@ -74,7 +74,8 @@ function run(t, response, { inputs = {}, checksum = true, called = true } = {}) 
   assert.equal(result.error, undefined);
   const output = readFileSync(outputs, 'utf8');
   const fields = Object.fromEntries(output.trimEnd().split('\n').map(line => line.split(/=(.*)/s, 2)));
-  assert.deepEqual(Object.keys(fields), ['status', 'code', 'report-file'], result.stderr);
+  assert.deepEqual(Object.keys(fields), ['status', 'code', 'report-file', 'report-id'], result.stderr);
+  assert.match(fields['report-id'], /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
   const reportPath = fields['report-file'];
   assert.ok(reportPath.startsWith(temp + '/gregale-postgres-restore-drill-'));
   assert.equal(statSync(reportPath).mode & 0o777, 0o600);
@@ -111,8 +112,16 @@ function run(t, response, { inputs = {}, checksum = true, called = true } = {}) 
   } else {
     assert.equal(callText, '');
   }
-  return { exit: result.status, report, markdown };
+  return { exit: result.status, report, markdown, reportID: fields['report-id'] };
 }
+
+test('gates checking the same evidence publish distinct report IDs', t => {
+  const first = run(t, { stdout: fresh });
+  const second = run(t, { stdout: fresh });
+  assert.equal(first.exit, 0);
+  assert.equal(second.exit, 0);
+  assert.notEqual(first.reportID, second.reportID);
+});
 
 test('uses the checksummed release bundle and publishes a live pass', t => {
   const { exit, report, markdown } = run(t, { stdout: fresh });

@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -199,7 +200,8 @@ function publish(result) {
     ...result,
   };
   writeFileSync(file, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
-  appendFileSync(env.GITHUB_OUTPUT, 'status=' + report.status + '\ncode=' + report.code + '\nreport-file=' + file + '\n');
+  appendFileSync(env.GITHUB_OUTPUT, 'status=' + report.status + '\ncode=' + report.code +
+    '\nreport-file=' + file + '\nreport-id=' + randomUUID() + '\n');
   if (env.GITHUB_STEP_SUMMARY) {
     const lines = ['### Gregale PostgreSQL restore drill', '',
       'Status **' + report.status + '** (`' + report.code + '`)'];

@@ -345,6 +345,30 @@ func TestPostgresRecoveryAlertsRequireCurrentScheduledChecks(t *testing.T) {
 	}
 
 	clock = clock.Add(6 * time.Minute)
+	// Older API replicas update the cadence and revision without writing the
+	// strict evidence pointers or the revision's alert grace timestamp.
+	legacyRevision := uuid.NewString()
+	if _, err := pool.Exec(ctx, `UPDATE managed_postgres_restore_drill_schedules
+		SET schedule_id=$2, every_seconds=7200, next_due_at=$3, retry_at=$3, code='', next_action=''
+		WHERE source_database_id=$1`, source.ID, legacyRevision, clock.Add(2*time.Hour)); err != nil {
+		t.Fatalf("legacy cadence update rejected the checked schedule: %v", err)
+	}
+	legacySchedule, err := store.getRestoreDrillSchedule(ctx, source)
+	if err != nil || legacySchedule.id != legacyRevision || len(legacySchedule.checkDefinitions) == 0 ||
+		legacySchedule.lastRunID != "" || !legacySchedule.revisionStartedAt.Equal(clock) {
+		t.Fatalf("legacy cadence update left stale revision metadata: %+v (%v)", legacySchedule, err)
+	}
+	brief, err = service.ReadRecoveryStatus(ctx, account, source.ID, time.Hour)
+	if err != nil || brief.Database.Status != "missing" || brief.Database.ScheduledEvidence == nil ||
+		brief.Database.ScheduledEvidence.ScheduleRevision != legacyRevision || brief.Database.ScheduledEvidence.LatestAttempt != nil ||
+		brief.Database.ScheduledGraceUntil == nil || !brief.Database.ScheduledGraceUntil.Equal(clock.Add(5*time.Minute)) {
+		t.Fatalf("legacy cadence update reused evidence or lost the new grace period: %+v (%v)", brief, err)
+	}
+	if view := evaluate(); len(view.Alerts) != 1 || view.Alerts[0].ResolvedAt == nil {
+		t.Fatalf("legacy cadence update opened a stale alert before the new grace period: %+v", view.Alerts)
+	}
+
+	clock = clock.Add(time.Minute)
 	scheduleRequest.Checks[0].KeyValue = "edited-marker"
 	edited := setSchedule()
 	if edited == revision || setSchedule() != edited {

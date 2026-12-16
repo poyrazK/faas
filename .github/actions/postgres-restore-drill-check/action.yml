@@ -32,6 +32,9 @@ outputs:
   report-file:
     description: Path to the versioned JSON report in runner temporary storage
     value: ${{ steps.check.outputs.report-file }}
+  report-id:
+    description: Unique ID for this gate report
+    value: ${{ steps.check.outputs.report-id }}
 
 runs:
   using: composite
