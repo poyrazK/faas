@@ -1,6 +1,6 @@
 # ADR-20261214155209 · Sandbox usage and live stats
 
-- **Status:** proposed (owner decisions 2026-12-14)
+- **Status:** proposed (owner decisions 2026-12-14; amendment 1, billing, 2026-12-16)
 - **Date:** 2026-12-14
 - **Amends:** ADR-20261027090013 step 11 (session usage is measured but not
   shown); ADR-20261027090013 §4 (sandbox data plane).
@@ -137,3 +137,93 @@ The gateway's sandbox data plane takes the session token, like every data-plane 
 1. **Usage:** the API, estimate and CLI, plus the docs and OpenAPI.
 2. **Live stats:** vmmd sampler and RPC, the guest op `fs_usage`, the gateway route and the CLI.
 3. **Clients:** the SDKs (`usage`/`stats`, E2B `getMetrics`/`get_metrics`) and the MCP tool, plus a journey.
+
+## Amendment 1: billing running sessions (owner decisions 2026-12-16)
+
+§1's estimate becomes the price. A session's running time is billed through
+the same usage rows as apps, jobs and code runs, so it draws on the plan's
+included GB-hours first and bills as `gb_ram_hour` overage past them. This
+answers ADR-20261027090011's open question 1 for sandbox sessions, and
+ADR-20261122132055 §8's "prices" open question for running time.
+
+### Owner decisions
+
+1. **`k = 1`.** Billed GB-hours are the measured GB-hours: average private
+   memory with the 256 MB floor plus 8 MB per unpaused second
+   (`billable_mb_ms`, ADR-20261027090011). Quiet-paused and frozen seconds
+   stay free (D15). ADR-20261027090011's evidence put break-even at k ≈ 1.9
+   when overage was $0.01/GB-h. At today's $0.05 (ADR-1430,
+   ADR-20261107192333) break-even is about k ≈ 0.4, and k = 1 earns about the
+   margin that evidence gave k ≈ 5 (≥ 53% per agent node). `AgentUsedRAMConversion = 1`
+   goes in `pkg/api/limits.go`. Agent runs share the constant when their own
+   billing ships.
+2. **Free plan: hard stop.** Free has no included overage. Once an account's
+   month allowance is used up, a new session is refused with 402
+   `agent_limit`. A running session ends at its next usage report, with close
+   reason `allowance_exhausted`. Today Free cannot open sessions at all
+   (`AgentRunConcurrentPerAccount[Free] = 0`), so this rule is recorded for
+   when it can; nothing is built for it now.
+3. **Stored sessions bill too.** Storage billing is already built: amendment 2
+   to ADR-20261122132055 §8, $0.03/GiB-month over 10 / 50 / 250 GiB, PRs
+   #8765 #8769 #8793 #8795 #8800. Its provider mode
+   (`sandbox_storage_billing_mode`) moves to live on the same dates as
+   running time (rollout below).
+4. **Dark, then announce.** Built off, then shadow with customer notice,
+   then live.
+
+### Design
+
+- **Rows.** `usage_minutes` gains `meter_kind 'sandbox'` and a `sandbox_id`
+  column (expand migration, like ADR-171 amendment 1's `'execution'`). A
+  sandbox row has `sandbox_id` and no `app_id`, `job_id` or
+  `execution_id`. Its `instance_id` is the session VM, and its `mb_seconds`
+  is `k × Δbillable_mb_ms / 1000` since the session's previous row.
+- **Writer: agentd.** agentd owns `sandbox_session_usage` and already
+  receives vmmd's 60 s cumulative frame. In the same transaction that
+  stores a frame, it writes the delta into the frame's minute.
+  `(sandbox_id, minute)` is unique, so a replayed frame writes nothing.
+  `sandbox_session_usage` gains `billed_mb_ms`, the cumulative amount already
+  written, so a delta is never billed twice and never lost across agentd
+  restarts or vmmd adoption.
+- **Downstream unchanged.** The provider pusher, the financial evidence
+  trigger, `usage_daily`, month totals, the allowance view and statements read
+  `usage_minutes` by kind. Statements and `gregale usage` gain a
+  "Sandbox sessions" line beside apps, jobs and code runs.
+- **Usage API.** §1's `estimate` is replaced by `charge`:
+  `{amount_millicents, rate_millicents_per_gb_hour, basis, billed}`.
+  `basis` is `included` while the month's allowance covers the session and
+  `overage` after it. `billed` follows the mode. A client that reads
+  `estimate` keeps getting it for one release (deprecated).
+
+### Rollout
+
+The switch is apid/agentd hot config `sandbox_running_billing_mode`:
+`off | shadow | live`, `off` by default (ADR "prefer hot config").
+
+1. **`off`** (this release): nothing written beyond today.
+2. **`shadow`**: agentd writes `meter_kind 'sandbox'` rows with
+   `shadow = true`. Month totals, the allowance and the provider skip them,
+   while statements and `gregale usage` show "would have been billed". An
+   email tells every account with sandbox use in the last 30 days the price
+   and the live date, at least 14 days ahead. Storage stays in its provider
+   `shadow` mode.
+3. **`live`** on the announced date: rows count, and storage's provider mode
+   moves to `live` with it. Rolling back to `shadow` stops counting new rows;
+   rows already counted stay billed.
+
+### Slices
+
+1. This amendment; `AgentUsedRAMConversion`; the migration (`meter_kind
+   'sandbox'`, `sandbox_id`, `shadow`, `billed_mb_ms`).
+2. agentd writer behind `sandbox_running_billing_mode`; meterd and month
+   totals skip `shadow` rows; usage API `charge`.
+3. Statements, `gregale usage`, the dashboard line, `docs/plans.md`, and the
+   notice email.
+4. Journey: a session's usage appears in the account's month usage under
+   `shadow`, then counts under `live` (test account), and the `charge`
+   matches.
+
+### Open
+
+- The financial model (`ex44_faas_financial_model.xlsx`) needs a sandbox row
+  at k = 1 before `live`; CLAUDE.md says code never contradicts it.
