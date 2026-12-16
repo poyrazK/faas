@@ -10,6 +10,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 |---|---|---|
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
 | A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` | Available at launch |
+| A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` (a Deep Agents backend) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
 | Dev servers and previews | Exposed ports with preview URLs, private behind a token by default | Available at launch |
@@ -87,6 +88,33 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 ```
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
+
+## Move a Deep Agents or Mastra agent
+
+Deep Agents (LangChain's agent harness on LangGraph) takes a sandbox backend. Pass `GregaleSandbox` from `langchain-gregale`, wrapping a session from the Python client:
+
+```python
+from deepagents import create_deep_agent
+from gregale_sandbox_e2b import Sandbox
+from langchain_gregale import GregaleSandbox
+
+agent = create_deep_agent(backend=GregaleSandbox(sandbox=Sandbox.create("ubuntu")))
+```
+
+The agent's shell commands and file tools (`ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`) run in the session. A command's default timeout is 300 seconds, the Hobby plan's cap; pass `timeout=` for longer on Pro or Scale.
+
+Mastra takes a workspace sandbox. Pass `GregaleSandbox` from `@gregale/mastra-sandbox` in place of `E2BSandbox`:
+
+```ts
+import { Agent } from '@mastra/core/agent';
+import { Workspace } from '@mastra/core/workspace';
+import { GregaleSandbox } from '@gregale/mastra-sandbox';
+
+const workspace = new Workspace({ sandbox: new GregaleSandbox({ sandboxOptions: { network: 'registries' } }) });
+const agent = new Agent({ name: 'coder', instructions: '…', model, workspace });
+```
+
+The agent gets Mastra's execute-command tool. Preview URLs come from `networking.getPortUrl`. Mastra's background-process, filesystem and computer-use tools are not available on Gregale yet; use `sandbox.instance`, the `@gregale/sandbox-e2b` session, for those.
 
 ## Batch create
 

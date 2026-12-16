@@ -36,7 +36,7 @@ export type ProcessInfo = { pid: number; tag?: string; cmd: string; args: string
 
 export type { CommandResult };
 
-type ExecResponse = { stdout: string; stderr: string; exit_code: number; timed_out?: boolean; killed?: boolean; wall_time_s: number };
+type ExecResponse = { stdout: string; stderr: string; exit_code: number; timed_out?: boolean; killed?: boolean; output_truncated?: boolean; wall_time_s: number };
 type GuestCommand = { handle: string; argv: string[]; running: boolean; tty?: boolean; exit_code?: number };
 
 /** A terminal's size. */
@@ -68,7 +68,7 @@ function runAs(user: Username | undefined): string | undefined {
 
 function resultOf(res: ExecResponse): CommandResult {
   const error = res.timed_out ? 'the command timed out' : res.killed ? 'the command was killed' : undefined;
-  return { exitCode: res.exit_code, stdout: res.stdout, stderr: res.stderr, ...(error ? { error } : {}) };
+  return { exitCode: res.exit_code, stdout: res.stdout, stderr: res.stderr, ...(error ? { error } : {}), ...(res.output_truncated ? { truncated: true } : {}) };
 }
 
 /** A background command, polled for its output. */
