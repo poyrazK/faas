@@ -130,4 +130,6 @@ type ObjectReplicationSourceAudit struct {
 	Deferred        int64
 	Unverified      int64
 	Continued       bool
+	StartAfterKey   pgtype.Text
+	Interrupted     bool
 }

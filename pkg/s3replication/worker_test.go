@@ -84,6 +84,7 @@ func replicationTestDB(t *testing.T) (*pgxpool.Pool, string, string, Policy) {
 		"20261216175120250_object_replication_auto_repair_schedules.sql",
 		"20261216175120260_object_replication_integrity_findings.sql",
 		"20261216181700000_object_replication_source_audit_windows.sql",
+		"20261216184400000_object_replication_source_audit_evidence.sql",
 	} {
 		migration, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {

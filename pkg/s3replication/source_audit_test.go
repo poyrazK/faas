@@ -271,3 +271,180 @@ func TestReplicationSourceAuditCompletesWindowAndCarriesCursor(t *testing.T) {
 		t.Fatalf("a fresh full scan should start from the beginning: %+v, %v", full, err)
 	}
 }
+
+func TestPartialSourceAuditKeepsUnresolvedGapsVisible(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	backfill := BackfillRunner{Store: store, Placement: placement}
+	if done, err := backfill.RunPage(ctx, policy.ID); err != nil || !done {
+		t.Fatalf("empty baseline should finish backfill: %t %v", done, err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_backfills SET completed_at=now()-interval '3 days' WHERE policy_id=$1", policy.ID)
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	runner := SourceAuditRunner{Store: store, Placement: placement}
+	appendKeys := func(start, count int) {
+		t.Helper()
+		for i := start; i < start+count; i++ {
+			key := fmt.Sprintf("docs/%04d", i)
+			object, err := seed.put(ctx, key, "", strings.NewReader(key))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 {
+				mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, object.ID)
+			}
+		}
+	}
+	appendKeys(0, auditPageSize)
+	id, err := runner.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_source_audits SET started_at=now()-make_interval(secs=>$2) WHERE id=$1",
+		id, int64((sourceAuditWindow+time.Minute)/time.Second))
+	appendKeys(auditPageSize, auditPageSize)
+	if done, err := runner.RunPage(ctx, policy.ID, id); err != nil || !done {
+		t.Fatalf("window did not finish while new source keys were being appended: %t, %v", done, err)
+	}
+	first, err := store.SourceAuditReport(ctx, policy.ID, id, "")
+	if err != nil || first.CompletedAt == nil || !first.Partial || first.KeysReviewed != auditPageSize ||
+		first.Gaps != 1 || len(first.Findings) != 1 || first.Findings[0].Key != "docs/0000" {
+		t.Fatalf("first segment should publish its confirmed gap and partial coverage: %+v, %v", first, err)
+	}
+	readiness := ReplicaReadinessReceipt{SourceAudit: &first.SourceAuditSummary, SnapshotAt: time.Now().UTC()}
+	readiness.evaluateCoverage(2 * sourceAuditWindow)
+	if readiness.CoverageState != "unknown" || !slices.Contains(readiness.CoverageReasons, "source_audit_partial") {
+		t.Fatalf("partial source audit incorrectly attested full coverage: %+v", readiness)
+	}
+	replay, err := (SourceReplayRunner{Store: store, Placement: placement}).PlanBatch(ctx,
+		SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, false)
+	if err != nil || len(replay.Items) != 1 || replay.Items[0].Disposition != "eligible" {
+		t.Fatalf("completed partial audit should make confirmed gaps available for replay: %+v, %v", replay, err)
+	}
+
+	firstMetrics := scrapeReplication(t, NewMetricsHandler(store), policy)
+	if firstMetrics.value(t, "source_audit_after_backfill") != 1 ||
+		firstMetrics.value(t, "source_audit_keys", "state", "gap") != 1 {
+		t.Fatal("first segment should publish an eligible gap to the alert")
+	}
+	next, err := runner.Start(ctx, policy.ID)
+	if err != nil || next == id {
+		t.Fatalf("start continuation with a new audit ID: %q, %v", next, err)
+	}
+	if done, err := runner.RunPage(ctx, policy.ID, next); err != nil || !done {
+		t.Fatalf("continuation did not reach the end: %t, %v", done, err)
+	}
+	second, err := store.SourceAuditReport(ctx, policy.ID, next, "")
+	if err != nil || !second.Partial || second.KeysReviewed != auditPageSize || len(second.Findings) != 0 {
+		t.Fatalf("continuation should cover the remaining keys once: %+v, %v", second, err)
+	}
+
+	replay, err = (SourceReplayRunner{Store: store, Placement: placement}).PlanBatch(ctx,
+		SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, false)
+	if err != nil || len(replay.Items) != 1 || replay.Items[0].Disposition != "eligible" {
+		t.Fatalf("the earlier gap unexpectedly resolved: %+v, %v", replay, err)
+	}
+	secondMetrics := scrapeReplication(t, NewMetricsHandler(store), policy)
+	if got := secondMetrics.value(t, "source_audit_keys", "state", "gap"); got != 1 {
+		t.Fatalf("continuation exported %v gaps even though the earlier key still has an eligible replay", got)
+	}
+	if _, err := (SourceReplayRunner{Store: store, Placement: placement}).PlanBatch(ctx,
+		SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, true); err != nil {
+		t.Fatal(err)
+	}
+	wrapped, err := runner.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if done, err := runner.RunPage(ctx, policy.ID, wrapped); err != nil || done != (i == 1) {
+			t.Fatalf("recheck page %d: %t, %v", i, done, err)
+		}
+	}
+	if got := scrapeReplication(t, NewMetricsHandler(store), policy).value(t, "source_audit_keys", "state", "gap"); got != 0 {
+		t.Fatalf("conclusively rechecked gap is still exported: %v", got)
+	}
+}
+
+func TestExpiredSourceAuditPublishesSavedGapAfterListingError(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	backfill := BackfillRunner{Store: store, Placement: placement}
+	if done, err := backfill.RunPage(ctx, policy.ID); err != nil || !done {
+		t.Fatalf("empty baseline should finish backfill: %t %v", done, err)
+	}
+	if err := store.ConfigureSourceAuditSchedule(ctx, policy.ID, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_backfills SET completed_at=now()-interval '3 days' WHERE policy_id=$1", policy.ID)
+	mustExec(t, pool, "UPDATE object_replication_source_audit_schedules SET configured_at=now()-interval '2 days' WHERE policy_id=$1", policy.ID)
+	const deadlineMetric = "source_audit_freshness_deadline_timestamp_seconds"
+	deadline := scrapeReplication(t, NewMetricsHandler(store), policy).value(t, deadlineMetric)
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	gap, err := seed.put(ctx, "docs/a", "", strings.NewReader("gap"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, gap.ID)
+	if _, err := seed.put(ctx, "docs/b", "", strings.NewReader("pending")); err != nil {
+		t.Fatal(err)
+	}
+	failed := false
+	placement.Client = sourceAuditListing{objectClient: f, list: func(ctx context.Context, app, bucket string, req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+		if req.Limit == auditPageSize {
+			if failed {
+				return api.ObjectVersionList{}, errors.New("source listing unavailable")
+			}
+			req.Limit = 1
+		}
+		return f.ListObjectBucketVersions(ctx, app, bucket, req)
+	}}
+	audit := SourceAuditRunner{Store: store, Placement: placement}
+	id, err := audit.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := audit.RunPage(ctx, policy.ID, id); err != nil || done {
+		t.Fatalf("first page should checkpoint a gap: done=%t %v", done, err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_source_audits SET started_at=now()-interval '25 hours' WHERE id=$1", id)
+	failed = true
+	if done, err := audit.RunPage(ctx, policy.ID, id); err == nil || !done {
+		t.Fatalf("expired audit did not close on listing failure: done=%t %v", done, err)
+	}
+	report, err := store.SourceAuditReport(ctx, policy.ID, id, "")
+	if err != nil || report.Gaps != 1 || !report.Partial || report.CompletedAt == nil || report.Pages != 1 {
+		t.Fatalf("expired audit did not retain only the committed page: %+v %v", report, err)
+	}
+	replay := SourceReplayRunner{Store: store, Placement: placement}
+	result, err := replay.PlanBatch(ctx, SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, false)
+	if err != nil || len(result.Items) != 1 || result.Items[0].Disposition != "eligible" {
+		t.Fatalf("confirmed gap should be replayable: %+v %v", result, err)
+	}
+	if got := scrapeReplication(t, NewMetricsHandler(store), policy).value(t, deadlineMetric); got != deadline {
+		t.Fatalf("interrupted audit advanced the freshness deadline: %v, want %v", got, deadline)
+	}
+	if _, err := audit.RunScheduled(ctx, policy.ID, 1); err == nil {
+		t.Fatal("an interrupted audit delayed the next scheduled attempt")
+	}
+	continuation, err := audit.Start(ctx, policy.ID)
+	if err != nil || continuation == id {
+		t.Fatalf("a fresh window did not start after closure: %s %v", continuation, err)
+	}
+	saved, err := readSourceAudit(ctx, pool, policy.ID, continuation)
+	if err != nil || !saved.Continued || saved.KeyMarker != "docs/a" || saved.StartAfterKey.String != "docs/a" {
+		t.Fatalf("the fresh window did not retain the last safe cursor: %+v %v", saved, err)
+	}
+}

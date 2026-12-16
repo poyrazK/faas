@@ -312,14 +312,15 @@ listing. If more pages remain, the next run continues from the saved cursor.
 A report marked `partial` covers a segment of the listing. Its confirmed gaps
 are available for replay, and readiness reports incomplete coverage. Once the
 scan reaches the end, the next run starts at the beginning to pick up versions
-created behind the cursor. The report includes paginated key and
+created behind the cursor. If a page fails after the window expires, the worker
+closes that audit as partial and retains the last committed cursor and findings. The report includes paginated key and
 version details for gaps, deferred checks, and unverified checks. Use the
 returned `id` and `next_after` with `--report --audit-id ID --after KEY` to
 read more findings. Policy `status` includes the latest source audit summary.
 
-Prometheus alerts after five minutes of confirmed gaps in the last completed
-scan on an enabled policy, provided that scan started after backfill
-enumeration finished.
+Prometheus alerts after five minutes of confirmed gaps on an enabled policy
+after backfill enumeration. A gap remains visible across audit segments until
+a newer completed segment covers that key with conclusive evidence.
 
 ### Schedule source coverage audits
 
@@ -784,9 +785,10 @@ The latest verified repair timestamp also includes older retained repairs.
   Check the source and destination before raising copy concurrency.
 - **Blocked work for five minutes.** Open policy status, resolve the
   underlying conflict or provider error, then retry the reported work ID.
-  If an oversized source version blocked before any destination attempt,
+  If an unsupported source version blocked before any destination attempt,
   a later supported version of the same key can proceed. Verified replacement
-  supersedes the earlier oversized work.
+  supersedes the earlier work. When multipart capability is unavailable on
+  retry, the worker checks for a durable session before clearing its preparation.
 - **Stalled runnable work.** Check the worker process and placement readiness
   when ready work is over five minutes old, progress has stopped, and the
   policy has no active lease. Grafana shows the policy state and whether the

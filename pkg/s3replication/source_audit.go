@@ -46,7 +46,7 @@ type sourceAuditPage struct {
 
 // RunPage checks a bounded source inventory page. It persists evidence and
 // the continuation together so an interruption can safely replay the page.
-func (r SourceAuditRunner) RunPage(ctx context.Context, policyID, auditID string) (bool, error) {
+func (r SourceAuditRunner) RunPage(ctx context.Context, policyID, auditID string) (done bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, auditPageTimeout)
 	defer cancel()
 	q, pool := workdb.New(), r.Store.Pool
@@ -54,6 +54,23 @@ func (r SourceAuditRunner) RunPage(ctx context.Context, policyID, auditID string
 	if err != nil || scan.CompletedAt.Valid {
 		return scan.CompletedAt.Valid, err
 	}
+	defer func() {
+		if err == nil {
+			return
+		}
+		// Publish the saved observations even if the provider fails on
+		// the page that would have closed the window.
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer finishCancel()
+		rows, finishErr := q.FinishExpiredReplicationSourceAudit(finishCtx, pool, workdb.FinishExpiredReplicationSourceAuditParams{
+			PolicyID: policyID, AuditID: auditID, ExpectedPages: scan.Pages, WindowSeconds: int32(sourceAuditWindow / time.Second),
+		})
+		if finishErr != nil {
+			err = errors.Join(err, fmt.Errorf("finish expired source audit: %w", finishErr))
+		} else if rows != 0 {
+			done = true
+		}
+	}()
 	current, err := r.Store.readBackfill(ctx, policyID)
 	if err != nil {
 		return false, err

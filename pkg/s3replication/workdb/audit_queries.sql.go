@@ -271,7 +271,8 @@ WITH due AS (
       AND (s.lease_until IS NULL OR s.lease_until<=now())
       AND coalesce((
           SELECT a.completed_at FROM object_replication_source_audits a
-          WHERE a.policy_id=s.policy_id AND a.completed_at IS NOT NULL AND a.started_at>=b.completed_at
+          WHERE a.policy_id=s.policy_id AND a.completed_at IS NOT NULL
+            AND NOT a.interrupted AND a.started_at>=b.completed_at
           ORDER BY a.started_at DESC,a.id DESC LIMIT 1
       ),'-infinity'::timestamptz)+make_interval(secs=>s.interval_seconds)<=now()
     FOR UPDATE OF s SKIP LOCKED
@@ -436,6 +437,34 @@ func (q *Queries) EnqueueReplicationSourceReplay(ctx context.Context, db DBTX, a
 	var i EnqueueReplicationSourceReplayRow
 	err := row.Scan(&i.ID, &i.State)
 	return i, err
+}
+
+const finishExpiredReplicationSourceAudit = `-- name: FinishExpiredReplicationSourceAudit :execrows
+UPDATE object_replication_source_audits
+SET interrupted=true,completed_at=statement_timestamp()
+WHERE id=$1::text::uuid AND policy_id=$2::text::uuid
+  AND pages=$3::bigint AND completed_at IS NULL
+  AND started_at<=statement_timestamp()-make_interval(secs=>$4::int)
+`
+
+type FinishExpiredReplicationSourceAuditParams struct {
+	AuditID       string
+	PolicyID      string
+	ExpectedPages int64
+	WindowSeconds int32
+}
+
+func (q *Queries) FinishExpiredReplicationSourceAudit(ctx context.Context, db DBTX, arg FinishExpiredReplicationSourceAuditParams) (int64, error) {
+	result, err := db.Exec(ctx, finishExpiredReplicationSourceAudit,
+		arg.AuditID,
+		arg.PolicyID,
+		arg.ExpectedPages,
+		arg.WindowSeconds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listOpenReplicationIntegrityFindings = `-- name: ListOpenReplicationIntegrityFindings :many
@@ -900,7 +929,7 @@ func (q *Queries) MarkReplicationScrubBudgetWait(ctx context.Context, db DBTX, a
 }
 
 const readCompletedReplicationSourceAudit = `-- name: ReadCompletedReplicationSourceAudit :one
-SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified, continued FROM object_replication_source_audits
+SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified, continued, start_after_key, interrupted FROM object_replication_source_audits
 WHERE policy_id=$1::text::uuid AND completed_at IS NOT NULL
 ORDER BY started_at DESC,id DESC LIMIT 1
 `
@@ -926,6 +955,8 @@ func (q *Queries) ReadCompletedReplicationSourceAudit(ctx context.Context, db DB
 		&i.Deferred,
 		&i.Unverified,
 		&i.Continued,
+		&i.StartAfterKey,
+		&i.Interrupted,
 	)
 	return i, err
 }
@@ -1078,7 +1109,7 @@ func (q *Queries) ReadReplicationScrub(ctx context.Context, db DBTX, arg ReadRep
 }
 
 const readReplicationSourceAudit = `-- name: ReadReplicationSourceAudit :one
-SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified, a.continued
+SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified, a.continued, a.start_after_key, a.interrupted
 FROM object_replication_source_audits a
 WHERE a.policy_id=$1::text::uuid
   AND ($2::text='' OR a.id=NULLIF($2::text,'')::uuid)
@@ -1111,6 +1142,8 @@ func (q *Queries) ReadReplicationSourceAudit(ctx context.Context, db DBTX, arg R
 		&i.Deferred,
 		&i.Unverified,
 		&i.Continued,
+		&i.StartAfterKey,
+		&i.Interrupted,
 	)
 	return i, err
 }
@@ -1461,9 +1494,9 @@ func (q *Queries) StartReplicationScrub(ctx context.Context, db DBTX, arg StartR
 }
 
 const startReplicationSourceAudit = `-- name: StartReplicationSourceAudit :one
-INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued)
+INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued,start_after_key)
 SELECT $1::text::uuid,p.id,coalesce(previous.key_marker,''),coalesce(previous.version_marker,''),
-       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL
+       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL,coalesce(previous.last_reviewed_key,'')
 FROM object_replication_policies p
 LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
 LEFT JOIN LATERAL (

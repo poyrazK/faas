@@ -13648,6 +13648,11 @@ const (
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
 	// billable_mb_ms; nothing bills that yet (rollout step 2).
 	AgentRunUsageFloorMB = 256
+	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
+	// per measured GB-hour of billable private memory. 1 for sandbox sessions
+	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
+	// overage, break-even is about 0.4. Agent runs share it when they bill.
+	AgentUsedRAMConversion = 1
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000

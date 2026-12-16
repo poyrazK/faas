@@ -111,8 +111,8 @@ func (m *multipartFixture) CreateObjectMultipartUpload(ctx context.Context, app,
 	}
 	if _, err := m.pool.Exec(ctx, `
 INSERT INTO object_storage_multipart_uploads(id,account_id,app_id,bucket_id,object_key,size_bytes,state,object_metadata,fixed_admission,part_count)
-VALUES ($1,$2,$3,$4,$5,$6,'active',jsonb_build_object('if_none_match',$7::text,'if_match',$8::text),true,$9)`,
-		m.session.ID, m.account, m.appID, bucket, r.Key, r.SizeBytes, r.IfNoneMatch, r.IfMatch, m.session.PartCount); err != nil {
+VALUES ($1,$2,$3,$4,$5,$6,'active',jsonb_build_object('if_none_match',$7::text,'if_match',$8::text,'resume_fingerprint',$10::text),true,$9)`,
+		m.session.ID, m.account, m.appID, bucket, r.Key, r.SizeBytes, r.IfNoneMatch, r.IfMatch, m.session.PartCount, r.ResumeFingerprint); err != nil {
 		return api.ObjectMultipartUpload{}, err
 	}
 	if m.dropAcks {
@@ -316,5 +316,112 @@ FROM object_replication_work WHERE policy_id=$1::uuid`, policy.ID).Scan(&savedPa
 		if fixture.partPuts[n] != 1 {
 			t.Errorf("part %d was uploaded %d times", n, fixture.partPuts[n])
 		}
+	}
+}
+
+type unavailableMultipartPlacement struct{ *multipartFixture }
+
+func (r unavailableMultipartPlacement) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	buckets, err := r.multipartFixture.ListObjectBuckets(ctx, app)
+	for i := range buckets.Items {
+		buckets.Items[i].ConditionalMultipart = false
+	}
+	return buckets, err
+}
+func TestUnsupportedMultipartDoesNotBlockSmallerReplacement(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newMultipartFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	old := fixture.publish(ctx, t, "multipart-eligible", true)
+	mustExec(t, pool, "UPDATE object_replication_work SET size_bytes=$1 WHERE policy_id=$2 AND source_version_id=$3",
+		singlePutLimit+1, policy.ID, old.version.ID)
+	work, err := store.Claim(ctx, policy.ID)
+	if err != nil || work == nil {
+		t.Fatalf("could not claim the original work: %+v %v", work, err)
+	}
+	// Start from the durable state after staging, without allocating a 64 MiB
+	// fixture. No destination request has been sent yet.
+	proof := old.proof
+	proof.SHA256 = checksumBytes(old.data)
+	work.Multipart = &MultipartCheckpoint{Preparing: &proof}
+	if err := store.SaveMultipartProgress(ctx, *work); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an older worker that blocked without checking for an admission.
+	if err := store.Finish(ctx, *work, blocked("multipart_unsupported")); err != nil {
+		t.Fatal(err)
+	}
+	worker := Worker{Store: store, Placement: APIPlacement{Client: unavailableMultipartPlacement{fixture}, ScratchDir: t.TempDir()}}
+	var oldState, oldCode string
+	if err := pool.QueryRow(ctx, "SELECT state,error_code FROM object_replication_work WHERE policy_id=$1 AND id=$2", policy.ID, work.Sequence).
+		Scan(&oldState, &oldCode); err != nil || oldState != "blocked" || oldCode != "multipart_unsupported" || fixture.creates != 0 {
+		t.Fatalf("fixture did not reject multipart before session creation: %s %s %d %v", oldState, oldCode, fixture.creates, err)
+	}
+	small := fixture.publish(ctx, t, "small-replacement", true)
+	if err := store.Retry(ctx, policy.ID, work.Sequence); err != nil {
+		t.Fatalf("manual retry: %v", err)
+	}
+	if _, err := worker.RunOnce(ctx, policy.ID); err != nil {
+		t.Fatalf("run retry: %v", err)
+	}
+	worked, err := worker.RunOnce(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replacementState string
+	if err := pool.QueryRow(ctx, "SELECT state FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2",
+		policy.ID, small.version.ID).Scan(&replacementState); err != nil {
+		t.Fatal(err)
+	}
+	if !worked || replacementState != "completed" || fixture.creates != 0 {
+		t.Fatalf("small replacement stayed %s after manual retry, worker claimed=%t", replacementState, worked)
+	}
+}
+
+func TestMultipartUnsupportedRecoversPreviouslyAdmittedSession(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newMultipartFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	old := fixture.publish(ctx, t, "prepared-multipart", true)
+	mustExec(t, pool, "UPDATE object_replication_work SET size_bytes=$1 WHERE policy_id=$2 AND source_version_id=$3",
+		singlePutLimit+1, policy.ID, old.version.ID)
+	work, err := store.Claim(ctx, policy.ID)
+	if err != nil || work == nil {
+		t.Fatalf("could not claim work: %+v %v", work, err)
+	}
+	proof := old.proof
+	proof.SHA256 = checksumBytes(old.data)
+	work.Multipart = &MultipartCheckpoint{Preparing: &proof}
+	if err := store.SaveMultipartProgress(ctx, *work); err != nil {
+		t.Fatal(err)
+	}
+	healthy := APIPlacement{Client: fixture, ScratchDir: t.TempDir()}
+	if _, err := healthy.BeginMultipart(ctx, *work, proof); err == nil || fixture.creates != 1 {
+		t.Fatalf("fixture did not admit an upload and lose its response: %d %v", fixture.creates, err)
+	}
+	fixture.session.State = "initiating"
+	if err := store.Finish(ctx, *work, retry("multipart_creation_pending")); err != nil {
+		t.Fatal(err)
+	}
+	restricted := APIPlacement{Client: unavailableMultipartPlacement{fixture}, ScratchDir: t.TempDir()}
+	worker := Worker{Store: store, Placement: restricted}
+	if worked, err := worker.RunOnce(ctx, policy.ID); err != nil || !worked {
+		t.Fatalf("could not resume prepared work: %t %v", worked, err)
+	}
+	var id, state, code string
+	if err := pool.QueryRow(ctx, "SELECT coalesce(upload_id::text,''),state,error_code FROM object_replication_work WHERE policy_id=$1 AND id=$2",
+		policy.ID, work.Sequence).Scan(&id, &state, &code); err != nil {
+		t.Fatal(err)
+	}
+	if id != fixture.session.ID || state != "pending" || code != "multipart_session_pending" || fixture.creates != 1 {
+		t.Fatalf("durable session was lost or replaced: id=%s state=%s code=%s creates=%d", id, state, code, fixture.creates)
 	}
 }

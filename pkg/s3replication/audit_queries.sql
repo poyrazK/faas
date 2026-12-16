@@ -146,9 +146,9 @@ SET lease_token=NULL,lease_until=NULL
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND lease_token=sqlc.arg(token)::text::uuid;
 
 -- name: StartReplicationSourceAudit :one
-INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued)
+INSERT INTO object_replication_source_audits (id,policy_id,key_marker,version_marker,last_reviewed_key,continued,start_after_key)
 SELECT sqlc.arg(audit_id)::text::uuid,p.id,coalesce(previous.key_marker,''),coalesce(previous.version_marker,''),
-       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL
+       coalesce(previous.last_reviewed_key,''),previous.id IS NOT NULL,coalesce(previous.last_reviewed_key,'')
 FROM object_replication_policies p
 LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
 LEFT JOIN LATERAL (
@@ -212,6 +212,13 @@ SET key_marker=sqlc.arg(key_marker),version_marker=sqlc.arg(version_marker),last
         THEN statement_timestamp() END
 WHERE id=sqlc.arg(audit_id)::text::uuid
 RETURNING (completed_at IS NOT NULL)::boolean AS done;
+
+-- name: FinishExpiredReplicationSourceAudit :execrows
+UPDATE object_replication_source_audits
+SET interrupted=true,completed_at=statement_timestamp()
+WHERE id=sqlc.arg(audit_id)::text::uuid AND policy_id=sqlc.arg(policy_id)::text::uuid
+  AND pages=sqlc.arg(expected_pages)::bigint AND completed_at IS NULL
+  AND started_at<=statement_timestamp()-make_interval(secs=>sqlc.arg(window_seconds)::int);
 
 -- name: ListReplicationSourceAuditFindings :many
 SELECT object_key,source_version_id::text AS source_version_id,code
@@ -279,7 +286,8 @@ WITH due AS (
       AND (s.lease_until IS NULL OR s.lease_until<=now())
       AND coalesce((
           SELECT a.completed_at FROM object_replication_source_audits a
-          WHERE a.policy_id=s.policy_id AND a.completed_at IS NOT NULL AND a.started_at>=b.completed_at
+          WHERE a.policy_id=s.policy_id AND a.completed_at IS NOT NULL
+            AND NOT a.interrupted AND a.started_at>=b.completed_at
           ORDER BY a.started_at DESC,a.id DESC LIMIT 1
       ),'-infinity'::timestamptz)+make_interval(secs=>s.interval_seconds)<=now()
     FOR UPDATE OF s SKIP LOCKED

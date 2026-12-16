@@ -23,7 +23,24 @@ func (w Worker) startMultipart(ctx context.Context, work Work, staged *StagedPay
 	proof := *work.Multipart.Preparing
 	upload, err := w.Placement.BeginMultipart(ctx, work, proof)
 	if errors.Is(err, errMultipartUnsupported) {
-		return blocked("multipart_unsupported")
+		if staged != nil {
+			// The capability check ran before this worker's first create.
+			return Outcome{State: "blocked", Code: "multipart_unsupported", ClearAttempt: true}
+		}
+		id, lookupErr := w.Store.FindMultipartAttempt(ctx, work, proof)
+		if lookupErr != nil {
+			return retry("multipart_creation_pending")
+		}
+		if id == "" {
+			return Outcome{State: "blocked", Code: "multipart_unsupported", ClearAttempt: true}
+		}
+		// A previous create can have committed even though the placement
+		// no longer advertises multipart support.
+		work.UploadID = id
+		upload, err = w.Placement.GetMultipart(ctx, work)
+		if err == nil && upload.ID != id {
+			return blocked("invalid_multipart_session")
+		}
 	}
 	if err != nil {
 		return retry("multipart_creation_pending")

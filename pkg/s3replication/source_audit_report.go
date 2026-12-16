@@ -48,7 +48,7 @@ func readSourceAudit(ctx context.Context, db workdb.DBTX, policyID, auditID stri
 func summarizeSourceAudit(audit workdb.ObjectReplicationSourceAudit) SourceAuditSummary {
 	s := SourceAuditSummary{
 		ID: audit.ID.String(), StartedAt: audit.StartedAt.Time, Pages: audit.Pages,
-		Partial:         audit.Continued || audit.CompletedAt.Valid && audit.KeyMarker != "",
+		Partial:         audit.Continued || audit.Interrupted || audit.CompletedAt.Valid && audit.KeyMarker != "",
 		VersionsScanned: audit.VersionsScanned, CurrentSkipped: audit.CurrentSkipped,
 		KeysReviewed: audit.Replicated + audit.Queued + audit.Blocked + audit.Gaps + audit.Deferred + audit.Unverified,
 		Replicated:   audit.Replicated, Queued: audit.Queued, Blocked: audit.Blocked,

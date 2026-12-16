@@ -130,6 +130,7 @@ type Repository interface {
 	SaveAttempt(context.Context, Work, string, Proof) error
 	SaveDeleteAttempt(context.Context, Work, string) error
 	SaveMultipartProgress(context.Context, Work) error
+	FindMultipartAttempt(context.Context, Work, Proof) (string, error)
 	Receipt(context.Context, Work) (Receipt, error)
 	Finish(context.Context, Work, Outcome) error
 }

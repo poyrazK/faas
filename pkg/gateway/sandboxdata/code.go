@@ -8,6 +8,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 )
 
 // The code interpreter's routes (ADR-20261027090013 step 14). They need a
@@ -58,8 +59,8 @@ func codeExecution(raw json.RawMessage, logs CodeLogs) CodeExecution {
 		TimedOut: res.TimedOut, OutputTruncated: res.OutputTruncated}
 }
 
-// codeRun runs code in a context; with Accept: text/event-stream its stdout
-// and stderr stream before the execution.
+// codeRun runs code in a context; with Accept: text/event-stream its stdout,
+// stderr and rich outputs stream before the execution.
 func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)
 	if !ok {
@@ -83,7 +84,7 @@ func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
-		h.streamCall(w, r, c, req, func(raw json.RawMessage) any { return codeExecution(raw, CodeLogs{}) })
+		h.codeRunStream(w, r, c, req)
 		return
 	}
 	var logs CodeLogs
@@ -100,6 +101,28 @@ func (h *Handler) codeRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpkit.WriteJSON(w, http.StatusOK, codeExecution(raw, logs))
+}
+
+// codeRunStream streams a run: stdout and stderr, then each rich output as
+// an "output" event as the kernel sends it, then the execution, which lists
+// those outputs again. A session image from before code_run_stream answers
+// "unknown op"; nothing ran, so the run goes as code_run, whose outputs come
+// only in the execution.
+func (h *Handler) codeRunStream(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request) {
+	plain := req
+	req.Op = sandboxproto.OpCodeRunStream
+	h.streamCallWith(w, r, c, req, func(raw json.RawMessage) any { return codeExecution(raw, CodeLogs{}) }, streamOpts{
+		events: func(body []byte) (string, any, error) {
+			var out sandboxproto.CodeOutput
+			if err := json.Unmarshal(body, &out); err != nil {
+				return "", nil, err
+			}
+			return "output", out, nil
+		},
+		fallback: func(p *api.Problem) (sandboxproto.Request, bool) {
+			return plain, p.Code == api.CodeValidation && strings.Contains(p.Detail, "unknown op")
+		},
+	})
 }
 
 // codeContextBody is POST /v1/sandboxes/{id}/code/contexts.

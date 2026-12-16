@@ -226,6 +226,23 @@ WHERE w.id=$2 AND w.policy_id=p.id AND p.id=$1::uuid AND p.enabled
 	return err
 }
 
+func (s Store) FindMultipartAttempt(ctx context.Context, w Work, proof Proof) (string, error) {
+	return findMultipartAttempt(ctx, s.Pool, w, proof)
+}
+
+func findMultipartAttempt(ctx context.Context, db workdb.DBTX, w Work, proof Proof) (string, error) {
+	ids, err := workdb.New().FindReplicationMultipartAttempt(ctx, db, workdb.FindReplicationMultipartAttemptParams{
+		PolicyID: w.ID, ObjectKey: w.Key, Fingerprint: multipartFingerprint(w, proof),
+	})
+	if err != nil || len(ids) == 0 {
+		return "", err
+	}
+	if len(ids) != 1 {
+		return "", errors.New("multiple destination sessions match the prepared multipart attempt")
+	}
+	return ids[0], nil
+}
+
 func (s Store) Receipt(ctx context.Context, w Work) (Receipt, error) {
 	var result Receipt
 	err := s.Pool.QueryRow(ctx, `
@@ -256,6 +273,18 @@ WHERE id=$1::uuid AND lease_token=$2::uuid AND lease_until>now()`, w.ID, w.Token
 	}
 	if tag.RowsAffected() != 1 {
 		return ErrLeaseLost
+	}
+	if result.Code == "multipart_unsupported" && result.ClearAttempt && w.Multipart != nil && w.Multipart.Preparing != nil {
+		// Recheck durable admissions before clearing a checkpoint left by
+		// another worker. Prefer reconciliation if a session appeared.
+		id, err := findMultipartAttempt(ctx, tx, w, *w.Multipart.Preparing)
+		if err != nil {
+			return err
+		}
+		if id != "" {
+			result = retry("multipart_creation_pending")
+			scheduleRetry(w, &result)
+		}
 	}
 	if w.Repair != nil {
 		if err := finishRepair(ctx, tx, w, result); err != nil {
@@ -304,9 +333,9 @@ SET source_version_id=excluded.source_version_id,target_version_id=excluded.targ
 		if err != nil {
 			return err
 		}
-		// The new replica is verified. Previous oversized work without a
-		// destination attempt no longer describes the current replica.
-		if err := q.SupersedeOversizedReplicationWork(ctx, tx, workdb.SupersedeOversizedReplicationWorkParams{
+		// A verified replica supersedes earlier unsupported revisions
+		// whose writes never reached the destination.
+		if err := q.SupersedeUnsupportedReplicationWork(ctx, tx, workdb.SupersedeUnsupportedReplicationWorkParams{
 			PolicyID: w.ID, ObjectKey: w.Key, ReplacementID: w.Sequence,
 		}); err != nil {
 			return err
