@@ -141,6 +141,7 @@ func (s *server) registerProductControl(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/product-control/portal-guidance.js", p.Gate(p.PortalGuidance))
 	mux.HandleFunc("GET /v1/product-control/portal-help.js", p.Gate(p.PortalHelp))
 	mux.HandleFunc("GET /v1/product-control/portal-email.js", p.Gate(p.PortalEmail))
+	mux.HandleFunc("GET /v1/product-control/portal-keys.js", p.Gate(p.PortalKeys))
 	mux.HandleFunc("GET /v1/product-control/portal-notifications.js", p.Gate(p.PortalNotifications))
 	mux.HandleFunc("GET /v1/product-control/portal-activity.js", p.Gate(p.PortalActivity))
 	mux.HandleFunc("GET /v1/product-control/portal-run.js", p.Gate(p.PortalRun))

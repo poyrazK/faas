@@ -105,5 +105,5 @@ func ErrProductKeyLimit(observed int64) *Problem {
 	return NewProblem(http.StatusConflict, CodeProductKeyLimit, "API key limit reached",
 		fmt.Sprintf("a workspace may hold %d live API keys; revoke one first", ProductControlMaxKeysPerWorkspace)).
 		WithLimit(ProductControlMaxKeysPerWorkspace, observed).
-		WithDocs(docsBase + "/product-control/customer-keys")
+		WithDocs(docsBase + "/product-control#customer-api-keys")
 }

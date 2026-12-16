@@ -108,6 +108,45 @@ gregale product usage --app exports --tenant TENANT_UUID
 gregale product explain OPERATION_UUID --app exports
 ```
 
+## Customer API keys
+
+A customer's own systems can call your product without a browser session.
+Workspace owners and admins (any role with `keys:manage` in your access
+policy) create keys in the portal or with
+`POST /v1/product-control/customer/APP/keys`:
+
+```json
+{"name": "nightly-export", "permissions": ["work:run"], "features": ["export"],
+ "expires_in_days": 90, "monthly_starts": 200}
+```
+
+- **Permissions** are any of `work:read`, `work:run` and `billing:read`, never
+  more than the creator's role holds. Each call is also cut to what that role
+  holds under your current access policy, so narrowing a role narrows its
+  keys.
+- **Features**, when listed, are the only ones the key may start; others
+  answer 403 `product_key_feature_denied`.
+- **Expiry** defaults to 90 days and may be at most 365. Rotating a key
+  (`POST …/keys/KEY_ID/rotate`) makes a replacement and leaves the old one
+  working until it expires or is revoked, so you can switch callers over.
+- **`monthly_starts`** and, for usage-priced features, **`monthly_units`** cap
+  the key's own month on top of the plan's allowance.
+
+The secret (`gpk_…`) is shown once. Callers send it as
+`Authorization: Bearer gpk_…` to the product, guidance, billing, start,
+submission lookup, work history and run routes. A key never manages the team,
+plans, billing details or other keys. An unknown, expired or revoked key, or one
+for another product, answers 401 `product_key_invalid`. A workspace holds at
+most 20 live keys.
+
+Runs record the key that started them; run details show it. You can see and
+revoke any customer's keys:
+
+```sh
+gregale product customers keys --app exports --tenant TENANT_UUID
+gregale product customers revoke-key --app exports --tenant TENANT_UUID --id KEY_UUID
+```
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize

@@ -188,6 +188,15 @@ func TestProductControlCustomerKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A key a day from expiry with no replacement shows in the inbox of
+	// members who manage keys.
+	check(call("POST", base+"/keys", "", map[string]any{"name": "short", "permissions": []string{"work:read"}, "expires_in_days": 1}, ""), 201, "")
+	inbox := call("GET", base+"/notifications", "", nil, "")
+	check(inbox, 200, "")
+	if !strings.Contains(inbox.Body.String(), api.ProductKeyExpiresTomorrow) || strings.Contains(inbox.Body.String(), created.Key.ID) {
+		t.Fatalf("key expiry notice: %s", inbox.Body.String())
+	}
+
 	// A member cannot manage keys; revocation by the workspace or the owner
 	// takes effect at once.
 	role.Store("member")
