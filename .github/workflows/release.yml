@@ -1084,6 +1084,73 @@ jobs:
           echo "AGENT_BASE_DIGEST=$AGENT_BASE_DIGEST" >> "$GITHUB_ENV"
           echo "resolved agent-base source=$AGENT_SOURCE_SHA amd64_digest=$AGENT_BASE_DIGEST"
 
+      # The sandbox preset images (code-interpreter, ubuntu, desktop) this
+      # release was built with, resolved like agent-base above: the newest
+      # first-parent commit that changed an image's own inputs, that commit's
+      # images.yml job for the image, and its linux/amd64 child digest. The
+      # presets are optional, so an image that is not published (job failed,
+      # missing or still running after the wait) only warns and leaves its
+      # manifest key out; group_vars' pin then stays in force.
+      - name: Resolve the sandbox preset image child digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ github.sha }}
+          IMAGE_WAIT_ATTEMPTS: "20"
+          IMAGE_WAIT_SECONDS: "30"
+          CONFIG_DIR: ${{ runner.temp }}/crane-config
+        run: |
+          set -euo pipefail
+          resolve() {
+            local image=$1 env_name=$2; shift 2
+            local source_sha ref job_name="$image (linux/amd64)" attempt run_id job_json conclusion="" manifest_json digest
+            source_sha="$(git log --first-parent --format='%H' -n 1 "$GIT_SHA" -- "$@")"
+            if [[ ! "$source_sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::warning::no $image source commit in release history; the manifest keeps group_vars' pin"
+              return 0
+            fi
+            for attempt in $(seq 1 "$IMAGE_WAIT_ATTEMPTS"); do
+              run_id="$(gh api --method GET \
+                "repos/${GITHUB_REPOSITORY}/actions/workflows/images.yml/runs" \
+                -f branch=main -f event=push -f head_sha="$source_sha" -f per_page=100 \
+                | jq -r --arg sha "$source_sha" '[.workflow_runs[] | select(.head_sha == $sha)] | sort_by(.id) | last | .id // empty')" || run_id=""
+              if [[ -n "$run_id" ]]; then
+                job_json="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100" \
+                  | jq -c --arg name "$job_name" '.jobs[] | select(.name == $name) | {status, conclusion}' | tail -n 1)" || job_json=""
+                if [[ -n "$job_json" && "$(jq -r '.status' <<< "$job_json")" == completed ]]; then
+                  conclusion="$(jq -r '.conclusion // empty' <<< "$job_json")"
+                  break
+                fi
+              fi
+              if [[ "$attempt" -lt "$IMAGE_WAIT_ATTEMPTS" ]]; then
+                sleep "$IMAGE_WAIT_SECONDS"
+              fi
+            done
+            if [[ "$conclusion" != success ]]; then
+              echo "::warning::$job_name for $source_sha is not published (${conclusion:-not finished}); the manifest keeps group_vars' pin"
+              return 0
+            fi
+            ref="ghcr.io/poyrazk/${image}:sha-${source_sha}"
+            if ! manifest_json="$(DOCKER_CONFIG="$CONFIG_DIR" crane manifest "$ref")"; then
+              echo "::warning::cannot read $ref; the manifest keeps group_vars' pin"
+              return 0
+            fi
+            digest="$(jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest] |
+              if length == 1 then .[0] else "" end' <<< "$manifest_json" || true)"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::warning::$ref has no single linux/amd64 child digest; the manifest keeps group_vars' pin"
+              return 0
+            fi
+            echo "${env_name}=${digest#sha256:}" >> "$GITHUB_ENV"
+            echo "resolved $image source=$source_sha amd64_digest=${digest#sha256:}"
+          }
+          # Each image's own inputs (images.yml's bases filter).
+          resolve sandbox-code-interpreter SANDBOX_CODE_INTERPRETER_DIGEST \
+            images/sandbox-code-interpreter.Dockerfile images/sandbox-code-interpreter/ images/Dockerfile.lock
+          resolve sandbox-ubuntu SANDBOX_UBUNTU_DIGEST \
+            images/sandbox-ubuntu.Dockerfile images/install-docker-engine.sh images/Dockerfile.lock
+          resolve sandbox-desktop SANDBOX_DESKTOP_DIGEST \
+            images/sandbox-desktop.Dockerfile images/sandbox-desktop/ images/Dockerfile.lock
+
       - name: Resolve the immutable runtime-base contract
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1335,6 +1402,9 @@ jobs:
             --git-sha "$GIT_SHA" \
             --builder-base-digest "$BUILDER_BASE_DIGEST" \
             --agent-base-digest "$AGENT_BASE_DIGEST" \
+            --sandbox-code-interpreter-digest "${SANDBOX_CODE_INTERPRETER_DIGEST:-}" \
+            --sandbox-ubuntu-digest "${SANDBOX_UBUNTU_DIGEST:-}" \
+            --sandbox-desktop-digest "${SANDBOX_DESKTOP_DIGEST:-}" \
             --kernel-digest "$KERNEL_DIGEST" \
             --firecracker-digest "$FIRECRACKER_DIGEST" \
             --runtime-bases-env "$OUT_DIR/runtime-bases.env" \
