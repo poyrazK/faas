@@ -19640,6 +19640,14 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+// ADR-20261214155209 amendment 1: billable sandbox MB-seconds metered while sandbox_running_billing_mode was shadow; never billed. apid is the only writer.
+type SandboxRunningShadowUsage struct {
+	AccountID pgtype.UUID
+	Month     pgtype.Date
+	MbSeconds int64
+	UpdatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090013 sandbox sessions; apid inserts queued intents, closes queued ones and requests the close of live ones; agentd (ADR-20261027090014) owns every other transition.
 type SandboxSession struct {
 	ID                  pgtype.UUID
@@ -19757,6 +19765,16 @@ type SandboxSession struct {
 	BrowserRequestRules         []byte
 	BrowserRequestRulesRevision int64
 	BrowserRequestRulesApplied  int64
+}
+
+// ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
+type SandboxSessionBilling struct {
+	SandboxID   pgtype.UUID
+	AccountID   pgtype.UUID
+	MeteredMbMs int64
+	ShadowMbMs  int64
+	BilledMbMs  int64
+	UpdatedAt   pgtype.Timestamptz
 }
 
 // ADR-20261209153953 §3: measured sandbox use already charged to the creating agent key; apid is the only writer.
@@ -21283,6 +21301,8 @@ type UsageMinute struct {
 	PausedMbSeconds   int64
 	// executions.id for meter_kind=execution rows (ADR-171 amendment 1); NULL for app and job rows. The run may be purged after metering.
 	ExecutionID pgtype.UUID
+	// sandbox_sessions.id for meter_kind=sandbox rows (ADR-20261214155209 amendment 1); NULL otherwise. The session may be purged after metering.
+	SandboxID pgtype.UUID
 }
 
 type UsageMonthTotal struct {

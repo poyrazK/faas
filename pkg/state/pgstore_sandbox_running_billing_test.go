@@ -49,21 +49,22 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 		return got
 	}
 
-	// Off: 60.5 s at 512 MB is metered as 60 whole seconds; nothing billed.
-	setUse(512 * 60_500)
+	// Off: 60 s at 512 MB plus 700 MB-ms is metered as 30,720 whole
+	// MB-seconds; the 700 MB-ms wait. Nothing is billed.
+	setUse(512*60_000 + 700)
 	if got := meter(api.SandboxRunningBillingOff); got.Sessions != 1 || got.MeteredMBMs != 512*60_000 {
 		t.Fatalf("off metered %+v, want 1 session, %d MB-ms", got, 512*60_000)
 	}
 	if n := sandboxUsageRows(t, pool, ctx, sessionID); n != 0 {
 		t.Fatalf("off wrote %d usage rows", n)
 	}
-	// The half-second remainder waits; nothing new is metered twice.
+	// The remainder waits; nothing new is metered twice.
 	if got := meter(api.SandboxRunningBillingOff); got.Sessions != 0 {
 		t.Fatalf("re-metered %+v", got)
 	}
 
 	// Shadow: 30 s more goes to the shadow month only.
-	setUse(512 * 90_500)
+	setUse(512*90_000 + 700)
 	meter(api.SandboxRunningBillingShadow)
 	var shadow int64
 	if err := pool.QueryRow(ctx, `SELECT mb_seconds FROM sandbox_running_shadow_usage WHERE account_id=$1::uuid`, account.ID).Scan(&shadow); err != nil || shadow != 512*30 {
@@ -76,9 +77,9 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 	// Live: 10 s more, then 5 s more in the same minute, bill into one row
 	// at k = AgentUsedRAMConversion. The use metered under off and shadow is
 	// not billed.
-	setUse(512 * 100_500)
+	setUse(512*100_000 + 700)
 	meter(api.SandboxRunningBillingLive)
-	setUse(512 * 105_500)
+	setUse(512*105_000 + 700)
 	meter(api.SandboxRunningBillingLive)
 	var rows int
 	var mbSeconds int64

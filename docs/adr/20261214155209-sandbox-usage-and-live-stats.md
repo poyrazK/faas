@@ -175,35 +175,48 @@ ADR-20261122132055 §8's "prices" open question for running time.
 
 - **Rows.** `usage_minutes` gains `meter_kind 'sandbox'` and a `sandbox_id`
   column (expand migration, like ADR-171 amendment 1's `'execution'`). A
-  sandbox row has `sandbox_id` and no `app_id`, `job_id` or
-  `execution_id`. Its `instance_id` is the session VM, and its `mb_seconds`
-  is `k × Δbillable_mb_ms / 1000` since the session's previous row.
-- **Writer: agentd.** agentd owns `sandbox_session_usage` and already
-  receives vmmd's 60 s cumulative frame. In the same transaction that
-  stores a frame, it writes the delta into the frame's minute.
-  `(sandbox_id, minute)` is unique, so a replayed frame writes nothing.
-  `sandbox_session_usage` gains `billed_mb_ms`, the cumulative amount already
-  written, so a delta is never billed twice and never lost across agentd
-  restarts or vmmd adoption.
+  sandbox row has `sandbox_id` and no `app_id`, `job_id` or `execution_id`.
+  Its `instance_id` is the session too, so a session's VM moving (resume,
+  adoption) keeps one row per minute. Its `mb_seconds` is
+  `k × Δbillable_mb_ms / 1000`.
+- **Subject.** The daily rollup and the month totals key a row on
+  `coalesce(app_id, job_id, sandbox_id, account_id)`: a session is its own
+  subject. Code runs already use the account as theirs, so the two never
+  share a rollup key, and statements can show cost per session.
+- **Writer: apid's sandbox sweep.** apid already sweeps every 30 s, under
+  an advisory lock, to charge agent-key budgets from `sandbox_session_usage`
+  (ADR-20261209153953 §3). The same pass meters billing. A per-session
+  cursor, `sandbox_session_billing.metered_mb_ms`, records how much of the
+  session's cumulative `billable_mb_ms` is metered. Each pass meters the
+  difference in whole MB-seconds (the remainder waits) and splits it by
+  mode:
+  - `off` only advances the cursor;
+  - `shadow` adds it to `sandbox_running_shadow_usage` (account, month);
+  - `live` adds it to the current minute's `usage_minutes` row.
+
+  The cursor advances under every mode, so use measured under `off` or
+  `shadow` is never billed later. Only sessions with a frame in the last
+  week are swept, in batches of 1,000.
 - **Downstream unchanged.** The provider pusher, the financial evidence
   trigger, `usage_daily`, month totals, the allowance view and statements read
   `usage_minutes` by kind. Statements and `gregale usage` gain a
-  "Sandbox sessions" line beside apps, jobs and code runs.
+  "Sandbox sessions" line beside apps, jobs and code runs (slice 3).
 - **Usage API.** §1's `estimate` is replaced by `charge`:
   `{amount_millicents, rate_millicents_per_gb_hour, basis, billed}`.
   `basis` is `included` while the month's allowance covers the session and
   `overage` after it. `billed` follows the mode. A client that reads
-  `estimate` keeps getting it for one release (deprecated).
+  `estimate` keeps getting it for one release (deprecated). (Slice 3.)
 
 ### Rollout
 
-The switch is apid/agentd hot config `sandbox_running_billing_mode`:
+The switch is apid's hot runtime config `sandbox_running_billing_mode`
+(`gregalectl config set`):
 `off | shadow | live`, `off` by default (ADR "prefer hot config").
 
 1. **`off`** (this release): nothing written beyond today.
-2. **`shadow`**: agentd writes `meter_kind 'sandbox'` rows with
-   `shadow = true`. Month totals, the allowance and the provider skip them,
-   while statements and `gregale usage` show "would have been billed". An
+2. **`shadow`**: the sweep records use in `sandbox_running_shadow_usage`,
+   which nothing bills; statements and `gregale usage` show it as "would
+   have been billed". An
    email tells every account with sandbox use in the last 30 days the price
    and the live date, at least 14 days ahead. Storage stays in its provider
    `shadow` mode.
@@ -213,15 +226,14 @@ The switch is apid/agentd hot config `sandbox_running_billing_mode`:
 
 ### Slices
 
-1. This amendment; `AgentUsedRAMConversion`; the migration (`meter_kind
-   'sandbox'`, `sandbox_id`, `shadow`, `billed_mb_ms`).
-2. agentd writer behind `sandbox_running_billing_mode`; meterd and month
-   totals skip `shadow` rows; usage API `charge`.
-3. Statements, `gregale usage`, the dashboard line, `docs/plans.md`, and the
-   notice email.
-4. Journey: a session's usage appears in the account's month usage under
-   `shadow`, then counts under `live` (test account), and the `charge`
-   matches.
+1. This amendment; `AgentUsedRAMConversion`; the migrations (`meter_kind
+   'sandbox'`, `sandbox_id`, the cursor and shadow tables, the subject in
+   the month totals); the sweep in apid behind `sandbox_running_billing_mode`;
+   the rollup and month-usage subject.
+2. Usage API `charge`; statements, `gregale usage` and the dashboard line;
+   `docs/plans.md`; the notice email.
+3. Journey: a session's use appears as shadow, then counts under `live`
+   (test account), and `charge` matches.
 
 ### Open
 
