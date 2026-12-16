@@ -866,6 +866,10 @@ const (
 	// edge-rule change would undo a live route split (change one of its
 	// rules, add an @app rule to its source, or decide its moved path).
 	CodeRouteSplitRuleConflict = "route_split_rule_conflict"
+	// CodeRouteSplitRouteApp (409, ADR-20261121170000 amendment 7): the
+	// app is a route split's route app, which serves only through its
+	// source app's route, so it cannot get a public TCP or UDP port.
+	CodeRouteSplitRouteApp = "route_split_route_app"
 	// CodeProjectServicesCallEachOther (409, ADR-20261104221217): deleting the
 	// project would detach services that still call each other by service
 	// name. Pass detach_services=true once they no longer do.
@@ -3098,6 +3102,14 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		fmt.Sprintf("%s plan caps %d MB/app; requested %d MB.", l.Plan, l.RAMMB, requestedMB)).
 		WithLimit(int64(l.RAMMB), int64(requestedMB)).
 		WithDocs(docsBase + "/plans#at-a-glance")
+}
+
+// ErrRouteSplitRouteApp refuses a public TCP or UDP port on a route split's
+// route app (ADR-20261121170000 amendment 7). kind is "TCP" or "UDP".
+func ErrRouteSplitRouteApp(slug, kind string) *Problem {
+	return NewProblem(http.StatusConflict, CodeRouteSplitRouteApp, "App serves a route of another app",
+		fmt.Sprintf("%s serves one route of another app and answers only through that app's hostnames, so it cannot get a public %s port; "+
+			"add the port to the source app, or undo the split first", slug, kind))
 }
 
 // ErrBillingEmailInUse refuses a billing email that another Gregale account or

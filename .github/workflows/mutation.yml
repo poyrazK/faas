@@ -42,7 +42,7 @@ permissions:
 
 env:
   # Keep aligned with ci.yml's GO_VERSION and the go.mod toolchain directive.
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
 
 jobs:
   plan:

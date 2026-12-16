@@ -3148,6 +3148,12 @@ func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice man
 	return s.noticeManagedPostgresPlanExcess(ctx, notice)
 }
 
+// ValidateSandboxRunningBillingModeForTest checks a sandbox_running_billing_mode
+// value (ADR-20261214155209 amendment 1).
+func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingMode(value)
+}
+
 // CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
 // account with apid's persistent-session, checkpoint and named-volume
 // switches set (ADR-20261209094558).

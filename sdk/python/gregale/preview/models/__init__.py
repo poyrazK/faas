@@ -2833,6 +2833,7 @@ from .flag_events_response_month import FlagEventsResponseMonth
 from .flag_evidence import FlagEvidence
 from .flag_evidence_page import FlagEvidencePage
 from .flag_experiment import FlagExperiment
+from .flag_experiment_ai_spend import FlagExperimentAISpend
 from .flag_experiment_allocation import FlagExperimentAllocation
 from .flag_experiment_arm import FlagExperimentArm
 from .flag_experiment_bandit import FlagExperimentBandit
@@ -2857,6 +2858,7 @@ from .flag_experiment_guardrail_variant_status import FlagExperimentGuardrailVar
 from .flag_experiment_guardrails_request import FlagExperimentGuardrailsRequest
 from .flag_experiment_holdout import FlagExperimentHoldout
 from .flag_experiment_holdout_report import FlagExperimentHoldoutReport
+from .flag_experiment_issues_spend import FlagExperimentIssuesSpend
 from .flag_experiment_latency import FlagExperimentLatency
 from .flag_experiment_layer import FlagExperimentLayer
 from .flag_experiment_layer_list import FlagExperimentLayerList
@@ -2872,6 +2874,7 @@ from .flag_experiment_retention_period import FlagExperimentRetentionPeriod
 from .flag_experiment_segment import FlagExperimentSegment
 from .flag_experiment_ship_request import FlagExperimentShipRequest
 from .flag_experiment_ship_response import FlagExperimentShipResponse
+from .flag_experiment_spend import FlagExperimentSpend
 from .flag_experiment_status import FlagExperimentStatus
 from .flag_experiment_stop_reason import FlagExperimentStopReason
 from .flag_experiment_unit import FlagExperimentUnit
@@ -3242,6 +3245,10 @@ from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
 from .issue_route_count import IssueRouteCount
+from .issue_runtime_log_line import IssueRuntimeLogLine
+from .issue_runtime_log_line_stream import IssueRuntimeLogLineStream
+from .issue_runtime_logs import IssueRuntimeLogs
+from .issue_runtime_logs_status import IssueRuntimeLogsStatus
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -11723,6 +11730,7 @@ __all__ = (
     "FlagEvidence",
     "FlagEvidencePage",
     "FlagExperiment",
+    "FlagExperimentAISpend",
     "FlagExperimentAllocation",
     "FlagExperimentArm",
     "FlagExperimentBandit",
@@ -11747,6 +11755,7 @@ __all__ = (
     "FlagExperimentGuardrailVariantStatus",
     "FlagExperimentHoldout",
     "FlagExperimentHoldoutReport",
+    "FlagExperimentIssuesSpend",
     "FlagExperimentLatency",
     "FlagExperimentLayer",
     "FlagExperimentLayerList",
@@ -11762,6 +11771,7 @@ __all__ = (
     "FlagExperimentSegment",
     "FlagExperimentShipRequest",
     "FlagExperimentShipResponse",
+    "FlagExperimentSpend",
     "FlagExperimentStatus",
     "FlagExperimentStopReason",
     "FlagExperimentUnit",
@@ -12128,6 +12138,10 @@ __all__ = (
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
     "IssueRouteCount",
+    "IssueRuntimeLogLine",
+    "IssueRuntimeLogLineStream",
+    "IssueRuntimeLogs",
+    "IssueRuntimeLogsStatus",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",

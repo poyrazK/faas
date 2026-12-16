@@ -58,6 +58,7 @@ def _result_of(res: Dict[str, Any], stdout: Optional[str] = None, stderr: Option
         stderr=res.get("stderr", "") if stderr is None else stderr,
         exit_code=int(res.get("exit_code", 0)),
         error=error,
+        truncated=bool(res.get("output_truncated")),
     )
 
 

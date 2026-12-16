@@ -856,3 +856,29 @@ CREATE TABLE sandbox_cli_apps (
  issuer_key_id uuid,
  issued_by_account_session boolean NOT NULL DEFAULT false
 );
+
+-- ADR-20261214155209 amendment 1: the running-time billing sweep.
+CREATE TABLE sandbox_session_billing (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ metered_mb_ms bigint NOT NULL DEFAULT 0,
+ shadow_mb_ms bigint NOT NULL DEFAULT 0,
+ billed_mb_ms bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_running_shadow_usage (
+ account_id uuid NOT NULL,
+ month date NOT NULL,
+ mb_seconds bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, month)
+);
+CREATE TABLE usage_minutes (
+ account_id uuid NOT NULL,
+ instance_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ mb_seconds bigint NOT NULL,
+ meter_kind text NOT NULL DEFAULT 'app',
+ sandbox_id uuid,
+ PRIMARY KEY (instance_id, minute)
+);

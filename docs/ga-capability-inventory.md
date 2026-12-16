@@ -127,6 +127,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 18 | Deploy-time vulnerability scan (Grype) and secret scan | `gregale deployment --show-scan --show-secret-scan` | **MISSING** | — | beta |
 | 19 | Projects: multi-app apply, submissions, project previews | `/v1/projects` (93 routes), `gregale projects` | `projects` ga | — | GA |
 | 20 | Environments and Environment GitOps (field ownership) | `gregale environment`, `environment-field-ownership` | **MISSING** | — | preview |
+| 181 | Environment branches: a lazy copy of a project environment in one step (configuration copied, each workload reuses the parent's build), managed PostgreSQL copies as of the branch point, bucket overlays, extend, reset and expiry, pull request previews as branches (ADR-20261031193635, ADR-20261113121342) | `/v1/projects/{}/environments/{}/branch*`, `gregale environment branch`, `github setup --preview-mode branch` | `environment-branches` beta (child of `environments`) | `environment_branches_enabled` runtime switch; capability flag plan rule | beta |
 | 21 | App tasks: one-off commands (`app exec`, `app tasks`, ADR-230) and interactive sessions (`exec -it`, `app cp`, `app port-forward`, `postgres connect`, ADR-1037) | `/v1/apps/{slug}/tasks`, dashboard `tasks` | `app-tasks` preview, `interactive-app-sessions` preview | `faas_app_task_api: true` on production (2026-11-22); sessions `faas_interactive_app_tasks: true` (2026-11-28, after qualification) | preview |
 | 22 | Image runs: run an image interactively | `/v1/image-runs` | **MISSING** | `faas_image_runs_enabled: false` | internal |
 | 23 | Deploy queue controls: reorder, deploy immediately, cancel, clear obsolete | `gregale deploy` queue routes | **MISSING** | plan: `QueueControlsAllowed` | beta |
@@ -304,7 +305,7 @@ internal hosting service and Gregale Agents are already unreachable.
 | 151 | Plans, usage, invoices, overage cap, cost breakdown and forecast, FOCUS 1.4 invoice export | `billing`, `invoices`, `usage`, `gregale billing costs/forecast` | **MISSING** | `faas_billing_mode: disabled` | GA |
 | 152 | Budgets: policies, projections, alerts and channels, preview stops (GA, ADR-20261107160000); strict budgets that stop workloads stay beta | `gregale billing budgets`, `financial_budget_*` tables | `budgets` ga, `strict-budgets` beta | `pf: strict_budgets` (strict budgets only) | GA |
 | 153 | GDPR export, account deletion and restore during grace, DPA | `/v1/account/export`, `DELETE /v1/account`, `gregale account restore` | **MISSING** | — | GA |
-| 154 | Customer feature flags | | `feature-flags` internal | `pf: customer_flags` | internal |
+| 154 | Customer feature flags | | `feature-flags` internal (customer registration: `flag-customers`, inherits its flag, ADR-20261210122852 am. 2) | `pf: customer_flags` | internal |
 | 155 | Product control | `product-control` | `product-control` internal | env flag | internal |
 
 | 170 | Referral codes and conversion estimates | `/v1/referrals/*`, `referral_*`, `pkg/referrals`; explicit customer and salesperson codes, first-payment estimates, no payouts | **MISSING** | `env: FAAS_SALES_ENABLED=0` | preview |
