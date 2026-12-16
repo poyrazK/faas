@@ -85,6 +85,41 @@ func TestPlatformLayersMatchRailpackVersion(t *testing.T) {
 	}
 }
 
+// The builder base must stage the mise its Railpack pins, and guest-init must
+// stage it under that name and pin the frontend of the same Railpack release.
+// When any of them drifts, every build silently downloads its own mise or
+// plans with one Railpack and builds with another.
+func TestGuestInitRailpackPinsMatchBuilderBase(t *testing.T) {
+	dockerfile, err := os.ReadFile("../../images/builder-base.Dockerfile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guestInit, err := os.ReadFile("../../guest/init/main_linux.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	arg := func(name string) string {
+		m := regexp.MustCompile(`(?m)^ARG ` + name + `=(\S+)$`).FindSubmatch(dockerfile)
+		if m == nil {
+			t.Fatalf("builder-base.Dockerfile: no ARG %s", name)
+		}
+		return string(m[1])
+	}
+	mise, railpack := arg("MISE_VERSION"), arg("RAILPACK_VERSION")
+	if mise != platformLayersMiseVersion {
+		t.Errorf("builder base stages mise %s but Railpack %s pins mise %s (railpack-builder:mise-%s): Railpack would download its own on every build; take every pin from scripts/railpack-platform-layers.sh %s", mise, platformLayersRailpackVersion, platformLayersMiseVersion, platformLayersMiseVersion, railpack)
+	}
+	for _, want := range []string{
+		`railpackMiseSource = "/usr/local/lib/faas/mise/mise-` + mise + `"`,
+		`railpackMiseTarget = "/tmp/railpack/mise/mise-` + mise + `"`,
+		`railpackFrontendRef = "ghcr.io/railwayapp/railpack-frontend:v` + railpack + `@sha256:`,
+	} {
+		if !strings.Contains(string(guestInit), want) {
+			t.Errorf("guest/init/main_linux.go lacks %s (builder base pins mise %s, Railpack %s)", want, mise, railpack)
+		}
+	}
+}
+
 func TestSharePlatformBlobs(t *testing.T) {
 	platform := strings.Repeat("platform layer ", 64)
 	own := "the app's own layer"

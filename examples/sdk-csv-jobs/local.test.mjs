@@ -129,7 +129,7 @@ test('CSV import: cross-language resume, row rejection, failed-only replay and d
       const checkpointPath=join(home,'file-checkpoint.json'),sourcePath=join(home,'upload.csv');await writeFile(checkpointPath,JSON.stringify(checkpoint));await writeFile(sourcePath,csv);
       await exec(python,['-c',`import asyncio,json,os
 from pathlib import Path
-from faas_sdk.preview import FaaSClient,FileCheckpoint,FileOptions,PathFileSource
+from gregale.preview import FaaSClient,FileCheckpoint,FileOptions,PathFileSource
 async def main():
     checkpoint=Path(os.environ['FILE_CHECKPOINT'])
     def save(c): checkpoint.write_text(json.dumps(c.to_dict()))

@@ -2,9 +2,9 @@
 import pytest
 from uuid import UUID
 
-from faas_sdk.api.deployments import rollback_app, get_rollback_operation
-from faas_sdk.models.rollback_request import RollbackRequest
-from faas_sdk.models.rollback_operation import RollbackOperation
+from gregale.api.deployments import rollback_app, get_rollback_operation
+from gregale.models.rollback_request import RollbackRequest
+from gregale.models.rollback_operation import RollbackOperation
 
 
 @pytest.mark.parametrize("service", [False, True])

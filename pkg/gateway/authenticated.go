@@ -94,6 +94,10 @@ type Authenticated struct {
 	// PlatformTenantJWTAuthorizationRuleID is set only when an opted-in,
 	// verified JWT rule supplied the sole platform-tenant attribution.
 	PlatformTenantJWTAuthorizationRuleID string
+	// SubjectHash is hex SHA-256 of the verified token's sub, set only when
+	// a JWT rule attributed the request to a tenant (ADR-20261209093623).
+	// The raw sub is never kept.
+	SubjectHash string
 
 	// CredentialWithheld marks a preview request whose Authorization a
 	// platform gate verified and the gateway removed before the app

@@ -986,7 +986,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	} else {
 		fw, ver, err = b.detector.DetectWithVersionAtRoot(dep.SourcePath, dep.SourceRoot)
 		if err != nil {
-			b.markFailed(ctx, build, state.FailureUserError, "framework detect: "+err.Error(), buildStart)
+			b.markDetectFailed(ctx, build, dep.SourceRoot, err, buildStart)
 			return BuildResult{}, err
 		}
 		b.emitBuildLog(ctx, build.ID, "detected framework: "+string(fw)+"\n")
@@ -1085,6 +1085,24 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		b.markFailed(ctx, build, state.FailureUserError, reason, buildStart)
 		return BuildResult{}, buildOptionsErr
 	}
+	// ExportImage is builderd's (completeBuild); the guest never sees it.
+	dockerfileBuild = dockerfileBuild.ForGuest()
+	runnerBase, runnerErr := dockerfileRunnerBaseFor(app, dep, fw, dockerfilePath, dockerfileBuild)
+	if runnerErr != nil {
+		class := state.FailureInfra
+		if errors.Is(runnerErr, errDockerfileRunnerBase) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, runnerErr.Error(), buildStart)
+		return BuildResult{}, runnerErr
+	}
+	if runnerBase.Arg != "" {
+		dockerfileBuild = withRunnerBaseArg(dockerfileBuild, runnerBase)
+		if runnerBase.Claimed {
+			runtimeName, runtimeBaseRef, sharedRuntime = runnerBase.Runtime, runnerBase.Ref, runnerBase.Runtime
+		}
+		b.emitBuildLog(ctx, build.ID, "building on the shared "+runnerBase.Runtime+" runtime base ("+runnerBase.Arg+")\n")
+	}
 	if buildOptionsIgnored {
 		b.emitBuildLog(ctx, build.ID, "Compose build options ignored: this service builds without a Dockerfile\n")
 	}
@@ -1102,6 +1120,11 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		var secretsErr error
 		buildSecrets, secretsErr = loadBuildSecrets(ctx, b.store, app, dep, buildSecretRefs(dockerfileBuild))
 		if secretsErr != nil {
+			var missing *buildSecretsMissing
+			if errors.As(secretsErr, &missing) {
+				b.markBuildSecretsMissing(ctx, build, missing, buildStart)
+				return BuildResult{}, secretsErr
+			}
 			class := state.FailureInfra
 			if errors.Is(secretsErr, errBuildSecretMissing) {
 				class = state.FailureUserError
@@ -1269,6 +1292,20 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		return BuildResult{}, ErrNotMetal
 	}
 
+	// Images of other services this build reads (ADR-20261209221722).
+	serviceImages, removeServiceImages, serviceImagesErr := b.fetchServiceContextImages(ctx, app, dep.Scope, dockerfileBuild, buildGate, filepath.Join(defaultCacheDir(b.cfg), "service-images"))
+	if serviceImagesErr != nil {
+		class := state.FailureInfra
+		if errors.Is(serviceImagesErr, errServiceImageUnavailable) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, serviceImagesErr.Error(), buildStart)
+		return BuildResult{}, serviceImagesErr
+	}
+	defer removeServiceImages()
+	if len(serviceImages) > 0 {
+		b.emitBuildLog(ctx, build.ID, fmt.Sprintf("reading the images of %d services this build names\n", len(serviceImages)))
+	}
 	dependencyCacheKey := dependencyCacheKeyForApp(app, fw, dep.SourceRoot, runtimeBaseRef)
 	dependencyCacheSeedKey := ""
 	if dependencyCacheKey != "" && len(buildSecrets) == 0 && len(registryCreds) == 0 {
@@ -1287,6 +1324,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		TenantID:               app.AccountID,
 		DeploymentID:           dep.ID,
 		SourcePath:             dep.SourcePath,
+		ServiceContextArchives: serviceImages,
 		SourceSHA256:           srcHash,
 		SourceRoot:             dep.SourceRoot,
 		DockerfilePath:         dockerfilePath,
@@ -1320,6 +1358,12 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// snapshot (ADR-20261022185329, ADR-20261026091500). The second VM
 		// of a deferred cache export gets neither, so such a build exports
 		// its cache inline.
+		vmReq.WarmScopeKey = ""
+		vmReq.DeferCacheExport = false
+	}
+	if len(serviceImages) > 0 {
+		// A warm restore refreshes only the source and manifest, and a
+		// deferred cache export boots a second VM without the images.
 		vmReq.WarmScopeKey = ""
 		vmReq.DeferCacheExport = false
 	}
@@ -1628,6 +1672,8 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		// already covers; markFailedEx is the typed-code addition.
 		failureCode, failurePkg := out.FailureCode, out.FailurePkg
 		failureMsg := fmt.Sprintf("build exited %d", out.ExitCode)
+		bareFailureMsg := failureMsg
+		detail := readBuildFailure(out.LogTail)
 		if fc == state.FailureUserError && failureCode == "" && platformBaseFetchFailed(out.LogTail, runtimeBaseRef) {
 			// The builder could not fetch Gregale's own runtime base: the
 			// customer's source never ran, so this is not their failure.
@@ -1650,11 +1696,14 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 				failureMsg += ": " + step
 			}
 		}
-		if failureCode != "" {
-			b.markFailedEx(ctx, build, fc, failureCode, failurePkg, failureMsg, buildStart)
-		} else {
-			b.markFailed(ctx, build, fc, failureMsg, buildStart)
+		if fc == state.FailureUserError && failureMsg == bareFailureMsg {
+			// Name the failed step and what it printed: "build exited 1"
+			// alone sent customers to a build log a push deploy never shows.
+			if why := detail.message(); why != "" {
+				failureMsg += ": " + why
+			}
 		}
+		b.markBuildExitFailed(ctx, build, fc, failureCode, failurePkg, failureMsg, detail, buildStart)
 		return BuildResult{}, fmt.Errorf("builderd: vm exit %d", out.ExitCode)
 	}
 
@@ -2040,10 +2089,11 @@ func (b *Builderd) failBuild(ctx context.Context, claim state.Build, fc state.Fa
 // gets error_code + error_hint/why/fix/relevant_logs stamped in
 // place of the bare error text flip.
 //
-// pkg is the package-manager discriminator for dep_install_failed
-// (the only cluster code that has one); empty for all other codes.
-// It flows through as the whycopy.Observed argument so the catalog
-// can render "npm install failed" vs "pip install failed" copy.
+// pkg is the observed value: the package-manager discriminator for
+// dep_install_failed, or the configured source root for
+// build_undetected; empty for all other codes. It flows through as the
+// whycopy.Observed argument so the catalog can render "npm install
+// failed" vs "pip install failed" copy.
 func (b *Builderd) markFailedEx(ctx context.Context, claim state.Build, fc state.FailureClass, code, pkg, msg string, buildStart time.Time) {
 	// 1. Run the legacy build-row / counters / metering path unchanged
 	// so all downstream observers (metrics, dashboard, build row
@@ -2054,9 +2104,58 @@ func (b *Builderd) markFailedEx(ctx context.Context, claim state.Build, fc state
 	b.explainBuildFailure(ctx, claim, code, pkg, msg)
 }
 
+// markBuildExitFailed fails a build that ran and exited non-zero. code is
+// empty unless the output or guest-init classified the failure; the
+// deployment row also gets the failed step's output as relevant logs.
+func (b *Builderd) markBuildExitFailed(ctx context.Context, claim state.Build, fc state.FailureClass, code, pkg, msg string, detail buildFailureDetail, buildStart time.Time) {
+	if !b.failBuild(ctx, claim, fc, msg, buildStart) {
+		return
+	}
+	if code == "" {
+		code = buildFailureCode(fc)
+	}
+	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, detail)
+}
+
+// markDetectFailed fails a build whose framework detection failed. No app at
+// the source root is build_undetected, with copy naming the root searched and
+// the files looked for: build_failed's copy would send the customer to a
+// build step that never ran. Any other detection error stays build_failed.
+func (b *Builderd) markDetectFailed(ctx context.Context, claim state.Build, sourceRoot string, err error, buildStart time.Time) {
+	msg := "framework detect: " + err.Error()
+	if !errors.Is(err, errNoAppMarkers) {
+		b.markFailed(ctx, claim, state.FailureUserError, msg, buildStart)
+		return
+	}
+	if isArchiveRoot(sourceRoot) {
+		sourceRoot = "" // the catalog's static copy names the repository root
+	}
+	b.markFailedEx(ctx, claim, state.FailureUserError, api.CodeBuildUndetected, sourceRoot, msg, buildStart)
+}
+
+// markBuildSecretsMissing fails a build whose mounted secrets are not set.
+// It stays build_failed, with copy that names the missing secrets and where
+// to set them in place of the catalog's "a build step exited non-zero".
+func (b *Builderd) markBuildSecretsMissing(ctx context.Context, claim state.Build, missing *buildSecretsMissing, buildStart time.Time) {
+	msg := missing.Error()
+	if !b.failBuild(ctx, claim, state.FailureUserError, msg, buildStart) {
+		return
+	}
+	hint, why, fix := missing.copy()
+	b.explainBuildFailureDetail(ctx, claim, api.CodeBuildFailed, "", msg, buildFailureDetail{Hint: hint, Why: why, Fix: fix})
+}
+
 // explainBuildFailure stamps code and its whycopy prose on the failed
 // deployment row.
 func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, code, pkg, msg string) {
+	b.explainBuildFailureDetail(ctx, claim, code, pkg, msg, buildFailureDetail{})
+}
+
+// explainBuildFailureDetail is explainBuildFailure with what the build's
+// output showed: a proven cause replaces the generic build_failed hint and
+// fix (and its why, when the cause is known before a step ran), and the
+// failed step's output becomes the relevant logs.
+func (b *Builderd) explainBuildFailureDetail(ctx context.Context, claim state.Build, code, pkg, msg string, detail buildFailureDetail) {
 	depID, buildID := claim.DeploymentID, claim.ID
 	// 2. Lift the customer-facing prose from the whycopy catalog.
 	// Decorate is a no-op when the catalog has no row for the code —
@@ -2072,11 +2171,17 @@ func (b *Builderd) explainBuildFailure(ctx context.Context, claim state.Build, c
 		observed = pkg
 	}
 	_ = whycopy.Decorate(problem, code, observed)
+	if code == api.CodeBuildFailed && detail.Hint != "" {
+		problem.Hint, problem.Fix = detail.Hint, detail.Fix
+		if detail.Why != "" {
+			problem.Why = detail.Why
+		}
+	}
 	// 3. Persist the prose on the deployment row. Best-effort: a
 	// failure here is logged but does not block the legacy
 	// markFailed counters / metering / events — the deployment row
 	// will be re-synced on the next build attempt over the same row.
-	if _, err := b.store.SetDeploymentFailedEx(ctx, depID, code, msg, problem.Hint, problem.Why, problem.Fix, nil); err != nil {
+	if _, err := b.store.SetDeploymentFailedEx(ctx, depID, code, msg, problem.Hint, problem.Why, problem.Fix, detail.relevantLogs(time.Now())); err != nil {
 		b.log.Warn("builderd: stamp deployment failed (ex)", "deployment", depID, "build", buildID, "code", code, "err", err)
 	}
 }
@@ -2155,13 +2260,23 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 		b.markFailed(ctx, build, state.FailureInfra, "approved build publication unavailable", buildStart)
 		return BuildResult{}, fmt.Errorf("builderd: approved build publication: %w", err)
 	}
+	// Before the build succeeds: a build that reads this image waits for
+	// that, then fetches it (ADR-20261209221722).
+	if err := b.exportBuildImage(ctx, app, dep, result.LayerPath); err != nil {
+		class := state.FailureInfra
+		if errors.Is(err, errServiceImageUnavailable) {
+			class = state.FailureUserError
+		}
+		b.markFailed(ctx, build, class, "could not keep the built image for the services that read it: "+err.Error(), buildStart)
+		return BuildResult{}, fmt.Errorf("builderd: export build image: %w", err)
+	}
 	prov := state.BuildProvenance{
 		BuildID: build.ID, SourceSHA256: srcSHA, SourceURL: dep.SourceURL,
 		CommitSHA: dep.CommitSHA, Plan: string(acct.Plan), BuilderNodeID: b.builderNodeID,
 		BuildkitVer: result.BuildkitVer, RailpackVer: result.RailpackVer,
 		BaseDigest: result.BuilderBaseDigest, RuntimeBaseRef: result.RuntimeBaseRef,
 		StartedAt: build.StartedAt, FinishedAt: time.Now(), FrameworkVer: frameworkVer,
-		DevPatch: result.DevPatch,
+		DevPatch: result.DevPatch, BuildOnly: buildOnly(app, dep),
 	}
 	if err := retryStateMutation(ctx, func() error {
 		if result.IssueSourceMaps != nil {
@@ -2192,7 +2307,7 @@ func (b *Builderd) completeBuild(ctx context.Context, build state.Build, dep sta
 	if result.IssueSourceMaps != nil {
 		b.emitBuildLog(ctx, build.ID, fmt.Sprintf("source maps ready (%d maps)\n", len(result.IssueSourceMaps.Manifest.Artifacts)))
 	}
-	if b.notif != nil {
+	if b.notif != nil && !prov.BuildOnly {
 		if err := b.notif.Notify(ctx, db.NotifySnapshotBoot, b.snapshotBootPayload(app.ID, dep.ID)); err != nil {
 			b.log.Warn("builderd: image notification failed; durable imaged poll will recover", "build", build.ID, "err", err)
 		}

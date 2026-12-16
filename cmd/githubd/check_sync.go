@@ -152,10 +152,11 @@ func syncDeploymentCheckUpdate(ctx context.Context, pool *pgxpool.Pool, checks *
 	deploymentURL := githubd.DashboardDeploymentURL(appSlug, deploymentID)
 	logsURL := githubd.DashboardLogsURL(appSlug)
 	environmentURL := fmt.Sprintf("https://%s.%s", appSlug, domain)
-	if branch := pullRequestBranchURL(kind, previewOf, scope, projectID, appID); branch != "" {
+	branchURL := pullRequestBranchURL(kind, previewOf, scope, projectID, appID)
+	if branchURL != "" {
 		// A branch preview builds the production app into the pull
 		// request's environment branch (ADR-20261113121342).
-		environmentURL = branch
+		environmentURL = branchURL
 	}
 	environment := githubDeploymentEnvironment(kind, scope, appSlug, previewOf)
 	// Browser receipts and their progress also refresh this check. The live
@@ -253,6 +254,25 @@ func syncDeploymentCheckUpdate(ctx context.Context, pool *pgxpool.Pool, checks *
 		summary += " " + failure
 	}
 	if kind == string(state.DeploymentKindPreview) || previewOf != "" {
+		if branchURL != "" && prNumber > 0 {
+			required, err := store.ProjectRequiresGitHubNativePreview(ctx, projectID, accountID)
+			if err != nil {
+				return err
+			}
+			if required {
+				// An older branch build may finish after enrollment. Leave
+				// the check to an app preview already selected for this head.
+				set, err := store.GetPRPreviewSet(ctx, installationID, repo, prNumber)
+				if err != nil && !errors.Is(err, state.ErrNotFound) {
+					return err
+				}
+				if err == nil && !set.Closed && set.CommitSHA == commitSHA {
+					return nil
+				}
+				phase = githubdgrpc.CheckPhaseFailed
+				summary = "Native verification requires an app-mode preview for this pull request."
+			}
+		}
 		var setCheck previewSetCheck
 		if previewPRNumber > 0 && prNumber > 0 {
 			setCheck, err = loadPRPreviewSetCheck(ctx, pool, installationID, repo, prNumber, commitSHA)

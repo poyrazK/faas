@@ -97,6 +97,21 @@ SELECT EXISTS (
        AND p.updated_at > sqlc.arg(since)::timestamptz
 ) AS preparing;
 
+-- name: NodePreparesAccountImage :one
+-- An unfinished image preparation held by the node of a deployment of any
+-- app in the app's account: imaged reuses a layer across the account's apps
+-- and copies the source build's SBOM (ADR-20261117190000 amendment 2).
+SELECT EXISTS (
+    SELECT 1 FROM deployment_image_preparations p
+      JOIN deployments d ON d.id = p.deployment_id
+      JOIN apps a ON a.id = d.app_id
+      JOIN apps src ON src.account_id = a.account_id
+     WHERE src.id = sqlc.arg(app_id)::uuid
+       AND p.node_name = sqlc.arg(node_name)::text
+       AND p.phase <> 'handed_off'
+       AND p.updated_at > sqlc.arg(since)::timestamptz
+) AS preparing;
+
 -- name: JobRegistryCredentialSealed :one
 -- The job's own credential for one registry host (slice 3j-2b).
 SELECT username, password_encrypted FROM job_registry_credentials

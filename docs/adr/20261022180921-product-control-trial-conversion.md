@@ -60,3 +60,28 @@
 
 1. Plan fields and validation; `payment_method_at` and `trial_resolved_at`; the resolution step; the 402 refusal; the self-service guard; recording the card; the portal banner.
 2. Trial reminder updates and the "billing notices" email category.
+
+## Amendment 1 (2026-12-15): reminders and billing notices (slice 2)
+
+- **Status:** accepted for internal implementation.
+- **Decision:** slice 2 adds the trial to the customer inbox (ADR-1717) as a third source, and its email category (ADR-1720).
+  - **Source.** One item per customer, `trial/<tenant id>`, projected from the customer's trial fields like the other sources (no event journal):
+    - `trial_ends_soon` from 3 days before the trial ends (`ProductControlTrialFirstReminder`), and `trial_ends_tomorrow` from 1 day before (`ProductControlTrialFinalReminder`). Neither appears before the trial starts: a shorter trial's reminder is dated at its start.
+    - Reminders exist only while the customer's plan, in their revision, requires a payment method. They are sent whether or not a card is already on file. The portal says which applies.
+    - After resolution, `trial_converted` or `trial_fell_back`. The resolution step records the outcome in `product_control_customers.trial_outcome`, because the plan has already changed by then. A trial whose plan changed after it ended has no outcome and no update.
+    - Each phase is a new source version. It shows as unread again and is emailed once.
+  - **Visibility.** Only members whose role grants `billing:manage` see trial items: the inbox, read state and email all recheck it, as they do for the other sources.
+  - **Email.** A new personal category, `billing_notices`, beside work outcomes and help replies.
+    - It starts off for everyone, including existing subscribers.
+    - `billing_notices` is optional in the preferences request. When it is omitted, the current choice is kept, so a portal from the previous release cannot clear it.
+    - Recovery and unsubscribe include it.
+    - The message names the phase and links to the portal. It never carries plan prices or card data.
+- **Migration** `20261215085643100` (expand):
+  - adds `trial_outcome`;
+  - adds `billing_notices`/`billing_since` on subscriptions and `billing_notices` on recoveries;
+  - widens the consent CHECKs and `product_control_notification_reads.source_kind` online (NOT VALID, then VALIDATE, then drop the old check);
+  - adds a partial index for the new scan predicate.
+- **Mixed versions.**
+  - An apid from the previous release neither projects trial items nor scans billing-only subscribers.
+  - If it claims a queued trial delivery, it has no label for it, so it retries the delivery until the new apid sends it or the 12-hour retry window ends.
+  - The previous release stores no `billing_since`. A person who opted in only to billing notices, and then saves their other two choices as off through the previous release, gets a conflict. They can save again after the rollout.

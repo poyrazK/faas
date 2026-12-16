@@ -13,7 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// publicHiddenPathPrefixes keeps operator-only previews out of the anonymous
+// publicHiddenPathPrefixes keeps private routes out of the anonymous
 // spec served at /v1/openapi.{yaml,json} and rendered at /docs. The durable
 // entity preview (ADR-712) is not a customer product; its routes answer like
 // unregistered ones unless an operator enables it. OpenAPIYAML stays complete
@@ -21,6 +21,8 @@ import (
 // gatewayd-public's trace ring answers only the operator's observer token
 // (X-Faas-Trace-Auth); customers read traces through /v1/account/traces.
 var publicHiddenPathPrefixes = []string{
+	// The website collects organic conversions. SDK clients cannot report them.
+	"/v1/analytics/organic",
 	"/v1/apps/{slug}/entities",
 	"/v1/traces/{trace_id}",
 	// Scale previews use this evidence through their CLI and MCP surfaces.

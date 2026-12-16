@@ -53,7 +53,11 @@ type Timings struct {
 	ReseedUnregisteredRuntimes string `json:"reseed_unregistered_runtimes,omitempty"`
 	// ProfilesUs resumes guest profilers; AfterRestoreUs is the application's
 	// after_restore callback.
-	ProfilesUs     int64 `json:"profiles_us"`
+	ProfilesUs int64 `json:"profiles_us"`
+	// IPv6 is whether eth0 holds the inner IPv6 link after the hook
+	// (ADR-20261213134629 §8). An older guest omits it, and vmmd then
+	// treats the guest as IPv4-only.
+	IPv6           bool  `json:"ipv6,omitempty"`
 	AfterRestoreUs int64 `json:"after_restore_us"`
 	// TotalUs is from the request header arriving to the ack being written.
 	TotalUs int64 `json:"total_us"`

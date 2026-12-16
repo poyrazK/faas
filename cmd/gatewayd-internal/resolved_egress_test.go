@@ -103,7 +103,7 @@ func (v resolvedEgressVmmd) ResolveServiceCaller(_ context.Context, req *vmmdpb.
 }
 
 func finishResolvedQuery(prepare gateway.ResolvedEgressPreparation, ctx context.Context, remote, name string, addrs []netip.Addr, ttl time.Duration) error {
-	hook, err := prepare(ctx, remote, name)
+	hook, _, err := prepare(ctx, remote, name)
 	if err != nil {
 		return err
 	}
@@ -245,9 +245,9 @@ func TestResolvedEgressQueryRetainsOriginalOwner(t *testing.T) {
 		{AppID: "new-app", Host: "db.example.com", Port: 6543},
 	}})
 	prepare := newResolvedEgressHook(clients, local, index)
-	finish, err := prepare(t.Context(), "10.100.0.2:1234", "db.example.com")
-	if err != nil {
-		t.Fatal(err)
+	finish, ipv6, err := prepare(t.Context(), "10.100.0.2:1234", "db.example.com")
+	if err != nil || ipv6 {
+		t.Fatal(ipv6, err)
 	}
 	// Reuse the same response object as well as the address: capture must copy it.
 	rec.identity.InstanceId = "new-instance"
@@ -268,7 +268,7 @@ func TestResolvedEgressRejectsMissingOwnershipProof(t *testing.T) {
 		rec := &recordingResolvedEgressClient{identity: identity}
 		clients := &vmmdByID{clients: map[string]*recordingResolvedEgressClient{"node-id": rec}}
 		prepare := newResolvedEgressHook(clients, newLocalNodeID(&namedNodes{ids: map[string]string{"node": "node-id"}}, "node"), nil)
-		if finish, err := prepare(t.Context(), "10.100.0.2:1", "example.com"); err == nil || finish != nil || rec.req != nil {
+		if finish, _, err := prepare(t.Context(), "10.100.0.2:1", "example.com"); err == nil || finish != nil || rec.req != nil {
 			t.Fatalf("unfenced source authorized: finish=%v err=%v", finish != nil, err)
 		}
 	}

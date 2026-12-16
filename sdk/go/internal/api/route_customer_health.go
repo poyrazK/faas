@@ -10,9 +10,14 @@ type RouteCustomerHealthAttribution struct {
 	OtherCustomerRequests      int64 `json:"other_customer_requests"`
 }
 
+// RouteCustomerHealthCohort is one observed identity. Users and
+// AffectedUsers count distinct verified end users on exact candidate
+// request rows; AffectedUsers are those with a 5xx. Both are lower bounds.
 type RouteCustomerHealthCohort struct {
-	CustomerID string             `json:"customer_id,omitempty"`
-	Health     RouteHealthFinding `json:"health"`
+	CustomerID    string             `json:"customer_id,omitempty"`
+	Users         int64              `json:"users,omitempty"`
+	AffectedUsers int64              `json:"affected_users,omitempty"`
+	Health        RouteHealthFinding `json:"health"`
 }
 
 type RouteCustomerHealthRoute struct {

@@ -108,6 +108,7 @@ func (s *server) createInsightCohort(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	s.audit.Emit(r.Context(), "insights.cohort_created", &acct.ID, map[string]any{"environment_id": sc.env.ID, "cohort": c.Key, "kind": def.Kind})
+	s.wakeCohortRefresher()
 	writeJSON(w, http.StatusCreated, cohortResponse(c, api.Plan(acct.Plan)))
 }
 
@@ -157,5 +158,6 @@ func (s *server) refreshInsightCohort(w http.ResponseWriter, r *http.Request, ac
 		writeCohortError(w, err)
 		return
 	}
+	s.wakeCohortRefresher()
 	writeJSON(w, http.StatusAccepted, cohortResponse(c, api.Plan(acct.Plan)))
 }

@@ -45,20 +45,20 @@ func unsubscribeReceiptID(sub string, version int64) string {
 }
 func unsubscribe(old Subscription, d Delivery, now time.Time) (Subscription, api.ProductEmailOptOutReceipt, error) {
 	var v api.ProductEmailOptOutReceipt
-	if old.Version < 1 || old.Version != d.Version || old.Generation != d.Generation || !old.Work && !old.Help {
+	if old.Version < 1 || old.Version != d.Version || old.Generation != d.Generation || !old.Work && !old.Help && !old.Billing {
 		return old, v, ErrConflict
 	}
 	v = api.ProductEmailOptOutReceipt{ID: unsubscribeReceiptID(old.ID(), old.Version), RecipientID: old.ID(), TenantID: old.TenantID, DeliveryID: d.ID, ExpectedVersion: old.Version, Version: min(old.Version+1, api.ProductControlNotificationMaxUpdates), Generation: old.Generation, UnsubscribedAt: now}
 	// Even at the preference-version ceiling, stopping email must remain possible.
 	// Preserve complaint/bounce holds and encrypted address evidence unchanged.
 	next := clone(old)
-	next.Version, next.Work, next.Help = v.Version, false, false
+	next.Version, next.Work, next.Help, next.Billing = v.Version, false, false, false
 	next.Grant, next.ExpiresAt, next.Cursor = nil, time.Time{}, ""
-	next.WorkSince, next.HelpSince = now, now
+	next.WorkSince, next.HelpSince, next.BillingSince = now, now, time.Time{}
 	return next, v, nil
 }
 func unsubscribeResult(v api.ProductEmailOptOutReceipt, s Subscription) api.ProductEmailUnsubscribeResult {
-	return api.ProductEmailUnsubscribeResult{ReceiptID: v.ID, UnsubscribedAt: v.UnsubscribedAt, Current: s.Version == v.Version && s.Generation == v.Generation && !s.Work && !s.Help}
+	return api.ProductEmailUnsubscribeResult{ReceiptID: v.ID, UnsubscribedAt: v.UnsubscribedAt, Current: s.Version == v.Version && s.Generation == v.Generation && !s.Work && !s.Help && !s.Billing}
 }
 func optOutScope(recipient string) string { return "email-opt-outs/" + recipient }
 func encodeOptOutCursor(s OwnerScope, recipient string, v api.ProductEmailOptOutReceipt) string {

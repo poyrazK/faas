@@ -21,7 +21,7 @@ the same bounded schema subset as typed Jobs. Generate TypeScript or Python
 gregale-event-types event-contract.json typescript event-generated.ts
 gregale-event-types event-contract.json python event_generated.py
 # Or, from the Python SDK:
-python -m faas_sdk.preview.event_types event-contract.json python event_generated.py
+python -m gregale.preview.event_types event-contract.json python event_generated.py
 ```
 
 See [the CSV event contract](../examples/sdk-csv-jobs/event-contract.json).
@@ -77,7 +77,7 @@ Do not put remote starts inside transactional event-consumer callbacks.
 ## Python
 
 ```py
-from faas_sdk.preview import EventPipeline, EventPipelineDelivery, PostgresEventPipelineStore
+from gregale.preview import EventPipeline, EventPipelineDelivery, PostgresEventPipelineStore
 from event_generated import contract as event_contract
 from pipeline_generated import contract as pipeline_contract
 

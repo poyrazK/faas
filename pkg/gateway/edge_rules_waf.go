@@ -126,7 +126,10 @@ type WAFInlineResult struct {
 	RuleIDs    []int
 	Categories []string
 	Score      int
-	Seconds    float64
+	// Locations name where the scoring rules matched (ADR-831 amendment
+	// 27).
+	Locations []string
+	Seconds   float64
 	// SkipReason says why a WAFInlineSkipped check did not run.
 	SkipReason string
 	// CookiesOnly marks a detection whose every scoring match was in a
@@ -165,6 +168,16 @@ const (
 // cannot afford is reported as WAFInlineSkipped and the request passes.
 type WAFInlineChecker interface {
 	CheckInline(WAFSample) WAFInlineResult
+}
+
+// inlineDecodeAdmit is the kind=waf check's decode budget for app, nil
+// when the checker keeps none.
+func (h *Handler) inlineDecodeAdmit(appID string) wafDecodeAdmit {
+	b, ok := h.wafInline.(WAFInlineDecodeBudget)
+	if !ok {
+		return nil
+	}
+	return func() (bool, func(time.Duration)) { return b.AdmitInlineDecode(appID) }
 }
 
 // WithWAFInspector arms off-path kind=waf inspection (every mode).
@@ -228,7 +241,7 @@ func (h *Handler) applyEdgeRuleWAFRule(w http.ResponseWriter, r *http.Request, a
 	sample.GraphQL = wafGraphQLRequest(r, rule) && h.edgeFeatureReleased(platformflags.EdgeWAFGraphQLValues, app)
 	if (rule.Mode == api.EdgeWAFModeWarn || rule.Mode == api.EdgeWAFModeBlock) && h.edgeFeatureReleased(platformflags.EdgeWAFBlocking, app) {
 		if sample.Strict && h.wafInline != nil && h.edgeFeatureReleased(platformflags.EdgeWAFInlineBody, app) {
-			body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes).apply(&sample)
+			body.inspect(w, r, app, api.EdgeWAFMaxInlineBodyBytes, h.inlineDecodeAdmit(app.ID)).apply(&sample)
 		}
 		res := h.checkEdgeRuleWAFInline(rule, sample)
 		outcome := res.Outcome
@@ -366,20 +379,53 @@ func (b *wafInlineBody) read(w http.ResponseWriter, r *http.Request, app App, li
 	return b.buf[:n], len(b.buf) > limit
 }
 
+// wafDecodeAdmit asks a check's budget whether the body may be decoded for
+// it, and returns how to charge the decode's measured time; nil admits
+// without charging (ADR-20261202210153 amendment 10).
+type wafDecodeAdmit func() (ok bool, charge func(took time.Duration))
+
+// WAFInlineDecodeBudget is optionally implemented by a WAFInlineChecker: the
+// gateway decodes a body for a kind=waf check only while the app's check
+// budget allows, and charges the decode to it.
+type WAFInlineDecodeBudget interface {
+	AdmitInlineDecode(appID string) (ok bool, charge func(took time.Duration))
+}
+
+// WAFEmergencyDecodeBudget is WAFInlineDecodeBudget for the emergency check,
+// whose budget is the app's and the client network's.
+type WAFEmergencyDecodeBudget interface {
+	AdmitEmergencyDecode(appID, clientIP string) (ok bool, charge func(took time.Duration))
+}
+
 // inspect is read, decoded into what the app's framework parses: inflated,
 // in UTF-8 and without a byte order mark (decodeWAFBody). The app still
 // receives the body as sent.
 //
 // The body is decoded once per request, at the largest limit asked for; a
-// smaller limit gets a prefix of that decoding.
-func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App, limit int) wafBodyView {
+// smaller limit gets a prefix of that decoding. The decode is charged to
+// the budget of the check that asked for it; a check whose budget is spent
+// scores the body as sent, undecoded.
+func (b *wafInlineBody) inspect(w http.ResponseWriter, r *http.Request, app App, limit int, admit wafDecodeAdmit) wafBodyView {
 	raw, truncated := b.read(w, r, app, limit)
 	if raw == nil {
 		return wafBodyView{Truncated: truncated}
 	}
 	if b.decodedLimit < limit {
-		b.decoded, b.decodedTrunc, b.decodedChanged = decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
 		b.decodedLimit = limit
+		var charge func(time.Duration)
+		ok := true
+		if admit != nil {
+			ok, charge = admit()
+		}
+		if ok {
+			start := time.Now()
+			b.decoded, b.decodedTrunc, b.decodedChanged = decodeWAFBody(raw, truncated, r.Header.Get("Content-Encoding"), r.Header.Get("Content-Type"), limit)
+			if charge != nil {
+				charge(time.Since(start))
+			}
+		} else {
+			b.decoded, b.decodedTrunc, b.decodedChanged = raw, truncated, false
+		}
 	}
 	v := wafBodyView{Body: b.decoded, Truncated: b.decodedTrunc}
 	if len(v.Body) > limit {

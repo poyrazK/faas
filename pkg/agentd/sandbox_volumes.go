@@ -52,11 +52,16 @@ func (s *Sandboxes) deleteNodeVolume(ctx context.Context, node, accountID, sessi
 	}
 }
 
-// recordVolumeBackup records a backup of a running session's volume.
+// recordVolumeBackup records a backup of a running session's volume, or a
+// version of a named volume it writes.
 func (s *Sandboxes) recordVolumeBackup(ctx context.Context, ss *session, b *scheddpb.SandboxRunVolumeBackup) {
 	ss.mu.Lock()
 	node := ss.placedNode
 	ss.mu.Unlock()
+	if b.GetNamedVolumeId() != "" {
+		s.recordNamedVolumeVersion(ctx, ss, node, b)
+		return
+	}
 	recorded, err := s.store.RecordSandboxVolumeBackup(ctx, ss.claim.ID, ss.claim.LeaseToken, agentstore.SandboxVolumeBackup{
 		ID: b.GetBackupId(), NodeID: node, Reason: agentstore.SandboxVolumeBackupPeriodic, SizeBytes: b.GetSizeBytes(),
 		DataChunks: int(b.GetDataChunks()), UploadedBytes: b.GetUploadedBytes()})
@@ -84,6 +89,9 @@ func (s *Sandboxes) sweepVolumes(ctx context.Context) error {
 			errs = append(errs, err)
 		}
 	}
+	if err := s.sweepNamedVolumes(ctx); err != nil {
+		errs = append(errs, err)
+	}
 	ended, err := s.store.EndedSandboxVolumes(ctx, sandboxVolumeSweepBatch)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
@@ -105,7 +113,8 @@ func (s *Sandboxes) deleteVolumeBackup(ctx context.Context, accountID, sessionID
 }
 
 // deleteEndedVolume removes an ended session's node copy, then its backups,
-// then its row. A node that is gone took its copy with it.
+// then its row. A node that is gone took its copy with it. A held volume
+// keeps the backups live captures name, and its row.
 func (s *Sandboxes) deleteEndedVolume(ctx context.Context, v agentstore.SandboxVolumeRef) error {
 	if v.NodeID != "" {
 		dctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -123,6 +132,11 @@ func (s *Sandboxes) deleteEndedVolume(ctx context.Context, v agentstore.SandboxV
 		if err := s.deleteVolumeBackup(ctx, v.AccountID, v.SessionID, id); err != nil {
 			return err
 		}
+	}
+	if v.Held {
+		// A live checkpoint restores a backup of it from the shared store:
+		// that backup and the row stay until the checkpoint is deleted.
+		return s.store.MarkSandboxVolumeNodeCopyDeleted(ctx, v.SessionID)
 	}
 	if err := s.store.DeleteSandboxVolume(ctx, v.SessionID); err != nil {
 		return err

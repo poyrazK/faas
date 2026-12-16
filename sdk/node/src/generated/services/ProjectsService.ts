@@ -135,6 +135,7 @@ import type { ReplaceProjectEnvironmentQueueBindingsRequest } from '../models/Re
 import type { ResumeEnvironmentAutomationResponse } from '../models/ResumeEnvironmentAutomationResponse.js';
 import type { ResumeProjectMigrationRequest } from '../models/ResumeProjectMigrationRequest.js';
 import type { ReviewProjectBindingVerificationRequest } from '../models/ReviewProjectBindingVerificationRequest.js';
+import type { SecretHistoryPurgeResponse } from '../models/SecretHistoryPurgeResponse.js';
 import type { SetPostgresPromotionQueryCapturePolicyRequest } from '../models/SetPostgresPromotionQueryCapturePolicyRequest.js';
 import type { SetProjectEnvironmentSharedSecretRequest } from '../models/SetProjectEnvironmentSharedSecretRequest.js';
 import type { StageProjectReleaseRequest } from '../models/StageProjectReleaseRequest.js';
@@ -3312,6 +3313,62 @@ export class ProjectsService {
         \`profile_investigation_limit\`. A full queue or backlog answers
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Destroy a shared project secret's retained earlier values.
+   * Deletes every retained earlier value of a secret shared by a project
+   * environment and keeps its current value, so a leaked value can be
+   * destroyed after a rotation without removing the key the
+   * environment's services still read. A key already removed still has
+   * its retained values purged. Services are not restarted and no
+   * configuration changes. A key with no earlier values purges nothing.
+   *
+   * @returns SecretHistoryPurgeResponse How many earlier values of the shared secret were destroyed.
+   * @throws ApiError
+   */
+  public static purgeProjectEnvironmentSecretHistory({
+    slug,
+    environment,
+    key,
+  }: {
+    /**
+     * Project slug whose environment keeps the purged history.
+     */
+    slug: string,
+    /**
+     * Environment whose shared secret's history is purged.
+     */
+    environment: string,
+    /**
+     * Secret key. Must start with a letter; A-Z, 0-9, underscore.
+     */
+    key: string,
+  }): CancelablePromise<SecretHistoryPurgeResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/projects/{slug}/environments/{environment}/secrets/{key}/versions',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
         `,
       },
     });

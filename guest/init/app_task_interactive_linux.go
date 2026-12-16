@@ -52,6 +52,9 @@ func runAppTaskInteractive(ctx context.Context, session *apptaskproto.Interactiv
 	if api.IsAppTaskSQLCommand(req.Command) {
 		return runAppTaskSQL(ctx, session, runtime)
 	}
+	if api.IsAppTaskPgTunnelCommand(req.Command) {
+		return runAppTaskPgTunnel(ctx, session, runtime)
+	}
 	if api.IsPostgresTaskSQLCommand(req.Command) {
 		return runPostgresTaskSQL(ctx, session, runtime)
 	}

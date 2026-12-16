@@ -67,6 +67,11 @@ func schemaRunsSuite(t *testing.T, store releaseRunTestStore) {
 		// ADR-20261204214006: the database task built-in is never an app task.
 		"database task SQL as a manual task": params(state.AppTaskKindManual, databaseTaskSQL, session, 0),
 		"database task SQL as a schema task": params(state.AppTaskKindSchema, databaseTaskSQL, session, 0),
+		// Amendment 1: the migration tunnel is a schema built-in too.
+		"tunnel as a manual task":      params(state.AppTaskKindManual, api.AppTaskPgTunnelCommandFor("DATABASE_MIGRATION_URL"), session, 0),
+		"tunnel without a session":     params(state.AppTaskKindSchema, api.AppTaskPgTunnelCommandFor("DATABASE_MIGRATION_URL"), nil, 0),
+		"tunnel with a tty":            params(state.AppTaskKindSchema, api.AppTaskPgTunnelCommandFor("DATABASE_MIGRATION_URL"), &state.AppTaskInteractive{TTY: true, TokenSHA256: digest[:]}, 0),
+		"tunnel with a malformed argv": params(state.AppTaskKindSchema, []string{api.AppTaskPgTunnelCommand}, session, 0),
 	} {
 		if _, err := store.CreateAppTask(ctx, p); !errors.Is(err, state.ErrAppTaskInvalid) {
 			t.Fatalf("%s: err = %v, want ErrAppTaskInvalid", name, err)
@@ -106,5 +111,9 @@ func schemaRunsSuite(t *testing.T, store releaseRunTestStore) {
 	runs, err := store.ReleaseRunsCrossedBy(ctx, app.ID, target.ID)
 	if err != nil || len(runs) != 1 || runs[0].DeploymentID != current.ID || !runs[0].StartedAt.Equal(*running.StartedAt) {
 		t.Fatalf("runs crossed by a rollback to %s = %+v, %v; want the schema run", target.ID, runs, err)
+	}
+	tunnel, err := store.CreateAppTask(ctx, params(state.AppTaskKindSchema, api.AppTaskPgTunnelCommandFor("DATABASE_MIGRATION_URL"), session, 10*time.Second))
+	if err != nil || tunnel.Kind != state.AppTaskKindSchema {
+		t.Fatalf("CreateAppTask(tunnel) = %+v, %v", tunnel, err)
 	}
 }

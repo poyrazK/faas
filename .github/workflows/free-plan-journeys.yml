@@ -9,6 +9,10 @@ name: free-plan-journeys
 # app ships whole, so only a Free account catches a builder, guest-init or
 # imaged change that pushes these apps back over the cap.
 #
+# TestRunsFreePlanRefused checks that `gregale run` on Free is refused with
+# jobs_not_allowed and an upgrade link (image runs, ADR-1161) and that code
+# runs report the plan as not entitled.
+#
 # The fixture key is minted on the control plane, which only the fleet's
 # self-hosted runner reaches, so the whole job runs there. The key lives two
 # hours at most and is revoked when the job ends. The journey itself only
@@ -28,7 +32,7 @@ permissions:
 
 jobs:
   free:
-    name: Next.js and Bun fit the Free plan
+    name: Free plan limits (Next.js and Bun fit, runs refused)
     runs-on: ["self-hosted", "linux", "faas-fleet-us"]
     environment: production-us
     timeout-minutes: 45
@@ -36,7 +40,7 @@ jobs:
       CP_HOST: ${{ secrets.CP_HOST || secrets.DO_HOST }}
       CP_SSH_KEY: ${{ secrets.CP_SSH_KEY || secrets.DO_SSH_KEY }}
       COMPUTE_KNOWN_HOSTS: ${{ secrets.COMPUTE_KNOWN_HOSTS }}
-      JOURNEYS: TestJSFrameworkSourceDeploys
+      JOURNEYS: TestJSFrameworkSourceDeploys|TestRunsFreePlanRefused
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

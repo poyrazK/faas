@@ -10358,3 +10358,49 @@ Verification: `TestProjectEnvironmentCloneDeploymentPreparationActivatesDarkWith
 `TestPGCloneCoordinatorResumesPreparationAcrossCommitFailure` and
 `TestPGCloneCoordinatorPublishesEmptyWorkCataloguesOnceWorkloadsAreLive`
 (pkg/apid/apidserver).
+
+## Amendment 2026-12-14: a clone's first release is published unpinned
+
+With copied workloads live dark (amendment 2026-12-09), the next production
+clone stopped in `publishing` until its deadline. The clone publishes the stage
+as a project release set, and its TTL was the minimum `revision_pin_ttl_seconds`
+over the stage's workloads. That field is an opt-in that defaults to 0, so for
+any app without revision pins the TTL was 0 and publication answered
+`clone_fence_rejected`. The tests passed only because their fixture pins every
+app.
+
+A clone's first release set replaces nothing, so it needs no rollback window.
+When the minimum pin TTL is 0, the clone publishes that release with
+`ttl_seconds = 1` (the column's minimum, `UnpinnedCloneReleaseTTLSeconds`) and
+does not require member apps to keep revision pins. When every workload is
+pinned, the clone keeps the pinned TTL as before. Every other release-set
+publisher still requires each member app's pin retention to cover the release
+TTL. No migration is needed.
+
+Verification: `TestPGDatalessFullClonePublishesWithoutRevisionPins`
+(pkg/apid/apidserver).
+
+## Amendment 2026-12-15: a clone copies migration logins
+
+A rehearsal shaped like a production Compose project (windmill) found that a
+data clone refused, at admission, any source whose workloads hold a managed
+PostgreSQL binding with `migration` access. Binding capture accepted only
+`read_write` and `read_only`, and the refusal surfaced as the generic
+`conflict`. Compose projects whose release command runs DDL bind such a login
+(`MIGRATION_DATABASE_URL`), so they could not be cloned.
+
+The clone now captures `migration` bindings like the others. The stage gets its
+own migration login on its restored database, issued at generation 1 with the
+same access, so a release command in the stage runs its DDL against the copy
+and never against the source. Only the restore path copies them: it issues
+the login through the provider, which returns the direct endpoint a migration
+login needs. The checkpoint path hands each stage login the one endpoint the
+provider assigned, so it refuses a direct-only login before capturing
+anything. `data_api`, `auth`, `session` and `replica_only` bindings are still
+refused. No migration is needed.
+
+Verification: `TestPGDatabaseFullCloneOfComposeShapedProjectPublishes`
+(pkg/apid/apidserver): no revision pins, a worker, release commands, legacy
+`default` scope, two live deployments and a migration binding; the stage's
+`DATABASE_URL` and `MIGRATION_DATABASE_URL` both bind the restored copy;
+`TestPGCheckpointCloneRefusesMigrationLogins`.

@@ -62,7 +62,7 @@ func TestLookupStripeDraftDeletion(t *testing.T) {
 			defer server.Close()
 
 			p := stripeProvider{client: &stripeinvoice.Client{BaseURL: server.URL, HTTP: server.Client()}}
-			service := Service{ProductControlEnabled: func() bool { return true }}
+			service := Service{ProductControlEnabled: func(string) bool { return true }}
 			export := state.StatementInvoiceExport{SourceKind: state.StatementSourceProductControl,
 				Provider: state.BillingProviderStripe, ProviderInvoiceID: "in_draft", Livemode: true,
 				PaymentStatus: tc.status, CreatedAt: created}
@@ -115,7 +115,7 @@ func TestPaddleCheckoutLinkRequiresIssuance(t *testing.T) {
 		{name: "platform tenant", status: "ready", source: state.StatementSourcePlatformTenant, productControl: true, wantURL: checkoutURL},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Service{ProductControlEnabled: func() bool { return tc.productControl }}
+			s := Service{ProductControlEnabled: func(string) bool { return tc.productControl }}
 			export := state.StatementInvoiceExport{SourceKind: tc.source, Provider: state.BillingProviderPaddle, ProviderInvoiceID: tc.status,
 				Status: state.StatementInvoiceExportCompleted}
 			payment, known, err := s.lookupInvoicePayment(t.Context(), p, connection{key: "pdl_sdbx_apikey_fixture"}, export, time.Now())
@@ -144,7 +144,7 @@ func TestInvoiceSyncProductControlGate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newIssueFixture(t)
-			f.service.ProductControlEnabled = func() bool { return tc.productControl }
+			f.service.ProductControlEnabled = func(string) bool { return tc.productControl }
 			var reads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				reads.Add(1)

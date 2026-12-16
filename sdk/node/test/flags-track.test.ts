@@ -102,3 +102,44 @@ test('flush sends at most 100 events per call and counts refused events', async 
   await down.flush();
   assert.equal(down.droppedEvents(), 1);
 });
+
+test('flush reuses the identity token and gives its fetch room on a cold instance', async () => {
+  // guest-init may take up to 4 s to get the first token from the host; the
+  // identity fetch has 5 s of its own, so a 2.5 s token still sends the batch.
+  let now = Date.UTC(2026, 10, 15, 12);
+  let identityCalls = 0;
+  const statuses = [200, 401, 200];
+  const flags = new GregaleFlags({
+    apiURL: 'https://api.example.com', identityEndpoint: 'http://127.0.0.1/token', now: () => now,
+    fetch: async (input, init) => {
+      const url = String(input);
+      if (url.includes('127.0.0.1')) {
+        identityCalls += 1;
+        if (identityCalls === 1) await new Promise((resolve) => setTimeout(resolve, 2_500));
+        return new Response(JSON.stringify({ access_token: `token-${identityCalls}`, expires_in: 300 }));
+      }
+      if (url.endsWith('/v1/runtime/flags')) return new Response(JSON.stringify(bundle));
+      const body = JSON.parse(String(init?.body)) as Sent['body'];
+      return new Response(JSON.stringify({ accepted: body?.events.length ?? 0 }), { status: statuses.shift() ?? 200 });
+    },
+  });
+  await flags.start();
+  flags.close();
+  const sendOne = async () => {
+    await flags.runRequest({ [GREGALE_FLAG_CONTEXT_HEADER]: tenant }, () => flags.track('signup'));
+    await flags.flush();
+  };
+  await sendOne(); // start() fetched the slow token; reused here
+  assert.equal(identityCalls, 1);
+  await sendOne(); // cached token refused with 401, so it is forgotten
+  assert.equal(identityCalls, 1);
+  await sendOne(); // fresh token after the 401
+  assert.equal(identityCalls, 2);
+  now += 239_000;
+  await sendOne(); // still before expires_in - 60 s
+  assert.equal(identityCalls, 2);
+  now += 2_000;
+  await sendOne();
+  assert.equal(identityCalls, 3);
+  assert.equal(flags.droppedEvents(), 1);
+});

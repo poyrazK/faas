@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from faas_sdk.preview import (
+from gregale.preview import (
     PipelineScheduleClient,
     PipelineScheduleError,
     PipelineScope,

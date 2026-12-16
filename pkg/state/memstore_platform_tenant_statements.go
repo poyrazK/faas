@@ -73,6 +73,9 @@ func (m *MemStore) PlanPlatformTenantStatement(_ context.Context, accountID, ten
 		coverage := statement.Coverage
 		if len(coverage) == 0 {
 			for _, line := range statement.Lines {
+				if line.AIIntegrationID != "" {
+					continue // AI lines are never request minutes (ADR-20261212122309)
+				}
 				if !line.WindowEnd.IsZero() && !line.WindowEnd.Equal(line.WindowStart.Add(time.Minute)) {
 					return PlatformTenantStatementPlan{}, ErrPlatformTenantUsageRegressed
 				}
@@ -113,6 +116,11 @@ func (m *MemStore) PlanPlatformTenantStatement(_ context.Context, accountID, ten
 			return PlatformTenantStatementPlan{}, ErrPlatformTenantUsageRegressed
 		}
 	}
+	aiDelta, err := m.planPlatformTenantAIUsageLocked(accountID, tenantID, start, end)
+	if err != nil {
+		return PlatformTenantStatementPlan{}, err
+	}
+	plan.AIUsageDelta = aiDelta
 	sort.Slice(plan.UsageDelta, func(i, j int) bool {
 		left, right := plan.UsageDelta[i], plan.UsageDelta[j]
 		if left.AppID != right.AppID {
@@ -172,7 +180,8 @@ func (m *MemStore) CreatePlatformTenantStatement(_ context.Context, in PlatformT
 		Lines:    append([]PlatformTenantStatementLine(nil), in.Lines...),
 		Fees:     append([]APIConsumerStatementFee(nil), in.Fees...),
 		Coverage: append([]PlatformTenantStatementCoverage(nil), in.Coverage...),
-		AsOf:     in.AsOf, CreatedAt: now}
+		AsOf:     in.AsOf, CreatedAt: now,
+		AICoverage: append([]PlatformTenantStatementAICoverage(nil), in.AICoverage...)}
 	m.platformTenantStatements[out.ID] = out
 	return clonePlatformTenantStatementHeader(out), true, nil
 }
@@ -305,7 +314,8 @@ func (m *MemStore) enqueuePlatformTenantStatementFinalizedWebhooksLocked(stateme
 	for _, line := range statement.Lines {
 		lines = append(lines, api.PlatformTenantStatementLineResponse{
 			AppID: line.AppID, ConsumerID: line.ConsumerID, SurfaceID: line.SurfaceID,
-			JWTAuthorizationRuleID: line.JWTAuthorizationRuleID, WindowStart: line.WindowStart, WindowEnd: line.WindowEnd,
+			JWTAuthorizationRuleID: line.JWTAuthorizationRuleID, AIIntegrationID: line.AIIntegrationID,
+			WindowStart: line.WindowStart, WindowEnd: line.WindowEnd,
 			BillableUnits: line.BillableUnits, RateCardID: line.RateCardID,
 			PlatformTenantRateCardID: line.PlatformTenantRateCardID, Currency: line.Currency,
 			PriceMillicentsPerUnit: line.PriceMillicentsPerUnit, AmountMillicents: line.AmountMillicents,

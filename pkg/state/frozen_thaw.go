@@ -110,12 +110,16 @@ func (s *PgStore) thawFrozenInstanceOnce(ctx context.Context, t FrozenThaw) (Ins
 	}
 	// The durable node reservation and the guarded thaw commit together
 	// (ADR 20261102072403).
+	caps, err := s.probeAdmissionFunctions(ctx, false)
+	if err != nil {
+		return Instance{}, fmt.Errorf("state: thaw frozen instance: probe admission: %w", err)
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Instance{}, fmt.Errorf("state: thaw frozen instance: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := s.reserveThawDB(ctx, tx, t.InstanceID, t.NodeID); err != nil {
+	if err := caps.reserveThawDB(ctx, tx, t.InstanceID, t.NodeID); err != nil {
 		return Instance{}, fmt.Errorf("state: thaw frozen instance: node admission: %w", err)
 	}
 	row, err := sqlc.New().ThawFrozenInstance(ctx, tx, params)
@@ -132,7 +136,8 @@ func (s *PgStore) thawFrozenInstanceOnce(ctx context.Context, t FrozenThaw) (Ins
 		ID: row.ID, AppID: row.AppID, DeploymentID: row.DeploymentID, State: row.State, Netns: row.Netns,
 		GuestUid: row.GuestUid, HostIp: row.HostIp, RamMb: row.RamMb, StartedAt: row.StartedAt,
 		LastRequestAt: row.LastRequestAt, ParkedAt: row.ParkedAt, NodeID: row.NodeID, WakeID: row.WakeID,
-		FrameworkReadyAt: row.FrameworkReadyAt, TailCount: row.TailCount, Mode: row.Mode, RequestCount: row.RequestCount,
+		StartupCpuBoostUntil: row.StartupCpuBoostUntil,
+		FrameworkReadyAt:     row.FrameworkReadyAt, TailCount: row.TailCount, Mode: row.Mode, RequestCount: row.RequestCount,
 	}), nil
 }
 

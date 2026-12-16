@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from faas_sdk import (
+from gregale import (
     FaaSClient,
     JobCheckpoint,
     JobContract,
@@ -22,9 +22,9 @@ from faas_sdk import (
     run_job_task,
     run_local_job_batch,
 )
-from faas_sdk.job_runtime import JobContext, job_bytes, job_hash
-from faas_sdk.job_types import generate_job_types
-from faas_sdk.preview import FaaSClient as PreviewClient
+from gregale.job_runtime import JobContext, job_bytes, job_hash
+from gregale.job_types import generate_job_types
+from gregale.preview import FaaSClient as PreviewClient
 
 DIRECTORY = Path(__file__).resolve().parents[1] / "request-contracts"
 if not DIRECTORY.exists():
@@ -226,7 +226,7 @@ async def test_shared_jobs(factory, case, monkeypatch):
         assert (await resumed.wait(options=JobRunOptions(timeout=2, max_polls=1))).total == 2
         # Only replace the data client; configuration snapshots still need the real constructor.
         if case["scenario"].startswith("signed"):
-            import faas_sdk._typed_jobs as module
+            import gregale._typed_jobs as module
 
             # The snapshot helper creates its client before the coroutine begins.
             pending = resumed.results(options=JobRunOptions(timeout=2))
@@ -374,7 +374,7 @@ async def test_worker_and_external_payload_integrity(tmp_path):
     with pytest.raises(JobError):
         decode_job_output(CONTRACT, "other", raw)
     portable = json.loads((DIRECTORY / "typed-jobs-portable.json").read_text())
-    from faas_sdk import JobInputBinding
+    from gregale import JobInputBinding
 
     assert await read_job_input(CONTRACT, JobInputBinding(**portable["binding"]), context) == portable["payload"]
 

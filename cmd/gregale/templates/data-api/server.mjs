@@ -2,6 +2,7 @@ import http from 'node:http'
 import { refreshStatusReader, refreshTokenHash } from './refresh.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { totalmem } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose'
 import { traceRequest, markRequest, markAccess, markQueryShape, markDatabaseTimings, requestID, runtimeFailure, markJob, configureSlowQueries } from './logging.mjs'
@@ -446,8 +447,14 @@ async function admitRefreshRequest(config, req, res, deadline, userLease) {
 // checking only that one sent every job and drain to 404 in production. A
 // public request can carry neither: the gateway strips inbound x-faas-*.
 // x-faas-cron still counts for local serving, which does not strip it.
+// An owner's replay of a failed cron run arrives as source replay with the
+// gateway's x-faas-invocation-replay-of: cron and runs the job again. A replay
+// of anything else (an async invoke someone aimed at a job path) never carries
+// it. The job definition, not the request, still chooses what runs.
 export function platformCron(req) {
-  return req.headers['x-faas-invocation-source'] === 'cron' || req.headers['x-faas-cron'] === 'true'
+  const source = req.headers['x-faas-invocation-source']
+  if (source === 'replay') return req.headers['x-faas-invocation-replay-of'] === 'cron' && Boolean(req.headers['x-faas-invocation-replayed-from'])
+  return source === 'cron' || req.headers['x-faas-cron'] === 'true'
 }
 
 function problem(res, status, code, extra = {}) {
@@ -570,7 +577,7 @@ function openAPISpec(response, res, config, restBasePath, deadline, version31 = 
 }
 
 export async function main(env = process.env) {
-  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env), sharedBudget: sharedBudgetConfig(env)}))
+  const config = await startupStage('configuration', 'data_api_configuration_invalid', () => ({...runtimeConfig(env, { memoryBytes: totalmem() }), sharedBudget: sharedBudgetConfig(env)}))
   configureSlowQueries(config.slowQueryMs)
   if (config.connectionObservation || config.sqlDeadline) {
     await startupStage('engine', 'data_api_configuration_invalid', async () => {
@@ -670,7 +677,7 @@ export async function main(env = process.env) {
     // a report still in flight keeps its id and is applied once.
     // The snapshot carries no health answer: the engine it described stops here.
     beforeCheckpoint: () => { server?.invalidateHealth(); return Promise.all([engine.stop(), refresh?.release(), server?.usage?.flush(checkpointFlushMs)]) },
-    afterRestore: () => { server?.invalidateHealth(); engine.start(); config.accessSafety.restored() },
+    afterRestore: () => { server?.invalidateHealth(); void engine.restart(); config.accessSafety.restored() },
   }
   engine.start()
   server = createServer(config, verify)

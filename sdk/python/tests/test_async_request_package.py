@@ -30,30 +30,30 @@ import pathlib
 import sys
 sys.path.insert(0, sys.argv[1])
 import httpx
-import faas_sdk
-from faas_sdk import FaaSClient, RequestOptions, ResponseInfo, RetryPolicy, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterProgress, WaiterTimeoutError, SourceUploadOptions, SourceUploadCheckpoint, SourceUploadError, save_source_upload_checkpoint, load_source_upload_checkpoint
-from faas_sdk.preview import RequestOptions as PreviewOptions
-from faas_sdk.api.deployments import get_build
-from faas_sdk.models.build_response import BuildResponse
-assert pathlib.Path(faas_sdk.__file__).is_relative_to(pathlib.Path(sys.argv[1]))
+import gregale
+from gregale import FaaSClient, RequestOptions, ResponseInfo, RetryPolicy, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterError, WaiterProgress, WaiterTimeoutError, SourceUploadOptions, SourceUploadCheckpoint, SourceUploadError, save_source_upload_checkpoint, load_source_upload_checkpoint
+from gregale.preview import RequestOptions as PreviewOptions
+from gregale.api.deployments import get_build
+from gregale.models.build_response import BuildResponse
+assert pathlib.Path(gregale.__file__).is_relative_to(pathlib.Path(sys.argv[1]))
 assert PreviewOptions is RequestOptions
-import faas_sdk.preview as preview
-from faas_sdk.preview.event_contract import EventContract
+import gregale.preview as preview
+from gregale.preview.event_contract import EventContract
 assert preview.EventContract is EventContract
 assert EventContract({"version":1,"type":"example.event","data":{"type":"string"}}).input("hello") == "hello"
 for name in ("EventContract", "EventPipeline", "EventPipelineDelivery", "EventPipelineReceipt", "PostgresEventPipelineStore", "EventPublisher", "EventOutbox", "EventOutboxTransaction", "PsycopgEventOutboxPool", "EVENT_OUTBOX_SCHEMA", "with_event_outbox_transaction", "QueryTool", "QueryResource", "QueryToolMCP", "QueryActor", "QueryPage", "OutboundAction", "OutboundActionMCP", "StripeRefundActionProvider", "OUTBOUND_ACTION_SCHEMA", "PipelineCompensation", "CompensationMCP", "CompensationPlan", "CompensationCommand", "PIPELINE_COMPENSATION_SCHEMA", "PipelineTool", "PipelineToolMCP", "PipelineToolActor", "PostgresPipelineToolStore", "PIPELINE_TOOL_SCHEMA", "StripeWebhookAdapter", "StripeWebhookDelivery", "StripeWebhookStage", "StripeWebhookIgnore", "STRIPE_WEBHOOK_SCHEMA", "stripe_delivery_context_from_headers", "PipelineSchedule", "PipelineScheduleClient", "PipelineSchedulePreview", "ScheduledPipelineRun"):
-    assert hasattr(preview,name) and not hasattr(faas_sdk,name)
+    assert hasattr(preview,name) and not hasattr(gregale,name)
 for name in ("BuildWaitOptions", "DeploymentWaitOptions", "WaiterError", "WaiterFailureCode", "WaiterOptions", "WaiterProgress", "WaiterTimeoutError", "SourceUploadCheckpoint", "SourceUploadOptions", "SourceUploadError", "save_source_upload_checkpoint", "load_source_upload_checkpoint"):
-    assert getattr(preview, name) is getattr(faas_sdk, name)
+    assert getattr(preview, name) is getattr(gregale, name)
 def handler(request):
     value = {"id":"id","deployment_id":"deployment","kind":"tarball","source_bytes":1,"status":"succeeded","enqueued_at":"2026-11-14T00:00:00Z"}
     return httpx.Response(200, json={"items":[value], "next_before":"2026-11-14T00:00:00.123456789Z"} if request.url.path.endswith("/builds") else value)
 async def exercise_sources():
     project = pathlib.Path("source-project"); project.mkdir(); (project / "index.py").write_text("print(1)")
-    prepared = await faas_sdk.prepare_source(project,"prepared.tgz")
+    prepared = await gregale.prepare_source(project,"prepared.tgz")
     assert prepared.plan.file_count == 1 and prepared.size > 0 and len(prepared.sha256) == 64
-    assert (await faas_sdk.inspect_source(project)).file_count == 1
-    assert preview.prepare_source is faas_sdk.prepare_source
+    assert (await gregale.inspect_source(project)).file_count == 1
+    assert preview.prepare_source is gregale.prepare_source
     offset = 0
     receipt = None
     def transport(request):
@@ -106,17 +106,17 @@ async def exercise_workflow():
         return httpx.Response(200,json=receipt) if receipt else httpx.Response(404,json={"code":"not_found"})
     client=FaaSClient(base_url="https://workflow.test",httpx_args={"transport":httpx.MockTransport(transport)})
     try:
-        options=faas_sdk.SourceDeploymentOptions(state_path="deployment-state.json",timeout=10)
+        options=gregale.SourceDeploymentOptions(state_path="deployment-state.json",timeout=10)
         pathlib.Path("source-project/package.json").write_text("{}")
-        project=await faas_sdk.inspect_project("source-project",options=faas_sdk.ProjectInspectionOptions(app_slug="api"))
+        project=await gregale.inspect_project("source-project",options=gregale.ProjectInspectionOptions(app_slug="api"))
         assert not project.issues
-        restored=faas_sdk.ProjectPlan.from_dict(project.to_dict())
+        restored=gregale.ProjectPlan.from_dict(project.to_dict())
         result=await client.deploy_project(restored,options=options)
         assert result.outcome=="succeeded" and result.timeline.phase=="released"
         resumed=await client.resume_project_deployment(project,options=options)
         assert resumed.outcome=="succeeded" and commits==1
-        assert faas_sdk.load_source_deployment_state(options.state_path).upload.stage=="accepted"
-        assert preview.SourceDeploymentOptions is faas_sdk.SourceDeploymentOptions
+        assert gregale.load_source_deployment_state(options.state_path).upload.stage=="accepted"
+        assert preview.SourceDeploymentOptions is gregale.SourceDeploymentOptions
     finally:
         await client.aclose();client.close()
 async def exercise_project_application():
@@ -139,13 +139,13 @@ async def exercise_project_application():
         return httpx.Response(200,json=receipt)
     client=FaaSClient(base_url="https://project.test",httpx_args={"transport":httpx.MockTransport(transport)})
     try:
-        plan=await client.preview_project("source-project","shop",options=faas_sdk.ProjectPreviewOptions(timeout=10))
-        restored=faas_sdk.ReviewedProjectPlan.from_dict(plan.to_dict())
-        options=faas_sdk.ProjectApplyOptions(state_path="project-apply.json",timeout=10)
+        plan=await client.preview_project("source-project","shop",options=gregale.ProjectPreviewOptions(timeout=10))
+        restored=gregale.ReviewedProjectPlan.from_dict(plan.to_dict())
+        options=gregale.ProjectApplyOptions(state_path="project-apply.json",timeout=10)
         assert (await client.apply_project_plan(restored,options=options)).outcome=="succeeded"
         assert (await client.resume_project_application(restored,options=options)).outcome=="succeeded" and posts==1
-        assert faas_sdk.load_project_application_state(options.state_path).stage=="complete"
-        assert preview.ProjectApplyOptions is faas_sdk.ProjectApplyOptions
+        assert gregale.load_project_application_state(options.state_path).stage=="complete"
+        assert preview.ProjectApplyOptions is gregale.ProjectApplyOptions
     finally:
         await client.aclose()
 async def main():
@@ -177,11 +177,11 @@ asyncio.run(main())
     positive.write_text("""
 from __future__ import annotations
 from typing import assert_type
-from faas_sdk import JobContract,JobInput,JobSubmitOptions,JobRunOptions,JobProgress,JobItemOutcome,TypedJobRun
-from faas_sdk.preview import LiveJob,LiveJobSnapshot,LiveJobFailure,LiveJobSource,realtime_live_job_source
-from faas_sdk.preview import PipelineChild,PipelineChildOptions,PipelineBatchResult,PipelineChildView,PipelineGateOptions,PipelineGateOutcome,PipelineGateService,JobPipeline,JobPipelineClient,PipelineCheckpoint,PipelineInspection,TypedPipelineRun,JobPipelineContext,PipelineJob,PipelineJobResult
-from faas_sdk.preview import EventContract,EventPipeline,EventPipelineDelivery,EventPipelineOutcome
-from faas_sdk.preview import EventPublisher,EventOutbox,EventOutboxStatus,EventOutboxOutcome,EventPublicationOptions,EventPublicationOutcome,EventOutboxRecoveryOptions,EventOutboxPool,EventOutboxTransaction,with_event_outbox_transaction
+from gregale import JobContract,JobInput,JobSubmitOptions,JobRunOptions,JobProgress,JobItemOutcome,TypedJobRun
+from gregale.preview import LiveJob,LiveJobSnapshot,LiveJobFailure,LiveJobSource,realtime_live_job_source
+from gregale.preview import PipelineChild,PipelineChildOptions,PipelineBatchResult,PipelineChildView,PipelineGateOptions,PipelineGateOutcome,PipelineGateService,JobPipeline,JobPipelineClient,PipelineCheckpoint,PipelineInspection,TypedPipelineRun,JobPipelineContext,PipelineJob,PipelineJobResult
+from gregale.preview import EventContract,EventPipeline,EventPipelineDelivery,EventPipelineOutcome
+from gregale.preview import EventPublisher,EventOutbox,EventOutboxStatus,EventOutboxOutcome,EventPublicationOptions,EventPublicationOutcome,EventOutboxRecoveryOptions,EventOutboxPool,EventOutboxTransaction,with_event_outbox_transaction
 async def typed_outbox(publisher:EventPublisher[str],worker:EventOutbox,pool:EventOutboxPool)->None:
     async def stage(tx:EventOutboxTransaction)->EventOutboxStatus:
         return await publisher.stage(tx,"hello",EventPublicationOptions(key="one"))
@@ -189,7 +189,7 @@ async def typed_outbox(publisher:EventPublisher[str],worker:EventOutbox,pool:Eve
     assert_type(await publisher.publish("hello",EventPublicationOptions(key="two"),timeout=1),EventPublicationOutcome)
     assert_type(await worker.recover_next(EventOutboxRecoveryOptions(timeout=1)),EventOutboxOutcome)
     assert_type(await worker.status("one",timeout=1),EventOutboxStatus | None)
-from faas_sdk.preview import PipelineSchedule,PipelineScheduleClient,PipelineScheduleHistory,PipelineSchedulePreview,ScheduledPipelineRun
+from gregale.preview import PipelineSchedule,PipelineScheduleClient,PipelineScheduleHistory,PipelineSchedulePreview,ScheduledPipelineRun
 async def typed_schedules(schedule:PipelineSchedule[str,int],client:PipelineScheduleClient[str,int,str])->None:
     assert_type(schedule.identity,str)
     assert_type(await client.history("alice",timeout=1),PipelineScheduleHistory)
@@ -197,14 +197,14 @@ async def typed_schedules(schedule:PipelineSchedule[str,int],client:PipelineSche
     run=await client.attach("occurrence","alice",timeout=1)
     assert_type(run,ScheduledPipelineRun[int,str])
     assert_type(await run.result(timeout=1),int)
-from faas_sdk.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookOutcome,StripeWebhookReceipt,StripeWebhookDecision,StripeWebhookStage
+from gregale.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookOutcome,StripeWebhookReceipt,StripeWebhookDecision,StripeWebhookStage
 async def typed_stripe(client:StripeWebhookAdapter[str,str],delivery:StripeWebhookDelivery)->None:
     assert_type(await client.handle(delivery,"alice",timeout=1),StripeWebhookOutcome)
     assert_type(await client.inspect(delivery,"alice",timeout=1),StripeWebhookReceipt | None)
     decision:StripeWebhookDecision[str]=StripeWebhookStage(input="hello")
     if decision.state=="stage":
         assert_type(decision.input,str)
-from faas_sdk.preview import PipelineTool,PipelineToolRequest,PipelineToolStatus,PipelineToolStart,PipelineToolMCP
+from gregale.preview import PipelineTool,PipelineToolRequest,PipelineToolStatus,PipelineToolStart,PipelineToolMCP
 async def typed_pipeline_tool(tool:PipelineTool[str,int,str],request:PipelineToolRequest[str])->None:
     assert_type(await tool.start("hello","request","alice",timeout=1),PipelineToolStart)
     assert_type(await tool.inspect("request","alice",timeout=1),PipelineToolStatus | None)
@@ -213,10 +213,10 @@ async def typed_pipeline_tool(tool:PipelineTool[str,int,str],request:PipelineToo
     if request.input is not None:
         assert_type(request.input,str)
     await PipelineToolMCP(tool).call("tool",{},"alice",timeout=1)
-from faas_sdk import JobContext
-from faas_sdk.preview import PipelineCompensation,CompensationPlan,CompensationResult,CompensationOutcome,CompensationCommand,CompensationMCP,CompensationTask,CompensationContext
-from faas_sdk.preview import OutboundAction, OutboundActionView, OutboundActionMCP
-from faas_sdk.preview import QueryTool,QueryResource,QueryToolMCP,QueryPage
+from gregale import JobContext
+from gregale.preview import PipelineCompensation,CompensationPlan,CompensationResult,CompensationOutcome,CompensationCommand,CompensationMCP,CompensationTask,CompensationContext
+from gregale.preview import OutboundAction, OutboundActionView, OutboundActionMCP
+from gregale.preview import QueryTool,QueryResource,QueryToolMCP,QueryPage
 async def typed_query(tool:QueryTool[str,int,str],resource:QueryResource[str])->None:
     page=await tool.page("input","alice",timeout=1)
     assert_type(page,QueryPage[int])
@@ -270,28 +270,28 @@ async def typed_jobs(client: FaaSClient) -> None:
     assert_type(run,TypedJobRun[str,int])
     assert_type(await run.wait(options=JobRunOptions(timeout=1)),JobProgress)
     assert_type(await run.results(options=JobRunOptions(timeout=1)),tuple[JobItemOutcome[int],...])
-from faas_sdk import FaaSClient, RequestOptions, RetryPolicy, ResponseInfo, AsyncPagination, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterOptions, WaiterError, WaiterFailureCode, WaiterProgress, WaiterTimeoutError
-from faas_sdk.api.deployments import get_build
-from faas_sdk.models.build_response import BuildResponse
-from faas_sdk.models.problem import Problem
-from faas_sdk.types import Response
-from faas_sdk.models.deployment_response import DeploymentResponse
-from faas_sdk.models.release_timeline import ReleaseTimeline
-from faas_sdk.models.deployment_submission_receipt import DeploymentSubmissionReceipt
-from faas_sdk import SourceUploadOptions, SourceUploadCheckpoint, SourceUploadError, SourceUploadProgress, SourceUploadCode
-from faas_sdk.api.uploads import append_upload
-from faas_sdk.api.deployments import list_deployments
-from faas_sdk.preview import FaaSClient as PreviewClient, PaginationOptions as PreviewPaginationOptions, BuildWaitOptions as PreviewBuildWaitOptions
+from gregale import FaaSClient, RequestOptions, RetryPolicy, ResponseInfo, AsyncPagination, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterOptions, WaiterError, WaiterFailureCode, WaiterProgress, WaiterTimeoutError
+from gregale.api.deployments import get_build
+from gregale.models.build_response import BuildResponse
+from gregale.models.problem import Problem
+from gregale.types import Response
+from gregale.models.deployment_response import DeploymentResponse
+from gregale.models.release_timeline import ReleaseTimeline
+from gregale.models.deployment_submission_receipt import DeploymentSubmissionReceipt
+from gregale import SourceUploadOptions, SourceUploadCheckpoint, SourceUploadError, SourceUploadProgress, SourceUploadCode
+from gregale.api.uploads import append_upload
+from gregale.api.deployments import list_deployments
+from gregale.preview import FaaSClient as PreviewClient, PaginationOptions as PreviewPaginationOptions, BuildWaitOptions as PreviewBuildWaitOptions
 import datetime
-from faas_sdk import prepare_source, inspect_source, PreparedSource, SourcePlan, SourcePreparationOptions, SourcePreparationProgress
+from gregale import prepare_source, inspect_source, PreparedSource, SourcePlan, SourcePreparationOptions, SourcePreparationProgress
 async def check_preparation() -> None:
     assert_type(await inspect_source("project"),SourcePlan)
     assert_type(await prepare_source("project","archive.tgz",options=SourcePreparationOptions(source_root="apps/api")),PreparedSource)
-from faas_sdk import SourceDeploymentOptions,SourceDeploymentResult,SourceDeploymentError,SourceDeploymentState,SourceDeploymentPhase,SourceDeploymentProgress,ProjectPlan,ProjectInspectionOptions,inspect_project,validate_project_plan
-from faas_sdk import ProjectPreviewOptions,ProjectApplyOptions,ReviewedProjectPlan,ProjectApplicationResult,ProjectWorkloadOutcome,ProjectWorkflowError,ProjectVerificationOptions,ProjectVerificationTarget,ProjectVerificationReport,VerificationWorkloadReport,project_verification_target
-from faas_sdk.models.plan_response import PlanResponse
-from faas_sdk.api.projects import apply_cached_project_plan
-from faas_sdk.models.apply_cached_project_plan_request import ApplyCachedProjectPlanRequest
+from gregale import SourceDeploymentOptions,SourceDeploymentResult,SourceDeploymentError,SourceDeploymentState,SourceDeploymentPhase,SourceDeploymentProgress,ProjectPlan,ProjectInspectionOptions,inspect_project,validate_project_plan
+from gregale import ProjectPreviewOptions,ProjectApplyOptions,ReviewedProjectPlan,ProjectApplicationResult,ProjectWorkloadOutcome,ProjectWorkflowError,ProjectVerificationOptions,ProjectVerificationTarget,ProjectVerificationReport,VerificationWorkloadReport,project_verification_target
+from gregale.models.plan_response import PlanResponse
+from gregale.api.projects import apply_cached_project_plan
+from gregale.models.apply_cached_project_plan_request import ApplyCachedProjectPlanRequest
 async def check_project_application(client: FaaSClient, preview: PreviewClient) -> None:
     plan=await client.preview_project("project","shop",options=ProjectPreviewOptions(timeout=1))
     assert_type(plan,ReviewedProjectPlan)
@@ -391,26 +391,26 @@ def observe(info: ResponseInfo) -> None:
     run([*args, str(positive)], cwd=tmp_path, env=env)
     negative = tmp_path / "invalid.py"
     negative.write_text("""
-from faas_sdk import RequestOptions, ResponseInfo, RetryPolicy, FaaSClient, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterProgress, SourceUploadCheckpoint, SourceUploadOptions
-from faas_sdk.preview import EventPublisher,EventPublicationOptions
+from gregale import RequestOptions, ResponseInfo, RetryPolicy, FaaSClient, PaginationOptions, PaginationPage, BuildWaitOptions, DeploymentWaitOptions, WaiterProgress, SourceUploadCheckpoint, SourceUploadOptions
+from gregale.preview import EventPublisher,EventPublicationOptions
 async def invalid_event(publisher:EventPublisher[str])->None:
     await publisher.publish(7,EventPublicationOptions(key="one"),timeout=1)
-from faas_sdk import JobContract
-from faas_sdk.preview import PipelineSchedule,PipelineScope
+from gregale import JobContract
+from gregale.preview import PipelineSchedule,PipelineScope
 def invalid_schedule(contract:JobContract[str,int],scope:PipelineScope)->None:
     PipelineSchedule(contract,7,scope=scope,owner_id="alice",cron="0 2 * * *")
-from faas_sdk.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookStage
+from gregale.preview import StripeWebhookAdapter,StripeWebhookDelivery,StripeWebhookStage
 def invalid_stripe() -> None:
     decision:StripeWebhookStage[str]=StripeWebhookStage(input=7)
 async def invalid_stripe_access(client:StripeWebhookAdapter[str,str],delivery:StripeWebhookDelivery)->None:
     await client.handle(delivery,7,timeout=1)
-from faas_sdk.preview import PipelineTool
+from gregale.preview import PipelineTool
 async def invalid_pipeline_tool(tool:PipelineTool[str,int,str])->None:
     await tool.start(7,"request","alice",timeout=1)
     await tool.cancel("request",7,timeout=1)
-from faas_sdk.preview import PipelineCompensation,CompensationCommand,CompensationOutcome
-from faas_sdk.preview import OutboundAction
-from faas_sdk.preview import QueryTool,QueryResource
+from gregale.preview import PipelineCompensation,CompensationCommand,CompensationOutcome
+from gregale.preview import OutboundAction
+from gregale.preview import QueryTool,QueryResource
 async def invalid_query(tool:QueryTool[str,int,str],resource:QueryResource[str])->None:
     await tool.page(7,"alice",timeout=1)
     await tool.page("input",7,timeout=1)

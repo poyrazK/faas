@@ -50,3 +50,33 @@ SELECT n.subject_id, n.reached_at, n.used_bytes, n.allowance_bytes, n.ceiling_by
     (n.mail_intent_id IS NOT NULL)::boolean AS mailed
 FROM managed_postgres_egress_hold_notices n
 WHERE n.database_id = sqlc.arg(database_id)::uuid AND n.period_start = sqlc.arg(period_start)::timestamptz;
+
+-- Direct platform-mailer sends (ADR-20261025094915 amendment 2026-12-15):
+-- apid mails a notice through the platform mailer first and then records
+-- the send by storing the send's id in mail_intent_id, which the outbox
+-- fills with its intent id. A row already linked is left alone.
+
+-- name: LinkManagedPostgresCapEventMail :execrows
+UPDATE managed_postgres_cap_events SET mail_intent_id=sqlc.arg(mail_id)::uuid
+WHERE subject_id=sqlc.arg(subject_id)::uuid AND period_start=sqlc.arg(period_start)::timestamptz
+  AND threshold=sqlc.arg(threshold)::text AND mail_intent_id IS NULL;
+
+-- name: LinkManagedPostgresEgressHoldNoticeMail :execrows
+UPDATE managed_postgres_egress_hold_notices SET mail_intent_id=sqlc.arg(mail_id)::uuid
+WHERE database_id=sqlc.arg(database_id)::uuid AND period_start=sqlc.arg(period_start)::timestamptz
+  AND subject_id=sqlc.arg(subject_id)::uuid AND mail_intent_id IS NULL;
+
+-- name: LinkManagedPostgresRestoreSlotNoticeMail :execrows
+UPDATE managed_postgres_restore_slot_notices SET mail_intent_id=sqlc.arg(mail_id)::uuid
+WHERE database_id=sqlc.arg(database_id)::uuid AND kind=sqlc.arg(kind)::text AND mail_intent_id IS NULL;
+
+-- name: LinkManagedPostgresPlanExcessNoticeMail :execrows
+-- delete_at is the deletion date the sent email named (ADR-20261110184700):
+-- the database is deleted only on a date its owner was mailed.
+UPDATE managed_postgres_plan_excess_notices SET mail_intent_id=sqlc.arg(mail_id)::uuid,delete_at=sqlc.narg(delete_at)::timestamptz
+WHERE database_id=sqlc.arg(database_id)::uuid AND mail_intent_id IS NULL;
+
+-- name: LinkManagedPostgresPlanExcessReminderMail :execrows
+UPDATE managed_postgres_plan_excess_notices SET reminder_mail_intent_id=sqlc.arg(mail_id)::uuid
+WHERE database_id=sqlc.arg(database_id)::uuid AND reminder_mail_intent_id IS NULL
+    AND mail_intent_id IS NOT NULL AND delete_at=sqlc.arg(delete_at)::timestamptz;

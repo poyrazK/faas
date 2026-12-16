@@ -20,10 +20,19 @@ faas_apid_credential_plain_lookup: true
 # save waits for a full developer build. Running environments pick patches
 # up after their next developer build boots a fresh instance.
 faas_dev_patch_delivery_enabled: true
-# ADR-1161 `gregale run --image` (POST /v1/image-runs). Enable only once the
-# image-run migration and the imaged that writes image-config columns are
-# deployed.
-faas_image_runs_enabled: false
+# ADR-1161 `gregale run --image` (POST /v1/image-runs). On since 2026-12-10:
+# the image-run migration and imaged are long deployed and the run-lifecycle
+# acceptance passed (docs/ops/evidence/20261210-run-lifecycle-functional).
+# Customers also need the image_runs capability flag (preview).
+faas_image_runs_enabled: true
+# ADR-1330 `gregale run -it --image`: attach stdin/TTY to an image run.
+# Needs faas_image_runs_enabled; TestInteractiveImageRunMetal passed
+# 2026-12-10 (pipes, tty, disconnect cancels the run).
+faas_interactive_image_runs_enabled: true
+# ADR-171 amendment 1: `gregale run --runtime` (POST /v1/executions). Turn on
+# together with compute_only_service's faas_code_runs_enabled once the preview
+# launch evidence passes (docs/ops/run-release-preflight.md).
+faas_code_runs_enabled: false
 faas_dev_bridge_gateway_url: http://127.0.0.1:8080
 faas_dev_bridge_database_url: postgres:///faas?host=/run/postgresql&user=faas
 # Managed meterd configuration is enabled by the manifest-generated
@@ -225,3 +234,24 @@ faas_sales_intake_timezone: UTC
 
 # Open leads become stalled after this many days without recorded contact.
 faas_sales_stale_days: 14
+
+# ADR-20261027090010, ADR-20261027090013: schedd's agent runs and sandbox
+# sessions (60-faas-schedd-agents.conf). Off renders nothing, so a host that
+# still carries the 2026-12-04 hand drop-in (60-agents.conf) keeps it; on
+# replaces that drop-in, and refuses to when it holds a setting the managed
+# drop-in does not render. faas_schedd_agent_run_nodes lists schedd node names
+# (<host>.faas). Add a node only once it has joined with vmmd_agent_runs and
+# publishes its charges, never before. The role keeps only the names of
+# compute nodes in the inventory it converges (their faas_node_name), so
+# another fleet's names never reach this schedd; none left keeps agent runs
+# off.
+faas_schedd_agent_runs: false
+faas_schedd_agent_run_nodes: []
+faas_schedd_sandboxes: false
+# ADR-20261205174347 §4 amendment 1: admit sessions by the charges the listed
+# nodes publish. Turn on only once every listed node publishes them.
+faas_schedd_sandbox_measured_charge: false
+# ADR-20261122132055 amendment "adoption across a vmmd restart", step 3:
+# ephemeral sessions survive a lost stream. Turn on together with agentd's
+# faas_agentd_sandbox_ephemeral_detach, after a release with both binaries.
+faas_schedd_sandbox_ephemeral_detach: false

@@ -33,7 +33,7 @@ func productBillingFlags(fs *flag.FlagSet, c *productCommand) {
 			fs.StringVar(&c.billingID, "id", "", "stable credit note UUID; preserve for retries")
 			fs.Int64Var(&c.amountMillicents, "amount-millicents", 0, "positive credit amount in millicents")
 		}
-	case "statements handoff", "statements handoff-status", "statements export", "statements export-status":
+	case "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
 		fs.StringVar(&c.document, "document", "", "finalized statement or credit note UUID")
 		if c.verb == "statements handoff" {
 			fs.StringVar(&c.invoice, "invoice-id", "", "stable external invoice or credit note reference; preserve for retries")
@@ -71,7 +71,7 @@ func validateProductBillingCommand(c productCommand) error {
 		if c.verb == "statements credit" && (!validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxUnitPriceMillicents) {
 			return errors.New("--id must be a stable credit UUID and --amount-millicents must fit the per-operation price limit")
 		}
-	case "statements handoff", "statements handoff-status", "statements export", "statements export-status":
+	case "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
 		if !validID(c.document) {
 			return errors.New("--document UUID is required")
 		}
@@ -117,6 +117,10 @@ func runProductBillingCommand(ctx context.Context, client *Client, c productComm
 		return client.ExportProductStatement(ctx, c.app, c.period, c.document, api.ProductInvoiceExportRequest{TenantID: c.tenant, Provider: c.billingProvider, Customer: c.billingCustomer})
 	case "statements export-status":
 		return client.GetProductStatementExport(ctx, c.app, c.tenant, c.period, c.document)
+	case "statements export-credit":
+		return client.ExportProductCreditNote(ctx, c.app, c.period, c.document, api.ProductCreditNoteExportRequest{TenantID: c.tenant})
+	case "statements export-credit-status":
+		return client.GetProductCreditNoteExport(ctx, c.app, c.tenant, c.period, c.document)
 	}
 	return nil, errors.New("unsupported billing command")
 }

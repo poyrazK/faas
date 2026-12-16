@@ -148,6 +148,17 @@ func (r CreateAppTaskRequest) Resolve() (ResolvedCreateAppTaskRequest, *Problem)
 			return ResolvedCreateAppTaskRequest{}, appTaskInvalid(fmt.Sprintf("schema runs time out after at most %d seconds", PostgresSchemaRunMaxTimeoutSeconds))
 		}
 	}
+	if IsAppTaskPgTunnelCommand(r.Command) {
+		if !ValidAppTaskSchemaCommand(r.Command, r.CommandShell, r.Interactive, r.TTY) || r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("migration tunnels require an interactive, non-tty request: " + AppTaskPgTunnelCommand + " ENV_KEY")
+		}
+		if r.TimeoutSeconds == 0 {
+			r.TimeoutSeconds = PostgresMigrationTunnelDefaultTimeoutSeconds
+		}
+		if r.TimeoutSeconds > PostgresMigrationTunnelMaxTimeoutSeconds {
+			return ResolvedCreateAppTaskRequest{}, appTaskInvalid(fmt.Sprintf("migration tunnels time out after at most %d seconds", PostgresMigrationTunnelMaxTimeoutSeconds))
+		}
+	}
 	if r.Interactive {
 		if r.VerificationDeploymentID != "" || r.SmokeDeploymentID != "" {
 			return ResolvedCreateAppTaskRequest{}, appTaskInvalid("interactive sessions cannot select a verification or smoke deployment")

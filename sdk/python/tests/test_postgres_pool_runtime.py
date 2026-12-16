@@ -7,14 +7,14 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from faas_sdk.preview.postgres_pool_runtime import (
+from gregale.preview.postgres_pool_runtime import (
     POSTGRES_POOL_MAX_ENV,
     PostgresPoolBinding,
     PostgresPoolBindingError,
     _configuration,
     postgres_pool_max,
 )
-from faas_sdk.secret_reload_runtime import SecretConsumer, SecretReloadCoordinator, SecretReloadError, SecretReloadIO
+from gregale.secret_reload_runtime import SecretConsumer, SecretReloadCoordinator, SecretReloadError, SecretReloadIO
 
 
 def uri(password="private-first"):

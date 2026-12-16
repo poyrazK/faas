@@ -182,6 +182,12 @@ message ConsumerUsageEvent {
   // (ADR-20261104120000). Empty from older gateways, which count as
   // production.
   string discovered_deployment_id = 19;
+  // Hex SHA-256 of the verified JWT's sub, set only when a JWT rule
+  // attributed the request to platform_tenant_id. The raw sub never leaves
+  // the gateway; apid stores an HMAC of this hash under a per-account key
+  // (ADR-20261209093623). An older apid ignores it, which loses only the
+  // user count, so no receipt field holds the event for it.
+  string subject_hash = 20;
 }
 
 message ConsumerUsageReceipt {
@@ -408,6 +414,11 @@ message IncrementRequestTelemetryRequest {
   // Gateway-minted ID for an exact preview request sample. Empty on
   // collapsed observations and with older gateways.
   string public_request_id = 49;
+  // Hex SHA-256 of the verified JWT's sub, on exact rows with
+  // platform_tenant_id only (ADR-20261209093623). apid keeps an HMAC of it
+  // under the account's key so an issue matched by trace ID counts its
+  // user. Empty on collapsed rows and from older gateways.
+  string subject_hash = 50;
 }
 
 // RequestAnalyticsRollupRow is one per-minute analytics rollup a gateway

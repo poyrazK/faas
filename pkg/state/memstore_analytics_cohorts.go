@@ -4,6 +4,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -113,24 +114,46 @@ func (m *MemStore) RequestAnalyticsCohortRefresh(_ context.Context, environmentI
 	return cloneAnalyticsCohort(c), nil
 }
 
-// DueAnalyticsCohorts implements AnalyticsCohortStore. MemStore has no
-// accounts table here, so Plan is left empty for the caller to resolve.
-func (m *MemStore) DueAnalyticsCohorts(_ context.Context, staleBefore time.Time, limit int) ([]AnalyticsCohort, error) {
+// ClaimAnalyticsCohorts implements AnalyticsCohortStore.
+func (m *MemStore) ClaimAnalyticsCohorts(_ context.Context, now, staleBefore time.Time, lease time.Duration, limit int) ([]AnalyticsCohort, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var out []AnalyticsCohort
+	requested := func(c *AnalyticsCohort) bool {
+		return c.RefreshedAt == nil || c.RefreshRequestedAt.After(*c.RefreshedAt)
+	}
+	var due []*AnalyticsCohort
 	for _, c := range m.flagEventsLocked().cohortsLocked() {
-		if c.RefreshedAt == nil || c.RefreshRequestedAt.After(*c.RefreshedAt) || c.RefreshedAt.Before(staleBefore) {
-			x := cloneAnalyticsCohort(c)
-			if acct, ok := m.accounts[c.AccountID]; ok {
-				x.Plan = string(acct.Plan)
-			}
-			out = append(out, x)
+		if c.RefreshClaimedUntil != nil && !c.RefreshClaimedUntil.Before(now) {
+			continue
+		}
+		if requested(c) || c.RefreshedAt.Before(staleBefore) {
+			due = append(due, c)
 		}
 	}
-	slices.SortFunc(out, func(a, b AnalyticsCohort) int { return a.RefreshRequestedAt.Compare(b.RefreshRequestedAt) })
-	if len(out) > limit {
-		out = out[:limit]
+	slices.SortFunc(due, func(a, b *AnalyticsCohort) int {
+		if ra, rb := requested(a), requested(b); ra != rb {
+			if ra {
+				return -1
+			}
+			return 1
+		}
+		if c := a.RefreshRequestedAt.Compare(b.RefreshRequestedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	if len(due) > limit {
+		due = due[:limit]
+	}
+	until := now.Add(lease).UTC()
+	out := make([]AnalyticsCohort, 0, len(due))
+	for _, c := range due {
+		c.RefreshClaimedUntil = &until
+		x := cloneAnalyticsCohort(c)
+		if acct, ok := m.accounts[c.AccountID]; ok {
+			x.Plan = string(acct.Plan)
+		}
+		out = append(out, x)
 	}
 	return out, nil
 }
@@ -152,6 +175,7 @@ func (m *MemStore) ReplaceAnalyticsCohortMembers(_ context.Context, c AnalyticsC
 		t = c.RefreshRequestedAt.UTC()
 	}
 	stored.Members, stored.Truncated, stored.RefreshedAt, stored.RefreshError = len(members), truncated, &t, ""
+	stored.RefreshClaimedUntil = nil
 	return nil
 }
 
@@ -164,7 +188,7 @@ func (m *MemStore) FailAnalyticsCohortRefresh(_ context.Context, cohortID string
 		if c.RefreshRequestedAt.After(t) {
 			t = c.RefreshRequestedAt
 		}
-		c.RefreshedAt, c.RefreshError = &t, msg
+		c.RefreshedAt, c.RefreshError, c.RefreshClaimedUntil = &t, msg, nil
 	}
 	return nil
 }

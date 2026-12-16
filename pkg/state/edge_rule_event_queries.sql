@@ -5,7 +5,8 @@
 -- those out (ADR-20261202210153: the WAF review reads the app's own rules
 -- apart from the emergency rules); NULL does not filter.
 SELECT id, rule_id::text AS rule_id, app_id::text AS app_id, occurred_at, outcome, request_id, method, host, path,
-       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score
+       coalesce(host(client_ip), '')::text AS client_ip, country, user_agent, waf_rule_ids, waf_categories, waf_score,
+       waf_match_locations
 FROM edge_rule_events
 WHERE app_id = sqlc.arg(app_id)::text::uuid
   AND occurred_at >= sqlc.arg(since)::timestamptz

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,12 +17,16 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/daemonunit"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/internalmail"
+	"github.com/onebox-faas/faas/pkg/runtimeconfig"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
 
@@ -200,7 +205,16 @@ func run(ctx context.Context, log *slog.Logger) error {
 		ManagedPostgresPlanExcessOutboxEnabled:  func() bool { return internalmail.ManagedPostgresPlanExcessOutboxEnabled(os.Getenv) },
 		ManagedPostgresAwakeOutboxEnabled:       func() bool { return internalmail.ManagedPostgresAwakeOutboxEnabled(os.Getenv) },
 		SecretRotationDueOutboxEnabled:          func() bool { return internalmail.SecretRotationDueOutboxEnabled(os.Getenv) },
+
+		TenantsEnabled:   func() bool { return internalmail.TenantsEnabled(os.Getenv) },
+		TenantToken:      cfg.TenantToken,
+		TenantDailyLimit: cfg.TenantDailyLimit,
+		TenantDomains:    cfg.TenantDomains,
+		DeliveryWorkers:  cfg.DeliveryWorkers,
+		Policy:           &internalmail.PolicyValue{},
+		PoolTransports:   poolTransports(cfg),
 	}
+	watchCustomerEmailPolicy(ctx, log, pool, service.Policy)
 	monitor := internalmail.NewMonitor(store, service.Enabled, service.DeliveryEnabled, service.ReportsEnabled, service.FeedbackEnabled)
 	retentionMonitor := internalmail.NewRetentionMonitor(store, func() bool { return internalmail.RetentionEnabled(os.Getenv) }, cfg.RetentionPolicy)
 	service.OnRetention = retentionMonitor.Observe
@@ -281,7 +295,7 @@ func serve(ctx context.Context, log *slog.Logger, server *http.Server, listener 
 	workerDone := make(chan struct{})
 	var workers sync.WaitGroup
 	workers.Go(func() {
-		service.Run(workerCtx, func(error) { log.Error("maild delivery state update failed") })
+		service.RunWorkers(workerCtx, service.DeliveryWorkers, func(error) { log.Error("maild delivery state update failed") })
 	})
 	workers.Go(func() {
 		service.RunRetention(workerCtx, func(error) { log.Error("maild retention pass failed") })
@@ -322,4 +336,35 @@ func serve(ctx context.Context, log *slog.Logger, server *http.Server, listener 
 		return errors.New("maild: timed out draining delivery worker")
 	}
 	return err
+}
+
+// poolTransports sends each customer email pool to its own loopback Postfix
+// listener (ADR-20261209094951 §4).
+func poolTransports(cfg internalmail.Config) map[string]internalmail.Transport {
+	out := make(map[string]internalmail.Transport, len(cfg.PoolSMTPAddrs))
+	for pool, addrs := range cfg.PoolSMTPAddrs {
+		rr := &internalmail.RoundRobin{}
+		for _, addr := range addrs {
+			rr.Transports = append(rr.Transports, internalmail.SMTP{Address: addr, Hello: "mail.gregale.internal", RequestDSN: cfg.Reports})
+		}
+		out[pool] = rr
+	}
+	return out
+}
+
+// watchCustomerEmailPolicy applies customer_email_policy hot. Until the
+// first reconcile, and whenever the stored value is refused, maild keeps the
+// policy it has (the defaults at start).
+func watchCustomerEmailPolicy(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool, policy *internalmail.PolicyValue) {
+	watcher := runtimeconfig.New(state.NewPgStore(pool), pool, []string{api.CustomerEmailPolicyKey},
+		func(_ context.Context, _ string, value json.RawMessage, _ int64) error { return policy.Apply(value) }, log)
+	watcher.Daemon = "maild" // ADR-1700 apply receipts
+	if err := watcher.Reconcile(ctx); err != nil {
+		log.Warn("maild: initial runtime config reconcile failed", "err", err)
+	}
+	go func() {
+		if err := watcher.Run(ctx); err != nil && !runtimeconfig.IsContextDone(err) {
+			log.Error("maild: runtime config watcher exited", "err", err)
+		}
+	}()
 }

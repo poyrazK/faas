@@ -330,7 +330,7 @@ func (m *MemStore) AdoptEnvironmentGitOps(_ context.Context, accountID, sourceID
 			if !ok {
 				return ErrConflict
 			}
-			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot.Plan, false)
+			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot, false)
 			if err != nil {
 				return err
 			}
@@ -534,7 +534,7 @@ func (m *MemStore) applyEnvironmentGitOps(ctx context.Context, lease Environment
 			if !ok {
 				return nil, ErrConflict
 			}
-			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot.Plan, true)
+			row, err = m.syncEnvironmentGitOpsJobLocked(memory.source, row, app, workload, snapshot, true)
 			if err != nil {
 				return nil, err
 			}

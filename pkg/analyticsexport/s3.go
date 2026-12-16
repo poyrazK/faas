@@ -48,7 +48,10 @@ func putS3(ctx context.Context, hc *http.Client, cfg BucketConfig, key string, b
 	})
 	_, err := client.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(cfg.Bucket), Key: aws.String(key),
 		Body: bytes.NewReader(body), ContentLength: aws.Int64(int64(len(body))),
-		ContentType: aws.String("application/x-ndjson"), ContentEncoding: aws.String("gzip")})
+		// The file is a .ndjson.gz artifact, not gzip transfer encoding:
+		// with Content-Encoding: gzip, proxies and HTTP clients unzip it on
+		// download and the customer gets plain NDJSON named .gz.
+		ContentType: aws.String("application/gzip")})
 	if err != nil {
 		return fmt.Errorf("upload %s to bucket %s: %w", key, cfg.Bucket, err)
 	}

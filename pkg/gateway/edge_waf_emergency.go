@@ -20,6 +20,8 @@ type WAFEmergencyMatch struct {
 	// recorded under.
 	ID, Title, Reference, Mode, RuleUUID string
 	SecLangID                            int
+	// Locations name where it matched (ADR-831 amendment 27).
+	Locations []string
 }
 
 // WAFEmergencyResult is an in-path emergency check's outcome: one of the
@@ -78,7 +80,11 @@ func (h *Handler) applyWAFEmergency(w http.ResponseWriter, r *http.Request, app 
 	}
 	sample := newWAFEmergencySample(r, app)
 	if readsBody {
-		body.inspect(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes).apply(&sample)
+		var admit wafDecodeAdmit
+		if b, ok := h.wafEmergency.(WAFEmergencyDecodeBudget); ok {
+			admit = func() (bool, func(time.Duration)) { return b.AdmitEmergencyDecode(app.ID, sample.ClientIP) }
+		}
+		body.inspect(w, r, app, api.EdgeWAFEmergencyMaxBodyBytes, admit).apply(&sample)
 	}
 	res := h.wafEmergency.CheckEmergency(sample, app.WAFEmergencyExclusions)
 	outcome := res.Outcome
@@ -165,5 +171,5 @@ func (h *Handler) recordWAFEmergencyEvent(sample WAFSample, m WAFEmergencyMatch,
 	}
 	sample.RuleID = m.RuleUUID
 	rec.RecordEdgeRuleEvent(NewWAFDetectionEvent(sample, outcome,
-		WAFDetection{RuleIDs: []int{m.SecLangID}}, time.Now()))
+		WAFDetection{RuleIDs: []int{m.SecLangID}, Locations: m.Locations}, time.Now()))
 }

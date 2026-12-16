@@ -590,6 +590,8 @@ func run(args []string) (status int) {
 		return cmdPostgres(args[1:])
 	case "redis":
 		return cmdRedis(args[1:])
+	case "email":
+		return cmdEmail(args[1:])
 	case "realtime":
 		return cmdRealtime(args[1:])
 	case dispatchDeploys:
@@ -693,8 +695,14 @@ func run(args []string) (status int) {
 		return cmdSandboxJobs(args[1:])
 	case "sandbox-sessions":
 		return cmdSandboxSessions(args[1:])
+	case "sandbox-checkpoints":
+		return cmdSandboxCheckpoints(args[1:])
+	case "sandbox-volumes":
+		return cmdSandboxVolumes(args[1:])
 	case "sandbox-browser":
 		return cmdSandboxBrowser(args[1:])
+	case "sandbox-egress-policy":
+		return cmdSandboxEgressPolicy(args[1:])
 	case "sandbox-desktop":
 		return cmdSandboxDesktop(args[1:])
 	case "agents":

@@ -1539,6 +1539,39 @@ groups:
   # Production validation artifacts are bounded to 5 GiB per host. The
   # node-exporter textfile collector provides one series per host, so the
   # instance label identifies the cleanup owner without adding path cardinality.
+  # The unit-release build runner on the control plane (roles/
+  # github_actions_runner, faas-build-runner-reap.timer). Its unit is capped at
+  # MemoryHigh; held there, every job's worker is throttled until it loses
+  # contact with GitHub and no unit release builds (2026-12-08..10).
+  - name: faas_build_runner
+    interval: 60s
+    rules:
+      - alert: FaasBuildRunnerMemoryPinned
+        expr: faas_build_runner_memory_anon_bytes >= 0.9 * faas_build_runner_memory_high_bytes
+        for: 30m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The unit-release build runner on {{ $labels.instance }} has sat at its memory limit for 30 minutes"
+          description: "faas-build-runner holds anonymous memory at 90% of its MemoryHigh, which no healthy build keeps for 30 minutes and page cache does not count toward. Its builds are throttled until their workers lose contact with GitHub, so unit releases stop. The reaper kills Go processes no job owns; a process it cannot place (not Go, or younger than the build timeout while a job runs) needs a hand."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
+      - alert: FaasBuildRunnerReaperStale
+        expr: time() - faas_build_runner_reap_last_run_timestamp_seconds > 1800
+        for: 15m
+        labels:
+          severity: warn
+          component: host
+          family: build_runner
+          public_status: internal
+        annotations:
+          summary: "The build runner reaper on {{ $labels.instance }} has not swept for 30 minutes"
+          description: "faas-build-runner-reap.timer runs every 5 minutes. Without it nothing clears Go processes a dead build job left, and the build runner can be held at its memory limit again."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasBuildRunnerMemoryPinned.md"
+
   - name: faas_canary_artifacts
     interval: 30s
     rules:
@@ -3754,6 +3787,35 @@ groups:
           summary: "schedd on {{ $labels.instance }} has failed to start ready job tasks for 15m"
           description: "Ready job tasks kept failing to start for 15m because of node capacity, an unavailable compute authority or a wake error. Customer concurrency caps, spend caps, budgets and capability flags are not counted."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasJobsQueueBacklog.md"
+
+      # ADR-20261215090000 (jobs over a prefix, beta gate): a listing that
+      # keeps failing or retrying stops prefix runs from starting; a task
+      # that cannot get its run-scoped credential or object list fails.
+      # Customer refusals (refused, not_enabled, bucket_unavailable, limit),
+      # cancellations and lost leases are in neither side of either ratio.
+      - alert: FaasJobPrefixRunsFailing
+        expr: |
+          (
+            sum(rate(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_listings_total{result=~"listed|empty|failed|retrying"}[10m])), 1e-9) > 0.05
+            and sum(increase(apid_job_prefix_listings_total{result=~"failed|retrying"}[10m])) >= 2
+          )
+          or
+          (
+            sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m]))
+              / clamp_min(sum(rate(apid_job_prefix_task_requests_total{result=~"served|unavailable"}[10m])), 1e-9) > 0.05
+            and sum(rate(apid_job_prefix_task_requests_total{result="unavailable"}[10m])) > 0.01
+          )
+        for: 10m
+        labels:
+          severity: warn
+          component: apid
+          family: job_dispatch
+          public_status: internal
+        annotations:
+          summary: "Prefix-run listings or task credentials are failing"
+          description: "More than 5% of prefix-run listings failed or retried, or more than 5% of task credential and object-list requests apid should have served failed, over 10m. Prefix runs start late or their tasks fail without reaching the bucket."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasWorkflowsAndJobs.md"
 
       - alert: FaasWorkflowDispatchSaturated
         expr: min_over_time(workflow_dispatch_slots_busy[5m]) >= workflow_dispatch_slots
@@ -8973,17 +9035,19 @@ groups:
 
   - name: faas_object_storage
     rules:
-      # ADR-20261023223000: a bucket whose inventory keeps failing becomes
-      # stale and refuses its own transfers; other buckets keep working.
-      # ADR-20261210085843: keyless bindings (and uses: grants) need apid to
-      # issue workload credentials; an app that cannot get one loses its
-      # bucket within 30 minutes. Refusals (not_granted, bucket_required,
-      # limit) are customer configuration and stay out of the ratio.
+      # ADR-20261210085843 (amendment 1): keyless bindings and uses: grants
+      # need apid to issue workload credentials; an app that cannot get one
+      # loses its bucket within 30 minutes. Only "unavailable" (apid or its
+      # store failed) counts. Customer refusals (not_granted, bucket_required,
+      # bucket_not_found, limit, caller_refused) and abandoned requests
+      # (canceled) are in neither side of the ratio: a refused guest retries
+      # every 30 s while a served one asks every ~25 min, so one misconfigured
+      # app would otherwise outweigh every healthy one.
       - alert: FaasWorkloadObjectCredentialsFailing
         expr: |
-          sum(rate(apid_workload_object_credentials_total{result=~"unavailable|bucket_not_found"}[10m]))
-            / clamp_min(sum(rate(apid_workload_object_credentials_total[10m])), 1e-9) > 0.05
-          and sum(rate(apid_workload_object_credentials_total[10m])) > 0.01
+          sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m]))
+            / clamp_min(sum(rate(apid_workload_object_credentials_total{result=~"issued|unavailable"}[10m])), 1e-9) > 0.05
+          and sum(rate(apid_workload_object_credentials_total{result="unavailable"}[10m])) > 0.01
         for: 10m
         labels:
           severity: warn
@@ -8992,7 +9056,9 @@ groups:
         annotations:
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasObjectStorage.md"
           summary: "apid is failing to issue workload object-storage credentials"
-          description: "More than 5% of workload credential requests failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
+          description: "More than 5% of workload credential requests apid should have served failed over 10m. Apps on keyless bindings or uses: grants keep their current credential for up to 30 minutes, then lose bucket access."
+      # ADR-20261023223000: a bucket whose inventory keeps failing becomes
+      # stale and refuses its own transfers; other buckets keep working.
       - alert: FaasObjectStorageInventoryFailing
         expr: |
           sum(rate(faas_object_storage_inventory_scans_total{outcome="failed"}[15m]))
@@ -11399,3 +11465,21 @@ groups:
           summary: "agentproxyd on {{ $labels.gateway }} refuses connections from unregistered agent VMs"
           description: "Agent VMs are connecting without a live registration, so the proxy cannot name them and refuses them. vmmd's registrations or renewals are not arriving over wg-agent; check vmmd's journal on the nodes for agent egress registration renewal failed and the wg-agent handshakes."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/agent-egress-gateway.md"
+  - name: faas_sandboxes
+    interval: 60s
+    rules:
+      # ADR-20261209094558 amendment 1: a paused writer whose pause stored no
+      # named volume version and whose node has not come back resumes only
+      # once its owner accepts the older version. info, not warn: the count
+      # stays up until owners act, and must not hold agentd's rollouts.
+      - alert: FaasSandboxSessionsVolumeBehind
+        expr: max(sandbox_sessions_volume_behind{job="agentd"}) > 0
+        for: 15m
+        labels:
+          severity: info
+          component: agentd
+          family: sandboxes
+        annotations:
+          summary: "{{ $value }} paused sandbox sessions wait for their owner to accept an older named volume version"
+          description: "Paused writers whose pause stored no named volume version are pinned to the node they paused on, and that node has not come back within SandboxPinnedResumeWaitSec. Their resumes are refused with sandbox_volume_version_behind until the owner accepts the older version. Bring the node back if you can; the sessions then resume with nothing lost."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasSandboxSessionsVolumeBehind.md"

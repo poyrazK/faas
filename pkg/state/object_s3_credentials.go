@@ -44,6 +44,11 @@ type ObjectS3Credential struct {
 	// keeps its previous key, to object keys under it (ADR-20261106114500).
 	// Empty allows the whole bucket. The S3 gateway enforces it.
 	KeyPrefix string
+	// WriteKeyPrefix is set only on a job task's run-scoped workload
+	// credential (ADR-20261211103408): reads stay under KeyPrefix or this
+	// prefix, and every write must be under it. Empty leaves KeyPrefix as the
+	// one scope for reads and writes.
+	WriteKeyPrefix string
 	// Keyless marks a compute binding whose key is never delivered and never
 	// resolves (ADR-20261208152756): its app receives short-lived workload
 	// credentials issued from the binding instead.

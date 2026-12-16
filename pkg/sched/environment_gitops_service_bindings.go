@@ -1,7 +1,9 @@
 package sched
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -57,9 +59,15 @@ func appendEnvironmentGitOpsServiceBindings(env []fcvm.APIEnvEntry, sealed []fcv
 	return env, nil
 }
 
-func environmentGitOpsJobBindingIntentMatches(job state.Job, run state.JobRun, accountID string, intent state.EnvironmentWorkloadIntent) bool {
+// prefixRun marks the listed run of the Job's stored prefix, which may have
+// several tasks and per-object inputs (ADR-20261211103408 amendment 1).
+func environmentGitOpsJobBindingIntentMatches(job state.Job, run state.JobRun, accountID string, intent state.EnvironmentWorkloadIntent, prefixRun bool) bool {
 	if !state.EnvironmentGitOpsJobSourceMatches(intent, job) {
 		return false
+	}
+	tasksOK := run.Tasks == 1 && run.InputManifestVersion == 0 && run.InputDigest == ""
+	if prefixRun {
+		tasksOK = run.Tasks >= 1
 	}
 	if intent.JobID != job.ID || intent.AccountID != accountID || intent.AppID == "" ||
 		intent.Source == nil || intent.Schedule == nil ||
@@ -70,14 +78,14 @@ func environmentGitOpsJobBindingIntentMatches(job state.Job, run state.JobRun, a
 		job.Kind != "recurring" || job.Status != "active" || job.MaxParallelism != 1 || job.RetryMax != 0 ||
 		job.ScheduleRevision <= 0 || !gitOpsJobEnvironmentMatches(job.EnvOverrides, intent.Variables) ||
 		job.ImageMaterializationStatus != "ready" || job.ImageResolvedDigest == "" || job.ImageStorageKey == "" ||
-		run.ID == "" || run.JobID != job.ID || run.AccountID != accountID || run.Tasks != 1 || run.Parallelism != 1 ||
+		run.ID == "" || run.JobID != job.ID || run.AccountID != accountID || !tasksOK || run.Parallelism != 1 ||
 		run.ExecutionClass != "standard" || run.FailurePolicy != "continue" || run.RetryMax == nil || *run.RetryMax != job.RetryMax ||
 		run.TaskTimeoutS == nil || *run.TaskTimeoutS != job.TaskTimeoutS || !slices.Equal(run.Command, job.Command) ||
 		run.ImageRefSnapshot != job.ImageRef || run.ImageResolvedDigestSnapshot != job.ImageResolvedDigest ||
 		run.ImageStorageKeySnapshot != job.ImageStorageKey || run.RAMMBSnapshot == nil || *run.RAMMBSnapshot != job.RAMMB ||
 		!gitOpsJobEnvironmentMatches(run.EnvOverrides, intent.Variables) ||
 		!gitOpsJobEnvironmentMatches(run.EffectiveEnvSnapshot, intent.Variables) ||
-		run.InputManifestVersion != 0 || run.InputDigest != "" || run.InputManifestURI != "" || run.InputManifestSHA256 != "" {
+		run.InputManifestURI != "" || run.InputManifestSHA256 != "" {
 		return false
 	}
 	for name, binding := range intent.ServiceBindings {
@@ -147,4 +155,44 @@ func appendEnvironmentGitOpsJobServiceBindings(env map[string]string, intent sta
 		result[binding.EnvKey] = value
 	}
 	return result, nil
+}
+
+// environmentGitOpsPrefixRun reports whether run is the listed run of the
+// managed Job's current stored prefix.
+func (e *Engine) environmentGitOpsPrefixRun(ctx context.Context, job state.Job, run state.JobRun, intent state.EnvironmentWorkloadIntent) (bool, error) {
+	if intent.Schedule == nil || intent.Schedule.InputPrefix == nil {
+		return false, nil
+	}
+	st, ok := e.store.(state.JobPrefixRunStore)
+	if !ok {
+		return false, nil
+	}
+	return environmentGitOpsPrefixRunFrom(ctx, st, job, run, intent)
+}
+
+// prefixRunReader is what environmentGitOpsPrefixRunFrom reads.
+type prefixRunReader interface {
+	JobInputPrefix(ctx context.Context, accountID, jobID string) (state.JobInputPrefix, error)
+	JobPrefixListingForDispatch(ctx context.Context, runID string) (state.JobPrefixListing, error)
+}
+
+func environmentGitOpsPrefixRunFrom(ctx context.Context, st prefixRunReader, job state.Job, run state.JobRun, intent state.EnvironmentWorkloadIntent) (bool, error) {
+	// Only a missing prefix or listing means "not a prefix run"; any other
+	// error is a lookup failure the caller retries, not a contract mismatch.
+	stored, err := st.JobInputPrefix(ctx, job.AccountID, job.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("job input prefix: %w", err)
+	}
+	listing, err := st.JobPrefixListingForDispatch(ctx, run.ID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("job prefix listing: %w", err)
+	}
+	listing.RunID, listing.JobID = run.ID, job.ID
+	return state.EnvironmentGitOpsPrefixRun(intent, job, run, stored, listing), nil
 }

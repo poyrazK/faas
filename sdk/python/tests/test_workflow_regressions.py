@@ -7,7 +7,7 @@ import sys
 import unittest
 
 # Load the self-contained runtime without importing generated API clients.
-spec = importlib.util.spec_from_file_location("workflow_regression_runtime", Path(__file__).parents[1] / "faas_sdk/workflows.py")
+spec = importlib.util.spec_from_file_location("workflow_regression_runtime", Path(__file__).parents[1] / "gregale/workflows.py")
 w = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = w
 spec.loader.exec_module(w)

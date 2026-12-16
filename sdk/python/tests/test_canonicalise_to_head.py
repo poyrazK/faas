@@ -3,7 +3,7 @@ SHA-stripping reconciler at sdk/python/scripts/gen.py.
 
 The reconciler runs at the end of `regen()` and is the load-bearing
 fix for the aggregator's dirty-diff gate (PR #365). It walks
-`sdk/python/faas_sdk/*.py`, asks git for each regen file's blob SHA
+`sdk/python/gregale/*.py`, asks git for each regen file's blob SHA
 via `git hash-object --stdin` (which applies git's standard
 `blob <len>\0` object header before SHA-1) and compares against
 HEAD's blob SHA from `git ls-files -s`. On mismatch, it classifies
@@ -88,12 +88,12 @@ def _load_canonicalise_to_head():
 
 @pytest.mark.parametrize("barrel", ["__init__.py", "preview/__init__.py"])
 def test_authored_barrel_exports_are_not_removed_as_cosmetic_drift(tmp_path, barrel):
-    relative = f"sdk/python/faas_sdk/{barrel}"
+    relative = f"sdk/python/gregale/{barrel}"
     repo = _build_hermetic_repo(tmp_path, files={relative: "from .old import Existing\n"}, tracked=[relative])
     output = repo / relative
     exported = "from .old import Existing\nfrom .new import RequestOptions\n"
     output.write_text(exported)
-    assert _load_canonicalise_to_head()(repo / "sdk/python/faas_sdk", repo) == 0
+    assert _load_canonicalise_to_head()(repo / "sdk/python/gregale", repo) == 0
     assert output.read_text() == exported
 
 
@@ -107,14 +107,14 @@ def test_cosmetic_only_drift_is_reconciled(tmp_path: Path) -> None:
     head_content = 'import os\nfrom typing import Any\n\ndef main() -> None:\n    print("hello")\n'
     repo = _build_hermetic_repo(
         tmp_path,
-        files={"sdk/python/faas_sdk/foo.py": head_content},
-        tracked=["sdk/python/faas_sdk/foo.py"],
+        files={"sdk/python/gregale/foo.py": head_content},
+        tracked=["sdk/python/gregale/foo.py"],
     )
 
     # Regen "output" — same body, different import ordering
     # (cosmetic-only divergence).
     regen_content = 'from typing import Any\nimport os\n\ndef main() -> None:\n    print("hello")\n'
-    regen_path = repo / "sdk" / "python" / "faas_sdk" / "foo.py"
+    regen_path = repo / "sdk" / "python" / "gregale" / "foo.py"
     regen_path.write_text(regen_content)
     assert regen_content != head_content
 
@@ -126,7 +126,7 @@ def test_cosmetic_only_drift_is_reconciled(tmp_path: Path) -> None:
     buf = io.StringIO()
     with redirect_stderr(buf):
         count = canonicalise(
-            repo / "sdk" / "python" / "faas_sdk",
+            repo / "sdk" / "python" / "gregale",
             repo,
             sdk_relpath="sdk/python",
         )
@@ -147,14 +147,14 @@ def test_structural_drift_is_left_intact(tmp_path: Path) -> None:
     head_content = 'from typing import Any\n\ndef main() -> str:\n    return "head"\n'
     repo = _build_hermetic_repo(
         tmp_path,
-        files={"sdk/python/faas_sdk/foo.py": head_content},
-        tracked=["sdk/python/faas_sdk/foo.py"],
+        files={"sdk/python/gregale/foo.py": head_content},
+        tracked=["sdk/python/gregale/foo.py"],
     )
 
     # Regen output: imports unchanged, body has an extra docstring
     # line (a real spec change that the reconciler MUST preserve).
     regen_content = 'from typing import Any\n\ndef main() -> str:\n    """Updated body."""\n    return "regen"\n'
-    regen_path = repo / "sdk" / "python" / "faas_sdk" / "foo.py"
+    regen_path = repo / "sdk" / "python" / "gregale" / "foo.py"
     regen_path.write_text(regen_content)
 
     canonicalise = _load_canonicalise_to_head()
@@ -163,7 +163,7 @@ def test_structural_drift_is_left_intact(tmp_path: Path) -> None:
     # We assert here that count == 0 (no cosmetic files were
     # rewritten as HEAD bytes) and that the regen file is unchanged.
     count = canonicalise(
-        repo / "sdk" / "python" / "faas_sdk",
+        repo / "sdk" / "python" / "gregale",
         repo,
         sdk_relpath="sdk/python",
     )
@@ -184,14 +184,14 @@ def test_untracked_file_is_skipped(tmp_path: Path) -> None:
     repo = _build_hermetic_repo(
         tmp_path,
         files={
-            "sdk/python/faas_sdk/existing.py": "x = 1\n",
+            "sdk/python/gregale/existing.py": "x = 1\n",
         },
         tracked=[
-            "sdk/python/faas_sdk/existing.py",
+            "sdk/python/gregale/existing.py",
         ],
     )
 
-    new_file = repo / "sdk" / "python" / "faas_sdk" / "new_model.py"
+    new_file = repo / "sdk" / "python" / "gregale" / "new_model.py"
     new_file.write_text("class NewModel:\n    pass\n")
 
     canonicalise = _load_canonicalise_to_head()
@@ -201,7 +201,7 @@ def test_untracked_file_is_skipped(tmp_path: Path) -> None:
     buf = io.StringIO()
     with redirect_stderr(buf):
         count = canonicalise(
-            repo / "sdk" / "python" / "faas_sdk",
+            repo / "sdk" / "python" / "gregale",
             repo,
             sdk_relpath="sdk/python",
         )
@@ -226,8 +226,8 @@ def test_no_diff_when_regen_matches_head(tmp_path: Path) -> None:
     head_content = "import os\n\nprint('ok')\n"
     repo = _build_hermetic_repo(
         tmp_path,
-        files={"sdk/python/faas_sdk/foo.py": head_content},
-        tracked=["sdk/python/faas_sdk/foo.py"],
+        files={"sdk/python/gregale/foo.py": head_content},
+        tracked=["sdk/python/gregale/foo.py"],
     )
 
     canonicalise = _load_canonicalise_to_head()
@@ -237,7 +237,7 @@ def test_no_diff_when_regen_matches_head(tmp_path: Path) -> None:
     buf = io.StringIO()
     with redirect_stderr(buf):
         count = canonicalise(
-            repo / "sdk" / "python" / "faas_sdk",
+            repo / "sdk" / "python" / "gregale",
             repo,
             sdk_relpath="sdk/python",
         )

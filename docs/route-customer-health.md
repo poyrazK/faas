@@ -19,6 +19,14 @@ Current consumer-to-tenant links never rewrite historical attribution. Revoked
 consumers still contribute retained observations. These dimensions describe
 identities; they do not establish a total number of unique end users.
 
+When a JWT edge rule verifies the caller, each cohort also reports `users`:
+distinct end users seen on the candidate deployment, and `affected_users`:
+those of them who got a 5xx. Users are keyed digests of the JWT subject
+(see [platform tenants](platform-tenants.md)), never the subject itself.
+Both are lower bounds: requests the gateway collapsed into a bucket, and
+requests without a verified subject, name no user. The fields are omitted when zero and never
+change a verdict.
+
 Customer IDs are omitted unless `--customer-details` is supplied. Without IDs,
 rows are labeled by their position for that report only; positions are not stable
 customer identifiers. Names, external references and credentials are excluded.

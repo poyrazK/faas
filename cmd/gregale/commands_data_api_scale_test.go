@@ -152,7 +152,7 @@ func TestDataAPIConfigureLargePoolNeedsRAM(t *testing.T) {
 	c := newCapacityAPI(t)
 	c.ramMB = 256
 	code, errors, writes := configureCapacity(t, c, "--pool", "6", "--no-restart")
-	if code == 0 || len(writes) != 0 || !strings.Contains(errors, "at least 512 MB") {
+	if code == 0 || len(writes) != 0 || !strings.Contains(errors, fmt.Sprintf("at least %d MB", api.DataAPILargePoolMinRAMMB)) {
 		t.Fatalf("a large pool on 256 MB: %d %s %v", code, errors, writes)
 	}
 	for _, pool := range []string{"2", "1", "default"} {

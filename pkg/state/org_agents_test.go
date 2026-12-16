@@ -33,6 +33,12 @@ func exerciseOrgAgents(t *testing.T, store contractTestStore) {
 	if err != nil || !set.AgentsAllowed || !slices.Equal(set.AllowedScopes, []string{api.ScopeDeployWrite}) || set.UpdatedAt.IsZero() {
 		t.Fatalf("SetOrgAgentPolicy = %+v, %v", set, err)
 	}
+	// Every grantable scope can be listed (the Postgres CHECK once allowed
+	// only the first four).
+	if set, err := store.SetOrgAgentPolicy(ctx, state.OrgAgentPolicy{OrgID: org.ID, AgentsAllowed: true, AllowedScopes: api.MCPGrantableScopes}); err != nil ||
+		!slices.Equal(set.AllowedScopes, api.MCPGrantableScopes) {
+		t.Fatalf("SetOrgAgentPolicy (every scope) = %+v, %v", set, err)
+	}
 	if _, err := store.SetOrgAgentPolicy(ctx, state.OrgAgentPolicy{OrgID: org.ID, AllowedScopes: []string{}}); err != nil {
 		t.Fatalf("SetOrgAgentPolicy (agents off): %v", err)
 	}

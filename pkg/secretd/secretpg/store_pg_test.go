@@ -246,6 +246,32 @@ func TestReferenceLookupsOnPostgres(t *testing.T) {
 	if ok, err := store.PreparesImage(ctx, appA.ID, "compute-7", time.Now().Add(time.Hour)); err != nil || ok {
 		t.Errorf("stale preparation = %v, %v", ok, err)
 	}
+	// A preparation of any app in the account (amendment 2): appB shares
+	// appA's account; an app of another account does not.
+	strangerAcct, err := st.CreateAccount(ctx, uuid.NewString()+"@secretd.test", api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := st.CreateApp(ctx, state.App{AccountID: strangerAcct.ID, Slug: "stranger-" + uuid.NewString()[:8], RAMMB: 128, MaxConcurrency: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		app, node string
+		since     time.Time
+		want      bool
+	}{
+		"same app":        {appA.ID, "compute-7", since, true},
+		"same account":    {appB.ID, "compute-7", since, true},
+		"another account": {stranger.ID, "compute-7", since, false},
+		"another node":    {appB.ID, "compute-8", since, false},
+		"stale":           {appB.ID, "compute-7", time.Now().Add(time.Hour), false},
+		"bad app id":      {"not-a-uuid", "compute-7", since, false},
+	} {
+		if ok, err := store.NodePreparesAccountImage(ctx, tc.app, tc.node, tc.since); err != nil || ok != tc.want {
+			t.Errorf("account preparation %s = %v, %v; want %v", name, ok, err, tc.want)
+		}
+	}
 
 	// Crash captures: a live sealed capture's app and key. The fixture row
 	// skips foreign keys and the status-transition trigger.

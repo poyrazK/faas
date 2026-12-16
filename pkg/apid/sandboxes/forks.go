@@ -38,6 +38,10 @@ func (h *Handler) Fork(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		return
 	}
 	admission, prob := h.forkAdmission(acct, src, body)
+	if prob == nil {
+		prob = h.budgetGate(r.Context(), acct)
+	}
+	admission.CreatedByKeyID = creatorKeyID(r.Context())
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return

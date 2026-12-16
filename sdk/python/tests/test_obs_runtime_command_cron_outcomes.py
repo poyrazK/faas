@@ -1,6 +1,6 @@
 import pytest
 
-from faas_sdk.preview.models import ObsRuntimeCommandCronOutcomes, ObsRuntimeBuilds
+from gregale.preview.models import ObsRuntimeCommandCronOutcomes, ObsRuntimeBuilds
 
 GROUPS = (
     ("sweep", ("success", "error", "canceled")),

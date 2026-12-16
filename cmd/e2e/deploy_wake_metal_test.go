@@ -26,6 +26,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,14 @@ import (
 // newline-free makes the assertion robust against CRLF or transport-layer
 // wrapping on the wire.
 const helloBody = "hello from faas"
+
+// firstDeployBaseScan is the extra time the first deploy on a fresh database
+// gets: imaged scans the shared runtime base once (pkg/imaged
+// loadOrRunProducedBaseScan) before the image is ready. Production keeps that
+// scan and reuses it, but every test starts without one; the scan took 66 s
+// on the nested-KVM grants host, past the 60 s deploy deadline. Only the
+// deploy→live wait gets it; parks and wakes keep their own limits.
+const firstDeployBaseScan = 3 * time.Minute
 
 // TestDeployWakeMetal runs the five-subtest acceptance:
 //
@@ -149,7 +159,7 @@ func TestDeployWakeMetal(t *testing.T) {
 
 	// -- 1. deploy-then-parked -------------------------------------------------
 	t.Run("deploy-then-parked", func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second+firstDeployBaseScan)
 		defer cancel()
 		// Dump daemon logs on every exit path of subtest 1 — the whole
 		// point of this subtest on the Lima acceptance loop is the wire
@@ -157,7 +167,7 @@ func TestDeployWakeMetal(t *testing.T) {
 		// output; success path logs the daemon output so a green run is
 		// self-documenting in the test log.
 		defer h.DumpLogs(t)
-		dep, err := e2etest.WaitForDeploymentLive(ctx, t, pool, depResp.ID, 60*time.Second)
+		dep, err := e2etest.WaitForDeploymentLive(ctx, t, pool, depResp.ID, 60*time.Second+firstDeployBaseScan)
 		if err != nil {
 			if d, derr := state.NewPgStore(pool).DeploymentByID(ctx, depResp.ID); derr == nil {
 				t.Logf("deployment state at failure: status=%s error=%q", d.Status, d.Error)
@@ -493,10 +503,6 @@ func assertWakePhaseQueueWaitObserved(t *testing.T, controlURL string, minObserv
 		t.Skip("gatewayd control URL not exposed by harness")
 	}
 	text := scrapeMetricsBody(t, controlURL)
-	sc, err := testhist.SnapshotFromText(text, "gateway_wake_phase_duration_seconds")
-	if err != nil {
-		t.Fatalf("assertWakePhaseQueueWaitObserved: %v\n/metrics excerpt:\n%s", err, excerpt(text))
-	}
 	// The closed phase set must be present at zero from boot (see
 	// the pre-instantiation loop in pkg/gateway/metrics.go). If any
 	// phase is missing from the scrape body, the pre-instantiation
@@ -511,8 +517,20 @@ func assertWakePhaseQueueWaitObserved(t *testing.T, controlURL string, minObserv
 	// cold_fallback_reason only surface non-zero when their
 	// respective boundary fires, which depends on load shape —
 	// don't assert a minimum on those.
-	if sc.SampleCount < minObservations {
-		t.Fatalf("wake_phase_duration_seconds SampleCount = %d, want >= %d (dual-write from ObserveWakeQueueWait)", sc.SampleCount, minObservations)
+	//
+	// The histogram is labelled by phase, so testhist.SnapshotFromText (which
+	// reads only unlabelled series) never finds it; read the queue_wait
+	// series' _count line directly.
+	m := regexp.MustCompile(`(?m)^gateway_wake_phase_duration_seconds_count\{phase="queue_wait"\} (\d+)$`).FindStringSubmatch(text)
+	if m == nil {
+		t.Fatalf("queue_wait _count line missing from /metrics body:\n%s", excerpt(text))
+	}
+	count, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		t.Fatalf("parse queue_wait _count %q: %v", m[1], err)
+	}
+	if count < minObservations {
+		t.Fatalf("wake_phase_duration_seconds{phase=\"queue_wait\"} count = %d, want >= %d (dual-write from ObserveWakeQueueWait)", count, minObservations)
 	}
 }
 

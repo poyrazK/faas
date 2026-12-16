@@ -35,6 +35,52 @@ export type WriteEntry = { path: string; data: WriteData };
 
 type FileInfo = { path: string; type: string; size: number; mode: number; mtime_unix_ms: number; link_target?: string };
 
+/** A change files.watchDir reports, as E2B names them. */
+export enum FilesystemEventType {
+  CHMOD = 'chmod',
+  CREATE = 'create',
+  REMOVE = 'remove',
+  RENAME = 'rename',
+  WRITE = 'write',
+}
+
+/** One change; name is relative to the watched directory. */
+export type FilesystemEvent = { name: string; type: FilesystemEventType };
+
+export type WatchOpts = {
+  recursive?: boolean;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  user?: string;
+  onExit?: (err?: Error) => void | Promise<void>;
+};
+
+/** A running watch. */
+export type WatchHandle = { stop(): Promise<void> };
+
+type SSEEvent = { event: string; data: unknown };
+
+/** The server-sent events in a response body. */
+async function* sseEvents(body: AsyncIterable<Uint8Array>): AsyncGenerator<SSEEvent> {
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const event = /^event: (.*)$/m.exec(frame)?.[1];
+      const data = /^data: (.*)$/m.exec(frame)?.[1];
+      if (event && data !== undefined) yield { event, data: JSON.parse(data) };
+    }
+  }
+}
+
+function watchError(e: SSEEvent): string {
+  return (e.data as { detail?: string } | undefined)?.detail ?? `the watch failed (${e.event})`;
+}
+
 /** The workspace-relative form of p, or undefined when p is outside it. */
 export function workspaceRelative(p: string): string | undefined {
   let rel = p;
@@ -236,8 +282,50 @@ export class Filesystem {
     }
   }
 
-  async watchDir(): Promise<never> {
-    throw new UnsupportedError('files.watchDir', 'poll files.list, or run a watcher as a background command');
+  /**
+   * Watches a directory inside /workspace. It resolves once the watch is in
+   * place, so a change made after it is seen; onEvent gets each change, and
+   * onExit is called once when the watch ends, with the error if it failed.
+   * timeoutMs defaults to 60 s; 0 watches as long as the plan lets one
+   * command run.
+   */
+  async watchDir(path: string, onEvent: (event: FilesystemEvent) => void | Promise<void>, opts: WatchOpts = {}): Promise<WatchHandle> {
+    const rel = this.#inside(path, 'files.watchDir');
+    const abort = new AbortController();
+    opts.signal?.addEventListener('abort', () => abort.abort(opts.signal?.reason), { once: true });
+    const query: Record<string, string | number> = { path: rel, recursive: String(opts.recursive ?? false) };
+    if (opts.timeoutMs !== undefined) query.timeout_ms = opts.timeoutMs;
+    const res = await this.#conn.call('GET', '/files:watch', { query, signal: abort.signal, accept: 'text/event-stream' });
+    const events = sseEvents(res.body as unknown as AsyncIterable<Uint8Array>);
+    const first = await events.next();
+    if (first.done || first.value.event !== 'ready') {
+      abort.abort();
+      throw new SandboxError(first.done ? 'the watch ended before it was ready' : watchError(first.value));
+    }
+    const done = (async () => {
+      let failure: Error | undefined;
+      try {
+        for await (const { event, data } of events) {
+          if (event === 'change') {
+            const change = data as { name: string; type: FilesystemEventType };
+            await onEvent({ name: change.name, type: change.type });
+          } else if (event === 'error') {
+            failure = new SandboxError(watchError({ event, data }));
+          } else if (event === 'end') {
+            break;
+          }
+        }
+      } catch (err) {
+        if (!abort.signal.aborted) failure = err instanceof Error ? err : new SandboxError(String(err));
+      }
+      await opts.onExit?.(failure);
+    })();
+    return {
+      stop: async () => {
+        abort.abort();
+        await done;
+      },
+    };
   }
 
   #inside(path: string, call: string): string {

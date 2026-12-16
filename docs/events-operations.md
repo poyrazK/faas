@@ -440,7 +440,7 @@ selection filter or any frozen job item. Changing filters starts a new search.
 The API is `GET /v1/apps/{slug}/event-recoveries`, requiring apps-read/admin scope
 and MFA. SDK clients provide Go `ListEventRecoveries`, Node
 `EventsService.listEventRecoveries`, and Python
-`faas_sdk.preview.api.events.list_event_recoveries`. Pages include `jobs` and, when more jobs exist,
+`gregale.preview.api.events.list_event_recoveries`. Pages include `jobs` and, when more jobs exist,
 `next_cursor`. State changes and retention remain live between pages; stored
 active states can remain visible until the worker processes expiry. See
 [ADR-809](adr/809-recovery-job-discovery.md).
@@ -470,7 +470,7 @@ Use `--after NEXT_AFTER` for subsequent oldest-first pages. The API is
 `GET /v1/event-recoveries/{jobID}/history?after=0&limit=20`, requiring apps-read/admin
 scope and MFA. SDK methods are Go `ListEventRecoveryHistory`, Node
 `EventsService.listEventRecoveryHistory`, and Python
-`faas_sdk.preview.api.events.list_event_recovery_history`. History is retained with the
+`gregale.preview.api.events.list_event_recovery_history`. History is retained with the
 job; older actions from before this feature are not reconstructed.
 
 Creation/rate bodies accept `reason`; pause/resume/cancel accept an optional
@@ -539,7 +539,7 @@ the existing alert tools; none are created automatically. See
 The API is `GET /v1/apps/{slug}/event-recoveries/health`, requiring apps-read/admin
 scope and MFA. SDK clients expose Go `GetEventRecoveryHealth`, Node
 `EventsService.getEventRecoveryHealth`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_health`.
+`gregale.preview.api.events.get_event_recovery_health`.
 
 Existing alert rules support app-scoped `event_recovery_stalled_jobs` and
 `event_recovery_expiring_jobs`. Configure a threshold greater than zero to notice
@@ -659,7 +659,7 @@ expired jobs have `active: false` and cannot be made active by preflight.
 The API is `GET /v1/event-recoveries/{jobID}/preflight`, requiring apps-read/admin
 scope and MFA. SDK clients expose Go `GetEventRecoveryPreflight`, Node
 `EventsService.getEventRecoveryPreflight`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_preflight`. No progress, pacing, audit,
+`gregale.preview.api.events.get_event_recovery_preflight`. No progress, pacing, audit,
 expiry or notification state changes during the read. See
 [ADR-814](adr/814-recovery-preflight.md).
 
@@ -816,7 +816,7 @@ read budget. Receiver snapshots are retained with the job for its existing
 The endpoint is `GET /v1/event-recoveries/{jobID}/notifications`, requiring
 apps-read/admin scope and MFA. SDKs expose Go `GetEventRecoveryNotifications`,
 Node `EventsService.getEventRecoveryNotifications`, and Python
-`faas_sdk.preview.api.events.get_event_recovery_notifications`. Apply migration
+`gregale.preview.api.events.get_event_recovery_notifications`. Apply migration
 `20261009225025213` before API/scheduler upgrades. See
 [ADR-918](adr/918-recovery-notification-delivery-report.md) for historical evidence
 and downgrade limits.
@@ -1397,7 +1397,7 @@ Use the same command UUID with the read-only lookup:
 gregale event subscription-capacity get APP SUBSCRIPTION_ID COMMAND_UUID --timeout 5s
 ```
 
-The GET endpoint `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands/{commandID}` requires `apps:read` or `admin` and MFA. Go `GetEventSubscriptionCapacityCommand`, Node `getEventSubscriptionCapacityCommand` and Python `faas_sdk.preview.api.events.get_event_subscription_capacity_command` (`sync` or `asyncio`) return the original receipt. `--json` includes the original proposed value, reviewed expectations, previous setting, outcome, original effective and plan ceilings, recording time and fixed retention deadline. The lookup does not change controls or extend the thirty-day retention window.
+The GET endpoint `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands/{commandID}` requires `apps:read` or `admin` and MFA. Go `GetEventSubscriptionCapacityCommand`, Node `getEventSubscriptionCapacityCommand` and Python `gregale.preview.api.events.get_event_subscription_capacity_command` (`sync` or `asyncio`) return the original receipt. `--json` includes the original proposed value, reviewed expectations, previous setting, outcome, original effective and plan ceilings, recording time and fixed retention deadline. The lookup does not change controls or extend the thirty-day retention window.
 
 A receipt describes the original successful command, even if later commands changed capacity. A 404 means retained evidence is unavailable for the owned target; it does not establish that the command never ran. Inspect current controls separately before deciding whether a new change is needed.
 
@@ -1409,7 +1409,7 @@ gregale event subscription-capacity list APP SUBSCRIPTION_ID --outcome any --lim
 gregale event subscription-capacity list APP SUBSCRIPTION_ID --outcome any --limit 25 --after CURSOR
 ```
 
-The read-only GET collection at `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands` requires `apps:read` or `admin` and MFA. Outcome can be `any`, `applied`, or `unchanged`. The page limit defaults to 25 and accepts 1–100; explicit HTTP zero is invalid. Go `ListEventSubscriptionCapacityCommands`, Node `listEventSubscriptionCapacityCommands`, and Python `faas_sdk.preview.api.events.list_event_subscription_capacity_commands` (`sync` or `asyncio`) expose the same listing. `--json` includes scope, normalized filter, observation time, original receipts, `has_more`, and `next_after` when available. The CLI fetches one page per invocation.
+The read-only GET collection at `/v1/apps/{slug}/event-subscriptions/{subscriptionID}/delivery-control/capacity/commands` requires `apps:read` or `admin` and MFA. Outcome can be `any`, `applied`, or `unchanged`. The page limit defaults to 25 and accepts 1–100; explicit HTTP zero is invalid. Go `ListEventSubscriptionCapacityCommands`, Node `listEventSubscriptionCapacityCommands`, and Python `gregale.preview.api.events.list_event_subscription_capacity_commands` (`sync` or `asyncio`) expose the same listing. `--json` includes scope, normalized filter, observation time, original receipts, `has_more`, and `next_after` when available. The CLI fetches one page per invocation.
 
 Receipts sort newest first by recording time, with command UUID descending as a tie-breaker. Cursors are bound to account, app, subscription and outcome filter; changing page size is allowed. Each page observes current retained evidence, so expiry can remove entries and newer commands above a continuation boundary require refreshing from the first page. An accessible empty history returns an empty array. Recording order does not imply delivery order, and missing evidence does not prove a command never ran. Listing never changes controls or extends receipt retention.
 

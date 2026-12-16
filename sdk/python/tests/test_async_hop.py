@@ -2,14 +2,14 @@ import asyncio
 
 import httpx
 
-from faas_sdk import (
+from gregale import (
     GREGALE_ASYNC_HOP_HEADER,
     GregaleReleaseMiddleware,
     GregaleReleaseTransport,
     current_gregale_async_hop,
     with_gregale_request_context,
 )
-from faas_sdk._transport import AsyncIdempotencyTransport, IdempotencyTransport
+from gregale._transport import AsyncIdempotencyTransport, IdempotencyTransport
 
 
 def _recording_client(seen):
@@ -86,8 +86,8 @@ def test_managed_service_calls_forward_the_hop_and_external_calls_do_not():
 def test_event_publication_forwards_the_delivery_hop():
     import uuid
 
-    from faas_sdk.preview.event_publication import _EventTransport
-    from faas_sdk.preview.pipeline_state import PipelineScope
+    from gregale.preview.event_publication import _EventTransport
+    from gregale.preview.pipeline_state import PipelineScope
 
     seen = []
 

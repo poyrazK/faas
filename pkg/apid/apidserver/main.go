@@ -38,6 +38,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/background"
 	"github.com/onebox-faas/faas/pkg/apid/certexpiry"
 	"github.com/onebox-faas/faas/pkg/apid/credentialkeys"
+	"github.com/onebox-faas/faas/pkg/apid/customeremail"
 	"github.com/onebox-faas/faas/pkg/apid/mcpreadiness"
 	"github.com/onebox-faas/faas/pkg/apid/orgpurge"
 
@@ -807,8 +808,12 @@ func run(ctx context.Context, log *slog.Logger) error {
 		return err
 	}
 	deps.store = func() state.Store {
-		return state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
+		store := state.NewPgStore(pool, state.WithTrafficAppsDomain(cfg.GetAppsDomain(deps.getenv)),
 			state.WithTrafficScopedBindingGuard(scopedBinding), state.WithBackgroundPool(backgroundPool))
+		// Customer-user digest keys are account values only apid opens
+		// (ADR-20261209093623); the sealer reads the seal domains lazily.
+		store.SetSubjectKeySealer(subjectKeySealer{})
+		return store
 	}
 	// The first start of a release that knows the object storage timeline
 	// fence accepts the database's current timeline, so every later backup
@@ -851,6 +856,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// pool; the loops below start staggered so they do not tick together.
 		ctx = state.WithBackgroundWork(ctx)
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runCronActivationWorker(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runJobPrefixLister(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresChangesActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runEventSubscriptionActivationWorker(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runSafeProjectReleaseWorker(ctx) })
@@ -881,6 +887,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 		// ADR 20261110120000: never-verified accounts that hold nothing
 		// are scheduled for deletion 60 days after signup.
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runUnverifiedAccountExpiry(ctx) })
+		// ADR-20261209153953: dead or over-budget keys' sandboxes close.
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runSandboxKeyGuard(ctx) })
 		// ADR-061 amendment 1: a deleted shared organization's slug is
 		// released 30 days after deletion.
 		if purge, ok := srv.store.(state.DeletedOrgPurgeStore); ok {
@@ -929,6 +937,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxScenarios(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runAPISandboxSuites(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runManagedPostgresBindingReconciler(ctx) })
+		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresDatabaseTaskLoginSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPostgresMigrationRehearsals(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runPreviewDatabaseSweep(ctx) })
 		go background.Staggered(ctx, background.StartSpread, func() { srv.runProjectEnvironmentCleanupReconciler(ctx) })
@@ -1103,6 +1112,7 @@ func run(ctx context.Context, log *slog.Logger) error {
 		startFeatureFlagAutoAdvancer(ctx, srv, log)
 		startFeatureFlagLifecycleReconciler(ctx, srv, log)
 		startFlagExperimentReconciler(ctx, srv, log) // ADR 20261115163113
+		startCohortRefresher(ctx, srv, log)          // ADR 20261119102741
 		startAnalyticsArchiver(ctx, srv)             // ADR 20261208165344
 		startPlatformFlagRamps(ctx, srv, log)        // ADR 20261021080640
 		srv.startIssuesMaintenance(ctx)
@@ -1747,6 +1757,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureMailOutbox(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: producer mail outbox: %w", err)
 	}
+	customerEmailClient, err := customeremail.NewFromEnv(deps.getenv)
+	if err != nil {
+		return fmt.Errorf("apid: customer email: %w", err)
+	}
+	srv.customerEmailClient = customerEmailClient
 
 	if err := srv.configureCustomerSupport(ctx, deps.pool, deps.getenv); err != nil {
 		return fmt.Errorf("apid: customer support: %w", err)
@@ -1896,6 +1911,12 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		return fmt.Errorf("apid managed postgres configuration: %w", err)
 	}
 	srv.WithManagedPostgres(managedPostgresService, managedPostgresReconciler, managedPostgresBindings, managedPostgresBindingReconciler, managedPostgresUsageCollector, managedPostgresHealthCollector)
+	if deps.pool != nil && managedPostgresService != nil {
+		if store, err := managedpostgres.NewPostgresStore(deps.pool); err == nil {
+			srv.managedPostgresAwakeClaimer = store
+			srv.managedPostgresNoticeLinker = store
+		}
+	}
 	if srv.postgresRehearsalRollout, err = managedpg.ParseRollout("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS", deps.getenv("FAAS_MANAGED_POSTGRES_REHEARSAL_ACCOUNTS")); err != nil {
 		return fmt.Errorf("apid managed postgres configuration: %w", err)
 	}
@@ -2061,6 +2082,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		log.Info("billing disabled; provider initialization skipped", "provider", provName)
 	}
 	srv.WithBillingProviderName(provName)
+	// The sandbox storage loop starts once the billing provider is attached:
+	// it delivers through the provider's own sandbox_storage_billing_mode
+	// (ADR-20261122132055 §8 amendment 2), and only records while that is off.
+	if b := srv.sandboxStorageBilling; b != nil {
+		b.Sink, _ = srv.billingProvider.(billing.SandboxStorageLineItemSink)
+		go background.Staggered(ctx, background.StartSpread, func() { b.Run(ctx) })
+	}
 
 	// Issue #299 / ADR-038 Phase 3: imagd stores CycloneDX JSON under
 	// sboms/<buildID>.cdx.json and records that storage key in provenance.
@@ -2422,7 +2450,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	if err := srv.configureProductEmail(deps.getenv); err != nil {
 		return fmt.Errorf("apid: configure product email: %w", err)
 	}
-	if srv.productControl.Enabled && srv.productControl.EmailTransport != nil {
+	if srv.productControl.EmailTransport != nil { // each step pauses while no account has Product Control
 		go srv.runProductEmail(ctx)
 	}
 
@@ -2602,6 +2630,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	go srv.runWorkflowReadinessSubscriptionWorker(ctx)
 	go srv.runWorkflowReadinessReminderWorker(ctx)
 	go srv.runSupportAccessSummaries(ctx)
+	go srv.runCustomerEmailNotices(ctx)
 	go srv.runApplicationStandardWorker(ctx)
 	go srv.runMigrationVerificationWorker(ctx)
 	go srv.runMigrationCutoverWorker(ctx)
@@ -3135,12 +3164,18 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 	case err := <-errc:
 		return err
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(stopping), 10*time.Second)
+		var shutdownCtx context.Context
+		var cancel context.CancelFunc
 		select {
 		case <-handedOff:
-			cancel()
 			shutdownCtx, cancel = wire.OldGenerationDrain(stopping, 10*time.Second, endStreams, log)
 		default:
+			// A plain stop (a restart, not a hand-off) ends SSE streams and
+			// long polls at once. Left open, they held Shutdown for its whole
+			// bound while faas-apid.socket queued new connections no one
+			// accepted: an apid restart stalled the public API ~10 s
+			// (2026-12-10, a host-config converge rolled back by the SLO gate).
+			shutdownCtx, cancel = wire.RestartDrain(stopping, 10*time.Second, endStreams)
 		}
 		defer cancel()
 		// Internal gRPC and /metrics stop within the restart grace either

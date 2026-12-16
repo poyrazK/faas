@@ -1,0 +1,32 @@
+---
+# Retire one hand-written systemd drop-in whose settings a role now renders.
+# It refuses while the file sets anything outside the keys the role renders,
+# so a converge never drops a setting silently. Parameters:
+#   hand_dropin         the drop-in's path
+#   hand_dropin_keys    the Environment= keys the role renders in its place
+#   hand_dropin_notify  the handler to notify when the file is removed
+- name: hand drop-in — read {{ hand_dropin }}
+  ansible.builtin.slurp:
+    path: "{{ hand_dropin }}"
+  register: hand_dropin_read
+  failed_when: false
+
+- name: hand drop-in — refuse to drop settings the role does not render ({{ hand_dropin }})
+  vars:
+    hand_dropin_found: >-
+      {{ (hand_dropin_read.content | b64decode)
+         | regex_findall('(?m)^\s*Environment="?([A-Za-z0-9_]+)=') }}
+  ansible.builtin.assert:
+    that:
+      - hand_dropin_found | difference(hand_dropin_keys) | length == 0
+    fail_msg: >-
+      {{ hand_dropin }} sets {{ hand_dropin_found | difference(hand_dropin_keys) | join(', ') }},
+      which the role does not render. Move them to their own drop-in first.
+  when: hand_dropin_read.content is defined
+
+- name: hand drop-in — remove {{ hand_dropin }}
+  ansible.builtin.file:
+    path: "{{ hand_dropin }}"
+    state: absent
+  notify: "{{ hand_dropin_notify }}"
+  when: hand_dropin_read.content is defined
