@@ -1,11 +1,13 @@
 // A Mastra workspace sandbox over a Gregale sandbox session.
 //
-// Mastra's Workspace gives an agent its execute-command tool, preview URLs
-// and file uploads through a WorkspaceSandbox. This provider implements one
-// with the E2B-compatible Gregale client (@gregale/sandbox-e2b): start()
-// creates a session, or reconnects to the one it already has (or the one
-// named by sandboxId); executeCommand runs through bash in the session;
-// stop() pauses a persistent session; destroy() ends the session.
+// Mastra's Workspace gives an agent its execute-command, background-process
+// and computer-use tools, preview URLs and file uploads through a
+// WorkspaceSandbox. This provider implements one with the E2B-compatible
+// Gregale client (@gregale/sandbox-e2b): start() creates a session, or
+// reconnects to the one it already has (or the one named by sandboxId);
+// executeCommand runs through bash in the session; processes are background
+// commands; filesystem is the session's disk; computer drives a desktop
+// session; stop() pauses a persistent session; destroy() ends the session.
 
 import {
   MastraSandbox,
@@ -15,12 +17,17 @@ import {
   type MastraSandboxOptions,
   type ProviderStatus,
   type SandboxFileInput,
+  type SandboxComputer,
   type SandboxInfo,
   type SandboxNetworking,
   type SandboxStartResult,
   type WriteFilesOptions,
 } from '@mastra/core/workspace';
-import { CommandExitError, Sandbox, SandboxNotFoundError, UnsupportedError, type SandboxOpts } from '@gregale/sandbox-e2b';
+import { CommandExitError, Desktop, Sandbox, SandboxNotFoundError, UnsupportedError, type SandboxOpts } from '@gregale/sandbox-e2b';
+import { GregaleComputer } from './computer.js';
+import { GregaleSandboxFilesystem } from './filesystem.js';
+import { GregaleProcessManager } from './processes.js';
+import { shellQuote } from './quote.js';
 import { randomUUID } from 'node:crypto';
 
 export interface GregaleSandboxOptions extends Omit<MastraSandboxOptions, 'processes'> {
@@ -28,8 +35,18 @@ export interface GregaleSandboxOptions extends Omit<MastraSandboxOptions, 'proce
   id?: string;
   /** Reattach to this Gregale session on the first start instead of creating one. */
   sandboxId?: string;
-  /** The session's preset: ubuntu (the default), code-interpreter, desktop, or a template. */
+  /**
+   * The session's preset: ubuntu (the default), code-interpreter, desktop,
+   * or a template. desktop (Pro and Scale) also gives the agent Mastra's
+   * computer-use tools.
+   */
   template?: string;
+  /**
+   * How long a spawned background process may run, in ms, when the spawn
+   * sets no timeout. Gregale ends every command at a limit: 60 s by default,
+   * at most the plan's cap (300 s Hobby, 1,800 s Pro, 3,600 s Scale).
+   */
+  processTimeoutMs?: number;
   /**
    * Options for Sandbox.create and Sandbox.connect: apiKey (GREGALE_API_KEY
    * by default), network, kind, ports, portVisibility, credentials, timeoutMs
@@ -44,11 +61,6 @@ export interface GregaleSandboxOptions extends Omit<MastraSandboxOptions, 'proce
 export const TIMED_OUT_EXIT_CODE = 124;
 
 const DEFAULT_TEMPLATE = 'ubuntu';
-
-/** Quotes one argument for bash. */
-export function shellQuote(arg: string): string {
-  return /^[A-Za-z0-9_\-./=:@%+,]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`;
-}
 
 function definedEnv(env: Record<string, string | undefined> | NodeJS.ProcessEnv | undefined): Record<string, string> {
   const out: Record<string, string> = {};
@@ -67,6 +79,12 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
   readonly provider = 'gregale';
   status: ProviderStatus = 'pending';
   override readonly networking: SandboxNetworking;
+  override readonly processes: GregaleProcessManager;
+  /** The session's disk; pass it as the Workspace's filesystem for Mastra's file tools. */
+  readonly filesystem: GregaleSandboxFilesystem;
+  override readonly computer?: SandboxComputer = undefined;
+  /** A spawned process's default time limit in ms; see GregaleSandboxOptions. */
+  readonly processTimeoutMs?: number;
 
   readonly #template: string;
   readonly #opts: SandboxOpts;
@@ -76,13 +94,28 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
   #createdAt?: Date;
 
   constructor(options: GregaleSandboxOptions = {}) {
-    super({ ...options, name: 'GregaleSandbox' });
+    const processes = new GregaleProcessManager();
+    super({ ...options, name: 'GregaleSandbox', processes });
+    this.processes = processes;
+    this.processTimeoutMs = options.processTimeoutMs;
     this.id = options.id ?? `gregale-${randomUUID()}`;
     this.#template = options.template ?? DEFAULT_TEMPLATE;
     this.#opts = { ...options.sandboxOptions };
     this.#instructions = options.instructions;
     this.#preferredId = options.sandboxId;
     this.networking = { getPortUrl: (port) => this.#portUrl(port) };
+    this.filesystem = new GregaleSandboxFilesystem(this);
+    if (this.#template === 'desktop') {
+      this.computer = new GregaleComputer(async () => {
+        await this.ensureRunning();
+        return this.instance as Desktop;
+      });
+    }
+  }
+
+  /** A desktop session is a Desktop, so computer-use calls reach gregale-desktop. */
+  get #class(): typeof Sandbox {
+    return this.#template === 'desktop' ? Desktop : Sandbox;
   }
 
   /** The Gregale session id once started; persist it to reattach with sandboxId. */
@@ -111,7 +144,7 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
     const existing = own ?? this.#preferredId;
     if (existing) {
       try {
-        this.#sandbox = await Sandbox.connect(existing, this.#opts);
+        this.#sandbox = await this.#class.connect(existing, this.#opts);
         this.#preferredId = undefined;
         this.#createdAt ??= new Date();
         return { outcome: 'connected' };
@@ -120,7 +153,7 @@ export class GregaleSandbox extends MastraSandbox<Sandbox> {
         this.#sandbox = undefined;
       }
     }
-    this.#sandbox = await Sandbox.create(this.#template, this.#opts);
+    this.#sandbox = await this.#class.create(this.#template, this.#opts);
     this.#createdAt = new Date();
     return { outcome: 'created' };
   }

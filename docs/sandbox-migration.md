@@ -110,11 +110,12 @@ import { Agent } from '@mastra/core/agent';
 import { Workspace } from '@mastra/core/workspace';
 import { GregaleSandbox } from '@gregale/mastra-sandbox';
 
-const workspace = new Workspace({ sandbox: new GregaleSandbox({ sandboxOptions: { network: 'registries' } }) });
+const sandbox = new GregaleSandbox({ sandboxOptions: { network: 'registries' } });
+const workspace = new Workspace({ sandbox, filesystem: sandbox.filesystem });
 const agent = new Agent({ name: 'coder', instructions: '…', model, workspace });
 ```
 
-The agent gets Mastra's execute-command tool. Preview URLs come from `networking.getPortUrl`. Mastra's background-process, filesystem and computer-use tools are not available on Gregale yet; use `sandbox.instance`, the `@gregale/sandbox-e2b` session, for those.
+The agent gets Mastra's execute-command, background-process and file tools; with `template: 'desktop'` (Pro and Scale) it also gets the computer-use tools. Preview URLs come from `networking.getPortUrl`. A background process ends at the plan's command time cap like any Gregale command; set `processTimeoutMs` up to that cap for dev servers. `sandbox.instance` is the `@gregale/sandbox-e2b` session for the rest (the browser, checkpoints, forks).
 
 ## Batch create
 
