@@ -312,7 +312,7 @@ func (r *requestTelemetryReceiver) IncrementRequestTelemetry(stream apidpb.Reque
 		defer close(recv)
 		for {
 			// io.EOF (the client half-closed) or a cancelled stream ends it.
-			req, err := stream.Recv()
+			req, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 			if err != nil {
 				return
 			}

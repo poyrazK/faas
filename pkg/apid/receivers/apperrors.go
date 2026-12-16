@@ -119,7 +119,7 @@ func (a *appErrorsReceiver) IncrementAppError(stream apidpb.AppErrors_IncrementA
 		return status.Error(codes.Unavailable, "app_errors disabled by FAAS_APP_ERRORS_ENABLED")
 	}
 	for {
-		req, err := stream.Recv()
+		req, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
 		if err != nil {
 			// io.EOF or context cancel: end of stream.
 			//nolint:nilerr // io.EOF on stream.Recv is the canonical "client half-closed" signal — returning nil closes the stream cleanly without surfacing the EOF as an error.
