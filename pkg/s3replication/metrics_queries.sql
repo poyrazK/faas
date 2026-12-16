@@ -157,7 +157,7 @@ CROSS JOIN LATERAL (
     FROM object_replication_source_audits a
     JOIN object_replication_source_audit_findings f ON f.audit_id=a.id AND f.code='gap'
     WHERE a.policy_id=p.id AND a.completed_at IS NOT NULL
-      AND (b.completed_at IS NULL OR a.started_at>=b.completed_at)
+      AND (b.completed_at IS NULL OR c.started_at<b.completed_at OR a.started_at>=b.completed_at)
       AND NOT EXISTS (
           SELECT 1 FROM object_replication_source_audits newer
           WHERE newer.policy_id=a.policy_id AND newer.completed_at IS NOT NULL
