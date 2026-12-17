@@ -461,6 +461,19 @@ func verifyRehearsedRestoreSwitch(t *testing.T, f switchFixture, switchID, runID
 		out.Check.CurrentTarget != api.RestoreSwitchCurrentTargetMatched {
 		t.Fatalf("current target did not qualify: %+v", out.Check)
 	}
+	const runtimeKey = "RECOVERY_PROBE_MODE"
+	const runtimeValue = "updated-without-a-deploy"
+	if err := store.UpsertAppEnv(ctx, accountID, appID, runtimeKey, runtimeValue); err != nil {
+		t.Fatal(err)
+	}
+	if out := readStatus(1, currentGate); out.Check == nil || out.Check.Passed ||
+		out.Check.Code != "restore_switch_target_changed" || out.Check.CurrentTarget != api.RestoreSwitchCurrentTargetChanged ||
+		out.LastPass == nil || out.LastPass.AttemptID != passed.AttemptID {
+		t.Fatalf("runtime configuration changed without invalidating current proof: %+v", out)
+	}
+	if err := store.DeleteAppEnv(ctx, accountID, appID, runtimeKey); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := bindings.Delete(ctx, accountID, bound.ID); err != nil {
 		t.Fatal(err)
 	}

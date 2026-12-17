@@ -1090,10 +1090,11 @@ gregale postgres drill schedule set orders --every 24h \
 gregale postgres drill schedule status orders --json
 ```
 
-The `set` command replaces the schedule configuration. Include the manifest
-again if you use `set` to edit the cadence or table check. Status shows
-`check_names` and `last_scheduled_attempt` for the current revision and source
-data, with the same named verdicts as the on-demand drill.
+Omit `--checks` to preserve the saved row checks when using `set` to edit
+the cadence or table check. To review a cadence change or replace saved
+checks, use `schedule update`. Status shows `check_names` and
+`last_scheduled_attempt` for the current revision and source data, with
+the same named verdicts as the on-demand drill.
 
 #### Change the cadence of an active schedule
 

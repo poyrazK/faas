@@ -284,6 +284,7 @@ func (s *server) requireCurrentRestoreSwitchTarget(ctx context.Context, app stat
 
 type restoreSwitchVerificationTarget struct {
 	DeploymentID, ConfigurationHash, WorkloadConfigHash string
+	RuntimeConfigFingerprint                            string
 	WorkloadRevision                                    int64
 	Binding                                             managedpostgres.AppBindingInventory
 }
@@ -362,8 +363,16 @@ func (s *server) observeRestoreSwitchVerificationTarget(ctx context.Context, app
 		string(bound.Access) != runtime.Access {
 		return out, bindingChanged
 	}
+	snapshot, err := s.store.RuntimeAppValuesForDeployment(ctx, sw.AccountID, app.ID, dep.ID)
+	if err != nil {
+		return out, api.ErrCapacity("could not read the serving deployment's runtime configuration")
+	}
+	fence, err := state.NewRuntimeAppConfigFence(snapshot)
+	if err != nil {
+		return out, api.ErrCapacity("could not confirm the serving deployment's runtime configuration")
+	}
 	return restoreSwitchVerificationTarget{
 		DeploymentID: dep.ID, ConfigurationHash: review.ConfigurationHash, WorkloadConfigHash: review.WorkloadConfigHash,
-		WorkloadRevision: review.WorkloadRevision, Binding: runtime,
+		RuntimeConfigFingerprint: fence.Fingerprint, WorkloadRevision: review.WorkloadRevision, Binding: runtime,
 	}, nil
 }

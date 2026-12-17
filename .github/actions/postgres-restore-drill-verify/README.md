@@ -61,6 +61,8 @@ number when a workflow is rerun. [GitHub retry behavior](https://docs.github.com
 A drill that finished with a failed verdict keeps its original receipt.
 Review the failure, resume any pending requests, and start a new workflow
 run with the reviewed plan and policy if fresh evidence is still missing.
+If a completed drill is stale, start a new workflow run to request a fresh
+drill. The existing request key still identifies the completed run.
 
 Each attempt that reaches the upload step saves its report and checkpoints
 as `postgres-drill-checkpoint-<review-hash>-<attempt>`. If the download fails or the

@@ -248,6 +248,9 @@ function batchReport(result, directory, review, context) {
     if (databases.some(row => row.resumable)) nextAction = 'Rerun this job to resume any pending requests. ' + nextAction;
   } else if (context.recoveryOnly) {
     nextAction = 'Read-only recovery submitted zero admissions. Retry unavailable reads or start a new reviewed workflow run if fresh evidence is still missing.';
+  } else if (databases.some(row => row.code === 'restore_drill_evidence_stale' && row.request_id && !row.resumable)) {
+    nextAction = 'A completed drill is stale. Start a new workflow run with the reviewed plan and policy to request fresh evidence.';
+    if (databases.some(row => row.resumable)) nextAction = 'Rerun this job to resume any pending requests. ' + nextAction;
   }
   return {
     status, code, passed, admissions_attempted: value.admissions_attempted, max_new_drills: context.maxNewDrills, databases,

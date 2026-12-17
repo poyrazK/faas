@@ -170,6 +170,32 @@ test('a terminal drill failure directs the operator to a new reviewed workflow r
   assert.equal(readRemote().admitted, 1);
 });
 
+test('a completed stale drill directs the operator to a new workflow and does not spend an admission on retry', t => {
+  const { runner, readRemote } = fixture(t);
+  let checkpoint;
+  for (const attempt of [1, 2]) {
+    const runProducer = runner(attempt);
+    const prepared = runProducer(verifyScript, ['prepare']);
+    assert.equal(prepared.exit, 0, prepared.stderr);
+    const directory = prepared.outputs['work-directory'];
+    if (checkpoint) cpSync(checkpoint, join(directory, 'previous'), { recursive: true });
+    const stale = runProducer(verifyScript, ['verify'], {
+      GREG_VERIFY_DIRECTORY: directory, GREG_CHECKPOINT_DOWNLOAD: checkpoint ? 'success' : '',
+      INPUT_API_KEY: verifyKey, FIXTURE_TERMINAL_STALE: 'true',
+    });
+    assert.equal(stale.exit, 1, stale.stderr);
+    assert.equal(stale.report.admissions_attempted, attempt === 1 ? 1 : 0);
+    assert.equal(stale.report.databases[0].code, 'restore_drill_evidence_stale');
+    assert.equal(stale.report.databases[0].request_id, request);
+    assert.equal(stale.report.databases[0].resumable, undefined);
+    assert.match(stale.report.next_action, /start a new workflow run with the reviewed plan and policy/i);
+    assert.doesNotMatch(stale.report.next_action, /rerun this job/i);
+    checkpoint = stale.outputs['checkpoint-directory'];
+  }
+  assert.deepEqual(readRemote().requests, [request]);
+  assert.equal(readRemote().admitted, 1);
+});
+
 test('artifact names distinguish reviews, explicit keys and attempts', t => {
   const { runner } = fixture(t);
   const defaultReview = runner(1)(verifyScript, ['prepare']);

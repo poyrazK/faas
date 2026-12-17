@@ -57,6 +57,8 @@ function verify() {
   assert.equal(env.GREGALE_TOKEN, env.FIXTURE_VERIFY_KEY);
   assert.equal(limit, recoveryOnly ? 0 : 1);
   const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : null;
+  const terminalStale = env.FIXTURE_TERMINAL_STALE === 'true';
+  const admissionNeeded = !recoveryOnly && !(terminalStale && saved);
   remote.calls++;
   if (recoveryOnly) {
     remote.lookups.push(key);
@@ -69,13 +71,13 @@ function verify() {
       assert.equal(saved.request_id, request);
       assert.equal(key, remote.key);
     }
-    remote.requests.push(saved?.request_id ?? request);
+    if (admissionNeeded) remote.requests.push(saved?.request_id ?? request);
   }
   const terminalFailure = env.FIXTURE_TERMINAL_FAILURE === 'true';
-  const passed = !terminalFailure && (recoveryOnly ? remote.key === key && remote.admitted === 1 : Boolean(saved));
-  const status = terminalFailure ? 'failed' : passed ? 'passed' : recoveryOnly ? 'blocked' : 'interrupted';
-  const code = terminalFailure ? 'restore_drill_verify_run_failed' : passed ? 'restore_drill_schedule_verified' :
-    recoveryOnly ? 'restore_drill_recovery_run_missing' : 'fixture_admission_response_lost';
+  const passed = !terminalFailure && !terminalStale && (recoveryOnly ? remote.key === key && remote.admitted === 1 : Boolean(saved));
+  const status = terminalFailure ? 'failed' : passed ? 'passed' : recoveryOnly || terminalStale ? 'blocked' : 'interrupted';
+  const code = terminalFailure ? 'restore_drill_verify_run_failed' : terminalStale ? 'restore_drill_evidence_stale' :
+    passed ? 'restore_drill_schedule_verified' : recoveryOnly ? 'restore_drill_recovery_run_missing' : 'fixture_admission_response_lost';
   if (passed) remote.completed = true;
   writeJSON(env.FIXTURE_REMOTE, remote);
   if (!recoveryOnly || passed) {
@@ -87,13 +89,14 @@ function verify() {
   }
   const row = {
     database_id: database, schedule_revision: revision, receipt_path: file, status, passed, code,
-    request_id: request, run_id: run, run_origin: recoveryOnly ? 'recovered' : passed ? 'resumed' : 'started', resumable: !terminalFailure && !passed,
+    request_id: request, run_id: run, run_origin: recoveryOnly ? 'recovered' : saved ? 'resumed' : 'started',
+    resumable: !terminalFailure && !terminalStale && !passed,
     detail: env.FIXTURE_VERIFY_KEY,
   };
   console.log(JSON.stringify({
     schema_version: 1, organization: 'acme', passed,
     status: passed ? 'passed' : 'blocked', code: passed ? 'restore_drill_policy_verified' : 'restore_drill_policy_verification_incomplete',
-    admissions_attempted: recoveryOnly ? 0 : 1, max_new_drills: recoveryOnly ? 0 : 1, databases: [row],
+    admissions_attempted: admissionNeeded ? 1 : 0, max_new_drills: recoveryOnly ? 0 : 1, databases: [row],
   }));
   process.exitCode = passed ? 0 : 1;
 }
