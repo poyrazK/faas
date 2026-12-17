@@ -2,6 +2,7 @@ package state
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -29,7 +30,13 @@ type platformEventEnvelope struct {
 // appends the event.published row the fanout routes, in the caller's
 // mutation. Callers hold m.mu.
 func (m *MemStore) publishPlatformEventLocked(accountID, source, typ, environmentID, producer string, data any, now time.Time) error {
-	payload, err := json.Marshal(platformEventEnvelope{SpecVersion: "1.0", ID: uuid.NewString(),
+	return m.publishPlatformEventIDLocked(uuid.NewString(), accountID, source, typ, environmentID, producer, data, now)
+}
+
+// publishPlatformEventIDLocked is publishPlatformEventLocked with the
+// event's ID chosen by the caller.
+func (m *MemStore) publishPlatformEventIDLocked(id, accountID, source, typ, environmentID, producer string, data any, now time.Time) error {
+	payload, err := json.Marshal(platformEventEnvelope{SpecVersion: "1.0", ID: id,
 		Source: source, Type: typ, Time: now.UTC(), DataContentType: "application/json",
 		AccountID: accountID, Producer: producer, EnvironmentID: environmentID, Data: data})
 	if err != nil {
@@ -68,6 +75,41 @@ func (m *MemStore) publishAppPlatformEventLocked(accountID, appID, source, typ s
 	_ = m.publishPlatformEventLocked(accountID, source, typ, "", eventcontract.AppProducer(appID), data, now)
 }
 
+// publishProductEventLocked mirrors publish_product_event
+// (ADR-20261217075549): the gregale.product bus event, and a delivery for
+// each enabled webhook of the product app that names typ, sharing the
+// event's ID. Null fields are dropped, as jsonb_strip_nulls does.
+func (m *MemStore) publishProductEventLocked(account, app, typ string, data map[string]any, now time.Time) {
+	for k, v := range data {
+		if v == nil {
+			delete(data, k)
+		}
+	}
+	eventID := uuid.NewString()
+	// A failure here is the trigger's error; the MemStore mutation has no
+	// transaction to abort, so the event is skipped.
+	if err := m.publishPlatformEventIDLocked(eventID, account, api.ProductEventSource, typ, "", eventcontract.AppProducer(app), data, now); err != nil {
+		return
+	}
+	payload, err := json.Marshal(data)
+	if err != nil {
+		return
+	}
+	at := now.UTC()
+	for _, hook := range m.appWebhooks {
+		if hook.Scope != AppWebhookScopeApp || !hook.Enabled || !sameMemUUID(hook.AccountID, account) ||
+			!sameMemUUID(hook.AppID, app) || !slices.Contains(hook.EventFilter, typ) {
+			continue
+		}
+		id := newID()
+		m.appWebhookDeliveries[id] = AppWebhookDelivery{
+			ID: id, WebhookID: hook.ID, AppID: hook.AppID, AccountID: hook.AccountID, SourceEventID: eventID,
+			Event: typ, Payload: append([]byte(nil), payload...),
+			Status: AppWebhookDeliveryPending, NextAttemptAt: at, CreatedAt: at, UpdatedAt: at,
+		}
+	}
+}
+
 // publishProductCustomerEventsLocked mirrors the
 // product_control_customers_platform_events trigger. prior is nil for a new
 // customer.
@@ -77,7 +119,7 @@ func (m *MemStore) publishProductCustomerEventsLocked(account, app string, prior
 		for k, v := range extra {
 			data[k] = v
 		}
-		m.publishAppPlatformEventLocked(account, app, api.ProductEventSource, typ, data, now)
+		m.publishProductEventLocked(account, app, typ, data, now)
 	}
 	if prior == nil {
 		publish(api.ProductEventCustomerCreated, map[string]any{"plan": after.Plan, "revision": after.Revision, "trial": after.TrialEndsAt != nil})
@@ -123,7 +165,7 @@ func (m *MemStore) publishProductOverdueEventLocked(hold ProductOverdueHold, pla
 			return
 		}
 	}
-	m.publishAppPlatformEventLocked(hold.AccountID, hold.AppID, api.ProductEventSource, typ, data, now)
+	m.publishProductEventLocked(hold.AccountID, hold.AppID, typ, data, now)
 }
 
 // jobRunTerminal reports a job run's terminal aggregate statuses.

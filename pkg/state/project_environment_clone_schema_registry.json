@@ -17548,6 +17548,26 @@
     "kind": "operational"
   },
   {
+    "table": "product_control_cap_notices",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "customer_key_id",
+      "feature",
+      "id",
+      "kind",
+      "limit_value",
+      "period",
+      "tenant_id"
+    ],
+    "kind": "customer_data",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "product_control_customer_changes",
     "columns": [
       "account_id",
