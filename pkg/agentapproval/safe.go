@@ -76,6 +76,8 @@ var safePrefixes = []string{
 // drains, realtime endpoints, listeners, network and auth policy), renames,
 // parking and waking, scaling, members and secrets are not here: they ask.
 var safe = map[string]bool{
+	"POST /v1/first-git-previews/status":                 true,
+	"POST /v1/first-git-previews/verify":                 true,
 	"POST /v1/apps":                                      true,
 	"POST /v1/orgs/{}/apps":                              true,
 	"POST /v1/projects":                                  true,

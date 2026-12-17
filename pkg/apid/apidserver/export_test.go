@@ -2974,14 +2974,17 @@ const StatusAPIAvailabilityQuery = statusAPIAvailabilityQuery
 // Claim exposes the claimable-deploys service (ADR-20261124080000).
 func (r *server) Claim() *claim.Service { return &r.claim }
 
-// StageSourceDeploymentManifest exposes the source deploy manifest staging
-// (ADR-20261124090000 amendment 1 applies access there).
+// StageSourceDeploymentManifest exposes source deploy manifest staging.
 func (r *server) StageSourceDeploymentManifest(p0 *http.Request, p1 state.Account, p2 state.App, p3 *gregalemanifest.Manifest, p4 state.Deployment, p5 bool) (sourceRefManifestStaged, *api.Problem) {
 	return r.stageSourceDeploymentManifest(p0, p1, p2, p3, p4, p5)
 }
 
 // SourceRefManifestStaged is the staged manifest a rollback undoes.
 type SourceRefManifestStaged = sourceRefManifestStaged
+
+func (staged sourceRefManifestStaged) BuildContext(ctx context.Context) context.Context {
+	return staged.buildContext(ctx)
+}
 
 // PlanWorkloadReleaseCommand exposes the dry-run's release command for a
 // project workload, read from the scan directory.
