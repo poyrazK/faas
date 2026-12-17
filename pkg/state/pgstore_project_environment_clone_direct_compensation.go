@@ -73,7 +73,10 @@ const (
 	CloneFailureCronLimit = "cron_limit_exceeded"
 	// The account or provider refused a target database restore outright
 	// (ADR-20261024224230 amendment 2026-12-16): a database quota, closed
-	// provisioning, or a backend that cannot restore this source.
+	// provisioning, or a backend that cannot restore this source. This
+	// release only recognises them as direct failures, so an apid of the
+	// next release can record them while this one still compensates its
+	// clones; it keeps recording target_database_failed itself.
 	CloneFailureDatabaseQuota        = "managed_postgres_quota_exceeded"
 	CloneFailureDatabaseProvisioning = "managed_postgres_provisioning_closed"
 	CloneFailureDatabaseUnsupported  = "managed_postgres_restore_unsupported"
