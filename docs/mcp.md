@@ -11079,10 +11079,10 @@ as the project schedule preview.
 
 `gregale_plan_project_postgres_backup_schedule_change` prepares an expiring plan
 for an exact daily UTC start. Pass `project`, `database`, `daily_at_utc`, and
-optional `minimum_headroom_seconds`. The tool requires PostgreSQL management
-and storage access and checks consent for the affected workloads and backup
-bucket app. Share the time, impact, and plan ID for review. The operator applies
-the reviewed ID through the CLI or API.
+optional `minimum_headroom_seconds`. Saving the plan requires a write-enabled
+connection, PostgreSQL management and storage access, and consent for the
+affected workloads and backup bucket app. Share the time, impact, and plan ID
+for review. The operator applies the reviewed ID through the CLI or API.
 
 `gregale_list_project_postgres_backup_schedule_history` lists applied changes
 for one `project` and `database`. It reports the previous and new UTC times,

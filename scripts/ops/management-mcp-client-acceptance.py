@@ -1545,20 +1545,23 @@ def remote_fixture_acceptance(args):
 def fixture_write_tools(inventory):
     """Check the imported annotations and load the full write-enabled reference catalog."""
     path = Path(__file__).resolve().parents[2] / "pkg/mcpmanagement/testdata/write_tools.txt"
-    forbidden = set(path.read_text().splitlines())
-    if not forbidden or any(not name.startswith("gregale_") for name in forbidden):
+    write_tools = set(path.read_text().splitlines())
+    if not write_tools or any(not name.startswith("gregale_") for name in write_tools):
         raise RuntimeError("Invalid write inventory from TestManagementWriteToolInventory")
     tools = inventory.values() if isinstance(inventory, dict) else inventory
     for tool in tools:
         if (tool.get("annotations") or {}).get("readOnlyHint") is not True:
             raise RuntimeError("Fixture tool is missing the read-only annotation: " + tool["name"])
-    return forbidden
+    return write_tools
 
 
-def check_tool_inventory(rpc, thread_id, names, required, forbidden=()):
+def check_tool_inventory(rpc, thread_id, names, required, write_tools=()):
     """Resolve deferred tools by exact name without calling a write tool."""
     missing = required - names
-    if set(forbidden) & names:
+    # Local provisioning registers "domains show" under the same name as
+    # "domains verify". Still preview it and require the read-only hint.
+    forbidden = set(write_tools) - {"gregale_check_domain"}
+    if forbidden & names:
         raise RuntimeError("Fixture exposed write tools without opt-in")
     if "gregale_find_tools" not in names:
         if missing:
@@ -1573,14 +1576,14 @@ def check_tool_inventory(rpc, thread_id, names, required, forbidden=()):
         value = result.get("structuredContent")
         if result.get("isError") or not isinstance(value, dict) or not isinstance(value.get("tools"), list):
             raise RuntimeError("Codex tool discovery failed for " + name)
-        if forbidden and any(tool.get("read_only") is not True or tool.get("name") in forbidden
-                             for tool in value["tools"]):
+        if write_tools and any(
+            tool.get("read_only") is not True or tool.get("name") in forbidden for tool in value["tools"]
+        ):
             raise RuntimeError("Fixture exposed a write or unclassified tool while discovering " + name)
         return next((tool for tool in value["tools"] if tool.get("name") == name), None)
 
-    for name in sorted(forbidden):
-        if find(name, True) is not None:
-            raise RuntimeError("Fixture exposed deferred write tool " + name)
+    for name in sorted(write_tools):
+        find(name, True)
     for name in sorted(missing):
         tool = find(name, False)
         if not tool or tool.get("listed") is not True:
@@ -1747,11 +1750,11 @@ def main():
                     raise RuntimeError("Codex could not discover Gregale MCP tools")
                 inventory = server["tools"]
                 names = set(inventory) if isinstance(inventory, dict) else {tool["name"] for tool in inventory}
-                forbidden = fixture_write_tools(inventory) if args.fixture else ()
+                write_tools = fixture_write_tools(inventory) if args.fixture else ()
                 if args.check_core:
                     check_core_catalog(inventory, args.check_core == "upload")
                     if args.fixture:
-                        check_tool_inventory(rpc, thread_id, names, set(), forbidden)
+                        check_tool_inventory(rpc, thread_id, names, set(), write_tools)
                     evidence = check_core_reads(rpc, thread_id, names, args.fixture)
                     if args.fixture and (FixtureAPI.calls < 2 or FixtureAPI.mutations):
                         raise RuntimeError("Unexpected core fixture activity")
@@ -1762,7 +1765,7 @@ def main():
                 required = {"gregale_get_route_budgets", "gregale_plan_route_budgets", "gregale_preflight", "gregale_watch_rollout", "gregale_context", "gregale_list_apps", "gregale_plan_deploy", "gregale_plan_source_deploy", "gregale_plan_workload_rollout", "gregale_plan_service_abort", "gregale_get_rollout", "gregale_plan_rollback", "gregale_wait_deployment", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_plan_environment_rollback"}
                 if args.fixture:
                     required.update({"gregale_get_routes", "gregale_get_operational_summary"})
-                deferred = check_tool_inventory(rpc, thread_id, names, required, forbidden)
+                deferred = check_tool_inventory(rpc, thread_id, names, required, write_tools)
                 for tool in ["gregale_context", "gregale_list_apps"]:
                     result = rpc.request("mcpServer/tool/call", {"threadId": thread_id, "server": "gregale", "tool": tool, "arguments": {}})
                     if result.get("isError"):

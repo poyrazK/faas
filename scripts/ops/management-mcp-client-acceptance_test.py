@@ -13,7 +13,7 @@ class DeferredDiscoveryTest(unittest.TestCase):
     def setUp(self):
         self.names = {"gregale_context", "gregale_find_tools"}
         self.required = {"gregale_context", "gregale_preflight"}
-        self.forbidden = {"gregale_apply_deploy"}
+        self.write_tools = {"gregale_apply_deploy"}
         self.calls = []
         self.match = {"name": "gregale_preflight", "listed": True, "read_only": True}
         self.matches = {}
@@ -26,7 +26,7 @@ class DeferredDiscoveryTest(unittest.TestCase):
         return {"structuredContent": {"tools": [match]}}
 
     def check(self):
-        return client.check_tool_inventory(self, "thread", self.names, self.required, self.forbidden)
+        return client.check_tool_inventory(self, "thread", self.names, self.required, self.write_tools)
 
     def test_exact_discovery_and_preview_only_write_check(self):
         self.assertEqual(self.check(), 1)
@@ -54,9 +54,9 @@ class DeferredDiscoveryTest(unittest.TestCase):
 
     def test_reference_catalog_rejects_listed_and_deferred_writes(self):
         inventory = [{"name": name, "annotations": {"readOnlyHint": True}} for name in self.names]
-        self.forbidden = client.fixture_write_tools(inventory)
+        self.write_tools = client.fixture_write_tools(inventory)
         self.assertTrue({"gregale_apply_operation", "gregale_apply_env_change", "gregale_apply_route_budgets",
-                         "gregale_start_job", "gregale_kill_flag"} <= self.forbidden)
+                         "gregale_start_job", "gregale_kill_flag"} <= self.write_tools)
         self.names.add("gregale_apply_operation")
         with self.assertRaises(RuntimeError):
             self.check()
@@ -69,10 +69,30 @@ class DeferredDiscoveryTest(unittest.TestCase):
         self.assertEqual(self.calls[-1]["query"], "gregale_apply_operation")
         self.assertTrue(all(call["preview"] for call in self.calls))
 
-    def test_full_fixture_previews_the_entire_write_catalog(self):
-        self.forbidden = client.fixture_write_tools([])
+    def test_domain_check_requires_read_only_in_both_catalogs(self):
+        name = "gregale_check_domain"
+        self.write_tools = client.fixture_write_tools([])
+        self.assertIn(name, self.write_tools)
+        self.matches[name] = {"name": name, "read_only": True, "listed": False}
         self.assertEqual(self.check(), 1)
-        self.assertEqual([c["query"] for c in self.calls if c["preview"]], sorted(self.forbidden))
+        self.assertTrue(any(call["query"] == name and call["preview"] for call in self.calls))
+        self.matches[name]["read_only"] = False
+        with self.assertRaises(RuntimeError):
+            self.check()
+
+        self.names.remove("gregale_find_tools")
+        self.names.update(self.required | {name})
+        tool = {"name": name, "annotations": {"readOnlyHint": True}}
+        self.write_tools = client.fixture_write_tools([tool])
+        self.assertEqual(self.check(), 0)
+        tool["annotations"]["readOnlyHint"] = False
+        with self.assertRaises(RuntimeError):
+            client.fixture_write_tools([tool])
+
+    def test_full_fixture_previews_the_entire_write_catalog(self):
+        self.write_tools = client.fixture_write_tools([])
+        self.assertEqual(self.check(), 1)
+        self.assertEqual([c["query"] for c in self.calls if c["preview"]], sorted(self.write_tools))
 
     def test_static_catalog_still_requires_all_tools(self):
         self.names.remove("gregale_find_tools")
@@ -80,7 +100,7 @@ class DeferredDiscoveryTest(unittest.TestCase):
             self.check()
         self.names.update(self.required)
         self.assertEqual(self.check(), 0)
-        self.names.update(self.forbidden)
+        self.names.update(self.write_tools)
         with self.assertRaises(RuntimeError):
             self.check()
         self.assertEqual(self.calls, [])

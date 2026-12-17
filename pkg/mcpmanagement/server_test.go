@@ -164,20 +164,18 @@ func TestManagementMCPJourney(t *testing.T) {
 			}
 			names := toolNamesOf(catalog.Tools)
 			for _, required := range []string{"gregale_context", "gregale_list_apps", "gregale_get_app", "gregale_list_deployments",
-				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", "gregale_get_release_review", "gregale_get_data_agent_activity", incidentRepairStatusTool, "gregale_get_sandbox_job", listPostgresRecoveryTool} {
+				"gregale_get_deployment", "gregale_get_metrics", "gregale_get_logs", "gregale_get_release_review", "gregale_get_data_agent_activity", incidentRepairStatusTool, "gregale_get_sandbox_job", listPostgresRecoveryTool, projectBackupScheduleImpactTool, projectBackupScheduleRecoveryTool} {
 				if !slices.Contains(names, required) {
 					t.Errorf("read-only catalog is missing %s", required)
 				}
 			}
-			for _, forbidden := range []string{"gregale_apply_deploy", "gregale_promote_deployment", productionPromotionVerifyTool, "gregale_start_sandbox_job"} {
+			for _, forbidden := range []string{"gregale_apply_deploy", "gregale_promote_deployment", productionPromotionVerifyTool, "gregale_start_sandbox_job", projectBackupScheduleChangePlanTool} {
 				if slices.Contains(names, forbidden) {
 					t.Errorf("read-only catalog exposes %s", forbidden)
 				}
 			}
 			for _, tool := range catalog.Tools {
-				// Preparing a schedule change records a plan for human review.
-				readOnly := tool.Name != projectBackupScheduleChangePlanTool
-				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != readOnly || tool.InputSchema == nil || tool.OutputSchema == nil {
+				if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.InputSchema == nil || tool.OutputSchema == nil {
 					t.Errorf("tool has incorrect read-only annotation or missing schema: %s", tool.Name)
 				}
 			}
