@@ -53,6 +53,17 @@
     "kind": "account_identity"
   },
   {
+    "table": "api_consumer_member_admissions",
+    "columns": [
+      "account_id",
+      "consumer_id",
+      "member_id",
+      "month_start",
+      "month_used"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "api_consumer_member_usage_days",
     "columns": [
       "account_id",
