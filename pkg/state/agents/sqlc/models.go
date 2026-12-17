@@ -649,6 +649,13 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxRunningBillingNotice struct {
+	AccountID pgtype.UUID
+	LiveDate  pgtype.Date
+	MailID    pgtype.UUID
+	SentAt    pgtype.Timestamptz
+}
+
 type SandboxRunningShadowUsage struct {
 	AccountID pgtype.UUID
 	Month     pgtype.Date

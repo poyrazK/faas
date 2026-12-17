@@ -2778,6 +2778,11 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		}()
 	}
 
+	// The side gRPC servers below end their long-lived streams
+	// (gateways' app-error and telemetry streams, realtime feeds) when apid
+	// stops, so GracefulStop does not wait out its grace for them.
+	sideDrain := wire.NewStreamDrain()
+
 	// Wave 0 PR-C / ADR-047: stateless-advisory gRPC listener. vmmd
 	// dials /run/faas/apid.sock to forward fanotify batches from
 	// guest-init. Empty FAAS_APID_ADVISORY_SOCK disables (matches the
@@ -2815,7 +2820,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("advisory", advisoryTLS)
 		}
-		advisorySrv, advisoryLis, err = runAdvisoryServer(ctx, sock, advisoryTLS, srv.store, srv.audit, srv.notif, log, srv.ops)
+		advisorySrv, advisoryLis, err = runAdvisoryServer(ctx, sideDrain, sock, advisoryTLS, srv.store, srv.audit, srv.notif, log, srv.ops)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: advisory listen %q: %w", sock, err)
@@ -2859,7 +2864,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if deps.captureDialTLS != nil {
 			deps.captureDialTLS("bridge", bridgeTLS)
 		}
-		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration)
+		bridgeSrv, bridgeLis, err = runGithubdBridgeServer(ctx, sideDrain, sock, bridgeTLS, srv.store, srv.notif, log, srv.ops, spoolRoot(), resolveGithubdStagingRoot(deps.getenv), srv.agentStepsAllowed, srv.releasePhaseOff, srv.applyBridgeSourceSettings, srv.prepareBridgePostgresChanges, srv.prepareBuildPreviewDatabases, srv.deliverGitHubSubscriptions, srv, srv.trackPostgresMigrationPR, srv, srv.preparePreviewConfiguration)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: githubd bridge listen %q: %w", sock, err)
@@ -3023,7 +3028,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return fmt.Errorf("apid: app errors TLS: %w", tlsErr)
 		}
 		appErrRotator.Set(appErrTLS)
-		appErrSrv, appErrLis, err = runAppErrorsServer(ctx, appErrTarget, appErrTLS, srv.store, srv.ops, sharedLimiter, spans, log, true, ingest, guestSpans, runtimeLogs, srv.realtime.RegisterRealtimePush, realtimeAccessFeed, srv.realtime.Owner)
+		appErrSrv, appErrLis, err = runAppErrorsServer(ctx, sideDrain, appErrTarget, appErrTLS, srv.store, srv.ops, sharedLimiter, spans, log, true, ingest, guestSpans, runtimeLogs, srv.realtime.RegisterRealtimePush, realtimeAccessFeed, srv.realtime.Owner)
 		if err != nil {
 			_ = l.Close()
 			return fmt.Errorf("apid: app errors server: %w", err)
@@ -3088,7 +3093,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 			return fmt.Errorf("apid: consumer usage TLS: %w", tlsErr)
 		}
 		var listenErr error
-		appErrSrv, appErrLis, listenErr = runAppErrorsServer(ctx, target, usageTLS, srv.store, srv.ops, sharedLimiter, spans, log, false, ingest, guestSpans, runtimeLogs, srv.realtime.RegisterRealtimePush, realtimeAccessFeed, srv.realtime.Owner)
+		appErrSrv, appErrLis, listenErr = runAppErrorsServer(ctx, sideDrain, target, usageTLS, srv.store, srv.ops, sharedLimiter, spans, log, false, ingest, guestSpans, runtimeLogs, srv.realtime.RegisterRealtimePush, realtimeAccessFeed, srv.realtime.Owner)
 		if listenErr != nil {
 			return fmt.Errorf("apid: consumer usage server: %w", listenErr)
 		}
@@ -3131,7 +3136,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		if isUnixSocketPath(swTarget) {
 			var swLis net.Listener
 			var listenErr error
-			spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
+			spansWriterSrv, swLis, listenErr = runSpansWriterServer(ctx, sideDrain, swTarget, srv.store, srv.ops, log, spans.limiter, guestSpans, runtimeLogs)
 			if listenErr != nil {
 				_ = l.Close()
 				return fmt.Errorf("apid: otel spans writer server: %w", listenErr)
@@ -3209,7 +3214,7 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 		sideStopped := make(chan struct{})
 		go func() {
 			defer close(sideStopped)
-			stopAPIDSideServers(stopping, metricsSrv, advisorySrv, bridgeSrv, appErrSrv, spansWriterSrv)
+			stopAPIDSideServers(stopping, sideDrain, metricsSrv, advisorySrv, bridgeSrv, appErrSrv, spansWriterSrv)
 		}()
 		//nolint:contextcheck // shutdown context must outlive request ctx; detached from caller per net/http contract.
 		_ = httpDrain.Shutdown(shutdownCtx, httpSrv)
@@ -3230,7 +3235,13 @@ func runWithDeps(ctx context.Context, log *slog.Logger, deps runDeps) error {
 // restart grace. GracefulStop lets in-flight RPCs (an advisory's audit row, a
 // bridge EnqueueBuild's deployment and build rows) finish; a stream still
 // open at the grace is closed and its client reconnects.
-func stopAPIDSideServers(stopping context.Context, metricsSrv *http.Server, grpcServers ...*grpc.Server) {
+func stopAPIDSideServers(stopping context.Context, drain *wire.StreamDrain, metricsSrv *http.Server, grpcServers ...*grpc.Server) {
+	// End the side servers' streams first: gatewayd and vmmd hold app-error
+	// and telemetry streams open for as long as they run, and GracefulStop
+	// waited out its whole 10 s for them on every apid restart (2026-12-17).
+	if drain != nil {
+		drain.Begin()
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(stopping), 10*time.Second)
 	defer cancel()
 	var wg sync.WaitGroup
@@ -3554,7 +3565,7 @@ func loadHostHMACKey(path string) ([]byte, error) {
 // Returns the server (caller calls Serve) and the listener. Errors
 // here are fatal — without the advisory listener vmmd has no way to
 // forward fanotify batches and the audit loop is silently broken.
-func runAdvisoryServer(ctx context.Context, target string, tlsCfg *tls.Config, store state.Store, audit *auditor, notif Notifier, log *slog.Logger, ops *wire.OpsMetrics) (*grpc.Server, net.Listener, error) {
+func runAdvisoryServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store state.Store, audit *auditor, notif Notifier, log *slog.Logger, ops *wire.OpsMetrics) (*grpc.Server, net.Listener, error) {
 	// Guard: a tcp/dns target without TLS would silently build an
 	// insecure server (wire.Listen returns raw TCP, ServerCredsOrEmpty
 	// yields zero opts). Refuse; the operator must set the
@@ -3574,8 +3585,7 @@ func runAdvisoryServer(ctx context.Context, target string, tlsCfg *tls.Config, s
 	if err != nil {
 		return nil, nil, fmt.Errorf("advisory listen: %w", err)
 	}
-	srv := grpc.NewServer(append(
-		wire.ServerCredsOrEmpty(tlsCfg),
+	srv := grpc.NewServer(append(sideServerOptions(drain, wire.ServerCredsOrEmpty(tlsCfg)),
 		wire.TraceServerOptions()...,
 	)...)
 	// Mega-PR B: pass ops so the receiver can increment
@@ -3611,7 +3621,7 @@ func runAdvisoryServer(ctx context.Context, target string, tlsCfg *tls.Config, s
 // here are fatal — without the bridge listener githubd has no
 // way to enqueue builds and the dispatch path is silently
 // degraded (every push hits the noopEnqueuer path).
-func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration) (*grpc.Server, net.Listener, error) {
+func runGithubdBridgeServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration) (*grpc.Server, net.Listener, error) {
 	// Same multi-box guard as runAdvisoryServer — a tcp/dns
 	// target without TLS would silently build an insecure server.
 	// ADR-052.
@@ -3630,8 +3640,7 @@ func runGithubdBridgeServer(ctx context.Context, target string, tlsCfg *tls.Conf
 	if err != nil {
 		return nil, nil, fmt.Errorf("githubd bridge listen: %w", err)
 	}
-	srv := grpc.NewServer(append(
-		wire.ServerCredsOrEmpty(tlsCfg),
+	srv := grpc.NewServer(append(sideServerOptions(drain, wire.ServerCredsOrEmpty(tlsCfg)),
 		wire.TraceServerOptions()...,
 	)...)
 	// Pass ops so the receiver can increment
@@ -3663,7 +3672,7 @@ func isUnixSocketPath(target string) bool {
 // Returns the server (caller calls Serve) and the listener. Errors
 // here are non-fatal: the caller logs and continues without the
 // app_errors gRPC server (the apid HTTP listener still serves).
-func runAppErrorsServer(ctx context.Context, target string, tlsCfg *tls.Config, store state.Store, ops *wire.OpsMetrics, limiter *peraccount.Limiter, spans spansIngest, log *slog.Logger, appErrorsEnabled bool, ingest telemetryIngest, guestSpans *receivers.GuestSpansIngester, runtimeLogs *receivers.RuntimeLogEventsReceiver, registerPush receivers.PushRegistrar, accessFeed *receivers.RealtimeAccessFeed, fleetRouter ...any) (*grpc.Server, net.Listener, error) {
+func runAppErrorsServer(ctx context.Context, drain *wire.StreamDrain, target string, tlsCfg *tls.Config, store state.Store, ops *wire.OpsMetrics, limiter *peraccount.Limiter, spans spansIngest, log *slog.Logger, appErrorsEnabled bool, ingest telemetryIngest, guestSpans *receivers.GuestSpansIngester, runtimeLogs *receivers.RuntimeLogEventsReceiver, registerPush receivers.PushRegistrar, accessFeed *receivers.RealtimeAccessFeed, fleetRouter ...any) (*grpc.Server, net.Listener, error) {
 	if !isUnixSocketPath(target) && tlsCfg == nil {
 		return nil, nil, fmt.Errorf("app errors: target %q is non-unix but app_errors_tls_* is empty (mTLS is required)", target)
 	}
@@ -3678,8 +3687,7 @@ func runAppErrorsServer(ctx context.Context, target string, tlsCfg *tls.Config, 
 	if err != nil {
 		return nil, nil, fmt.Errorf("app errors listen: %w", err)
 	}
-	srv := grpc.NewServer(append(
-		wire.ServerCredsOrEmpty(tlsCfg),
+	srv := grpc.NewServer(append(sideServerOptions(drain, wire.ServerCredsOrEmpty(tlsCfg)),
 		wire.TraceServerOptions()...,
 	)...)
 	receivers.RegisterAppErrorsReceiver(srv, store, ops, appErrorsEnabled, ingest.gate)
@@ -3756,12 +3764,12 @@ func runRequestTelemetryServer(ctx context.Context, target string, store state.S
 // without the spans_writer gRPC server (the apid HTTP listener
 // still serves; the gateway's OTel flush loop drops the entry
 // at the next tick).
-func runSpansWriterServer(ctx context.Context, target string, store state.Store, ops *wire.OpsMetrics, log *slog.Logger, limiter *peraccount.Limiter, guestSpans *receivers.GuestSpansIngester, runtimeLogs *receivers.RuntimeLogEventsReceiver) (*grpc.Server, net.Listener, error) {
+func runSpansWriterServer(ctx context.Context, drain *wire.StreamDrain, target string, store state.Store, ops *wire.OpsMetrics, log *slog.Logger, limiter *peraccount.Limiter, guestSpans *receivers.GuestSpansIngester, runtimeLogs *receivers.RuntimeLogEventsReceiver) (*grpc.Server, net.Listener, error) {
 	lis, err := wire.ListenOrRecreateByName(target, "faas-apid")
 	if err != nil {
 		return nil, nil, fmt.Errorf("otel spans writer listen: %w", err)
 	}
-	srv := grpc.NewServer(wire.TraceServerOptions()...)
+	srv := grpc.NewServer(append(sideServerOptions(drain, nil), wire.TraceServerOptions()...)...)
 	receivers.RegisterSpansWriterReceiver(srv, store, ops, limiter, true, guestSpans)
 	receivers.RegisterRuntimeLogEventsReceiver(srv, runtimeLogs)
 	return srv, lis, nil
@@ -3828,4 +3836,13 @@ type spansIngest struct {
 	// sandboxResumer answers gateways' implicit sandbox resumes
 	// (ADR-20261122132055 §1).
 	sandboxResumer receivers.SandboxResumer
+}
+
+// sideServerOptions prepends the shutdown stream drain to a side gRPC
+// server's options. A nil drain (tests) installs none.
+func sideServerOptions(drain *wire.StreamDrain, opts []grpc.ServerOption) []grpc.ServerOption {
+	if drain == nil {
+		return opts
+	}
+	return append([]grpc.ServerOption{drain.ServerOption()}, opts...)
 }

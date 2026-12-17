@@ -109,6 +109,7 @@ func TestSandboxes(t *testing.T) {
 	s.check("background_command", j.background)
 	s.check("workspace_files", j.files)
 	s.check("usage_and_live_stats", j.usageAndStats)
+	s.check("running_time_billing", j.runningTimeBilling)
 	s.check("registries_egress", j.egress)
 	s.check("idle_freeze_and_thaw", j.freezeAndThaw)
 	s.check("persist_and_restore_workspace", j.persistAndRestore)

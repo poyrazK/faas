@@ -315,13 +315,17 @@ func (r *requestTelemetryReceiver) IncrementRequestTelemetry(stream apidpb.Reque
 	if !r.enabled {
 		return status.Error(codes.Unavailable, "request_telemetry disabled by FAAS_REQUEST_TELEMETRY_ENABLED")
 	}
-	ctx := stream.Context()
+	// A drain ends only the wait for the next record (RecvUntilDone below);
+	// records already read are handed over, written and answered on the
+	// work context, which ends only when the gateway goes away.
+	drained := stream.Context()
+	ctx := wire.StreamWorkContext(drained)
 	recv := make(chan *apidpb.IncrementRequestTelemetryRequest, api.RequestTelemetryReceiveGroupMax)
 	go func() {
 		defer close(recv)
 		for {
 			// io.EOF (the client half-closed) or a cancelled stream ends it.
-			req, err := stream.Recv()
+			req, err := wire.RecvUntilDone(drained, stream.Recv)
 			if err != nil {
 				return
 			}
@@ -374,7 +378,7 @@ func collectTelemetryGroup(recv <-chan *apidpb.IncrementRequestTelemetryRequest,
 // keep together, and sends the outcomes in record order. The group holds
 // one ingest gate slot, as it uses one database connection at a time.
 func (r *requestTelemetryReceiver) handleGroup(stream apidpb.RequestTelemetry_IncrementRequestTelemetryServer, group []*apidpb.IncrementRequestTelemetryRequest) error {
-	ctx := stream.Context()
+	ctx := wire.StreamWorkContext(stream.Context())
 	release, err := r.gate.acquire(ctx)
 	if err != nil {
 		return err
