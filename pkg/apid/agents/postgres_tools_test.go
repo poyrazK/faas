@@ -165,6 +165,9 @@ func exercisePostgresApproval(t *testing.T, migrationSchema func(context.Context
 	c.Production = &agents.ProductionAccess{Store: store, KeyID: key.ID, ReviewURL: func(id string) string { return "/review/" + id }}
 	dep := uuid.NewString()
 	c.Postgres.Prepare = func(context.Context, state.App, agents.PostgresBinding, []byte) (string, error) { return dep, nil }
+	c.Postgres.DispatchAllowed = func(_ context.Context, scope state.HostedApprovalScope) (bool, error) {
+		return scope.AccountID == owner && scope.OrgID == org.ID && scope.KeyID == key.ID, nil
+	}
 	attempts := 0
 	c.Postgres.Run = func(_ context.Context, _ state.App, binding agents.PostgresBinding, deployment string, script []byte, current func() bool) (string, string) {
 		attempts++

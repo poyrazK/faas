@@ -13,6 +13,11 @@ import (
 )
 
 func (s *server) bindPostgresMigrations(a *agents.PostgresAccess, r *http.Request, account state.Account) {
+	if store, ok := s.store.(interface {
+		HostedApprovalDispatchAllowed(context.Context, state.HostedApprovalScope) (bool, error)
+	}); ok {
+		a.DispatchAllowed = store.HostedApprovalDispatchAllowed
+	}
 	a.Prepare = func(ctx context.Context, app state.App, b agents.PostgresBinding, script []byte) (string, error) {
 		req, p := schemaRequest(b, script)
 		if p != nil || !account.EmailVerified() {

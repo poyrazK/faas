@@ -551,6 +551,53 @@ func (q *Queries) GetAgentApprovalRequestState(ctx context.Context, db DBTX, id 
 	return i, err
 }
 
+const hostedApprovalDispatchAllowed = `-- name: HostedApprovalDispatchAllowed :one
+SELECT EXISTS (
+    SELECT 1
+    FROM managed_realtime_endpoints e
+    JOIN api_keys k ON k.account_id = e.account_id
+    WHERE e.id = $1::uuid AND e.account_id = $2::uuid
+      AND e.app_id = $3::uuid AND e.enabled
+      AND k.id = $4::uuid AND (k.org_id IS NULL OR k.org_id = $5::uuid)
+      AND k.status IN ('active', 'grace') AND k.revoked_at IS NULL
+      AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+      AND $6::timestamptz > clock_timestamp()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id = e.id AND r.thread_id = $7::text
+            AND r.revoked_at >= $8::timestamptz
+      )
+)
+`
+
+type HostedApprovalDispatchAllowedParams struct {
+	EndpointID        pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	KeyID             pgtype.UUID
+	OrgID             pgtype.UUID
+	CallbackExpiresAt pgtype.Timestamptz
+	ThreadID          string
+	CallbackIssuedAt  pgtype.Timestamptz
+}
+
+// All authority predicates share a statement snapshot taken at dispatch.
+func (q *Queries) HostedApprovalDispatchAllowed(ctx context.Context, db DBTX, arg HostedApprovalDispatchAllowedParams) (bool, error) {
+	row := db.QueryRow(ctx, hostedApprovalDispatchAllowed,
+		arg.EndpointID,
+		arg.AccountID,
+		arg.AppID,
+		arg.KeyID,
+		arg.OrgID,
+		arg.CallbackExpiresAt,
+		arg.ThreadID,
+		arg.CallbackIssuedAt,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const insertAPIKeyApprovalCategories = `-- name: InsertAPIKeyApprovalCategories :exec
 INSERT INTO api_key_approval_categories (key_id, categories)
 VALUES ($1::uuid, $2::text[])

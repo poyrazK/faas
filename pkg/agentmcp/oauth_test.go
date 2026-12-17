@@ -2,7 +2,9 @@ package agentmcp_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -157,5 +159,50 @@ func TestOAuthMCPRechecksBeforeWritingPayload(t *testing.T) {
 	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), ctx, "reviewed", json.RawMessage("{}"))
 	if !connected.Load() || out.Status != "failed" || payloads.Load() != 0 {
 		t.Fatalf("dispatch with withdrawn authorization: status %q, payloads %d", out.Status, payloads.Load())
+	}
+}
+
+func TestOAuthMCPApprovedCallUsesHTTP1(t *testing.T) {
+	type received struct {
+		protocol int
+		body     bool
+	}
+	requests := make(chan received, 2)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct{ ID int }
+		err := json.NewDecoder(r.Body).Decode(&req)
+		requests <- received{protocol: r.ProtoMajor, body: err == nil}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%d,"result":{"content":[]}}`, req.ID)
+	}))
+	server.EnableHTTP2 = true
+	server.TLS = &tls.Config{NextProtos: []string{"h2", "http/1.1"}}
+	server.StartTLS()
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	live := true
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL, "test-access", nil, func(context.Context) bool { return live })
+	args := json.RawMessage(`{}`)
+	if out := client.Call(ctx, "direct", args); out.Status != "completed" {
+		t.Fatalf("base transport returned %q", out.Status)
+	}
+	if got := <-requests; got != (received{protocol: 2, body: true}) {
+		t.Fatalf("base transport request %+v", got)
+	}
+	if out := client.CallBefore(ctx, ctx, "reviewed", args); out.Status != "completed" {
+		t.Fatalf("approved dispatch returned %q", out.Status)
+	}
+	if got := <-requests; got != (received{protocol: 1, body: true}) {
+		t.Fatalf("approved request %+v", got)
+	}
+
+	live = false
+	if out := client.CallBefore(ctx, ctx, "reviewed", args); out.Status != "failed" {
+		t.Fatalf("preflight refusal returned %q", out.Status)
+	}
+	if len(requests) != 0 {
+		t.Fatal("preflight refusal contacted the provider")
 	}
 }

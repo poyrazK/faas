@@ -45,6 +45,7 @@ type PostgresAccess struct {
 	Bindings        func(context.Context, state.App) ([]PostgresBinding, error)
 	Schema          func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
 	MigrationSchema func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
+	DispatchAllowed func(context.Context, state.HostedApprovalScope) (bool, error)
 	Query           func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error)
 	Insights        func(context.Context, string, time.Duration) (api.ManagedPostgresQueryInsights, error)
 	Health          func(context.Context, string, string) (api.ManagedPostgresTableHealth, error)

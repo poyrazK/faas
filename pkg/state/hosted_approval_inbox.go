@@ -52,6 +52,17 @@ func (s HostedApprovalScope) lockLiveCallback(ctx context.Context, tx pgx.Tx) er
 	return mapErr(err)
 }
 
+// HostedApprovalDispatchAllowed checks a consumed write's current authority
+// in one snapshot, immediately before sending work to an attached task.
+func (s *PgStore) HostedApprovalDispatchAllowed(ctx context.Context, scope HostedApprovalScope) (bool, error) {
+	allowed, err := sqlc.New().HostedApprovalDispatchAllowed(ctx, s.pool, sqlc.HostedApprovalDispatchAllowedParams{
+		EndpointID: mustPgUUID(scope.EndpointID), AccountID: mustPgUUID(scope.AccountID),
+		AppID: mustPgUUID(scope.AppID), KeyID: mustPgUUID(scope.KeyID), OrgID: mustPgUUID(scope.OrgID),
+		ThreadID: scope.ThreadID, CallbackIssuedAt: pgTime(scope.IssuedAt), CallbackExpiresAt: pgTime(scope.ExpiresAt),
+	})
+	return allowed, mapErr(err)
+}
+
 func (s HostedApprovalScope) liveCallbackLocked(m *MemStore, now time.Time) bool {
 	ep, ok := m.managedRealtimeEndpoints[s.EndpointID]
 	return ok && ep.Enabled && ep.AccountID == s.AccountID && ep.AppID == s.AppID && now.Before(s.ExpiresAt)

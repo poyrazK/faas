@@ -3511,6 +3511,8 @@ type Querier interface {
 	// A distant due time also keeps the job out of due indexes on older hosts.
 	HoldAgentWork(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	HoldProjectEnvironmentCloneConfiguration(ctx context.Context, db DBTX, arg HoldProjectEnvironmentCloneConfigurationParams) (ProjectEnvironmentCloneConfigurationGuard, error)
+	// All authority predicates share a statement snapshot taken at dispatch.
+	HostedApprovalDispatchAllowed(ctx context.Context, db DBTX, arg HostedApprovalDispatchAllowedParams) (bool, error)
 	HostingAccountLock(ctx context.Context, db DBTX, accountID pgtype.UUID) (pgtype.UUID, error)
 	HostingAccountUsage(ctx context.Context, db DBTX, arg HostingAccountUsageParams) (HostingAccountUsageRow, error)
 	HostingActivityList(ctx context.Context, db DBTX, arg HostingActivityListParams) ([]HostingActivityListRow, error)

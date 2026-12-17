@@ -99,6 +99,7 @@ answers cannot approve it.
 Proposals expire after ten minutes or at callback expiry, whichever comes
 first. The provider catalog is checked again before dispatch. A changed
 tool definition, closed thread or revoked connection blocks the call.
+The provider endpoint must accept HTTP/1.1 over TLS for approved calls.
 
 | Status | Meaning |
 | --- | --- |

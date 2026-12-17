@@ -66,6 +66,25 @@ WITH locked AS MATERIALIZED (
 SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > clock_timestamp());
 
+-- name: HostedApprovalDispatchAllowed :one
+-- All authority predicates share a statement snapshot taken at dispatch.
+SELECT EXISTS (
+    SELECT 1
+    FROM managed_realtime_endpoints e
+    JOIN api_keys k ON k.account_id = e.account_id
+    WHERE e.id = sqlc.arg(endpoint_id)::uuid AND e.account_id = sqlc.arg(account_id)::uuid
+      AND e.app_id = sqlc.arg(app_id)::uuid AND e.enabled
+      AND k.id = sqlc.arg(key_id)::uuid AND (k.org_id IS NULL OR k.org_id = sqlc.arg(org_id)::uuid)
+      AND k.status IN ('active', 'grace') AND k.revoked_at IS NULL
+      AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+      AND sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id = e.id AND r.thread_id = sqlc.arg(thread_id)::text
+            AND r.revoked_at >= sqlc.arg(callback_issued_at)::timestamptz
+      )
+);
+
 -- name: ConsumeLiveHostedApproval :execrows
 -- Evaluate expiries after taking the approval lock. The caller already holds
 -- the key row and the callback thread stable through commit.

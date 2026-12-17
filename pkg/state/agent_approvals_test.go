@@ -304,3 +304,47 @@ func TestPgStoreAgentApprovals(t *testing.T) {
 	}
 	exerciseAgentApprovals(t, state.NewPgStore(pool))
 }
+
+func TestPgHostedApprovalDispatchAllowed(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	account, app, _ := seedLiveDeploy(t, store, ctx)
+	org := mustPersonalOrgID(t, ctx, pool, account)
+	_, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := store.CreateAPIKey(ctx, account, hash, "schema-agent", []string{api.ScopeAgent, api.ScopeDeployWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := uuid.NewString()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO managed_realtime_endpoints (id, app_id, account_id, callback_url, callback_auth_token_sealed)
+	      VALUES ($1, $2, $3, 'https://example.com/inbox', ''::bytea)`, endpoint, app, account)
+	now := time.Now()
+	scope := state.HostedApprovalScope{AccountID: account, OrgID: org, KeyID: key.ID, AppID: app,
+		EndpointID: endpoint, ThreadID: "reviewed", IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute)}
+	check := func(label string, want bool) {
+		t.Helper()
+		if got, err := store.HostedApprovalDispatchAllowed(ctx, scope); err != nil || got != want {
+			t.Fatalf("%s: allowed %v, want %v (%v)", label, got, want, err)
+		}
+	}
+
+	check("current authority", true)
+	exec(`UPDATE managed_realtime_endpoints SET enabled=false WHERE id=$1`, endpoint)
+	check("disabled inbox", false)
+	exec(`UPDATE managed_realtime_endpoints SET enabled=true WHERE id=$1`, endpoint)
+	exec(`INSERT INTO agent_callback_revocations (endpoint_id, thread_id, account_id, revoked_at)
+	      VALUES ($1, $2, $3, $4)`, endpoint, scope.ThreadID, account, scope.IssuedAt)
+	check("revoked thread", false)
+	scope.IssuedAt = now
+	check("callback issued after revocation", true)
+	exec(`UPDATE api_keys SET expires_at=$2 WHERE id=$1`, key.ID, now.Add(-time.Minute))
+	check("expired key", false)
+}

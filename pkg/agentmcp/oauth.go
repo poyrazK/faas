@@ -50,7 +50,7 @@ func (p oauthPayload) Read(dst []byte) (int, error) {
 	return p.ReadCloser.Read(dst)
 }
 
-func (c *OAuthClient) request(ctx context.Context, method, name string, params map[string]any, allowed func() bool) (json.RawMessage, error) {
+func (c *OAuthClient) request(ctx context.Context, client *http.Client, method, name string, params map[string]any, allowed func() bool) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (c *OAuthClient) request(ctx context.Context, method, name string, params m
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, ErrUnavailable
 	}
@@ -115,7 +115,7 @@ type Tool struct {
 // Inspect pins the complete provider definition. No annotation is allowed
 // to turn an OAuth action into an unapproved call.
 func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
-	raw, err := c.request(ctx, "server/discover", "", map[string]any{}, nil)
+	raw, err := c.request(ctx, &c.httpClient, "server/discover", "", map[string]any{}, nil)
 	var server struct {
 		SupportedVersions []string
 		Capabilities      struct{ Tools map[string]any }
@@ -127,7 +127,7 @@ func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
 	seen := map[string]bool{}
 	var found Tool
 	for range api.AgentMCPCatalogPages {
-		raw, err = c.request(ctx, "tools/list", "", params, nil)
+		raw, err = c.request(ctx, &c.httpClient, "tools/list", "", params, nil)
 		var page struct {
 			Tools      []json.RawMessage
 			NextCursor json.RawMessage
@@ -201,9 +201,33 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 	if windowClosed() {
 		return api.ToolInvocationOutcome{Status: "failed"}
 	}
+	client := c.httpClient
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	transport, ok := base.(*http.Transport)
+	if !ok {
+		return api.ToolInvocationOutcome{Status: "failed"}
+	}
+	// Use a dedicated HTTP/1.1 connection for this write. HTTP/2 can queue
+	// a body it has already read while waiting for flow control or its writer.
+	writeTransport := transport.Clone()
+	writeTransport.Protocols = new(http.Protocols)
+	writeTransport.Protocols.SetHTTP1(true)
+	writeTransport.TLSNextProto = nil
+	if writeTransport.TLSClientConfig != nil {
+		writeTransport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
+	writeTransport.DisableKeepAlives = true
+	client.Transport = writeTransport
+	defer writeTransport.CloseIdleConnections()
+
 	trace := &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) {
-			if windowClosed() {
+		GotConn: func(info httptrace.GotConnInfo) {
+			// The HTTP/1.1 writer can report WroteRequest before its final
+			// buffer flush. Keep the socket's write deadline through that flush.
+			if windowClosed() || bounded && info.Conn.SetWriteDeadline(deadline) != nil {
 				cancel()
 			}
 		},
@@ -217,20 +241,19 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 			}
 		},
 	}
-	// The transport may wait for a connection after the request's initial
-	// authorization. Gate the JSON body when the transport starts reading it.
-	// Cancellation alone can race the HTTP writer.
-	var withheld atomic.Bool
+	// The HTTP/1.1 writer reads the body after acquiring the connection.
+	// Only a request that passed this check may have reached the provider.
+	var started atomic.Bool
 	authorize := sync.OnceValue(func() bool {
-		if windowClosed() || !c.live(requestCtx) || windowClosed() || requestCtx.Err() != nil {
-			withheld.Store(true)
+		if windowClosed() || requestCtx.Err() != nil || !c.live(requestCtx) || windowClosed() || requestCtx.Err() != nil {
 			cancel()
 			return false
 		}
+		started.Store(true)
 		return true
 	})
-	out := c.call(httptrace.WithClientTrace(requestCtx, trace), name, args, authorize)
-	if withheld.Load() {
+	out := c.call(httptrace.WithClientTrace(requestCtx, trace), &client, name, args, authorize)
+	if !started.Load() {
 		return api.ToolInvocationOutcome{Status: "failed"}
 	}
 	return out
@@ -239,11 +262,11 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 // Call is made once after a durable claim and a matching live catalog.
 // Any unverifiable response is an unknown outcome. Never retry here.
 func (c *OAuthClient) Call(ctx context.Context, name string, args json.RawMessage) api.ToolInvocationOutcome {
-	return c.call(ctx, name, args, nil)
+	return c.call(ctx, &c.httpClient, name, args, nil)
 }
 
-func (c *OAuthClient) call(ctx context.Context, name string, args json.RawMessage, allowed func() bool) api.ToolInvocationOutcome {
-	raw, err := c.request(ctx, "tools/call", name, map[string]any{"name": name, "arguments": args}, allowed)
+func (c *OAuthClient) call(ctx context.Context, client *http.Client, name string, args json.RawMessage, allowed func() bool) api.ToolInvocationOutcome {
+	raw, err := c.request(ctx, client, "tools/call", name, map[string]any{"name": name, "arguments": args}, allowed)
 	if err == nil {
 		if out, e := toolinvocation.Result(raw, c.secrets...); e == nil && !c.reflects(out.Result) {
 			return out

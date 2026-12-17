@@ -17,47 +17,31 @@ func (inbox *postgresDispatchInbox) ManagedRealtimeEndpointByID(context.Context,
 	return inbox.endpoint, nil
 }
 
-type postgresDispatchRevocations struct{ CallbackRevocations }
-
-func (postgresDispatchRevocations) CallbacksRevokedAt(context.Context, string, string) (time.Time, bool, error) {
-	return time.Time{}, false, nil
-}
-
-type postgresDispatchKeys struct {
-	*state.MemStore
-	key state.APIKey
-}
-
-func (keys *postgresDispatchKeys) GetAPIKey(context.Context, string, string) (state.APIKey, error) {
-	return keys.key, nil
-}
-
-func TestPostgresDispatchRequiresCurrentEndpointAndKey(t *testing.T) {
+func TestPostgresDispatchUsesCurrentAuthority(t *testing.T) {
 	now := time.Now()
-	key := state.APIKey{ID: "key", AccountID: "account", OrgID: "org", Status: string(state.APIKeyStatusActive)}
-	keys := &postgresDispatchKeys{key: key}
-	endpoint := state.ManagedRealtimeEndpoint{ID: "endpoint", AccountID: "account", Enabled: true}
-	inbox := &postgresDispatchInbox{endpoint: endpoint}
-	h := Handler{Inbox: inbox, Revocations: postgresDispatchRevocations{}}
-	caller := &CallbackCaller{Account: state.Account{ID: "account"}, Production: &ProductionAccess{Store: keys}}
-	grant := CallbackToken{EndpointID: "endpoint", AccountID: "account", ThreadID: "thread", ExpiresAt: now.Add(time.Minute)}
+	endpoint := state.ManagedRealtimeEndpoint{ID: "endpoint", AppID: "app", AccountID: "account", Enabled: true}
+	h := Handler{Inbox: &postgresDispatchInbox{endpoint: endpoint}}
+	caller := &CallbackCaller{Account: state.Account{ID: "account"}, Postgres: &PostgresAccess{}}
+	grant := CallbackToken{EndpointID: "endpoint", AccountID: "account", ThreadID: "thread", IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	approval := state.AgentApproval{AccountID: "account", KeyID: "key", OrgID: "org"}
 
+	if h.livePostgresDispatch(t.Context(), grant, caller, approval) {
+		t.Fatal("missing authority check allowed dispatch")
+	}
+	want := state.HostedApprovalScope{AccountID: "account", OrgID: "org", KeyID: "key", AppID: "app",
+		EndpointID: "endpoint", ThreadID: "thread", IssuedAt: grant.IssuedAt, ExpiresAt: grant.ExpiresAt}
+	var allowed bool
+	caller.Postgres.DispatchAllowed = func(_ context.Context, scope state.HostedApprovalScope) (bool, error) {
+		if scope != want {
+			t.Fatalf("dispatch authority scope %+v, want %+v", scope, want)
+		}
+		return allowed, nil
+	}
+	if h.livePostgresDispatch(t.Context(), grant, caller, approval) {
+		t.Fatal("authority refusal allowed dispatch")
+	}
+	allowed = true
 	if !h.livePostgresDispatch(t.Context(), grant, caller, approval) {
-		t.Fatal("live key and endpoint rejected")
-	}
-	inbox.endpoint.Enabled = false
-	if h.livePostgresDispatch(t.Context(), grant, caller, approval) {
-		t.Fatal("disabled inbox authorized dispatch")
-	}
-	inbox.endpoint = endpoint
-	keys.key.RevokedAt = &now
-	if h.livePostgresDispatch(t.Context(), grant, caller, approval) {
-		t.Fatal("revoked key authorized dispatch")
-	}
-	keys.key = key
-	keys.key.ExpiresAt = &now
-	if h.livePostgresDispatch(t.Context(), grant, caller, approval) {
-		t.Fatal("expired key authorized dispatch")
+		t.Fatal("current authority rejected")
 	}
 }

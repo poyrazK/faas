@@ -192,16 +192,11 @@ func (h *Handler) submitPostgres(ctx context.Context, g CallbackToken, c *Callba
 
 // Consult the current credential and inbox after the schema task attaches.
 func (h *Handler) livePostgresDispatch(ctx context.Context, g CallbackToken, c *CallbackCaller, approval state.AgentApproval) bool {
-	live, err := h.threadExists(ctx, g)
-	if err != nil || !live {
-		return false
-	}
 	endpoint, problem := c.endpoint(ctx, h.Inbox, g.EndpointID)
-	if problem != nil || !endpoint.Enabled {
+	if problem != nil || c.Postgres.DispatchAllowed == nil {
 		return false
 	}
-	key, err := c.Production.Store.GetAPIKey(ctx, approval.AccountID, approval.KeyID)
-	return err == nil && key.ID == approval.KeyID && key.AccountID == approval.AccountID &&
-		(key.OrgID == "" || key.OrgID == approval.OrgID) && (key.Status == string(state.APIKeyStatusActive) || key.Status == string(state.APIKeyStatusGrace)) &&
-		key.RevokedAt == nil && (key.ExpiresAt == nil || time.Now().Before(*key.ExpiresAt)) && h.now().Before(g.ExpiresAt)
+	scope := hostedApprovalScope(g, endpoint.AppID, approval.OrgID, approval.KeyID)
+	live, err := c.Postgres.DispatchAllowed(ctx, scope)
+	return err == nil && live && ctx.Err() == nil && h.now().Before(g.ExpiresAt)
 }
