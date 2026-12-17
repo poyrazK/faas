@@ -131,8 +131,12 @@ func parseDiscoveryQuery(text string) discoveryQuery {
 	return q
 }
 
+func (q discoveryQuery) namePrefix() bool {
+	return strings.HasPrefix(q.literal, "gregale_") && !strings.ContainsAny(q.literal, " \t\n\r")
+}
+
 func (q discoveryQuery) score(e discoveryEntry, focused bool) int {
-	if strings.HasPrefix(q.literal, "gregale_") && !strings.ContainsAny(q.literal, " \t\n\r") {
+	if q.namePrefix() {
 		if strings.HasPrefix(e.name, q.literal) {
 			return 1
 		}
@@ -179,7 +183,9 @@ func (m *management) matchToolsLocked(q discoveryQuery, limit int, focused bool)
 		}
 		score := q.score(e, focused)
 		write := m.toolWrites[e.name]
-		if write {
+		// Downrank incidental write matches in task descriptions only.
+		// An explicit name prefix may end in the middle of the verb.
+		if write && !q.namePrefix() {
 			verb, _, _ := strings.Cut(strings.TrimPrefix(e.name, "gregale_"), "_")
 			if !slices.Contains(q.words, verb) {
 				score /= 3

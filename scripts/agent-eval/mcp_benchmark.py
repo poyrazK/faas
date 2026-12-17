@@ -18,10 +18,11 @@ import tempfile
 import time
 
 from agent_eval import _events, parse_claude, parse_codex
-from mcp_response_gate import (ARGUMENTS, COMPLETION, CURRENT, DISCOVERY, FINDER, MULTITOOL, MUTATION_APPLY, MUTATIONS,
-                               OUTCOMES, PAGINATION, PRECISION, RESPONSES, RESUME, RESUME_APPLY, argument_gate, checks,
-                               completion_gate, discovery_gate, expected_tools, multitool_gate, mutation_gate,
-                               pagination_gate, response_gate, resume_gate)
+from mcp_response_gate import (ARGUMENTS, COMPLETION, CURRENT, DISCOVERY, EXPECTED_TOOL_ERRORS, FINDER, MULTITOOL,
+                               MUTATION_APPLY, MUTATIONS, OUTCOMES, PAGINATION, PRECISION, RESPONSES, RESUME,
+                               RESUME_APPLY, argument_gate, checks, completion_gate, discovery_gate, expected_tools,
+                               multitool_gate, mutation_gate, pagination_gate, response_gate, resume_gate,
+                               valid_client_results)
 
 AGENTS = ("codex", "claude")
 SCENARIOS = ("stage", "review", "drift", "errors", "latency", "recovery", "sparse", "persisting")
@@ -235,6 +236,44 @@ def read_grade(report: Path, case: str) -> dict | None:
         return None
 
 
+def fixture_error(result: dict) -> str:
+    """Gregale sends ToolError as structured content and a JSON text block."""
+    body = result.get("structured_content") or result.get("structuredContent")
+    if not isinstance(body, dict):
+        text = result.get("content")
+        if isinstance(text, list) and len(text) == 1 and isinstance(text[0], dict):
+            text = text[0].get("text")
+        if not isinstance(text, str):
+            return "failed"
+        try:
+            body = json.loads(text)
+        except ValueError:
+            return "failed"
+    # Only known fixture codes can enter the persisted scorecard.
+    if isinstance(body, dict):
+        for _, code in EXPECTED_TOOL_ERRORS.values():
+            if body.get("code") == code:
+                return code
+    return "failed"
+
+
+def codex_tool_result(item: dict) -> str:
+    # A transport failure is distinct from an MCP error reply that a
+    # refusal or lost-reply exercise expects the client to handle.
+    result = item.get("result")
+    if item.get("error") is not None or not isinstance(result, dict):
+        return "failed"
+    if not any(result.get(key) for key in ("content", "structured_content", "structuredContent")):
+        return "failed"
+    status = item.get("status")
+    flags = (result.get("isError", False), result.get("is_error", False))
+    if status not in ("completed", "failed") or any(type(flag) is not bool for flag in flags):
+        return "failed"
+    if status == "failed" or any(flags):
+        return fixture_error(result)
+    return "ok"
+
+
 def evaluate(agent: str, case: str, rc: int | None, out: str, err: str, report: Path) -> dict:
     lines = out.splitlines()
     metrics = (parse_codex if agent == "codex" else parse_claude)(lines)
@@ -248,11 +287,32 @@ def evaluate(agent: str, case: str, rc: int | None, out: str, err: str, report: 
     cost = None
     usage = []
     ordered = []
+    results = []
+    claude_calls = {}
     for event in _events(lines):
         if agent == "claude" and event.get("type") == "assistant":
             for block in (event.get("message") or {}).get("content") or []:
                 if block.get("type") == "tool_use" and block.get("name", "").startswith(prefix):
                     ordered.append(block["name"][len(prefix):])
+                    call_id = block.get("id")
+                    if isinstance(call_id, str) and call_id and call_id not in claude_calls:
+                        claude_calls[call_id] = len(results)
+                    results.append("missing")
+        if agent == "claude" and event.get("type") == "user":
+            # Results may be batched or arrive out of order. Match only the
+            # Gregale tool uses and never retain IDs, content or error text.
+            for block in (event.get("message") or {}).get("content") or []:
+                if not isinstance(block, dict) or block.get("type") != "tool_result":
+                    continue
+                call_id = block.get("tool_use_id")
+                if not isinstance(call_id, str) or call_id not in claude_calls:
+                    continue
+                index = claude_calls[call_id]
+                failed = block.get("is_error", False)
+                if results[index] != "missing" or type(failed) is not bool or not block.get("content"):
+                    results[index] = "failed"
+                else:
+                    results[index] = fixture_error(block) if failed else "ok"
         if agent == "claude" and event.get("type") == "result":
             usage.extend((event.get("modelUsage") or {}).values())
             if event.get("total_cost_usd") is not None:
@@ -266,13 +326,14 @@ def evaluate(agent: str, case: str, rc: int | None, out: str, err: str, report: 
             item = event.get("item") or {}
             if item.get("type") == "mcp_tool_call" and item.get("server") == "gregale":
                 ordered.append(item.get("tool"))
+                results.append(codex_tool_result(item))
             if item.get("type") == "mcp_tool_call" and "requires approval" in str(item.get("error")):
                 approval_blocked = True
             if item.get("type") in ("web_search", "collab_tool_call", "image_generation"):
                 unexpected += 1
     row = {"agent": agent, "scenario": case, "passed": False, "grade": grade, "other_tool_calls": unexpected,
            "ordered_trace_match": grade is not None and ordered == [*grade["tools"], "gregale_eval_finish"],
-           "finish_calls": tools.pop("gregale_eval_finish", 0),
+           "finish_calls": tools.pop("gregale_eval_finish", 0), "client_results": results,
            "reported_model": model, "tool_search_calls": counts.get("ToolSearch", 0),
            "cost_usd": cost, **token_counts(agent, metrics, usage)}
     if rc is None:
@@ -289,6 +350,8 @@ def evaluate(agent: str, case: str, rc: int | None, out: str, err: str, report: 
         row["failure"] = grade.get("failure", "failed_grade")
     elif row["finish_calls"] != 1 or tools != Counter(grade["tools"]) or not row["ordered_trace_match"]:
         row["failure"] = "trace_mismatch"
+    elif not valid_client_results(case, grade["tools"], results):
+        row["failure"] = "unverified_tool_result"
     else:
         row["passed"] = True
     return row

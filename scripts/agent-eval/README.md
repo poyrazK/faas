@@ -62,9 +62,14 @@ starting a client. Use the binary built from your checkout.
 The runner records client versions, tool counts, fixture writes and the
 server's grade after each attempt. Elapsed time includes client startup and
 tool execution. A null model ID or cost means the CLI omitted that detail.
-A pass requires a successful client exit,
-one finish call and matching ordered client and server tool calls. The JSON omits
-raw transcripts, tool arguments, credentials and generated plan IDs.
+A pass requires a successful client exit, matching ordered client and server
+tool calls and one successful finish call. The runner records a fixed outcome
+per call in `client_results`. The offline gate rejects missing or failed replies.
+Only the designated step of a refusal or lost-reply scenario may return an MCP
+tool error, and the server must verify that outcome. A transport timeout
+cannot substitute for a fixture's lost native reply. Rerun older reports
+without `client_results` before using them to qualify a release. The JSON
+omits raw transcripts, tool arguments, credentials and generated plan IDs.
 Compare `attempted`, `graded` and `passed` with the selected cases. A missing
 grade is an incomplete measurement. Setup failures stop further attempts for
 the affected client. A failed or incomplete matrix exits nonzero.

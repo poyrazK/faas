@@ -440,6 +440,137 @@ func TestIncidentLifecycleOverlappingResolution(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleOverlappingActiveRechecks(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	for _, late := range []bool{false, true} {
+		for _, minute := range []int{1, 5} {
+			t.Run(fmt.Sprintf("late=%t/minute=%d", late, minute), func(t *testing.T) {
+				var reads atomic.Int32
+				end := at.Add(6 * time.Minute)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					reads.Add(1)
+					q := r.URL.Query()
+					e := api.DebugRouteRecoveryEvidence{
+						AppID: "app-one", Scope: "default", ServingDeploymentIDs: []string{"current-release"},
+						Route:       api.DebugRouteSelector{Method: q.Get("method"), Path: q.Get("path")},
+						WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end,
+						Coverage: "observed_only", RequestCount: 100, ServerErrors: 14,
+					}
+					if q.Get("signal") == "latency" {
+						e.Latency = &api.DebugRouteLatencyWindow{WindowStart: e.WindowStart, WindowEnd: end,
+							DeploymentID: "current-release", RequestCount: e.RequestCount, P95MS: 450}
+					}
+					_ = json.NewEncoder(w).Encode(e)
+				}))
+				defer server.Close()
+				m := &management{client: api.NewClient(server.URL, testToken)}
+				recordSignals(t, m, lifecycleScan(at, 20, 600))
+				mid := lifecycleScan(at.Add(time.Duration(minute)*time.Minute), 5, 300)
+				scan := lifecycleScan(end, 0, 0)
+				scan.Status = "no_signals"
+				pending := func(out *incidentSignals) *incidentFrame {
+					t.Helper()
+					f, err := m.trackIncidentSignals(t.Context(), out, appArgs{App: out.App})
+					if err != nil || f == nil {
+						t.Fatalf("track scan: %v", err)
+					}
+					return f
+				}
+				a, b := pending(mid), pending(scan)
+				if late {
+					m.incidentHistory.commitScan(b, scan)
+				}
+				m.incidentHistory.commitScan(a, mid)
+				if !late {
+					m.incidentHistory.commitScan(b, scan)
+				}
+				reread := lifecycleScan(end, 0, 0)
+				reread.Status = "no_signals"
+				recordSignals(t, m, reread)
+				if reads.Load() != 2 {
+					t.Fatalf("repeated native reads: %d", reads.Load())
+				}
+				for _, out := range []*incidentSignals{scan, reread} {
+					if len(out.FollowUp) != 2 {
+						t.Fatalf("lost route: %+v", out)
+					}
+					for _, s := range out.FollowUp {
+						switch {
+						case late && out == scan:
+							if s.Trend != "improving" || s.Previous == nil || !s.Previous.WindowEnd.Equal(at) {
+								t.Fatalf("modified delivered response: %+v", s)
+							}
+						case s.Previous == nil || !s.Previous.WindowEnd.Equal(mid.WindowEnd):
+							t.Fatalf("stale baseline: %+v", s)
+						case minute == 5:
+							if s.Reason != "awaiting_full_window" || s.Trend != "inconclusive" || out.Status != "inconclusive" || !out.Partial {
+								t.Fatalf("overlapping recheck: %+v", out)
+							}
+						default:
+							if s.Trend != "worsening" || s.NextAction != "verify_recovery" || !s.anchor.WindowEnd.Equal(end) || out.Status != "detected" {
+								t.Fatalf("lost escalation: %+v", s)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestIncidentLifecycleSparseOutage(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-12 * time.Minute)
+	var reads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		end, _ := time.Parse(time.RFC3339, r.URL.Query().Get("until"))
+		_ = json.NewEncoder(w).Encode(api.DebugRouteRecoveryEvidence{
+			AppID: "app-one", Scope: "default", ServingDeploymentIDs: []string{"current-release"},
+			Route:       api.DebugRouteSelector{Method: "POST", Path: "/checkout"},
+			WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end,
+			Coverage: "observed_only", RequestCount: 200, ServerErrors: 5,
+		})
+	}))
+	defer server.Close()
+	start := func(initial int64) *management {
+		t.Helper()
+		m := &management{client: api.NewClient(server.URL, testToken)}
+		if initial > 0 {
+			recordSignals(t, m, lifecycleScan(at, initial, 0))
+		}
+		outage := lifecycleScan(at.Add(4*time.Minute), 5, 0)
+		outage.Findings[0].RequestCount = 5
+		recordSignals(t, m, outage)
+		if !outage.Partial || outage.Findings[0].Trend != "inconclusive" {
+			t.Fatalf("small sample used for trend: %+v", outage)
+		}
+		return m
+	}
+	for _, initial := range []int64{0, 20} {
+		m := start(initial)
+		before := reads.Load()
+		early := lifecycleScan(at.Add(5*time.Minute), 0, 0)
+		early.Status = "no_signals"
+		recordSignals(t, m, early)
+		if reads.Load() != before || early.Status != "inconclusive" || len(early.FollowUp) != 1 ||
+			early.FollowUp[0].Reason != "awaiting_full_window" || early.FollowUp[0].Previous == nil ||
+			early.FollowUp[0].Previous.ServerErrors != 5 {
+			t.Fatalf("early clearance: %+v", early)
+		}
+		clear := lifecycleScan(at.Add(9*time.Minute), 0, 0)
+		recordSignals(t, m, clear)
+		if reads.Load() != before+1 || len(clear.FollowUp) != 1 || clear.FollowUp[0].Trend != "resolved" {
+			t.Fatalf("did not resolve after full window: %+v", clear)
+		}
+	}
+	m := start(20)
+	next := lifecycleScan(at.Add(6*time.Minute), 30, 0)
+	recordSignals(t, m, next)
+	if s := next.Findings[0]; s.Trend != "worsening" || s.Previous == nil || !s.Previous.WindowEnd.Equal(at) {
+		t.Fatalf("lost comparison sample: %+v", s)
+	}
+}
+
 func TestIncidentLifecycleAtCapacityKeepsDirectSamples(t *testing.T) {
 	m := new(management)
 	at := time.Now().UTC().Truncate(time.Minute)
@@ -674,6 +805,7 @@ func TestAgentWorkflowIncidentLifecycle(t *testing.T) {
 		old.current = make(map[string]incidentTrack)
 		for id, row := range frame.current {
 			row.last.WindowEnd = old.end
+			row.quantified.WindowEnd = old.end
 			row.reference.WindowEnd = old.end
 			old.current[id] = row
 		}

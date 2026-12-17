@@ -66,7 +66,8 @@ type incidentChange struct {
 type incidentTrack struct {
 	kind        string
 	route       api.DebugRouteSelector
-	last        incidentMeasurement
+	last        incidentMeasurement // most recent confirmed signal, including low-volume outages
+	quantified  incidentMeasurement // latest sample large enough to compare rates or latency
 	reference   incidentMeasurement
 	baselineP95 int
 	anchor      incidentChange
@@ -229,8 +230,22 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame, pending *incidentSign
 	// A late failure may have moved the start of the recovery window.
 	// Reconcile on a copy: a prior reader may still be using its response.
 	f.followUp = slices.Clone(f.followUp)
+	if pending == nil {
+		// A late commit replays the already published frame on a private map.
+		f.current = maps.Clone(f.current)
+	}
 	for i, s := range f.followUp {
-		if s.Trend != "resolved" && s.Trend != "inconclusive" {
+		if s.activeRecheck() {
+			// An exact read is a measurement too. Use the reconciled preceding
+			// minute, never this minute's cached result, as its comparison.
+			t, known := f.previous[s.IncidentID]
+			if known && (f.end.Sub(t.last.WindowEnd) < api.AppHealthMetricsWindow ||
+				t.kind == "route_latency" && s.BeforeP95MS != t.baselineP95) {
+				f.followUp[i] = f.deferredRoute(s.IncidentID, t)
+				f.current[s.IncidentID] = t
+			} else {
+				f.observeRecheck(&f.followUp[i])
+			}
 			continue
 		}
 		t, known := current[s.IncidentID]
@@ -302,6 +317,22 @@ func (f *incidentFrame) id(s incidentSignal) string {
 	return fmt.Sprintf("sig_%x", sum[:16])
 }
 
+func (s incidentSignal) activeRecheck() bool {
+	return s.Reason == "http_5xx_threshold_met" || s.Reason == "p95_above_recovery_target"
+}
+
+func (f *incidentFrame) observeRecheck(s *incidentSignal) {
+	f.observe(s, true)
+	s.NextAction = "verify_recovery"
+}
+
+// A total outage can meet the native failure threshold before the route
+// has enough traffic for a rate comparison.
+func (s incidentSignal) sparseOutage() bool {
+	return s.Kind == "route_5xx" && s.RequestCount < api.AppHealthMinRequests &&
+		s.ServerErrors == s.RequestCount && s.ServerErrors >= api.AppHealthMinServerErrors
+}
+
 // Compare rates rather than raw volumes. Keep an anchor across small movements
 // so gradual deterioration is visible without alerting on every counter change.
 func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
@@ -324,10 +355,20 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 	quantified := s.RequestCount >= minimum
 	if !comparable || len(f.releases) != 1 || (s.Route != nil || s.Kind == api.AppHealthTriageRequestErrors) && !quantified {
 		s.Trend = "inconclusive"
-		if known {
+		if comparable && len(f.releases) == 1 && s.sparseOutage() {
+			// Restart the recovery window without moving or renewing the
+			// comparison sample. The first observation may itself be sparse.
+			if known {
+				t.quantified, t.reference, t.anchor = prev.quantified, prev.reference, prev.anchor
+			}
+			f.current[s.IncidentID] = t
+		} else if known {
 			f.current[s.IncidentID] = prev
 		}
 		return
+	}
+	if quantified && f.end.Sub(prev.quantified.WindowEnd) > incidentHistoryTTL {
+		known = false
 	}
 	if known {
 		s.Trend = "stable"
@@ -347,13 +388,13 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 			s.Severity = "critical"
 		}
 		t.anchor = incidentChange{WindowEnd: f.end, Impact: value}
-		t.reference = t.last
-		if known && prev.last.RequestCount >= minimum {
+		t.quantified, t.reference = t.last, t.last
+		if known && prev.quantified.RequestCount >= minimum {
 			// Continuous reads keep last fresh, but small movements can
 			// leave the comparison reference much older than the TTL.
 			ref := prev.reference
 			if f.end.Sub(ref.WindowEnd) > incidentHistoryTTL {
-				ref = prev.last
+				ref = prev.quantified
 			}
 			prior := ref.impact(latency)
 			var changed bool
@@ -403,7 +444,9 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 		f.observe(&out.Findings[i], !stale)
 		if out.Findings[i].Trend == "inconclusive" {
 			out.Partial = true
-			continue
+			if !out.Findings[i].sparseOutage() {
+				continue
+			}
 		}
 		s := out.Findings[i]
 		f.samples = append(f.samples, incidentSignal{
@@ -487,11 +530,10 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 				}
 			}
 		}
-		if s.Reason == "http_5xx_threshold_met" || s.Reason == "p95_above_recovery_target" {
+		if s.activeRecheck() {
 			// A top-route scan may have selected another route. A direct
 			// measurement can still establish deterioration of the original.
-			f.observe(&s, true)
-			s.NextAction = "verify_recovery"
+			f.observeRecheck(&s)
 		} else if s.Trend != "resolved" {
 			f.current[a.id] = t
 		}

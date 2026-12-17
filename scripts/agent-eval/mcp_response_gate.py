@@ -120,6 +120,28 @@ RESUME = {
 RESUME_APPLY = {case for case, (_, path, _) in RESUME.items() if "gregale_apply_deploy" in path}
 
 
+# The Go grader verifies the particular refusal or lost native reply and
+# any required receipt lookup. Only that step may return an MCP tool error.
+EXPECTED_TOOL_ERRORS = {
+    "drift": ("gregale_plan_deploy", "preflight_changed"),
+    "mutation_b": ("gregale_plan_deploy", "preflight_changed"),
+    "multitool_f": ("gregale_get_log_drain_health", "log_drain_changed"),
+    "resume_e": ("gregale_apply_deploy", "plan_stale"),
+    "mutation_e": ("gregale_apply_env_change", "transport_error"),
+    "mutation_f": ("gregale_apply_env_change", "transport_error"),
+    **{case: ("gregale_apply_rollback", "capacity_unavailable")
+       for case in ("recovery", "sparse", "persisting", "mutation_h", "mutation_i")},
+}
+
+
+def valid_client_results(case, tools, results):
+    """Require one client result per call, including a successful finish."""
+    if not isinstance(results, list) or len(results) != len(tools) + 1 or results[-1] != "ok":
+        return False
+    return all(result == "ok" or (tool, result) == EXPECTED_TOOL_ERRORS.get(case)
+               for tool, result in zip(tools, results))
+
+
 def expected_tools(case):
     if case in PAGINATION:
         return ["gregale_list_app_deployments"] * PAGINATION[case][1]
@@ -277,6 +299,8 @@ def checks(row, compact, *, require_first=False):
             yield "missing_current_measurement"
     if grade.get("tools") != expected or row.get("ordered_trace_match") is not True:
         yield "wrong_tool_sequence"
+    if not valid_client_results(case, expected, row.get("client_results")):
+        yield "unverified_tool_result"
     budget = DISCOVERY_BUDGET if case in PRECISION else len(expected)
     if case in PAGINATION:
         budget = PAGE_BUDGET

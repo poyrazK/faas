@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -205,6 +206,14 @@ func TestAgentWorkflowDiscoveryPreview(t *testing.T) {
 			t.Fatalf("wrong preview for %q: %+v", tc.query, out)
 		}
 	}
+	for _, prefix := range []string{"gregale_appl", "gregale_dele"} {
+		out := search(prefix, 20, true)
+		if !slices.ContainsFunc(out.Tools, func(tool foundTool) bool {
+			return !tool.ReadOnly && strings.HasPrefix(tool.Name, prefix)
+		}) || out.Added != 0 {
+			t.Fatalf("missing write prefix %q: %+v", prefix, out)
+		}
+	}
 	write := search("gregale_apply_deploy", 1, true)
 	if len(write.Tools) != 1 || write.Tools[0].ReadOnly || write.Tools[0].Listed || !slices.Equal(initial, listedNames(t, ctx, cs)) {
 		t.Fatalf("incorrect write preview %+v", write)
@@ -260,7 +269,7 @@ func TestAgentWorkflowDiscoveryVisibility(t *testing.T) {
 			t.Fatalf("single slot listing %v", got)
 		}
 		for _, preview := range []bool{true, false} {
-			for _, q := range []string{"gregale_search_logs", "gregale_get_log_facets", "gregale_apply_deploy", "gregale_get_postgres_schema", "show PostgreSQL tables and columns"} {
+			for _, q := range []string{"gregale_search_logs", "gregale_get_log_facets", "gregale_apply_deploy", "gregale_appl", "gregale_get_postgres_schema", "show PostgreSQL tables and columns"} {
 				raw := callTool(t, ctx, cs, findToolsName, findToolsArgs{Query: q, Preview: preview}, false)
 				tools := decodeField[[]foundTool](t, raw, "tools")
 				want := on && (q == "gregale_search_logs" || q == "gregale_get_log_facets")

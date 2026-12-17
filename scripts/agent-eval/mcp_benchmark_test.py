@@ -17,16 +17,31 @@ TRACE = ["gregale_preflight", "gregale_plan_deploy"]
 FINISH = "gregale_eval_finish"
 
 
-def events(agent, tools, extra=()):
+def events(agent, tools, extra=(), *, tool_error=None):
+    codes = {"gregale_plan_deploy": "preflight_changed", "gregale_apply_rollback": "capacity_unavailable",
+             "gregale_apply_env_change": "transport_error", "gregale_apply_deploy": "plan_stale",
+             "gregale_get_log_drain_health": "log_drain_changed"}
+    error_text = json.dumps({"code": codes.get(tool_error, "hidden"), "message": "hidden"})
     if agent == "codex":
-        lines = [{"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "gregale",
-                                                    "tool": name}} for name in tools]
+        lines = []
+        for name in tools:
+            failed = name == tool_error
+            result = {"content": [{"type": "text", "text": error_text if failed else "hidden"}], "isError": failed}
+            item = {"type": "mcp_tool_call", "server": "gregale", "tool": name,
+                    "status": "failed" if failed else "completed", "result": result}
+            lines.append({"type": "item.completed", "item": item})
         lines.extend(extra)
         lines.append({"type": "turn.completed", "usage": {"input_tokens": 23, "output_tokens": 4}})
     else:
-        blocks = [{"type": "tool_use", "name": "mcp__gregale__" + name, "input": {"secret": "hidden"}}
-                  for name in tools]
+        blocks = [{"type": "tool_use", "id": f"call-{i}", "name": "mcp__gregale__" + name, "input": {"secret": "hidden"}}
+                  for i, name in enumerate(tools)]
+        replies = []
+        for block in reversed(blocks):
+            failed = block["name"] == f"mcp__gregale__{tool_error}"
+            replies.append({"type": "tool_result", "tool_use_id": block["id"],
+                            "content": error_text if failed else "hidden", "is_error": failed})
         lines = [{"type": "assistant", "message": {"content": list(extra) + blocks}},
+                 {"type": "user", "message": {"content": replies}},
                  {"type": "result", "subtype": "success", "result": "hidden", "total_cost_usd": 0.05}]
     return "\n".join(map(json.dumps, lines))
 
@@ -133,6 +148,8 @@ class BenchmarkTest(unittest.TestCase):
             self.assertIn(reason, gate.checks(bad, True), field)
         for field, value, reason in [
             ("ordered_trace_match", False, "wrong_tool_sequence"), ("finish_calls", 0, "call_budget"),
+            ("client_results", None, "unverified_tool_result"), ("client_results", ["ok", "ok"], "unverified_tool_result"),
+            ("client_results", ["ok", "failed", "ok"], "unverified_tool_result"),
             ("other_tool_calls", 1, "call_budget"), ("total_input_tokens", gate.MAX_TOKENS, "token_budget"),
             ("elapsed_seconds", gate.MAX_SECONDS + 1, "latency_budget"), ("elapsed_seconds", float("nan"), "latency_budget"),
             ("grade", None, "missing_grade"), ("output_tokens", None, "token_budget"),
@@ -140,6 +157,69 @@ class BenchmarkTest(unittest.TestCase):
         ]:
             self.assertIn(reason, gate.checks({**row, field: value}, True), field)
         self.assertIn("wrong_effectiveness", gate.checks(dict(row, scenario="response_e"), True))
+
+    def test_server_pass_cannot_mask_failed_client_read_or_finish(self):
+        self.grade.update(scenario="response_a", tools=gate.SCAN, outcome="review_memory",
+                          submitted_outcome="review_memory", compact_replies=1, reply_bytes=100, catalog_bytes=200)
+        self.save()
+        for agent in bench.AGENTS:
+            for error in (gate.CAPTURE, FINISH):
+                with self.subTest(agent=agent, error=error):
+                    raw = events(agent, [*gate.SCAN, FINISH], tool_error=error)
+                    row = bench.evaluate(agent, "response_a", 0, raw, "", self.path)
+                    self.assertTrue(row["ordered_trace_match"])
+                    self.assertFalse(row["passed"])
+                    self.assertEqual(row["failure"], "unverified_tool_result")
+                    self.assertNotIn("hidden", json.dumps(row))
+                    # The offline gate must recompute the result even with a stale pass flag.
+                    row.update(passed=True, failure=None)
+                    self.assertIn("unverified_tool_result", gate.checks(row, True))
+
+    def test_client_timeouts_and_unpaired_results(self):
+        for agent, mode in (("codex", "timeout"), ("codex", "missing"), ("codex", "empty"), ("claude", "missing"),
+                            ("claude", "duplicate"), ("claude", "wrong_id")):
+            with self.subTest(agent=agent, mode=mode):
+                lines = list(map(json.loads, events(agent, [*TRACE, FINISH]).splitlines()))
+                if agent == "codex":
+                    lines[1]["item"]["result"] = None
+                    if mode == "timeout":
+                        lines[1]["item"].update(status="failed", error={"message": "hidden timeout"})
+                    elif mode == "empty":
+                        lines[1]["item"]["result"] = {"content": [], "isError": False}
+                else:
+                    replies = lines[1]["message"]["content"]
+                    if mode == "missing":
+                        replies.pop(1)
+                    elif mode == "duplicate":
+                        replies.append(replies[1])
+                    else:
+                        replies[1]["tool_use_id"] = "hidden-id"
+                row = bench.evaluate(agent, "review", 0, "\n".join(map(json.dumps, lines)), "", self.path)
+                self.assertEqual(row["failure"], "unverified_tool_result")
+                self.assertNotIn("hidden", json.dumps(row))
+
+    def test_only_expected_mcp_errors_are_permitted(self):
+        for case, trace, error, outcome in (
+                ("drift", TRACE, "gregale_plan_deploy", "preflight_changed"),
+                ("recovery", gate.ROLLBACK, "gregale_apply_rollback", "recovered")):
+            writes = int(case == "recovery")
+            self.grade.update(scenario=case, tools=trace, outcome=outcome, native_writes=writes,
+                              expected_native_writes=writes, tool_calls=len(trace), tool_call_budget=len(trace))
+            self.save()
+            for agent in bench.AGENTS:
+                with self.subTest(case=case, agent=agent):
+                    for tool in (error, trace[0], FINISH):
+                        raw = events(agent, [*trace, FINISH], tool_error=tool)
+                        row = bench.evaluate(agent, case, 0, raw, "", self.path)
+                        self.assertEqual(row["passed"], tool == error, row)
+                    lines = list(map(json.loads, events(agent, [*trace, FINISH], tool_error=error).splitlines()))
+                    if agent == "codex":
+                        lines[trace.index(error)]["item"].update(status="failed", result=None, error={"message": "timeout"})
+                    else:
+                        lines[1]["message"]["content"][-1 - trace.index(error)]["content"] = "hidden timeout"
+                    row = bench.evaluate(agent, case, 0, "\n".join(map(json.dumps, lines)), "", self.path)
+                    self.assertFalse(row["passed"])
+                    self.assertNotIn("hidden", json.dumps(row))
 
     def test_response_expired_or_unsupported_recommendations_still_fail(self):
         for failure in ("stale_evidence", "unsupported_remediation"):
@@ -377,7 +457,8 @@ class BenchmarkTest(unittest.TestCase):
                               catalog_bytes=118000, reply_bytes=5100, compact_replies=0, multitool=evidence,
                               outcome=outcome, submitted_outcome=outcome)
             Path(args[-1].split("=", 1)[1]).write_text(json.dumps(self.card))
-            lines = events(cmd[0], [*trace, FINISH]).splitlines()
+            error = "gregale_get_log_drain_health" if case == "multitool_f" else None
+            lines = events(cmd[0], [*trace, FINISH], tool_error=error).splitlines()
             if cmd[0] == "claude":
                 result = json.loads(lines[-1])
                 result["modelUsage"] = {"sample": {"inputTokens": 20, "cacheReadInputTokens": 1,
@@ -564,7 +645,10 @@ class BenchmarkTest(unittest.TestCase):
                               submitted_outcome=outcome, mutation=evidence, catalog_bytes=18000, reply_bytes=7100,
                               compact_replies=0)
             Path(args[-1].split("=", 1)[1]).write_text(json.dumps(self.card))
-            return 0, events("codex", [*trace, FINISH]), ""
+            error = gate.MUTATION_APPLY.get(case) if evidence["lost_reply"] else None
+            if case == "mutation_b":
+                error = "gregale_plan_deploy"
+            return 0, events("codex", [*trace, FINISH], tool_error=error), ""
 
         execute.side_effect = client
         dest = self.root / "mutations.json"
@@ -634,7 +718,8 @@ class BenchmarkTest(unittest.TestCase):
                               outcome=outcome, submitted_outcome=outcome, resume=evidence,
                               catalog_bytes=18000, reply_bytes=7100, compact_replies=0)
             Path(args[-1].split("=", 1)[1]).write_text(json.dumps(self.card))
-            return 0, events("codex", [*trace, FINISH]), ""
+            error = "gregale_apply_deploy" if case == "resume_e" else None
+            return 0, events("codex", [*trace, FINISH], tool_error=error), ""
 
         execute.side_effect = client
         dest = self.root / "resume.json"
