@@ -63,41 +63,57 @@ func leaseQueueMessagesTx(ctx context.Context, tx pgx.Tx, req QueueLeaseRequest,
 	}
 	candidateLimit := messages * 4
 	if hosted {
-		// Leave room to step past oversized native payloads the loose
-		// SQL bound lets through.
+		// Limit lock attempts, not the number of oversized payloads skipped.
 		candidateLimit = max(candidateLimit, hostedQueueLeaseCandidates)
 	}
-	candidates, err := q.QueueLeaseCandidates(ctx, tx, sqlc.QueueLeaseCandidatesParams{
+	page := sqlc.QueueLeaseCandidatesParams{
 		Hosted: hosted, HostedPayloadTextBytes: hostedPayloadTextBytes,
-		AppID: app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(candidateLimit)})
-	if err != nil {
-		return nil, err
-	}
+		AppID: app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(candidateLimit)}
 	instance := pgtype.Text{String: req.InstanceID, Valid: req.InstanceID != ""}
 	leases := make([]QueueLease, 0, messages)
 	usedBytes := 0
-	for _, candidate := range candidates {
-		if len(leases) == messages {
-			break
-		}
-		fits := func(inv Invocation) bool { return queueLeaseFits(len(leases), usedBytes, inv) }
-		var lease QueueLease
-		var ok bool
-		if candidate.WorkPolicyName.Valid {
-			lease, ok, err = leaseKeyedQueueCandidateTx(ctx, tx, q, req.AppID, app, candidate, visibility, instance, limits, hosted, fits)
-		} else {
-			lease, ok, err = leaseQueueCandidateTx(ctx, tx, q, app, candidate.ID, visibility, instance, limits, hosted, fits)
-		}
-		if errors.Is(err, errQueueLeaseFull) {
-			break
-		}
+	for remaining := candidateLimit; remaining > 0; {
+		candidates, err := q.QueueLeaseCandidates(ctx, tx, page)
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			leases = append(leases, lease)
-			usedBytes += queueLeaseBytes(lease.Invocation)
+		for _, candidate := range candidates {
+			if hosted {
+				// JSONB spacing and Go escaping make the SQL size test
+				// inexact. Skip these before taking any row or lane locks.
+				if _, err := agentQueuePayload(candidate.HostedPayload); err != nil {
+					continue
+				}
+			}
+			remaining--
+			fits := func(inv Invocation) bool { return queueLeaseFits(len(leases), usedBytes, inv) }
+			var lease QueueLease
+			var ok bool
+			if candidate.WorkPolicyName.Valid {
+				lease, ok, err = leaseKeyedQueueCandidateTx(ctx, tx, q, req.AppID, app, candidate, visibility, instance, limits, hosted, fits)
+			} else {
+				lease, ok, err = leaseQueueCandidateTx(ctx, tx, q, app, candidate.ID, visibility, instance, limits, hosted, fits)
+			}
+			if errors.Is(err, errQueueLeaseFull) {
+				return leases, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				leases = append(leases, lease)
+				usedBytes += queueLeaseBytes(lease.Invocation)
+			}
+			if len(leases) == messages || remaining == 0 {
+				return leases, nil
+			}
 		}
+		if !hosted || len(candidates) < candidateLimit {
+			break
+		}
+		// Use the last scanned row, even when the entire page was skipped.
+		last := candidates[len(candidates)-1]
+		page.AfterDue, page.AfterCreated, page.AfterID = last.DueAt, last.CreatedAt, last.ID
 	}
 	return leases, nil
 }
@@ -171,7 +187,7 @@ func leaseQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app,
 		return QueueLease{}, false, err
 	}
 	if hosted {
-		if _, err := agentQueuePayload(inv); err != nil {
+		if _, err := agentQueuePayload(inv.Payload); err != nil {
 			// Too large for a hosted agent: leave it, attempt unspent,
 			// for a native consumer and try the next candidate.
 			return QueueLease{}, false, nil

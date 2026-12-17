@@ -341,7 +341,7 @@ func enqueueAgentMessage(ctx context.Context, tx pgx.Tx, r sqlc.AgentQueueRouteR
 	}
 	// PostgreSQL can expand JSON exponents. Reject a message that would
 	// block an agent consumer after normalization.
-	if _, err := agentQueuePayload(msg); err != nil {
+	if _, err := agentQueuePayload(msg.Payload); err != nil {
 		return out, err
 	}
 	return AgentQueueResult{Queue: inv.QueueName, Status: "queued", MessageID: msg.ID}, nil
@@ -447,9 +447,12 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 	return out, s.saveAgentQueueResult(ctx, tx, call, out, fingerprint, now)
 }
 
+// Resolve the current name on admission. Existing jobs and claims follow
+// the immutable binding, even if its old name now routes to another queue.
+// A transport retry still needs the original arguments and request hash.
 func sameAgentQueueRoute(call sqlc.AgentQueueCall, r sqlc.AgentQueueRouteRow, in AgentQueueRequest) bool {
 	return call.AccountID.String() == in.AccountID && call.AppID == r.AppID && call.OrgID == r.OrgID &&
-		call.BindingID == r.BindingID && call.QueueName == in.Queue && call.IssuedAt.Time.After(in.RevokedBefore)
+		call.BindingID == r.BindingID && call.IssuedAt.Time.After(in.RevokedBefore)
 }
 
 func insertAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.AgentQueueRouteRow, now time.Time, hash []byte) (sqlc.AgentQueueCall, error) {
