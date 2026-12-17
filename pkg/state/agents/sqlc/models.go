@@ -334,6 +334,11 @@ type AgentPlatformSubscription struct {
 	CancelledAt    pgtype.Timestamptz
 }
 
+type AgentQueueCall struct {
+	ID        pgtype.UUID
+	BindingID pgtype.UUID
+}
+
 type AgentReadyArtifact struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -671,6 +676,11 @@ type ProjectEnvironment struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
 	Slug      string
+}
+
+type QueueBinding struct {
+	ID        pgtype.UUID
+	QueueName string
 }
 
 type RuntimeConfigEntry struct {

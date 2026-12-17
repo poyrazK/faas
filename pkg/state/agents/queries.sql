@@ -3884,10 +3884,14 @@ UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_afte
  AND EXISTS (SELECT 1 FROM sandbox_actions a WHERE a.id=f.id AND a.state='done');
 
 -- name: ImportAgentDependencyArtifact :one
-SELECT artifact_id,receipt,access_id FROM agent_dependency_artifacts
- WHERE claim_id=$1 AND publication_id=$2 AND queue_name=$3 AND account_id=$4
- AND app_id=$5 AND endpoint_id=$6 AND thread_id=$7 AND issuer_account=$8
- AND issuer_org=$9 AND issuer_revision=$10;
+-- The grant records the name at claim time. Resolve the immutable
+-- binding for new imports, even if another queue now uses that name.
+SELECT d.artifact_id,d.receipt,d.access_id FROM agent_dependency_artifacts d
+ JOIN agent_queue_calls c ON c.id=d.claim_id
+ JOIN queue_bindings b ON b.id=c.binding_id
+ WHERE d.claim_id=$1 AND d.publication_id=$2 AND b.queue_name=$3 AND d.account_id=$4
+ AND d.app_id=$5 AND d.endpoint_id=$6 AND d.thread_id=$7 AND d.issuer_account=$8
+ AND d.issuer_org=$9 AND d.issuer_revision=$10;
 
 -- name: CanTransferAgentArtifact :one
 -- Recheck on dispatch. A sandbox may have waited behind a long command.
