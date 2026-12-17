@@ -147,8 +147,13 @@ func (v *restoreDrillVerifier) verify(ctx context.Context, requestID, runID stri
 			v.waitAndCheck(ctx, *attempt)
 			return
 		}
-		if v.receipt.Evidence.Passed && v.followEvidence(ctx) {
-			return
+		if v.receipt.Evidence.Passed || v.admissions != nil && attempt != nil && attempt.Step != "complete" {
+			if v.followEvidence(ctx) {
+				return
+			}
+			// A joined run can finish with stale evidence. Keep the original
+			// request available for replay, including when the budget is zero.
+			v.setRequest(requestID, "resumed")
 		}
 		v.startAndWait(ctx, requestID, false)
 	case runID != "":
@@ -188,6 +193,11 @@ func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID str
 	run, err := v.client.GetManagedPostgresRestoreDrillRun(ctx, r.Organization, r.SourceDatabaseID, r.RunID)
 	if err == nil {
 		v.waitAndCheck(ctx, run)
+		if r.Code == "restore_drill_verify_run_superseded" {
+			// The original run passed and cleaned up. Follow the newer live
+			// evidence for the same revision without requesting another run.
+			v.followEvidence(ctx)
+		}
 		return
 	}
 	var problem *api.APIError

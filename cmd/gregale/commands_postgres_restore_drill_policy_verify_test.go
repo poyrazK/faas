@@ -195,6 +195,7 @@ func TestPostgresRestoreDrillCLIPolicyPreflight(t *testing.T) {
 func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 	const revision = "60f67df8-8b56-4e98-aae6-d3675b459e07"
 	const freshRunID = "e5c950ab-eb61-4a49-8ea9-2c5b35aa4f61"
+	const newerRunID = "86ae7d13-fb97-4843-8205-d87bf8fb781d"
 	const prefix = "/v1/orgs/acme/postgres/databases/"
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	ids := []string{"51942b2f-7d08-4d07-ac6e-b973fe20dfae", "49121775-3a37-445a-9558-63484f0c9852", "62ad476e-d73e-4bb7-955a-78ebe8061122"}
@@ -262,6 +263,8 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 	runs := map[string]api.ManagedPostgresRestoreDrillRun{ids[0]: newRun(ids[0], freshRunID, true)}
 	requests := make(map[string][]string)
 	created := make(map[string]int)
+	var superseded *api.ManagedPostgresRestoreDrillRun
+	var supersededReads int
 	recoveryUnavailable := lostRunner
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
@@ -289,6 +292,8 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 				check.LatestAttempt = &current
 				if current.Status == "passed" {
 					check.Passed, check.Status, check.Code = true, "passed", "restore_drill_fresh"
+				} else if current.Status == "running" {
+					check.Status, check.Code = "pending", "restore_drill_pending"
 				}
 			}
 			_ = json.NewEncoder(w).Encode(check)
@@ -322,6 +327,9 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 			current = newRun(id, current.RunID, true)
 			runs[id] = current
 			_ = json.NewEncoder(w).Encode(current)
+		case req.Method == http.MethodGet && superseded != nil && id == superseded.SourceDatabaseID && route == "/"+superseded.RunID:
+			supersededReads++
+			_ = json.NewEncoder(w).Encode(superseded)
 		case lostRunner && req.Method == http.MethodGet && strings.HasPrefix(route, "/"):
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "No run has that ID."))
 		default:
@@ -402,6 +410,21 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 			row.RequestID != checkpoint.RequestID || row.RunID != checkpoint.RunID {
 			t.Fatalf("retry did not recover the admitted run: %+v", recovered)
 		}
+		mu.Lock()
+		previous := runs[ids[1]]
+		superseded = &previous
+		runs[ids[1]] = newRun(ids[1], newerRunID, true)
+		mu.Unlock()
+		if err := os.Remove(filepath.Join(work, "proof", ids[1]+".json")); err != nil {
+			t.Fatal(err)
+		}
+		recovered = verify("0", 0, "--recover")
+		mu.Lock()
+		lookedUpOriginal := supersededReads == 1
+		mu.Unlock()
+		if row := recovered.Databases[1]; !lookedUpOriginal || recovered.Admissions != 0 || row.RunID != newerRunID || row.RunOrigin != "reused" {
+			t.Fatalf("retry did not use the new proof after reading the original completed run: %+v", recovered)
+		}
 	} else {
 		zero := verify("0", 1)
 		if zero.Admissions != 0 || zero.Databases[1].RequestID != checkpoint.RequestID || !zero.Databases[1].Resumable {
@@ -415,6 +438,19 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 		last := verify("1", 0)
 		if last.Admissions != 1 || last.Databases[2].RunOrigin != "started" {
 			t.Fatalf("batch did not verify the final database: %+v", last)
+		}
+		// A saved admission can remain unresolved while a later scheduled run is visible.
+		writeRestoreDrillPolicyFixture(t, filepath.Join(work, "proof", ids[1]+".json"), map[string]any{
+			"schema_version": 1, "organization": "acme", "source_database_id": ids[1], "schedule_revision": revision,
+			"status": "interrupted", "request_id": checkpoint.RequestID, "run_id": checkpoint.RunID,
+			"resume_command_args": []string{"saved-command-is-never-run"},
+		})
+		mu.Lock()
+		runs[ids[1]] = newRun(ids[1], newerRunID, false)
+		mu.Unlock()
+		joined := verify("0", 0)
+		if row := joined.Databases[1]; joined.Admissions != 0 || row.RunID != newerRunID || row.RunOrigin != "joined" {
+			t.Fatalf("zero-admission retry did not join the visible run: %+v", joined)
 		}
 		expectedRequests = append(expectedRequests, checkpoint.RequestID)
 		expectedFinalAdmissions = 1
