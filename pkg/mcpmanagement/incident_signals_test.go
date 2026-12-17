@@ -76,6 +76,14 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 			}
 			if q.Get("signal") == "latency" {
 				report.Reason = "no_latency_regression"
+				if mode == "latency_denied" {
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				if mode == "latency_backoff" {
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
 				if mode == "sparse" {
 					report.Reason = "latency_samples_insufficient"
 				}
@@ -85,6 +93,8 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 						Baseline: api.DebugRouteLatencyWindow{WindowStart: start.Add(-api.AppHealthMetricsWindow), WindowEnd: start, DeploymentID: "current-release", RequestCount: 150, P95MS: 90},
 						Current:  api.DebugRouteLatencyWindow{WindowStart: start, WindowEnd: end, DeploymentID: "current-release", RequestCount: 180, P95MS: 300}}
 				}
+			} else if mode == "sparse_errors" {
+				report.Findings = []api.DebugRouteFinding{{Route: selector, RequestCount: 10, Reason: "insufficient_traffic"}}
 			} else if mode == "both" || mode == "foreign" || mode == "surge" {
 				failures := int64(18)
 				if mode == "surge" {
@@ -96,6 +106,21 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 		case "/v1/apps/alpha/debug/requests/route-recovery":
 			f.captures.Add(1)
 			end, _ := time.Parse(time.RFC3339, q.Get("until"))
+			if mode == "sparse" || mode == "sparse_errors" {
+				e := api.DebugRouteRecoveryEvidence{AppID: health.AppID, Scope: health.Scope, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
+					Route: selector, WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end, ServingDeploymentIDs: health.ServingDeploymentIDs,
+					RequestCount: 75, Coverage: "observed_only"}
+				if mode == "sparse_errors" {
+					e.Route = api.DebugRouteSelector{Method: "GET", Path: "/catalog"}
+					e.RequestCount = 150
+					e.Latency = &api.DebugRouteLatencyWindow{WindowStart: e.WindowStart, WindowEnd: end, DeploymentID: "current-release", RequestCount: e.RequestCount, P95MS: 100}
+				}
+				if (q.Get("signal") == "latency") != (e.Latency != nil) || q.Get("path") != e.Route.Path {
+					t.Errorf("unexpected follow-up: %s", r.URL)
+				}
+				_ = enc.Encode(e)
+				return
+			}
 			comparison := rolloutComparisonFixture(end, "current-release")
 			if adjust != nil {
 				adjust(comparison)
@@ -114,6 +139,51 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 	}))
 	t.Cleanup(server.Close)
 	return f, server
+}
+
+func TestIncidentSignalsIndependentRecovery(t *testing.T) {
+	for _, mode := range []string{"sparse", "sparse_errors", "latency_denied", "latency_backoff", "foreign"} {
+		t.Run(mode, func(t *testing.T) {
+			f, server := newIncidentSignalsFixture(t, false)
+			f.mode.Store(mode)
+			m := &management{client: api.NewClient(server.URL, testToken)}
+			end := api.DebugRouteClientWindowEnd(time.Now())
+			previous := lifecycleScan(end.Add(-api.AppHealthMetricsWindow), 18, 300)
+			previous.ProjectID = ""
+			recordSignals(t, m, previous)
+			read, err := m.readIncidentSignals(t.Context(), appArgs{App: "alpha"}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := read.check(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			out := read.value.(*incidentSignals)
+			if !out.Partial {
+				t.Fatal("lost partial coverage")
+			}
+			resolved, outstanding, requests := 0, 1, int64(75)
+			switch mode {
+			case "sparse":
+				// Enough requests to confirm 5xx recovery only.
+			case "sparse_errors":
+				resolved, outstanding, requests = 1, 0, 150
+			default:
+				if len(out.FollowUp) != 0 || f.captures.Load() != 0 {
+					t.Fatalf("unexpected follow-up during %s: %+v", mode, out.FollowUp)
+				}
+				return
+			}
+			if f.captures.Load() != 1 || len(out.FollowUp) != 1 || out.FollowUp[0].IncidentID != previous.Findings[resolved].IncidentID ||
+				out.FollowUp[0].Trend != "resolved" || out.FollowUp[0].RequestCount != requests {
+				t.Fatalf("expected independent resolution, got %+v, checks %+v", out.FollowUp, out.Checks)
+			}
+			frame := m.incidentHistory.load(incidentScope{AppID: previous.AppID, Scope: previous.Scope})
+			if frame == nil || len(frame.current) != 1 || frame.current[previous.Findings[outstanding].IncidentID].kind != previous.Findings[outstanding].Kind {
+				t.Fatal("resolution lost the outstanding incident")
+			}
+		})
+	}
 }
 
 func TestIncidentSignalsScanAndCapture(t *testing.T) {

@@ -75,7 +75,7 @@ type incidentTrack struct {
 
 type incidentFrame struct {
 	scope             incidentScope
-	end               time.Time
+	end, previousEnd  time.Time
 	releases          []string
 	previous, current map[string]incidentTrack
 	followUp          []incidentSignal
@@ -104,27 +104,19 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 		h.frames = make(map[incidentScope]*incidentFrame)
 	}
 	if prior := h.frames[frame.scope]; prior != nil {
+		sameRelease := slices.Equal(prior.releases, frame.releases)
 		if prior.end.After(frame.end) {
-			return
+			// The partial scan finished first. Only fill the gap with an
+			// observation newer than its baseline. Never rewind a published
+			// frame, cross a release change or mutate another reader's frame.
+			if !prior.coverageGap || !sameRelease || !frame.end.After(prior.previousEnd) {
+				return
+			}
+			newer := *prior
+			prior, frame = frame, &newer
 		}
-		if frame.coverageGap && prior.end.Equal(frame.end) && slices.Equal(prior.releases, frame.releases) {
-			// A partial reread uses the preceding minute for trends. Merge
-			// under the lock so it cannot undo a concurrent observation or
-			// a confirmed resolution in this minute. Never replay it to the caller.
-			current := maps.Clone(prior.current)
-			// A route coverage gap must not undo a confirmed health clearance.
-			if frame.healthCheck == "clear" {
-				maps.DeleteFunc(current, func(_ string, t incidentTrack) bool { return t.route.Method == "" })
-			}
-			for id, track := range frame.current {
-				_, known := current[id]
-				if track.last.WindowEnd.Equal(frame.end) && (known || len(current) < incidentTrackLimit) {
-					current[id] = track
-				}
-			}
-			frame.current = current
-			frame.previous = prior.previous
-			frame.followUp = prior.followUp
+		if frame.coverageGap && sameRelease && (prior.end.Equal(frame.end) || prior.end.After(frame.previousEnd)) {
+			frame.mergeGap(prior)
 		}
 	}
 	if len(h.frames) >= incidentScopeLimit && h.frames[frame.scope] == nil {
@@ -137,6 +129,41 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 		delete(h.frames, oldest.scope)
 	}
 	h.frames[frame.scope] = frame
+}
+
+// A scan can finish after another scan has committed a newer baseline.
+// Reconcile only retained history under the lock. A coverage gap never
+// publishes an old measurement as a current finding.
+func (f *incidentFrame) mergeGap(prior *incidentFrame) {
+	if prior.end.Equal(f.end) {
+		f.previous, f.previousEnd = prior.previous, prior.previousEnd
+		if len(f.followUp) == 0 {
+			f.followUp = prior.followUp
+		}
+	} else {
+		f.previous, f.previousEnd = prior.current, prior.end
+	}
+	current := maps.Clone(prior.current)
+	maps.DeleteFunc(current, func(_ string, t incidentTrack) bool {
+		return f.end.Sub(t.last.WindowEnd) > incidentHistoryTTL ||
+			t.route.Method == "" && f.healthCheck == "clear"
+	})
+	// One signal can have a confirmed resolution while another is sparse.
+	for _, s := range f.followUp {
+		if s.Trend == "resolved" {
+			delete(current, s.IncidentID)
+		}
+	}
+	for id, track := range f.current {
+		prev, known := current[id]
+		if track.last.WindowEnd.Equal(f.end) && (known || len(current) < incidentTrackLimit) {
+			current[id] = track
+		} else if known && track.checked.After(prev.checked) {
+			prev.checked = track.checked
+			current[id] = prev
+		}
+	}
+	f.current = current
 }
 
 func (f *incidentFrame) id(s incidentSignal) string {
@@ -230,13 +257,16 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 	last := m.incidentHistory.load(key)
 	stale := last != nil && last.end.After(f.end)
 	same := false
+	if last != nil && !stale {
+		f.previousEnd = last.end
+	}
 	if last != nil && !stale && slices.Equal(last.releases, f.releases) {
 		f.previous = last.current
 		same = last.end.Equal(f.end)
 		if same {
 			// A poll, per-recipient authorization recheck and resource reread
 			// can all see this minute. Use the same preceding window for each.
-			f.previous = last.previous
+			f.previous, f.previousEnd = last.previous, last.previousEnd
 		}
 	}
 	for i := range out.Findings {
@@ -295,9 +325,8 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 			break
 		}
 		t := a.track
-		if out.Partial {
-			// Do not surface historical routes or issue extra reads on a
-			// coverage gap, backend backoff or diagnostic denial.
+		if out.Partial && t.kind != out.partialRecheck {
+			// Keep unverified history silent on gaps, backoff and denials.
 			f.current[a.id] = t
 			continue
 		}

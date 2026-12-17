@@ -31,6 +31,7 @@ type incidentSignals struct {
 	Checks               []signalCheck      `json:"checks"`
 	Findings             []incidentSignal   `json:"findings"`
 	FollowUp             []incidentSignal   `json:"follow_up,omitempty"`
+	partialRecheck       string             // Only this signal has independent coverage during a partial scan.
 }
 
 type signalCheck struct {
@@ -152,6 +153,7 @@ func (out *incidentSignals) checkHealth(args appArgs, health api.AppHealthRespon
 }
 
 func (m *management) checkIncidentRoutes(ctx context.Context, out *incidentSignals, args appArgs, health api.AppHealthResponse) {
+	healthComplete := !out.Partial
 	errors := m.discoverDebugRoutesAt(ctx, args, health, out.WindowEnd)
 	out.Checks = append(out.Checks, signalCheck{Signal: "errors", Status: errors.Status, Reason: errors.Reason})
 	out.Partial = out.Partial || errors.Truncated || errors.AttributionIncomplete || errors.Status == "insufficient_evidence"
@@ -172,8 +174,18 @@ func (m *management) checkIncidentRoutes(ctx context.Context, out *incidentSigna
 		return
 	}
 	bundle := &scopedIncidentBundle{App: args.App, AppID: out.AppID, Scope: out.Scope, ProjectID: out.ProjectID, EnvironmentID: out.EnvironmentID}
-	m.readLatencyRoute(ctx, bundle, args.Environment, api.DebugRouteSelector{}, out.WindowEnd, RouteFindingWindow{}, "", &health, false)
+	confirmed := m.readLatencyRoute(ctx, bundle, args.Environment, api.DebugRouteSelector{}, out.WindowEnd, RouteFindingWindow{}, "", &health, false)
 	selection := bundle.RouteSelection
+	// Only sample shortages are independent. Unverified scope, denied reads
+	// and backend backoff still stop all follow-up requests.
+	if confirmed && healthComplete && !errors.Truncated && !errors.AttributionIncomplete {
+		switch {
+		case !out.Partial && selection.Reason == "latency_samples_insufficient":
+			out.partialRecheck = "route_5xx"
+		case errors.Reason == "route_samples_insufficient" && (selection.Status == "selected" || selection.Status == "no_latency_regression"):
+			out.partialRecheck = "route_latency"
+		}
+	}
 	out.Checks = append(out.Checks, signalCheck{Signal: "latency", Status: selection.Status, Reason: selection.Reason})
 	if selection.Status != "selected" {
 		out.Partial = out.Partial || selection.Status != "no_latency_regression"

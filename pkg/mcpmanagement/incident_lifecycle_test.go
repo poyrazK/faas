@@ -262,6 +262,61 @@ func TestIncidentLifecyclePreservesEvidenceAcrossGaps(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleOverlappingMinutes(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	for _, tc := range []struct {
+		name                              string
+		gapFirst, changedRelease, expired bool
+	}{
+		{name: "observation first"},
+		{name: "gap first", gapFirst: true},
+		{name: "release changed", changedRelease: true},
+		{name: "late previous release", gapFirst: true, changedRelease: true},
+		{name: "expired", expired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			observed := lifecycleScan(at, 10, 0)
+			if tc.changedRelease {
+				observed.ServingDeploymentIDs = []string{"old-release"}
+			}
+			if tc.expired {
+				observed.WindowEnd = at.Add(-incidentHistoryTTL)
+			}
+			gap := lifecycleScan(at.Add(time.Minute), 0, 0)
+			gap.Partial = true
+			// Both readers finish collection before either passes its final
+			// authorization check. Exercise both orders without clock sleeps.
+			first, err := m.trackIncidentSignals(t.Context(), observed, appArgs{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, err := m.trackIncidentSignals(t.Context(), gap, appArgs{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.gapFirst {
+				first, second = second, first
+			}
+			m.incidentHistory.commit(first)
+			m.incidentHistory.commit(second)
+			if latest := m.incidentHistory.load(first.scope); !latest.end.Equal(gap.WindowEnd) || len(gap.FollowUp) != 0 {
+				t.Fatal("gap rewound history or surfaced stale findings")
+			}
+			next := lifecycleScan(at.Add(2*time.Minute), 18, 0)
+			recordSignals(t, m, next)
+			got := next.Findings[0]
+			if tc.changedRelease || tc.expired {
+				if got.Trend != "new" || got.Previous != nil {
+					t.Fatalf("invalid baseline: %+v", got)
+				}
+			} else if got.Trend != "worsening" || got.NextAction != "capture_now" || got.Previous == nil || got.Previous.ServerErrors != 10 {
+				t.Fatalf("lost escalation: %+v", got)
+			}
+		})
+	}
+}
+
 func TestIncidentLifecycleAppHealthGap(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	observation := func(end time.Time, failures int64) *incidentSignals {
