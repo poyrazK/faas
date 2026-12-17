@@ -50,8 +50,13 @@ faas_sandbox_desktop: true
 # desktop image with gregale-desktop request-help and type-secret, which the
 # pin in agent_base.yml (built 2026-12-14, after #8741) carries, and rc.405
 # or later on schedd, agentd, meterd and vmmd.
+#
+# Typed credentials are brokered credentials too: apid refuses any
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1, which
+# needs agentproxyd on the agent-run nodes and its own switch-on
+# (ADR-20261208174206). Neither is on in production, so type_secret stays off.
 faas_agent_desktop_help: true
-faas_agent_desktop_type_secret: true
+faas_agent_desktop_type_secret: false
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).

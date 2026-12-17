@@ -11,8 +11,8 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off. Desktops (with request_help and typed credentials)
-switched on 2026-12-17, still for the one internal account; see section 6.
+desktops are still off. Desktops (with request_help) switched on
+2026-12-17, still for the one internal account; see section 6.
 
 ## 0. Prerequisites
 
@@ -220,7 +220,10 @@ it. Then turn the switch on and converge the control plane: schedd gets
 agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
 `FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
 (`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
-amendment 27).
+amendment 27). Typed credentials are brokered credentials: apid refuses every
+`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
+on the agent-run nodes (ADR-20261208174206). Turn
+`faas_agent_desktop_type_secret` on only after that.
 
 Verify on the released account:
 
@@ -229,9 +232,9 @@ Verify on the released account:
   the noVNC view.
 - A `request_help` action emails the account holder and the session reports
   the help request until a person connects to the live view.
-- A typed credential (`use: "type"`, bound to a site) on create, then
-  `type_secret` into a field on that site, types the value; the action result
-  and the trace never carry it.
+- With brokered and typed credentials on: a typed credential (`use: "type"`,
+  bound to a site) on create, then `type_secret` into a field on that site,
+  types the value; the action result and the trace never carry it.
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
