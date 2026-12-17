@@ -186,9 +186,9 @@ type Handler struct {
 	// the agents capability, so a create from a checkpoint or with named
 	// volumes asks it for sandbox-checkpoints or sandbox-named-volumes.
 	CapabilityOn func(acct state.Account, capability string) bool
-	// SDKArchive is the signed release's sandbox-sdk.tar beside apid
-	// (FAAS_SANDBOX_SDK_ARCHIVE overrides it): the SDK package files
-	// GET /v1/sandbox-sdk serves. Missing, the routes are capacity problems.
+	// SDKArchive is the signed release's sandbox-sdk.tar beside apid: the
+	// SDK package files GET /v1/sandbox-sdk serves. Missing, the routes
+	// answer sandbox_unsupported.
 	SDKArchive string
 	// CodeInterpreterImage is FAAS_SANDBOX_CODE_INTERPRETER_IMAGE: the
 	// image preset code-interpreter boots (ADR-20261027090013 step 14).

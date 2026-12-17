@@ -61,7 +61,8 @@ func (h *Handler) SDKFile(w http.ResponseWriter, r *http.Request, _ state.Accoun
 		httpkit.NotFound(w, "no such sandbox SDK file")
 		return
 	}
-	f, err := os.Open(h.SDKArchive)
+	// The signed release's own support file beside apid, never a customer path.
+	f, err := os.Open(h.SDKArchive) //nolint:forbidigo // release support file, not customer input
 	if err != nil {
 		api.WriteProblem(w, sdkProblem(err))
 		return
@@ -100,7 +101,8 @@ func readSDKArchive(archive string) (string, []sdkMember, error) {
 	if archive == "" {
 		return "", nil, os.ErrNotExist
 	}
-	f, err := os.Open(archive)
+	// The signed release's own support file beside apid, never a customer path.
+	f, err := os.Open(archive) //nolint:forbidigo // release support file, not customer input
 	if err != nil {
 		return "", nil, err
 	}
@@ -129,7 +131,7 @@ func readSDKArchive(archive string) (string, []sdkMember, error) {
 			version = strings.TrimSpace(string(raw))
 		case sdkKind(name) != "":
 			sum := sha256.New()
-			if _, err := io.Copy(sum, tr); err != nil {
+			if _, err := io.CopyN(sum, tr, hdr.Size); err != nil {
 				return "", nil, fmt.Errorf("read %s: %w", archive, err)
 			}
 			members = append(members, sdkMember{name: name, size: hdr.Size, sum: hex.EncodeToString(sum.Sum(nil))})

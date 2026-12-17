@@ -142,8 +142,8 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-checkpoints` | `gregale sandbox checkpoint` |
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
-| `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |

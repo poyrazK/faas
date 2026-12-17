@@ -70,7 +70,14 @@ func cmdSandboxSDKDownload(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) || (*kind != "" && *kind != "npm" && *kind != "python") {
+	// Positionals are file names; a flag after one would read as a name.
+	for _, a := range fs.Args() {
+		if strings.HasPrefix(a, "-") {
+			printCommandValidation(os.Stderr, "put flags before file names: %s\n", a)
+			return 1
+		}
+	}
+	if *kind != "" && *kind != "npm" && *kind != "python" {
 		PrintUsage(os.Stderr, sandboxSDKDownloadUsage, "sandbox-sdk")
 		return 1
 	}

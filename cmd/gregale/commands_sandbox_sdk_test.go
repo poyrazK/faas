@@ -84,6 +84,7 @@ func TestSandboxSDKCommands(t *testing.T) {
 		{name: "by name", args: []string{"download", "gregale-sandbox-e2b-0.1.0-beta.1.tgz"}, want: []string{"gregale-sandbox-e2b-0.1.0-beta.1.tgz"}, output: "Downloaded 1"},
 		{name: "unknown name", args: []string{"download", "nope.whl"}, code: 1},
 		{name: "bad kind", args: []string{"download", "--kind", "ruby"}, code: 1},
+		{name: "flag after a name", args: []string{"download", "gregale-sandbox-e2b-0.1.0-beta.1.tgz", "--kind", "npm"}, code: 1},
 		{name: "checksum mismatch", args: []string{"download"}, corrupt: "gregale-sandbox-e2b-0.1.0-beta.1.tgz", code: 1},
 	}
 	for _, tc := range cases {
@@ -112,5 +113,19 @@ func TestSandboxSDKCommands(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSandboxSDKListJSON(t *testing.T) {
+	serveSandboxSDK(t, map[string]string{"gregale-sandbox-e2b-0.1.0-beta.1.tgz": "npm-bytes", "gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl": "wheel-bytes"}, "")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"--json", "sandbox-sdk", "list"})
+	restore()
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	var got api.SandboxSDK
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Version != "0.1.0-beta.1" || len(got.Files) != 2 {
+		t.Fatalf("list --json = %s (%v)", out, err)
 	}
 }
