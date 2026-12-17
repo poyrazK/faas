@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261216213210100_consumer_team_member_webhooks.sql
+-- filename: 20261217090046700_consumer_team_member_webhooks.sql
 
 -- ADR-20261209184216 §6: app webhooks gain consumer.member_joined and
 -- consumer.member_removed. The outbox's event vocabulary grows by a new

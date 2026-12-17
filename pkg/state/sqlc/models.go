@@ -1143,8 +1143,8 @@ type ApiConsumerIdentity struct {
 	Email         string
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
-	MemberID      pgtype.UUID
 	EmailVerified bool
+	MemberID      pgtype.UUID
 }
 
 // People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.
@@ -1164,6 +1164,15 @@ type ApiConsumerMember struct {
 	CreatedAt       pgtype.Timestamptz
 	JoinedAt        pgtype.Timestamptz
 	RemovedAt       pgtype.Timestamptz
+}
+
+// Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.
+type ApiConsumerMemberAdmission struct {
+	MemberID   pgtype.UUID
+	ConsumerID pgtype.UUID
+	AccountID  pgtype.UUID
+	MonthStart pgtype.Timestamptz
+	MonthUsed  int64
 }
 
 type ApiConsumerMemberUsageDay struct {
