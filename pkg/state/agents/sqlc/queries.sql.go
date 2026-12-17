@@ -954,13 +954,18 @@ func (q *Queries) CloseQueuedSandboxSessionsByKey(ctx context.Context, db DBTX, 
 const closeQueuedSandboxSessionsOfEndedRuns = `-- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
 UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
   outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
-  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
-        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
- WHERE c.sandbox_id=sb.id AND sb.state='queued' AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
+ WHERE sb.state='queued' AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
 `
 
 // ADR-20261027090016 amendment 4: a session a run opened through the
 // gateway ends with the run. A queued one has no VM, so it closes here.
+// The pass starts from the live sessions (sandbox_sessions_live_idx) and
+// looks each one's link up by its key, so it costs what is live, not every
+// link a run ever wrote: the links are kept with their sessions.
 func (q *Queries) CloseQueuedSandboxSessionsOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, closeQueuedSandboxSessionsOfEndedRuns)
 	if err != nil {
@@ -8429,6 +8434,31 @@ func (q *Queries) LockReadySandboxRegistryImage(ctx context.Context, db DBTX, ar
 	return storage_key, err
 }
 
+const lockRunUnderLease = `-- name: LockRunUnderLease :one
+SELECT r.id::text AS id FROM agent_runs r
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+ AND r.lease_token=$3::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL
+ FOR SHARE
+`
+
+type LockRunUnderLeaseParams struct {
+	RunID      string
+	AccountID  string
+	LeaseToken string
+}
+
+// Holds a run that is running under the caller's lease until the caller's
+// transaction ends, so the run cannot end while an action of a session it
+// opened is recorded (ADR-20261027090016 amendment 4). No row means the run
+// is not running under that lease.
+func (q *Queries) LockRunUnderLease(ctx context.Context, db DBTX, arg LockRunUnderLeaseParams) (string, error) {
+	row := db.QueryRow(ctx, lockRunUnderLease, arg.RunID, arg.AccountID, arg.LeaseToken)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockSandboxBrowserProfile = `-- name: LockSandboxBrowserProfile :one
 SELECT id::text AS id, (delete_requested_at IS NOT NULL)::boolean AS deleting, kind, requires_app_read FROM sandbox_browser_profiles
  WHERE account_id=$1::text::uuid AND name=$2::text FOR UPDATE
@@ -10848,18 +10878,18 @@ func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX,
 const requestSandboxSessionsCloseOfEndedRuns = `-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
 UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
   close_reason_message='the agent run that opened this session ended', updated_at=now()
-  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
-        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
- WHERE c.sandbox_id=sb.id AND sb.close_requested_at IS NULL
- AND sb.state IN ('starting','ready','frozen')
- AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
+ WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)))
 `
 
 // A claimed session is its agentd's: this asks for the close, with the
 // reason its end records, and the holder tears the VM down. A session a run
 // opens is ephemeral and never pauses, so the live states are all it can be
 // in; they are also what sandbox_sessions_live_idx covers, which keeps this
-// pass off the ended sessions.
+// pass off the ended sessions and off the links of runs long gone.
 func (q *Queries) RequestSandboxSessionsCloseOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
 	result, err := db.Exec(ctx, requestSandboxSessionsCloseOfEndedRuns)
 	if err != nil {

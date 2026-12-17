@@ -48,10 +48,10 @@ func (t *AgentToolDesktop) Enabled() bool {
 	return t != nil && t.On && t.Apid != nil && t.Actions != nil && t.Shots != nil
 }
 
-// CallTimeout is the plan's task timeout: it covers a desktop's start and
-// one action.
+// CallTimeout covers a desktop's start and one action
+// (agentSessionCallTimeout).
 func (t *AgentToolDesktop) CallTimeout(plan api.Plan) time.Duration {
-	return time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()]) * time.Second
+	return agentSessionCallTimeout(plan)
 }
 
 // Call is CallImage without the picture.

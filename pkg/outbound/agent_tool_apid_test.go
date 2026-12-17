@@ -103,6 +103,36 @@ func TestApidAgentToolsRefusals(t *testing.T) {
 	}
 }
 
+// apid answers an ended run like an unknown route, which is also what an
+// apid without the route answers. The run's own state tells them apart: a
+// 404 for a run that is still running is the gateway's fault, tried once.
+func TestApidAgentToolsTellsAnEndedRunFromAMissingRoute(t *testing.T) {
+	for name, tc := range map[string]struct {
+		live    bool
+		readErr error
+		ended   bool
+	}{"the run ended": {ended: true}, "apid has no route": {live: true}, "the run cannot be read": {readErr: io.ErrUnexpectedEOF}} {
+		t.Run(name, func(t *testing.T) {
+			client, got := apidStub(t, answer(http.StatusNotFound, "404 page not found\n"))
+			var asked []api.AgentRunToolCaller
+			client.RunLive = func(_ context.Context, run api.AgentRunToolCaller) (bool, error) {
+				asked = append(asked, run)
+				return tc.live, tc.readErr
+			}
+			_, problem, err := client.AdmitRunToolCall(context.Background(), apidTestCall)
+			if tc.ended != (err == nil && problem != nil && problem.Status == http.StatusNotFound) || !tc.ended && (err == nil || problem != nil) {
+				t.Fatalf("admit = %+v, %v", problem, err)
+			}
+			if tc.live && len(*got) != 1 {
+				t.Fatalf("a missing route was asked for %d times", len(*got))
+			}
+			if len(asked) == 0 || asked[0] != apidTestCall.Run {
+				t.Fatalf("the run was checked as %+v", asked)
+			}
+		})
+	}
+}
+
 func TestApidAgentToolsRetriesWithTheSameCall(t *testing.T) {
 	client, got := apidStub(t, answer(http.StatusServiceUnavailable, `{"title":"Unavailable"}`), answer(http.StatusOK, `{"sandbox_id":"sb-1"}`))
 	call, problem, err := client.AdmitRunToolCall(context.Background(), apidTestCall)

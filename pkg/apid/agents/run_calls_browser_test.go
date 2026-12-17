@@ -130,6 +130,17 @@ func TestRunCallClosesItsBrowser(t *testing.T) {
 	if len(f.sessions.closed) != 1 || f.sessions.closed[0] != runBrowserSession || len(f.acts) != 0 {
 		t.Fatalf("closed %v, acted %v", f.sessions.closed, f.acts)
 	}
+
+	// The gateway tries a close again when apid's answer was lost: the
+	// session has ended by then, and the retry still answers closed.
+	f = newRunBrowserFixture()
+	f.sessions.threads[runBrowserSession] = agentstore.SandboxThread{State: "closed"}
+	w = f.post(runBrowserBody(`{"action":"close","session_id":"` + runBrowserSession + `"}`))
+	got = api.AgentRunToolCall{}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != http.StatusOK ||
+		got.Result != `{"action":"close","closed":true,"session_id":"`+runBrowserSession+`"}` {
+		t.Fatalf("a retried close = %d %s", w.Code, w.Body)
+	}
 }
 
 // No argument a run sends can name a session it did not open: another

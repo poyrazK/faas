@@ -192,10 +192,13 @@ func TestAgentToolBrowserIsTheCatalogs(t *testing.T) {
 			t.Errorf("a tool with %s is listed", name)
 		}
 	}
-	for plan, want := range map[api.Plan]time.Duration{api.PlanFree: 0, api.PlanHobby: time.Minute, api.PlanPro: 2 * time.Minute,
-		api.PlanScale: 2 * time.Minute} {
+	// The task's timer starts once the session runs, so the call also has
+	// AgentCapabilitySessionStartSec for its admission, queue wait and boot.
+	start := time.Duration(api.AgentCapabilitySessionStartSec) * time.Second
+	for plan, want := range map[api.Plan]time.Duration{api.PlanFree: 0, api.PlanHobby: time.Minute + start,
+		api.PlanPro: 2*time.Minute + start, api.PlanScale: 2*time.Minute + start} {
 		if got := tool.CallTimeout(plan); got != want {
-			t.Errorf("%s: timeout %v, want %v (SandboxTaskTimeoutSec)", plan, got, want)
+			t.Errorf("%s: timeout %v, want %v (SandboxTaskTimeoutSec + AgentCapabilitySessionStartSec)", plan, got, want)
 		}
 	}
 }

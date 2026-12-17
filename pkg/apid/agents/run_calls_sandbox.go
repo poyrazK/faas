@@ -10,7 +10,6 @@ package agents
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
@@ -37,18 +36,14 @@ func (h *Handler) admitRunSandbox(ctx context.Context, acct state.Account, raw j
 	if refusal != "" {
 		return api.AgentRunToolCall{}, api.ErrValidation(toolSandbox + ": " + refusal)
 	}
-	if args.Action == "open" {
+	switch args.Action {
+	case "open":
 		return h.openRunSandbox(ctx, acct, args, call)
+	case "close":
+		return h.closeRunSession(ctx, acct, call, toolSandbox, "sandbox", args.SessionID)
 	}
 	if problem := h.runToolSession(ctx, acct, call, toolSandbox, "sandbox", args.SessionID); problem != nil {
 		return api.AgentRunToolCall{}, problem
-	}
-	if args.Action == "close" {
-		if _, err := h.BrowserSessions.CloseSandbox(ctx, acct.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
-			return api.AgentRunToolCall{}, h.problem(acct, "close sandbox session", err)
-		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
-		return api.AgentRunToolCall{SandboxID: args.SessionID, Result: string(text)}, nil
 	}
 	kind := sandboxToolKinds[args.Action]
 	if kind == api.SandboxExecActionExec {

@@ -75,7 +75,7 @@ func Sandbox() Tool {
 		Actions:       []string{"open", "exec", "read_file", "write_file", "list_files", "close"},
 		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
 			"SandboxExecTimeoutMaxSec", "SandboxExecActionsMax", "AgentRunToolExecTimeoutSec", "SandboxTaskTimeoutSec",
-			"AgentCapabilityResultMaxBytes"},
+			"AgentCapabilityResultMaxBytes", "AgentCapabilitySessionStartSec"},
 	}
 }
 

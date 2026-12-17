@@ -184,6 +184,12 @@ func TestRunToolSessions(t *testing.T) {
 	if _, _, err := open(caller, "call-7", 9); !errors.Is(err, agents.ErrRunNotRunning) {
 		t.Fatalf("a cancelled run's open = %v", err)
 	}
+	// Nor does it record an action on a session it still holds.
+	before := count("sandbox_actions")
+	if _, _, err := s.CreateRunSandboxAction(ctx, caller, third.ID, "snapshot", agents.SandboxActionArgs{MaxChars: 4000}, "call-8", 500); !errors.Is(err, agents.ErrRunNotRunning) ||
+		count("sandbox_actions") != before {
+		t.Fatalf("a cancelled run's action = %v, %d actions (was %d)", err, count("sandbox_actions"), before)
+	}
 	if closed, asked, err := s.CloseEndedRunSandboxSessions(ctx); err != nil || closed != 1 || asked != 1 {
 		t.Fatalf("a cancelled run's sessions: closed %d, asked %d, %v", closed, asked, err)
 	}

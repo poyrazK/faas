@@ -713,13 +713,15 @@ gateway's handler applies them before step 1, as it does for `web_fetch`.
 | `AgentCapabilityResultPollMillis` | 500 | How often the gateway reads an action it waits for; in `limits.go` since rollout step 4 |
 | `AgentRunToolSessionsMax` | 0 / 1 / 2 / 4 | Sessions one run may hold open through tools (Free / Hobby / Pro / Scale); in `limits.go` since rollout step 5 |
 | `AgentRunToolCallIDMaxBytes` | 512 | The gateway's ID of one call that apid admits; in `limits.go` since rollout step 3 |
+| `AgentCapabilitySessionStartSec` | 30 s | How much longer than `SandboxTaskTimeoutSec` one call of a session-backed tool may take, for its admission, queue wait and boot; equals `SandboxStartChargeGraceSec`; in `limits.go` since the review of rollout step 5 |
 | `AgentRunToolExecTimeoutSec` | 0 / 45 / 100 / 100 | The longest, and the default, `gregale_sandbox` exec of a run through the gateway; at least 15 s under `SandboxTaskTimeoutSec`; in `limits.go` since rollout step 5 |
 
 The gateway's single one-minute `ToolTimeout` becomes a per-tool value from
-the catalog, bounded by `SandboxTaskTimeoutSec` for session-backed tools.
-`gregale_browse` takes exactly the plan's `SandboxTaskTimeoutSec`, and the
-relay's write deadline is moved for a run whose listed tools can take longer
-than a minute.
+the catalog. A session-backed tool takes the plan's `SandboxTaskTimeoutSec`
+plus `AgentCapabilitySessionStartSec`: the task's own timer starts once its
+session runs, so the call also covers apid's admission, the session's wait
+in the queue and its boot. The relay's write deadline is moved for a run
+whose listed tools can take longer than a minute.
 
 ### Metrics
 

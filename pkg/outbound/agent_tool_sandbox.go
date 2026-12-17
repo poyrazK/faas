@@ -37,10 +37,11 @@ func (t *AgentToolSandbox) Enabled() bool {
 	return t != nil && t.On && t.Apid != nil && t.Actions != nil
 }
 
-// CallTimeout is the plan's task timeout. An exec's own timeout is at most
-// AgentRunToolExecTimeoutSec, which is below it.
+// CallTimeout covers a session's start and one action
+// (agentSessionCallTimeout). An exec's own timeout is at most
+// AgentRunToolExecTimeoutSec, below the plan's task timeout.
 func (t *AgentToolSandbox) CallTimeout(plan api.Plan) time.Duration {
-	return time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()]) * time.Second
+	return agentSessionCallTimeout(plan)
 }
 
 // Call admits the action through apid, waits for it and returns what it

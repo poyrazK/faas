@@ -28,7 +28,7 @@ func Browse() Tool {
 		DisplayScript: `"Browsing " + args.url`,
 		Class:         ClassCall,
 		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "SandboxTaskTimeoutSec", "SandboxBrowseMaxChars",
-			"AgentCapabilityResultMaxBytes"},
+			"AgentCapabilityResultMaxBytes", "AgentCapabilitySessionStartSec"},
 	}
 }
 
@@ -165,7 +165,8 @@ func Browser(extract, form bool) Tool {
 		Class:         ClassCall,
 		Sensitive:     true,
 		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
-			"SandboxBrowserActionsMax", "SandboxBrowserTabsMax", "SandboxTaskTimeoutSec", "AgentCapabilityResultMaxBytes"},
+			"SandboxBrowserActionsMax", "SandboxBrowserTabsMax", "SandboxTaskTimeoutSec", "AgentCapabilityResultMaxBytes",
+			"AgentCapabilitySessionStartSec"},
 	}
 	if form {
 		addBrowserFormActions(&tool)

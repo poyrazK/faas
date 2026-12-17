@@ -46,10 +46,11 @@ func (t *AgentToolBrowser) Enabled() bool {
 	return t != nil && t.On && t.Apid != nil && t.Actions != nil
 }
 
-// CallTimeout is the plan's task timeout: it covers a session's start and
-// one action, which SandboxBrowserActionTimeoutSec bounds below it.
+// CallTimeout covers a session's start and one action, which
+// SandboxBrowserActionTimeoutSec bounds below the plan's task timeout
+// (agentSessionCallTimeout).
 func (t *AgentToolBrowser) CallTimeout(plan api.Plan) time.Duration {
-	return time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()]) * time.Second
+	return agentSessionCallTimeout(plan)
 }
 
 // Call admits the action through apid, waits for it and returns the page's

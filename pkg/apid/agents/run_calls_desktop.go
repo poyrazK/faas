@@ -51,23 +51,19 @@ func (h *Handler) admitRunDesktop(ctx context.Context, acct state.Account, raw j
 	if refusal != "" {
 		return api.AgentRunToolCall{}, api.ErrValidation(toolDesktop + ": " + refusal)
 	}
-	if args.Action == "open" {
+	switch args.Action {
+	case "open":
 		// open has no points, and its default screen fits.
 		_ = desktopScaleCall(&act, args.Scale, args.Resolution)
 		return h.openRunDesktop(ctx, acct, args.Resolution, act, call)
+	case "close":
+		return h.closeRunSession(ctx, acct, call, toolDesktop, "desktop", args.SessionID)
 	}
 	th, problem := h.runToolSessionThread(ctx, acct, call, toolDesktop, "desktop", args.SessionID)
 	if problem != nil {
 		return api.AgentRunToolCall{}, problem
 	}
-	switch args.Action {
-	case "close":
-		if _, err := h.BrowserSessions.CloseSandbox(ctx, acct.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
-			return api.AgentRunToolCall{}, h.problem(acct, "close desktop session", err)
-		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
-		return api.AgentRunToolCall{SandboxID: args.SessionID, Result: string(text)}, nil
-	case "zoom":
+	if args.Action == "zoom" {
 		return runDesktopZoom(args, th)
 	}
 	if refusal := desktopScaleCall(&act, desktopSessionScale(args.Scale, th), th.DesktopResolution); refusal != "" {

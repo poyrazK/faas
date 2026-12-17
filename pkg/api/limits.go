@@ -13698,11 +13698,20 @@ var (
 
 	// AgentRunToolExecTimeoutSec is the longest one gregale_sandbox exec
 	// of an agent run may take through the capability gateway
-	// (ADR-20261027090016 amendment 4), by plan, and its default. The
-	// gateway answers a call within SandboxTaskTimeoutSec; what is left of
-	// that is for the session to take the action and the gateway to read
-	// its end. A longer command belongs in the run's own VM.
+	// (ADR-20261027090016 amendment 4), by plan, and its default. It is at
+	// least 15 s under SandboxTaskTimeoutSec, so the session can take the
+	// action and the gateway read its end. A longer command belongs in the
+	// run's own VM.
 	AgentRunToolExecTimeoutSec = [4]int{0, 45, 100, 100}
+
+	// AgentCapabilitySessionStartSec is how long a capability gateway call
+	// of a session-backed catalog tool may take beyond the plan's
+	// SandboxTaskTimeoutSec (ADR-20261027090016 amendment 4): apid's
+	// admission, the session's wait in the queue and its boot, none of
+	// which the task's own timer counts. It equals
+	// SandboxStartChargeGraceSec, the time a session has to start before
+	// it is charged in full.
+	AgentCapabilitySessionStartSec = SandboxStartChargeGraceSec
 
 	// AgentCapabilityResultMaxBytes caps one capability gateway result of
 	// a catalog tool (ADR-20261027090016 amendment 4); it equals

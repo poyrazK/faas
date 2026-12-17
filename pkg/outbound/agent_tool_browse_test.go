@@ -123,6 +123,10 @@ func TestAgentToolBrowseCallIDsAreUnique(t *testing.T) {
 func TestAgentToolBrowseResultsTheAgentSees(t *testing.T) {
 	late, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
+	// A cancelled run, or a closed connection, ends the call's request: the
+	// call answers, and the gateway does not count it as failed.
+	gone, stop := context.WithCancel(context.Background())
+	stop()
 	tests := []struct {
 		name  string
 		ctx   context.Context
@@ -141,6 +145,10 @@ func TestAgentToolBrowseResultsTheAgentSees(t *testing.T) {
 			`"outcome":{"code":"run_ended","message":"the run ended"}`},
 		{"the call's time ran out", late, &fakeAdmitter{call: api.AgentRunToolCall{SandboxID: "sb-1"}}, &fakeTasks{live: 1 << 30},
 			"gregale_browse: the page did not finish loading in time"},
+		{"the request went away while waiting", gone, &fakeAdmitter{call: api.AgentRunToolCall{SandboxID: "sb-1"}},
+			&fakeTasks{live: 1 << 30}, "gregale_browse: the call was cancelled"},
+		{"the request went away while admitting", gone, &fakeAdmitter{err: context.Canceled}, &fakeTasks{},
+			"gregale_browse: the call was cancelled"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -212,10 +220,13 @@ func TestAgentToolBrowseIsTheCatalogs(t *testing.T) {
 			t.Errorf("a tool with %s is listed", name)
 		}
 	}
-	for plan, want := range map[api.Plan]time.Duration{api.PlanFree: 0, api.PlanHobby: time.Minute, api.PlanPro: 2 * time.Minute,
-		api.PlanScale: 2 * time.Minute} {
+	// The task's timer starts once the session runs, so the call also has
+	// AgentCapabilitySessionStartSec for its admission, queue wait and boot.
+	start := time.Duration(api.AgentCapabilitySessionStartSec) * time.Second
+	for plan, want := range map[api.Plan]time.Duration{api.PlanFree: 0, api.PlanHobby: time.Minute + start,
+		api.PlanPro: 2*time.Minute + start, api.PlanScale: 2*time.Minute + start} {
 		if got := tool.CallTimeout(plan); got != want {
-			t.Errorf("%s: timeout %v, want %v (SandboxTaskTimeoutSec)", plan, got, want)
+			t.Errorf("%s: timeout %v, want %v (SandboxTaskTimeoutSec + AgentCapabilitySessionStartSec)", plan, got, want)
 		}
 	}
 }
@@ -248,8 +259,9 @@ func TestCapabilityGatewayRunsACatalogTool(t *testing.T) {
 		t.Fatalf("admitted for run %q", got)
 	}
 
+	start := time.Duration(api.AgentCapabilitySessionStartSec) * time.Second
 	g := &CapabilityGateway{Tools: []CapabilityTool{browse, &fakeTool{name: "web_fetch", enabled: true}}}
-	if got := g.callTimeout(browse, api.PlanPro); got != 2*time.Minute {
+	if got := g.callTimeout(browse, api.PlanPro); got != 2*time.Minute+start {
 		t.Errorf("a catalog tool's timeout = %v", got)
 	}
 	if got := g.callTimeout(g.Tools[1], api.PlanPro); got != time.Minute {
@@ -259,7 +271,7 @@ func TestCapabilityGatewayRunsACatalogTool(t *testing.T) {
 		t.Errorf("a plan without the tool keeps the gateway's timeout, got %v", got)
 	}
 	caps := AgentRunCapabilities{Plan: api.PlanPro, Policy: allow(agenttools.NameBrowse)}
-	if got := g.longestCall(caps); got != 3*time.Minute {
+	if got := g.longestCall(caps); got != 3*time.Minute+start {
 		t.Errorf("the relay's write deadline for a two-minute tool = %v", got)
 	}
 	if got := g.longestCall(AgentRunCapabilities{Plan: api.PlanPro, Policy: allow("web_fetch")}); got != 0 {

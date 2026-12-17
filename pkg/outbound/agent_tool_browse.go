@@ -54,9 +54,10 @@ func (t *AgentToolBrowse) Enabled() bool {
 	return t != nil && t.On && t.Apid != nil && t.Tasks != nil
 }
 
-// CallTimeout is the plan's task timeout: the fetch cannot run longer.
+// CallTimeout is the plan's task timeout, which bounds the fetch, and the
+// time the task's session takes to start (agentSessionCallTimeout).
 func (t *AgentToolBrowse) CallTimeout(plan api.Plan) time.Duration {
-	return time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()]) * time.Second
+	return agentSessionCallTimeout(plan)
 }
 
 // Call admits the fetch through apid, waits for it and returns the page.
@@ -73,17 +74,21 @@ func (t *AgentToolBrowse) Call(ctx context.Context, run AgentRunIdentity, args j
 	admitted, problem, err := t.Apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: t.Name(), CallID: callID, Arguments: args,
 		Run: api.AgentRunToolCaller{AccountID: run.AccountID, RunID: run.RunID, LeaseToken: run.LeaseToken, TenantID: run.TenantID,
 			AgentID: run.AgentID, AgentVersion: run.AgentVersion}})
-	if err != nil {
+	switch {
+	case agentCallCancelled(ctx, err):
+		return t.Name() + ": " + agentCallCancelledText, true, nil
+	case err != nil:
 		return "", false, fmt.Errorf("%s: admit: %w", t.Name(), err)
-	}
-	if problem != nil {
+	case problem != nil:
 		return fmt.Sprintf("%s: %s", t.Name(), problemText(problem)), true, nil
 	}
 	end, err := t.await(ctx, run, admitted.SandboxID)
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		return t.Name() + ": the page did not finish loading in time", true, nil
-	}
-	if err != nil {
+	case agentCallCancelled(ctx, err):
+		return t.Name() + ": " + agentCallCancelledText, true, nil
+	case err != nil:
 		return "", false, fmt.Errorf("%s: read task: %w", t.Name(), err)
 	}
 	result := agenttools.BrowseEnd(end)

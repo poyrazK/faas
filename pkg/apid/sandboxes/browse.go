@@ -260,6 +260,10 @@ func (h *Handler) RunSessionAction(ctx context.Context, acct state.Account, call
 	switch {
 	case err == nil:
 		return action.Seq, existing, nil
+	case errors.Is(err, agentstore.ErrRunNotRunning):
+		// The run ended since the route checked it: answered like an
+		// unknown route, as the route answers such a run.
+		return 0, false, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "")
 	case exec && errors.Is(err, agentstore.ErrSandboxActionsFull):
 		return 0, false, api.ErrAgentLimit(acct.Plan, "SandboxExecActionsMax", limit, limit+1)
 	case errors.Is(err, agentstore.ErrNotFound):

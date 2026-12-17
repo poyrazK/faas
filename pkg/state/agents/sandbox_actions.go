@@ -315,6 +315,15 @@ const apiActionInsertAttempts = 5
 // and one that is not the account's ErrNotFound.
 func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
 	idempotencyKey string, maxActions int) (a SandboxAction, existing bool, err error) {
+	return s.createAPIAction(ctx, accountID, sessionID, kind, args, idempotencyKey, maxActions, nil)
+}
+
+// createAPIAction is CreateSandboxAPIAction. With run, the action is
+// recorded only while that run is running under its lease, in the
+// transaction that holds the run (LockRunUnderLease); otherwise it is
+// ErrRunNotRunning.
+func (s *Store) createAPIAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
+	idempotencyKey string, maxActions int, run *RunCaller) (a SandboxAction, existing bool, err error) {
 	if !isUUID(sessionID) {
 		return SandboxAction{}, false, ErrNotFound
 	}
@@ -325,14 +334,35 @@ func (s *Store) CreateSandboxAPIAction(ctx context.Context, accountID, sessionID
 	if err != nil {
 		return SandboxAction{}, false, err
 	}
-	row, err := s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+	insert := func() (sqlc.InsertSandboxAPIActionRow, error) {
+		if run == nil {
+			return s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+		}
+		var row sqlc.InsertSandboxAPIActionRow
+		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+			_, err := s.q.LockRunUnderLease(ctx, tx, sqlc.LockRunUnderLeaseParams{RunID: run.RunID, AccountID: run.AccountID,
+				LeaseToken: run.LeaseToken})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrRunNotRunning
+			}
+			if err != nil {
+				return fmt.Errorf("hold run: %w", err)
+			}
+			row, err = s.q.InsertSandboxAPIAction(ctx, tx, params)
+			return err
+		})
+		return row, err
+	}
+	row, err := insert()
 	// Two actions posted at once read the same max(seq); the one that loses
 	// the (session_id, seq) race takes the next seq. An Idempotency-Key
 	// conflict inserts nothing, so a unique violation is always the seq.
 	for attempt := 1; attempt < apiActionInsertAttempts && isUniqueViolation(err); attempt++ {
-		row, err = s.q.InsertSandboxAPIAction(ctx, s.pool, params)
+		row, err = insert()
 	}
 	switch {
+	case errors.Is(err, ErrRunNotRunning):
+		return SandboxAction{}, false, err
 	case err == nil:
 		s.nudgeSandboxAction(ctx, db.NotifySandboxActionCreated, sessionID)
 		return SandboxAction{ID: row.ID, SessionID: sessionID, Seq: int(row.Seq), Kind: kind, Args: args}, false, nil

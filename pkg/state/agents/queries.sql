@@ -1909,6 +1909,17 @@ SELECT sqlc.arg(sandbox_id)::text::uuid, r.account_id, r.id, sqlc.arg(call_id)::
  AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
  AND r.cancel_requested_at IS NULL;
 
+-- name: LockRunUnderLease :one
+-- Holds a run that is running under the caller's lease until the caller's
+-- transaction ends, so the run cannot end while an action of a session it
+-- opened is recorded (ADR-20261027090016 amendment 4). No row means the run
+-- is not running under that lease.
+SELECT r.id::text AS id FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL
+ FOR SHARE;
+
 -- name: GetRunSandboxSession :one
 -- The tool that opened a run's session. The link is the proof of whose the
 -- session is: a session another run opened, or no run did, has no row.
@@ -1929,25 +1940,30 @@ SELECT a.id::text AS id, a.kind, a.args, a.state, a.exit_code, a.output, sb.stat
 -- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
 -- ADR-20261027090016 amendment 4: a session a run opened through the
 -- gateway ends with the run. A queued one has no VM, so it closes here.
+-- The pass starts from the live sessions (sandbox_sessions_live_idx) and
+-- looks each one's link up by its key, so it costs what is live, not every
+-- link a run ever wrote: the links are kept with their sessions.
 UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
   outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
-  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
-        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
- WHERE c.sandbox_id=sb.id AND sb.state='queued' AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL);
+ WHERE sb.state='queued' AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
 
 -- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
 -- A claimed session is its agentd's: this asks for the close, with the
 -- reason its end records, and the holder tears the VM down. A session a run
 -- opens is ephemeral and never pauses, so the live states are all it can be
 -- in; they are also what sandbox_sessions_live_idx covers, which keeps this
--- pass off the ended sessions.
+-- pass off the ended sessions and off the links of runs long gone.
 UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
   close_reason_message='the agent run that opened this session ended', updated_at=now()
-  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
-        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
- WHERE c.sandbox_id=sb.id AND sb.close_requested_at IS NULL
- AND sb.state IN ('starting','ready','frozen')
- AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL);
+ WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
 
 -- name: ListUndeliveredSandboxTaskCalls :many
 -- Ended gregale_browse tasks whose result apid has not yet published into

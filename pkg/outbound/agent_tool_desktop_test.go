@@ -173,7 +173,7 @@ func TestAgentToolDesktopIsOffUntilWired(t *testing.T) {
 	}
 	tool := desktopTool(&fakeAdmitter{}, &fakeActions{}, &fakeShots{})
 	if !tool.Enabled() || tool.Name() != api.AgentCapabilityDesktop || tool.Description() != agenttools.DesktopGateway().Description ||
-		tool.CallTimeout(api.PlanPro) != time.Duration(api.SandboxTaskTimeoutSec[api.PlanPro.PlanIndex()])*time.Second {
+		tool.CallTimeout(api.PlanPro) != time.Duration(api.SandboxTaskTimeoutSec[api.PlanPro.PlanIndex()]+api.AgentCapabilitySessionStartSec)*time.Second {
 		t.Fatalf("the tool is not the catalog's: %s", tool.Name())
 	}
 }

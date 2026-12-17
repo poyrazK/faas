@@ -211,7 +211,8 @@ func desktopAll() Tool {
 		Class:         ClassCall,
 		Sensitive:     true,
 		Limits: []string{"AgentRunConcurrentPerAccount", "AgentRunQueuedPerAccount", "AgentRunToolSessionsMax", "SandboxMaxLifetimeSec",
-			"SandboxDesktopActionStepsMax", "SandboxTaskTimeoutSec", "AgentCapabilityResultMaxBytes", "AgentCapabilityImageMaxBytes"},
+			"SandboxDesktopActionStepsMax", "SandboxTaskTimeoutSec", "AgentCapabilityResultMaxBytes", "AgentCapabilityImageMaxBytes",
+			"AgentCapabilitySessionStartSec"},
 	}
 }
 

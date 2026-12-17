@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/outbound"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -59,6 +60,7 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 			return nil, fmt.Errorf("outboundd: FAAS_OUTBOUND_APID_URL: %w", err)
 		}
 		sessions := runSandboxTasks{store: agentstore.New(pool)}
+		apid.RunLive = sessions.RunLive
 		browse.Apid, browse.Tasks = apid, sessions
 		browser.Apid, browser.Actions = apid, sessions
 		sandbox.Apid, sandbox.Actions = apid, sessions
@@ -83,6 +85,15 @@ func (r runSandboxTasks) RunSandboxTask(ctx context.Context, run outbound.AgentR
 	}
 	return agenttools.BrowseTaskEnd{SandboxID: sandboxID, URL: task.URL, ExitCode: task.ExitCode, Output: task.Output,
 		OutcomeCode: task.OutcomeCode, OutcomeMessage: task.OutcomeMessage}, task.Ended(), nil
+}
+
+// RunLive says whether the run is still running under the call's lease, as
+// apid checks it, so a 404 from apid for a live run reads as apid's missing
+// route rather than the run's end.
+func (r runSandboxTasks) RunLive(ctx context.Context, run api.AgentRunToolCaller) (bool, error) {
+	_, live, err := r.store.RunCapabilityPolicy(ctx, agentstore.RunCaller{AccountID: run.AccountID, RunID: run.RunID,
+		LeaseToken: run.LeaseToken, TenantID: run.TenantID, AgentID: run.AgentID, AgentVersion: run.AgentVersion})
+	return live, err
 }
 
 func (r runSandboxTasks) RunSandboxAction(ctx context.Context, run outbound.AgentRunIdentity, sandboxID string, seq int) (agenttools.ActionEnd, bool, error) {

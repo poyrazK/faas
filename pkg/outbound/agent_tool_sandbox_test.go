@@ -55,6 +55,8 @@ func TestAgentToolSandboxReturnsTheExec(t *testing.T) {
 func TestAgentToolSandboxResultsTheAgentSees(t *testing.T) {
 	late, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
+	gone, stop := context.WithCancel(context.Background())
+	stop()
 	admitted := api.AgentRunToolCall{SandboxID: "sb-1", ActionSeq: 1}
 	closed := `{"action":"close","closed":true,"session_id":"sb-1"}`
 	tests := []struct {
@@ -87,6 +89,10 @@ func TestAgentToolSandboxResultsTheAgentSees(t *testing.T) {
 			&fakeActions{end: agenttools.ActionEnd{SessionID: "sb-1", Kind: api.SandboxExecActionExec, Seq: 2, ExitCode: exit(0),
 				Output: []byte("not json")}}, `"error":"the action's answer could not be read"}`, true},
 		{"the call's time ran out", late, &fakeAdmitter{call: admitted}, &fakeActions{live: 1 << 30}, `"session_id":"sb-1"`, true},
+		{"the request went away", gone, &fakeAdmitter{call: admitted}, &fakeActions{live: 1 << 30},
+			`"error":"the call was cancelled; the action may still finish"`, true},
+		{"the request went away while admitting", gone, &fakeAdmitter{err: context.Canceled}, &fakeActions{},
+			"gregale_sandbox: the call was cancelled", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -143,7 +149,8 @@ func TestAgentToolSandboxIsTheCatalogs(t *testing.T) {
 	}
 	for _, plan := range []api.Plan{api.PlanHobby, api.PlanPro, api.PlanScale} {
 		exec := time.Duration(api.AgentRunToolExecTimeoutSec[plan.PlanIndex()]) * time.Second
-		if got := tool.CallTimeout(plan); got != time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()])*time.Second || got < exec+10*time.Second {
+		task := time.Duration(api.SandboxTaskTimeoutSec[plan.PlanIndex()]+api.AgentCapabilitySessionStartSec) * time.Second
+		if got := tool.CallTimeout(plan); got != task || got < exec+10*time.Second {
 			t.Errorf("%s: the call's timeout %v leaves no room past an exec of %v", plan, got, exec)
 		}
 	}

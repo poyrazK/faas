@@ -45,18 +45,14 @@ func (h *Handler) admitRunBrowser(ctx context.Context, acct state.Account, raw j
 	if refusal != "" {
 		return api.AgentRunToolCall{}, api.ErrValidation(toolBrowser + ": " + refusal)
 	}
-	if args.Action == "open" {
+	switch args.Action {
+	case "open":
 		return h.openRunBrowser(ctx, acct, args, act, call)
+	case "close":
+		return h.closeRunSession(ctx, acct, call, toolBrowser, "browser", args.SessionID)
 	}
 	if problem := h.runToolSession(ctx, acct, call, toolBrowser, "browser", args.SessionID); problem != nil {
 		return api.AgentRunToolCall{}, problem
-	}
-	if args.Action == "close" {
-		if _, err := h.BrowserSessions.CloseSandbox(ctx, acct.ID, args.SessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
-			return api.AgentRunToolCall{}, h.problem(acct, "close browser session", err)
-		}
-		text, _ := json.Marshal(map[string]any{"session_id": args.SessionID, "action": "close", "closed": true})
-		return api.AgentRunToolCall{SandboxID: args.SessionID, Result: string(text)}, nil
 	}
 	seq, existing, problem := h.RunSessionAct(ctx, acct, call, args.SessionID, args.Action, act)
 	if problem != nil {
@@ -100,6 +96,42 @@ func (h *Handler) openRunBrowser(ctx context.Context, acct state.Account, args b
 	return api.AgentRunToolCall{SandboxID: sb.ID, ActionSeq: 1, Existing: existing}, nil
 }
 
+// closeRunSession closes a session the run opened with tool and answers at
+// once. A session that already ended is closed as well: the gateway tries a
+// close again when apid's answer to it was lost, and that retry must not
+// read as a failure. A session the run did not open is refused as
+// runToolSession refuses it.
+func (h *Handler) closeRunSession(ctx context.Context, acct state.Account, call agentstore.RunToolCall, tool, noun,
+	sessionID string) (api.AgentRunToolCall, *api.Problem) {
+	if problem := h.runSessionOpener(ctx, acct, call, tool, noun, sessionID); problem != nil {
+		return api.AgentRunToolCall{}, problem
+	}
+	if _, err := h.BrowserSessions.CloseSandbox(ctx, acct.ID, sessionID); err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		return api.AgentRunToolCall{}, h.problem(acct, "close "+noun+" session", err)
+	}
+	text, _ := json.Marshal(map[string]any{"session_id": sessionID, "action": "close", "closed": true})
+	return api.AgentRunToolCall{SandboxID: sessionID, Result: string(text)}, nil
+}
+
+// runSessionOpener refuses a session the run did not open with tool. The
+// refusal for another run's session is the one for no session at all.
+func (h *Handler) runSessionOpener(ctx context.Context, acct state.Account, call agentstore.RunToolCall, tool, noun,
+	sessionID string) *api.Problem {
+	opener, err := h.RunCalls.RunSandboxSessionTool(ctx, acct.ID, call.Run.RunID, sessionID)
+	if errors.Is(err, agentstore.ErrNotFound) || err == nil && opener != tool {
+		return runNoSession(tool, noun, sessionID)
+	}
+	if err != nil {
+		return h.problem(acct, noun+" session", err)
+	}
+	return nil
+}
+
+// runNoSession is the refusal of a session the run cannot name.
+func runNoSession(tool, noun, sessionID string) *api.Problem {
+	return api.ErrValidation(tool + ": this run has no " + noun + " session " + strconv.Quote(sessionID) + "; open one")
+}
+
 // runToolSession refuses a session the run cannot act on with tool: one it
 // did not open, whoever's it is, one another tool opened, and one that
 // ended. The refusal for another run's session is the one for no session
@@ -114,17 +146,12 @@ func (h *Handler) runToolSession(ctx context.Context, acct state.Account, call a
 func (h *Handler) runToolSessionThread(ctx context.Context, acct state.Account, call agentstore.RunToolCall, tool, noun,
 	sessionID string) (agentstore.SandboxThread, *api.Problem) {
 	var no agentstore.SandboxThread
-	none := api.ErrValidation(tool + ": this run has no " + noun + " session " + strconv.Quote(sessionID) + "; open one")
-	opener, err := h.RunCalls.RunSandboxSessionTool(ctx, acct.ID, call.Run.RunID, sessionID)
-	if errors.Is(err, agentstore.ErrNotFound) || err == nil && opener != tool {
-		return no, none
-	}
-	if err != nil {
-		return no, h.problem(acct, noun+" session", err)
+	if problem := h.runSessionOpener(ctx, acct, call, tool, noun, sessionID); problem != nil {
+		return no, problem
 	}
 	th, err := h.BrowserSessions.BrowserSessionThread(ctx, acct.ID, sessionID)
 	if errors.Is(err, agentstore.ErrNotFound) {
-		return no, none
+		return no, runNoSession(tool, noun, sessionID)
 	}
 	if err != nil {
 		return no, h.problem(acct, noun+" session", err)

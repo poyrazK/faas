@@ -119,7 +119,9 @@ func (s *Store) RunSandboxSessionTool(ctx context.Context, accountID, runID, san
 // CreateRunSandboxAction records a gateway call's action as the next of a
 // session the run opened, with CreateSandboxAPIAction's caps and refusals.
 // A call already recorded returns its action with existing set. A session
-// the run did not open is ErrNotFound.
+// the run did not open is ErrNotFound, and a run no longer running under
+// the caller's lease ErrRunNotRunning: the action is recorded in the
+// transaction that holds the run, so it cannot outlive the run's end.
 func (s *Store) CreateRunSandboxAction(ctx context.Context, run RunCaller, sessionID, kind string, args SandboxActionArgs, callID string,
 	maxActions int) (SandboxAction, bool, error) {
 	if !run.valid() || callID == "" {
@@ -128,7 +130,7 @@ func (s *Store) CreateRunSandboxAction(ctx context.Context, run RunCaller, sessi
 	if _, err := s.RunSandboxSessionTool(ctx, run.AccountID, run.RunID, sessionID); err != nil {
 		return SandboxAction{}, false, err
 	}
-	return s.CreateSandboxAPIAction(ctx, run.AccountID, sessionID, kind, args, runActionKey(callID), maxActions)
+	return s.createAPIAction(ctx, run.AccountID, sessionID, kind, args, runActionKey(callID), maxActions, &run)
 }
 
 // RunSandboxActionEnd is one action of a session a run opened. ExitCode is

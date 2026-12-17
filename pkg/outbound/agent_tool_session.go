@@ -63,6 +63,9 @@ func (c agentSessionCall) call(ctx context.Context, run AgentRunIdentity, args j
 	admitted, problem, err := c.apid.AdmitRunToolCall(ctx, api.AgentRunToolCallRequest{Tool: c.name, CallID: callID, Arguments: args,
 		Run: agentToolCaller(run)})
 	if err != nil {
+		if agentCallCancelled(ctx, err) {
+			return agentSessionOutcome{text: c.name + ": " + agentCallCancelledText, isError: true}, nil
+		}
 		return agentSessionOutcome{}, fmt.Errorf("%s: admit: %w", c.name, err)
 	}
 	if problem != nil {
@@ -75,17 +78,44 @@ func (c agentSessionCall) call(ctx context.Context, run AgentRunIdentity, args j
 	end, err := awaitAgentTool(ctx, c.poll, func(ctx context.Context) (agenttools.ActionEnd, bool, error) {
 		return c.actions.RunSandboxAction(ctx, run, admitted.SandboxID, admitted.ActionSeq)
 	})
-	if errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
 		// The action is not undone by the call's end, so the agent gets
 		// the session to look at again.
 		text, _ := json.Marshal(map[string]any{"session_id": admitted.SandboxID, "seq": admitted.ActionSeq,
 			"error": "the action did not finish in time; it may still finish. " + c.late})
 		return agentSessionOutcome{text: string(text), isError: true}, nil
-	}
-	if err != nil {
+	case agentCallCancelled(ctx, err):
+		text, _ := json.Marshal(map[string]any{"session_id": admitted.SandboxID, "seq": admitted.ActionSeq,
+			"error": agentCallCancelledText + "; the action may still finish"})
+		return agentSessionOutcome{text: string(text), isError: true}, nil
+	case err != nil:
 		return agentSessionOutcome{}, fmt.Errorf("%s: read action: %w", c.name, err)
 	}
 	return agentSessionOutcome{admitted: admitted, end: &end}, nil
+}
+
+// agentCallCancelledText is the answer to a call whose request went away.
+const agentCallCancelledText = "the call was cancelled"
+
+// agentCallCancelled says a catalog tool's call failed because its request
+// went away: the run was cancelled, or its connection closed. That is no
+// fault of the gateway's, so the call answers instead of failing, and is
+// not counted as failed.
+func agentCallCancelled(ctx context.Context, err error) bool {
+	return err != nil && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled))
+}
+
+// agentSessionCallTimeout bounds one call of a session-backed catalog tool
+// on plan: the plan's task timeout, and AgentCapabilitySessionStartSec more
+// for the admission, the session's queue wait and its boot, which the
+// task's own timer does not count. Zero on a plan with no tasks.
+func agentSessionCallTimeout(plan api.Plan) time.Duration {
+	task := api.SandboxTaskTimeoutSec[plan.PlanIndex()]
+	if task <= 0 {
+		return 0
+	}
+	return time.Duration(task+api.AgentCapabilitySessionStartSec) * time.Second
 }
 
 // agentToolCaller is the run as apid's host-to-host routes take it. It

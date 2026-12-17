@@ -24,7 +24,19 @@ import (
 type ApidAgentTools struct {
 	base   string
 	client *http.Client
+	// RunLive says whether the run is still running under its lease, read
+	// from this host's own view of the run. apid answers a run that is not
+	// like an unknown route, so a 404 alone cannot tell that run from an
+	// apid without the route (one older than this gateway). With RunLive, a
+	// 404 for a live run is the gateway's fault, not the agent's. Nil keeps
+	// every 404 an ended run.
+	RunLive func(ctx context.Context, run api.AgentRunToolCaller) (bool, error)
 }
+
+// errApidNoRunCalls is a 404 for a run that is still running: apid does not
+// serve the route, or does not admit for this account. Trying again does
+// not help.
+var errApidNoRunCalls = errors.New("apid answered 404 for a running run: it serves no agent run tool calls (is apid older than outboundd?)")
 
 const (
 	// apidAgentToolAttempts bounds the tries of one admission. A retry
@@ -76,16 +88,16 @@ func (c *ApidAgentTools) AdmitRunToolCall(ctx context.Context, req api.AgentRunT
 			case <-time.After(time.Duration(attempt) * apidAgentToolBackoff):
 			}
 		}
-		call, problem, err := c.admitOnce(ctx, body)
-		if err == nil {
-			return call, problem, nil
+		call, problem, err := c.admitOnce(ctx, req.Run, body)
+		if err == nil || errors.Is(err, errApidNoRunCalls) {
+			return call, problem, err
 		}
 		last = err
 	}
 	return api.AgentRunToolCall{}, nil, last
 }
 
-func (c *ApidAgentTools) admitOnce(ctx context.Context, body []byte) (api.AgentRunToolCall, *api.Problem, error) {
+func (c *ApidAgentTools) admitOnce(ctx context.Context, run api.AgentRunToolCaller, body []byte) (api.AgentRunToolCall, *api.Problem, error) {
 	ctx, cancel := context.WithTimeout(ctx, api.RequestBudgetApidDefault+time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+api.AgentRunToolCallsPath, bytes.NewReader(body))
@@ -116,6 +128,9 @@ func (c *ApidAgentTools) admitOnce(ctx context.Context, body []byte) (api.AgentR
 	case resp.StatusCode == http.StatusNotFound:
 		// apid answers a run that is not running under this lease like an
 		// unknown route.
+		if err := c.runEnded(ctx, run); err != nil {
+			return api.AgentRunToolCall{}, nil, err
+		}
 		return api.AgentRunToolCall{}, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Run not running",
 			"this agent run is no longer running under its lease"), nil
 	}
@@ -125,6 +140,23 @@ func (c *ApidAgentTools) admitOnce(ctx context.Context, body []byte) (api.AgentR
 	}
 	problem.Status = resp.StatusCode
 	return api.AgentRunToolCall{}, problem, nil
+}
+
+// runEnded checks apid's 404 against the run: nil when the run did end, or
+// when there is no RunLive to ask, and errApidNoRunCalls when it is still
+// running.
+func (c *ApidAgentTools) runEnded(ctx context.Context, run api.AgentRunToolCaller) error {
+	if c.RunLive == nil {
+		return nil
+	}
+	live, err := c.RunLive(ctx, run)
+	switch {
+	case err != nil:
+		return fmt.Errorf("apid answered 404, and the run could not be read: %w", err)
+	case live:
+		return errApidNoRunCalls
+	}
+	return nil
 }
 
 // RunScreenshot asks apid for the screenshot an action of the run's

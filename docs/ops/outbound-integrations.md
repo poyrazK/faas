@@ -2186,7 +2186,9 @@ the result as the call's answer.
 - **Egress.** The page loads from the task's own sandbox, on the session's
   `web` network mode, and not from the control-plane host. `web_fetch`'s
   reason to stay off in production does not apply.
-- **Bounds.** One call takes at most the plan's `SandboxTaskTimeoutSec`. The
+- **Bounds.** One call takes at most the plan's `SandboxTaskTimeoutSec`,
+  plus `AgentCapabilitySessionStartSec` for the task's admission, queue wait
+  and boot, which the task's own timer does not count. The
   result holds at most `AgentCapabilityResultMaxBytes`, and says when its
   text was shortened. A task counts against `AgentRunConcurrentPerAccount`
   with runs and sessions, so on Hobby a run that browses uses both slots.
@@ -2234,7 +2236,8 @@ action per call, and reads the page's snapshot as each call's answer.
   `AgentRunConcurrentPerAccount`. A session takes the plan's
   `SandboxBrowserActionsMax` actions and closes when idle
   (`SandboxBrowserIdleCloseSec`) or at `SandboxMaxLifetimeSec`. One call
-  takes at most `SandboxTaskTimeoutSec`; a call that runs out says so, and
+  takes at most `SandboxTaskTimeoutSec` plus `AgentCapabilitySessionStartSec`;
+  a call that runs out says so, and
   the action may still finish. The result holds at most
   `AgentCapabilityResultMaxBytes`.
 - **When the run ends.** The same sweep as for `gregale_browse` closes the
@@ -2303,7 +2306,8 @@ keyboard action per call, the computer-use loop.
 - **Fewer actions than the RAP tool.** No `steps`, `find_text`,
   `choose_file`, `request_help` or `type_secret`, and no `credentials`:
   apid's switches for them do not reach a run.
-- **Bounds.** One call waits at most the plan's `SandboxTaskTimeoutSec`. A
+- **Bounds.** One call waits at most the plan's `SandboxTaskTimeoutSec`
+  plus `AgentCapabilitySessionStartSec`. A
   session takes `SandboxBrowserActionsMax` actions and closes when idle. It
   counts against `AgentRunToolSessionsMax` with the run's other sessions,
   and against `AgentRunConcurrentPerAccount`.
