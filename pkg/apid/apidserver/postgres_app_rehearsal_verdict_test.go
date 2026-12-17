@@ -40,7 +40,7 @@ func TestPostgresAppRehearsalEvidenceVerdict(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			called := false
 			out := api.PostgresAppRehearsalCheck{Scope: api.DefaultEnvScope, EvaluatedAt: now, LatestAttempt: tc.run, LastSuccess: &pass}
-			evaluatePostgresAppRehearsalCheck(&out, 24*time.Hour, func() *api.Problem {
+			evaluatePostgresAppRehearsalCheck(&out, 24*time.Hour, func() time.Time { return now }, func() *api.Problem {
 				called = true
 				return tc.problem
 			})
@@ -56,5 +56,24 @@ func TestPostgresAppRehearsalEvidenceVerdict(t *testing.T) {
 				t.Fatalf("blocked check emitted qualifying evidence: %+v", out)
 			}
 		})
+	}
+}
+
+func TestPostgresAppRehearsalEvidenceExpiresDuringSourceCheck(t *testing.T) {
+	checkedAt := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	bodyMatched := true
+	out := api.PostgresAppRehearsalCheck{
+		Scope: api.DefaultEnvScope, EvaluatedAt: checkedAt.Add(59 * time.Minute),
+		LatestAttempt: &api.PostgresAppRehearsal{ID: "observed-run", Status: api.APISandboxRunPassed,
+			HTTPStatus: http.StatusOK, BodyMatched: &bodyMatched, Cleanup: "complete", FinishedAt: &checkedAt},
+	}
+	clock := out.EvaluatedAt
+	evaluatePostgresAppRehearsalCheck(&out, time.Hour, func() time.Time { return clock }, func() *api.Problem {
+		clock = clock.Add(2 * time.Minute)
+		return nil
+	})
+	if out.Passed || out.Status != "stale" || out.Code != "rehearsal_evidence_too_old" ||
+		out.EvidenceRunID != "" || out.EvidenceAgeSeconds == nil || *out.EvidenceAgeSeconds != 3660 || !out.EvaluatedAt.Equal(clock) {
+		t.Fatalf("expired rehearsal evidence qualified: %+v", out)
 	}
 }

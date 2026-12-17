@@ -117,6 +117,15 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 		case databaseRoute + orders + "/restore-drill-runs/check":
 			evidenceReads.Add(1)
 			mode.CompareAndSwap(6, 2) // Rebind after the initial coverage check.
+			mode.CompareAndSwap(7, 8) // Change the schedule without changing bindings.
+			if current == 8 {
+				changed := evidence
+				changed.ScheduleRevision = "62ad476e-d73e-4bb7-955a-78ebe8061122"
+				changed.Passed, changed.Status, changed.Code = false, "missing", "restore_drill_evidence_missing"
+				changed.LatestAttempt, changed.CheckAgeSeconds = nil, nil
+				write(changed)
+				return
+			}
 			write(evidence)
 		default:
 			t.Errorf("unexpected request %s %s", req.Method, req.URL)
@@ -183,7 +192,7 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 	gate := []string{"--org", "acme", "postgres", "drill", "check", "--policy", policyPath, "--json"}
 	mode.Store(1)
 	stdout.Reset()
-	if exit := main.Run(gate); exit != 0 || !strings.Contains(stdout.String(), "restore_drill_policy_passed") || evidenceReads.Load() != 1 {
+	if exit := main.Run(gate); exit != 0 || !strings.Contains(stdout.String(), "restore_drill_policy_passed") || evidenceReads.Load() != 2 {
 		t.Fatalf("reviewed policy with reordered bindings did not pass: %d %s", exit, &stdout)
 	}
 	for _, test := range []struct {
@@ -201,7 +210,7 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 		restore()
 		var problem api.Problem
 		if exit != 1 || json.Unmarshal([]byte(stderr.String()), &problem) != nil || problem.Code != test.code ||
-			stdout.Len() != 0 || evidenceReads.Load() != 1 {
+			stdout.Len() != 0 || evidenceReads.Load() != 2 {
 			t.Fatalf("coverage drift did not block before evidence reads: %d %v %s %s", exit, evidenceReads.Load(), &stdout, stderr)
 		}
 	}
@@ -212,7 +221,7 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 	restore()
 	var problem api.Problem
 	if exit != 1 || json.Unmarshal([]byte(stderr.String()), &problem) != nil ||
-		problem.Code != "restore_drill_policy_bindings_changed" || stdout.Len() != 0 || evidenceReads.Load() != 2 {
+		problem.Code != "restore_drill_policy_bindings_changed" || stdout.Len() != 0 || evidenceReads.Load() != 3 {
 		t.Fatalf("binding change during evidence reads did not block the gate: %d %d %s %s", exit, evidenceReads.Load(), &stdout, stderr)
 	}
 	mode.Store(3)
@@ -228,5 +237,11 @@ func TestPostgresRestoreDrillCLIPolicyPlan(t *testing.T) {
 	}
 	if inventoryReads.Load() != 12 {
 		t.Errorf("want an additional inventory read before each otherwise passing verdict, got %d total reads", inventoryReads.Load())
+	}
+	mode.Store(7)
+	stdout.Reset()
+	if exit := main.Run(gate); exit != 1 || !strings.Contains(stdout.String(), "restore_drill_schedule_revision_changed") ||
+		inventoryReads.Load() != 14 || evidenceReads.Load() != 5 {
+		t.Fatalf("unchanged bindings hid a schedule change: %d %d %d %s", exit, inventoryReads.Load(), evidenceReads.Load(), &stdout)
 	}
 }

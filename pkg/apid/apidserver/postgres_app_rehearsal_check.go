@@ -65,7 +65,7 @@ func (s *server) checkPostgresAppRehearsalEvidence(w http.ResponseWriter, r *htt
 		}
 	}
 	out.EvaluatedAt = time.Now().UTC()
-	evaluatePostgresAppRehearsalCheck(&out, maxAge, func() *api.Problem {
+	evaluatePostgresAppRehearsalCheck(&out, maxAge, time.Now, func() *api.Problem {
 		current, err := s.managedPostgres.Get(ctx, parent.AccountID, source.ID)
 		if errors.Is(err, managedpostgres.ErrNotFound) || (err == nil && current.OrgID != parent.OrgID) {
 			return rehearsalConflict("rehearsal_source_changed", "The rehearsed database is no longer available in this workspace.")

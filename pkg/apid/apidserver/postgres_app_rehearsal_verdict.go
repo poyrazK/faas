@@ -7,7 +7,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-func evaluatePostgresAppRehearsalCheck(out *api.PostgresAppRehearsalCheck, maxAge time.Duration, match func() *api.Problem) {
+func evaluatePostgresAppRehearsalCheck(out *api.PostgresAppRehearsalCheck, maxAge time.Duration, now func() time.Time, match func() *api.Problem) {
 	set := func(status, code, detail, next string) {
 		out.Status, out.Code, out.Detail, out.NextAction = status, code, detail, next
 	}
@@ -29,15 +29,23 @@ func evaluatePostgresAppRehearsalCheck(out *api.PostgresAppRehearsalCheck, maxAg
 	case run.Cleanup != "complete":
 		set("pending", "rehearsal_evidence_cleanup_pending", "The newest HTTP check passed and its rehearsal is still cleaning up.", "wait_for_cleanup")
 		return
-	case run.FinishedAt == nil || run.FinishedAt.IsZero() || run.FinishedAt.After(out.EvaluatedAt):
-		set("unknown", "rehearsal_evidence_time_unverified", "Gregale could not verify when the newest rehearsal finished.", "retry_rehearsal_check")
-		return
 	}
-	age := out.EvaluatedAt.Sub(*run.FinishedAt)
-	seconds := age.Seconds()
-	out.EvidenceAgeSeconds = &seconds
-	if age > maxAge {
+	checkAge := func() bool {
+		if run.FinishedAt == nil || run.FinishedAt.IsZero() || run.FinishedAt.After(out.EvaluatedAt) {
+			out.EvidenceAgeSeconds = nil
+			set("unknown", "rehearsal_evidence_time_unverified", "Gregale could not verify when the newest rehearsal finished.", "retry_rehearsal_check")
+			return false
+		}
+		age := out.EvaluatedAt.Sub(*run.FinishedAt)
+		seconds := age.Seconds()
+		out.EvidenceAgeSeconds = &seconds
+		if age <= maxAge {
+			return true
+		}
 		set("stale", "rehearsal_evidence_too_old", "The newest passing rehearsal exceeds the requested maximum age.", "plan_rehearsal")
+		return false
+	}
+	if !checkAge() {
 		return
 	}
 	if run.SourceStatus == "changed" && run.SourceCode != "" {
@@ -54,6 +62,10 @@ func evaluatePostgresAppRehearsalCheck(out *api.PostgresAppRehearsalCheck, maxAg
 		} else {
 			set("stale", problem.Code, problem.Detail, "plan_rehearsal")
 		}
+		return
+	}
+	out.EvaluatedAt = now().UTC()
+	if !checkAge() {
 		return
 	}
 	out.Passed, out.EvidenceRunID = true, run.ID

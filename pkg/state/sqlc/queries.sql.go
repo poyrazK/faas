@@ -119299,7 +119299,10 @@ WITH source AS MATERIALIZED (
     FROM source
     ON CONFLICT (source_database_id) DO UPDATE SET
         account_id=excluded.account_id, org_id=excluded.org_id, policy_subject_id=excluded.policy_subject_id,
-        schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table, check_definitions=excluded.check_definitions,
+        schedule_id=excluded.schedule_id, every_seconds=excluded.every_seconds, expect_table=excluded.expect_table,
+        check_definitions=COALESCE(excluded.check_definitions, CASE
+            WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
+            THEN existing.check_definitions END),
         next_due_at=excluded.next_due_at, retry_at=excluded.retry_at, revision_started_at=excluded.revision_started_at, code='', next_action='',
         last_run_id=CASE WHEN existing.account_id=excluded.account_id AND existing.org_id IS NOT DISTINCT FROM excluded.org_id
             AND existing.check_definitions IS NULL AND excluded.check_definitions IS NULL
@@ -119307,7 +119310,8 @@ WITH source AS MATERIALIZED (
         checked_run_id=NULL
     WHERE NOT $1::boolean
         AND (existing.account_id, existing.org_id, existing.policy_subject_id, existing.every_seconds, existing.expect_table, existing.check_definitions)
-        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table, excluded.check_definitions)
+        IS DISTINCT FROM (excluded.account_id, excluded.org_id, excluded.policy_subject_id, excluded.every_seconds, excluded.expect_table,
+            COALESCE(excluded.check_definitions, existing.check_definitions))
     RETURNING 1
 )
 SELECT (CASE

@@ -505,6 +505,21 @@ func TestPostgresRestoreDrillSchedulePartialUpdate(t *testing.T) {
 		return run.RunID
 	}
 	run := runAndCheck(schedule.ScheduleRevision)
+	legacy := api.SetManagedPostgresRestoreDrillScheduleRequest{EverySeconds: schedule.EverySeconds, ExpectTable: schedule.ExpectTable}
+	same, err := service.SetRestoreDrillSchedule(ctx, account, source.ID, legacy)
+	if err != nil || same.ScheduleRevision != schedule.ScheduleRevision || same.LastRunID != run ||
+		!same.NextDueAt.Equal(*schedule.NextDueAt) || !slices.Equal(same.CheckNames, []string{"marker"}) {
+		t.Fatalf("identical legacy PUT invalidated checked evidence: %+v %v", same, err)
+	}
+	legacy.EverySeconds = 7200
+	updatedByLegacy, err := service.SetRestoreDrillSchedule(ctx, account, source.ID, legacy)
+	if err != nil || updatedByLegacy.EverySeconds != legacy.EverySeconds ||
+		updatedByLegacy.ScheduleRevision == schedule.ScheduleRevision || updatedByLegacy.LastRunID != "" ||
+		!slices.Equal(updatedByLegacy.CheckNames, []string{"marker"}) {
+		t.Fatalf("legacy cadence edit did not retain row checks and invalidate the old proof: %+v %v", updatedByLegacy, err)
+	}
+	schedule = updatedByLegacy
+	run = runAndCheck(schedule.ScheduleRevision)
 
 	every := 43200
 	req := api.UpdateManagedPostgresRestoreDrillScheduleRequest{EverySeconds: &every}

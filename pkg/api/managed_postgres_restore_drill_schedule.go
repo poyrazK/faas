@@ -22,7 +22,8 @@ const (
 )
 
 // SetManagedPostgresRestoreDrillScheduleRequest enables or updates a database's
-// recurring restore check. An identical request preserves the next run.
+// recurring restore check. Omitted checks preserve the saved checks. An
+// identical request preserves the next run.
 type SetManagedPostgresRestoreDrillScheduleRequest struct {
 	EverySeconds int                                   `json:"every_seconds"`
 	ExpectTable  string                                `json:"expect_table,omitempty"`

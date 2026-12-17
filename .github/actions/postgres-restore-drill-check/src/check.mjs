@@ -171,7 +171,7 @@ function check() {
   const result = spawnSync(cli, args, {
     cwd: workspace,
     env: { ...child, GREGALE_TOKEN: apiKey.trim(), GREGALE_API_URL: 'https://api.gregale.dev' },
-    encoding: 'utf8', timeout: policyMode ? 180_000 : 120_000, maxBuffer: 256 * 1024,
+    encoding: 'utf8', timeout: policyMode ? 300_000 : 120_000, maxBuffer: 256 * 1024,
   });
   if (result.error?.code === 'ETIMEDOUT') {
     return failure('restore_drill_check_timed_out', 'Rerun the check when the Gregale API responds.');

@@ -74,24 +74,27 @@ func cmdPostgresRestoreDrillPolicy(path string) int {
 		SchemaVersion: 1, Organization: org, Status: "passed", Code: "restore_drill_policy_passed", Passed: true,
 		Databases: make([]restoreDrillPolicyVerdict, len(policy.Databases)),
 	}
-	// Each database gets a deadline and its own verdict. Results retain the
-	// policy order even if checks finish out of order.
-	var checks errgroup.Group
-	checks.SetLimit(4)
-	for i, database := range policy.Databases {
-		checks.Go(func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			report.Databases[i] = evaluateRestoreDrillPolicyTarget(ctx, client, org, database)
-			return nil
-		})
-	}
-	_ = checks.Wait()
-	if policy.Scope != nil && !slices.ContainsFunc(report.Databases, func(verdict restoreDrillPolicyVerdict) bool {
-		return !verdict.Passed
-	}) {
-		if err := checkRestoreDrillPolicyScope(context.Background(), client, policy); err != nil {
-			return printErr("Could not confirm restore drill policy coverage", err)
+	readRestoreDrillPolicyVerdicts(report.Databases, func(ctx context.Context, i int) restoreDrillPolicyVerdict {
+		return evaluateRestoreDrillPolicyTarget(ctx, client, org, policy.Databases[i])
+	})
+	if !slices.ContainsFunc(report.Databases, func(verdict restoreDrillPolicyVerdict) bool { return !verdict.Passed }) {
+		if policy.Scope != nil {
+			if err := checkRestoreDrillPolicyScope(context.Background(), client, policy); err != nil {
+				return printErr("Could not confirm restore drill policy coverage", err)
+			}
+		}
+		if len(report.Databases) > 1 || policy.Scope != nil {
+			// An unchanged revision and latest run across both rounds confirm
+			// that the evidence agreed when the first round and any inventory
+			// reread had finished.
+			readRestoreDrillPolicyVerdicts(report.Databases, func(ctx context.Context, i int) restoreDrillPolicyVerdict {
+				first := report.Databases[i]
+				confirmed := readRestoreDrillPolicyEvidence(ctx, client, org, policy.Databases[i].age, first)
+				if confirmed.Passed && confirmed.LatestRunID != first.LatestRunID {
+					confirmed.Status, confirmed.Code, confirmed.Passed = "blocked", "restore_drill_policy_evidence_changed", false
+				}
+				return confirmed
+			})
 		}
 	}
 	decidedAt := time.Now()
@@ -136,6 +139,21 @@ func cmdPostgresRestoreDrillPolicy(path string) int {
 		return 1
 	}
 	return 0
+}
+
+// Each database gets its own deadline. Results retain policy order.
+func readRestoreDrillPolicyVerdicts(verdicts []restoreDrillPolicyVerdict, read func(context.Context, int) restoreDrillPolicyVerdict) {
+	var checks errgroup.Group
+	checks.SetLimit(4)
+	for i := range verdicts {
+		checks.Go(func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			verdicts[i] = read(ctx, i)
+			return nil
+		})
+	}
+	_ = checks.Wait()
 }
 
 func readRestoreDrillPolicy(path string) (restoreDrillPolicy, error) {
@@ -190,10 +208,15 @@ func evaluateRestoreDrillPolicyTarget(ctx context.Context, client *api.Client, o
 		return result
 	}
 	result.ExpectedScheduleRevision = receipt.ScheduleRevision
+	return readRestoreDrillPolicyEvidence(ctx, client, org, target.age, result)
+}
+
+func readRestoreDrillPolicyEvidence(ctx context.Context, client *api.Client, org string, age time.Duration, result restoreDrillPolicyVerdict) restoreDrillPolicyVerdict {
+	result.ObservedScheduleRevision, result.CheckAgeSeconds, result.LatestRunID = nil, nil, ""
 	result.checkStartedAt = time.Now()
-	verdict, err := checkPostgresRestoreDrillFreshness(ctx, client, org, target.DatabaseID, target.age, true, receipt.ScheduleRevision)
+	verdict, err := checkPostgresRestoreDrillFreshness(ctx, client, org, result.DatabaseID, age, true, result.ExpectedScheduleRevision)
 	if err != nil {
-		result.Status, result.Code = "error", restoreDrillPolicyErrorCode(err)
+		result.Status, result.Code, result.Passed = "error", restoreDrillPolicyErrorCode(err), false
 		return result
 	}
 	result.Status, result.Code, result.Passed = verdict.Status, verdict.Code, verdict.Passed

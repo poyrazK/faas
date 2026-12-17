@@ -506,3 +506,27 @@ func verifyRehearsedRestoreSwitch(t *testing.T, f switchFixture, switchID, runID
 	}
 	check(state.DatabaseSwitchCompleted, api.RestoreSwitchVerificationStale, "restore_switch_binding_changed", 3)
 }
+
+func TestRestoreSwitchEvidenceExpiresDuringCurrentTargetCheck(t *testing.T) {
+	checkedAt := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
+	clock := checkedAt.Add(59 * time.Minute)
+	deployment, database := uuid.NewString(), uuid.NewString()
+	status := api.PostgresRestoreSwitchStatus{
+		Switch: api.DatabaseSwitch{Phase: "completed", TargetDeploymentID: deployment, TargetDatabaseID: database},
+		LatestAttempt: &api.PostgresRestoreSwitchVerification{
+			DeploymentID: deployment, TargetDatabaseID: database, AttemptID: uuid.NewString(), AttemptedAt: &checkedAt,
+			Verification: api.PostgresRestoreSwitchProbe{Status: api.RestoreSwitchVerificationPassed, CheckedAt: &checkedAt},
+		},
+	}
+	check := evaluateRestoreSwitchVerification(status, time.Hour, func() time.Time { return clock }, func(check *api.PostgresRestoreSwitchCheck) {
+		if !check.Passed {
+			t.Fatalf("fresh receipt did not reach target confirmation: %+v", check)
+		}
+		check.RequireCurrent, check.CurrentTarget = true, api.RestoreSwitchCurrentTargetMatched
+		clock = clock.Add(2 * time.Minute)
+	})
+	if check.Passed || !check.RequireCurrent || check.Status != "stale" || check.Code != "restore_switch_verification_expired" ||
+		check.EvidenceAttemptID != "" || check.EvidenceAgeSeconds == nil || *check.EvidenceAgeSeconds != 3660 || !check.EvaluatedAt.Equal(clock) {
+		t.Fatalf("expired switch evidence qualified: %+v", check)
+	}
+}

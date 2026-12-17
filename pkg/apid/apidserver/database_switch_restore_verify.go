@@ -84,10 +84,13 @@ func (s *server) getPostgresRestoreSwitchStatus(w http.ResponseWriter, r *http.R
 		LatestAttempt: receipts.LatestAttempt, LastPass: receipts.LastPass,
 	}
 	if maxAge > 0 {
-		check := out.EvaluateVerification(time.Now(), maxAge)
+		var confirm func(*api.PostgresRestoreSwitchCheck)
 		if requireCurrent {
-			s.requireCurrentRestoreSwitchTarget(r.Context(), app, sw, out.LatestAttempt, &check)
+			confirm = func(check *api.PostgresRestoreSwitchCheck) {
+				s.requireCurrentRestoreSwitchTarget(r.Context(), app, sw, out.LatestAttempt, check)
+			}
 		}
+		check := evaluateRestoreSwitchVerification(out, maxAge, time.Now, confirm)
 		out.Check = &check
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -219,6 +222,24 @@ func (s *server) loadRestoreSwitchRehearsal(ctx context.Context, app state.App, 
 		return nil, rehearsalConflict("restore_switch_rehearsal_changed", "The retained rehearsal no longer matches this restore switch.")
 	}
 	return replay, nil
+}
+
+// Evaluate freshness through the current-target reads before publishing a pass.
+func evaluateRestoreSwitchVerification(status api.PostgresRestoreSwitchStatus, maxAge time.Duration, now func() time.Time, confirm func(*api.PostgresRestoreSwitchCheck)) api.PostgresRestoreSwitchCheck {
+	check := status.EvaluateVerification(now(), maxAge)
+	if confirm == nil {
+		return check
+	}
+	confirm(&check)
+	if !check.Passed {
+		return check
+	}
+	final := status.EvaluateVerification(now(), maxAge)
+	final.RequireCurrent, final.CurrentTarget = true, api.RestoreSwitchCurrentTargetNotChecked
+	if final.Passed {
+		final.CurrentTarget, final.Detail = check.CurrentTarget, check.Detail
+	}
+	return final
 }
 
 func (s *server) requireCurrentRestoreSwitchTarget(ctx context.Context, app state.App, sw state.DatabaseSwitch, receipt *api.PostgresRestoreSwitchVerification, check *api.PostgresRestoreSwitchCheck) {
