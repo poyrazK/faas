@@ -260,12 +260,22 @@ func uploadReviewedBucketObject(ctx context.Context, readPayload reviewedBucketP
 	}
 	if resumeID != "" || object.Source.SizeBytes > catalog.MaxSinglePutBytes {
 		optionsForUpload.multipartSourceSHA256 = object.SHA256
+		optionsForUpload.multipartSourceStaged = true
 		optionsForUpload.multipartResumeFingerprint = reviewedBucketMultipartFingerprint(options.run.ID, object)
 		optionsForUpload.allowLegacyMultipartRecovery = options.run.LegacyMultipart
 	}
 	writer := bucketBackupRecoveryWriter{bucketTransferClient: client, metadata: object.bucketBackupMetadata}
 	transfer, err := uploadBucketFile(ctx, writer, optionsForUpload, staged, object.Source.SizeBytes)
 	if err != nil {
+		// An owned placement can return the same 409 while resolving an
+		// earlier dispatch. Only a failed receipt proves the write lost.
+		if errors.Is(err, errBucketCapabilityConditionalConflict) && !checkpoint.Multipart &&
+			checkpoint.UploadID != "" && transfer.UploadID == checkpoint.UploadID {
+			status, _, receiptErr := observeBackupRecoveryAttempt(ctx, client, target, object, checkpoint, "")
+			if receiptErr == nil && status == "failed" {
+				return "", "conflict", err
+			}
+		}
 		switch {
 		case transfer.Status == "rejected" || bucketSyncWriteConflict(err) || bucketMultipartResumeMismatch(err):
 			return "", "conflict", err

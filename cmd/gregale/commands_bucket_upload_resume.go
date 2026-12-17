@@ -452,18 +452,24 @@ func uploadBucketCheckpointPart(ctx context.Context, c bucketTransferClient, o b
 	}
 	offset := int64(part-1) * u.PartSizeBytes
 	size := min(u.PartSizeBytes, u.SizeBytes-offset)
-	staged, err := stageBucketUploadPart(ctx, file, offset, size, fingerprint, fmt.Sprintf("%s.part-%d", path, part))
-	if err != nil {
+	// Reviewed transfers already own a private, fully verified snapshot.
+	// Other callers need a private part copy of their mutable source file.
+	var source io.ReaderAt = io.NewSectionReader(file, offset, size)
+	if !o.multipartSourceStaged {
+		staged, err := stageBucketUploadPart(ctx, file, offset, size, fingerprint, fmt.Sprintf("%s.part-%d", path, part))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = staged.Close(); _ = os.Remove(staged.Name()) }()
+		source = staged
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer func() { _ = staged.Close(); _ = os.Remove(staged.Name()) }()
-	if err = ctx.Err(); err != nil {
+	if err := recordPart(part, ""); err != nil {
 		return err
 	}
-	if err = recordPart(part, ""); err != nil {
-		return err
-	}
-	etag, err := transferBucketUploadPart(ctx, c, o, u, part, staged, size, fingerprint)
+	etag, err := transferBucketUploadPart(ctx, c, o, u, part, source, size, fingerprint)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/xml"
 	"errors"
 	"flag"
 	"fmt"
@@ -40,6 +41,7 @@ type bucketTransferOptions struct {
 	uploadCatalog                                                      *api.ObjectBucketList
 	maxStagedPartBytes                                                 int64
 	multipartSourceSHA256                                              string
+	multipartSourceStaged                                              bool
 	multipartCheckpointDir                                             string
 	multipartResumeFingerprint                                         string
 	allowLegacyMultipartRecovery                                       bool
@@ -305,6 +307,16 @@ func executeBucketCapability(ctx context.Context, signed api.ObjectSignedRequest
 		return nil, err
 	}
 	if err := checkBucketCapabilityResponse(response, method); err != nil {
+		if method == http.MethodPut && response.StatusCode == http.StatusConflict {
+			var problem struct {
+				XMLName xml.Name `xml:"Error"`
+				Code    string   `xml:"Code"`
+			}
+			if xml.NewDecoder(io.LimitReader(response.Body, 8<<10)).Decode(&problem) == nil &&
+				problem.Code == "ConditionalRequestConflict" {
+				err = fmt.Errorf("%w: %w", err, errBucketCapabilityConditionalConflict)
+			}
+		}
 		_ = response.Body.Close()
 		return nil, err
 	}
@@ -325,8 +337,9 @@ func (e bucketCapabilityHTTPError) Error() string {
 }
 
 var (
-	errBucketCapabilityInterrupted = errors.New("transfer interrupted; its outcome may be pending")
-	errBucketCapabilityExpired     = errors.New("transfer capability expired")
+	errBucketCapabilityInterrupted         = errors.New("transfer interrupted; its outcome may be pending")
+	errBucketCapabilityExpired             = errors.New("transfer capability expired")
+	errBucketCapabilityConditionalConflict = errors.New("S3 ConditionalRequestConflict")
 )
 
 // Capability transfers use a fresh unauthenticated client. Neither redirects

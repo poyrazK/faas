@@ -193,10 +193,12 @@ func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy P
 			continue
 		}
 		probe, stop := context.WithTimeout(ctx, auditProbeTimeout)
-		_, found, err := r.Placement.head(probe, policy.App, policy.SourceBucket, key, "", "")
+		head, found, err := r.Placement.head(probe, policy.App, policy.SourceBucket, key, "", "")
+		currentNull := false
 		if err == nil && found && !immutableID(version.VersionID) {
 			if current, currentErr := r.Placement.Current(probe, policy.App, policy.SourceBucket, key); currentErr == nil {
 				version.VersionID = current.ID
+				currentNull = current.ID == "null" && !current.Deleted && current.ETag == head.ETag
 			}
 		}
 		stop()
@@ -205,6 +207,10 @@ func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy P
 		}
 		page.lastReviewedKey = max(page.lastReviewedKey, key)
 		if err == nil && !found {
+			continue
+		}
+		if currentNull {
+			page.skipped++
 			continue
 		}
 		if !immutableID(version.VersionID) {

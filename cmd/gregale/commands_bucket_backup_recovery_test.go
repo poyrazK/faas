@@ -655,3 +655,58 @@ func TestBucketBackupRecoveryContinuesAfterAbortingWriteConflict(t *testing.T) {
 		t.Fatalf("recorded conflict blocked recovery of later keys: %+v %v", report, err)
 	}
 }
+
+type recoverySinglePutConflictClient struct {
+	*backupRecoveryTestClient
+	key      string
+	response *httptest.Server
+}
+
+func (c recoverySinglePutConflictClient) SignBucketObject(ctx context.Context, app, bucket string, req api.ObjectSignRequest) (api.ObjectSignedRequest, error) {
+	signed, err := c.backupRecoveryTestClient.SignBucketObject(ctx, app, bucket, req)
+	if err == nil && req.Key == c.key && req.Method == http.MethodPut {
+		signed.URL = c.response.URL + "/?" + url.Values{"id": {signed.UploadID}}.Encode()
+	}
+	return signed, err
+}
+
+func TestBucketBackupRecoverySinglePutConditionalConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name, responseCode, receiptStatus, wantStatus, wantLater string
+	}{
+		{"settled", "ConditionalRequestConflict", "failed", "conflict", "restored"},
+		{"unsettled", "ConditionalRequestConflict", "pending", "pending", "not_attempted"},
+		{"other rejection", "OperationAborted", "failed", "pending", "not_attempted"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source, fixture, plan := newBackupRecoveryFixture(t)
+			ctx := t.Context()
+			plan, err := planBackupRecovery(ctx, source, fixture, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut || r.Header.Get("If-None-Match") != "*" {
+					t.Error("missing create-only PUT")
+				}
+				fixture.mu.Lock()
+				id := r.URL.Query().Get("id")
+				receipt := fixture.receipts[id]
+				receipt.Status = tc.receiptStatus
+				fixture.receipts[id] = receipt
+				fixture.mu.Unlock()
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = io.WriteString(w, "<Error><Code>"+tc.responseCode+"</Code></Error>")
+			}))
+			defer response.Close()
+			client := recoverySinglePutConflictClient{backupRecoveryTestClient: fixture, key: plan.Entries[0].Key, response: response}
+			report, err := applyBackupRecovery(ctx, source, client, plan, strings.Repeat("a", 64), bucketBackupRecoveryOptions{
+				State: filepath.Join(t.TempDir(), "state"), Scratch: t.TempDir(), MaxStagingBytes: 1024, Timeout: time.Minute,
+			})
+			if err != nil || report.Results[0].Status != tc.wantStatus || report.Results[1].Status != tc.wantLater {
+				t.Fatalf("unexpected recovery outcome: %+v, %v", report.Results, err)
+			}
+		})
+	}
+}

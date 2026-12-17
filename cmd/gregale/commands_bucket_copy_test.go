@@ -378,3 +378,53 @@ func TestBucketCopyDoesNotReuseAnotherRunsMultipartSession(t *testing.T) {
 		t.Fatalf("original copy did not resume its upload: %+v %v; puts %v", resumed, err, client.partPuts)
 	}
 }
+
+type bucketCopyStagingTestClient struct {
+	*bucketCopyTestClient
+	state string
+}
+
+func (c *bucketCopyStagingTestClient) SignObjectMultipartPart(ctx context.Context, app, bucket, id string, number int,
+	req api.ObjectMultipartPartSignRequest,
+) (api.ObjectSignedRequest, error) {
+	if number == 1 {
+		path, err := bucketUploadCheckpointPathIn(c.BaseURL(), id, c.state)
+		if err != nil {
+			return api.ObjectSignedRequest{}, err
+		}
+		if _, err := os.Stat(path + ".part-1"); !errors.Is(err, os.ErrNotExist) {
+			return api.ObjectSignedRequest{}, errors.New("multipart copy stages a second copy of the part")
+		}
+	}
+	return c.bucketCopyTestClient.SignObjectMultipartPart(ctx, app, bucket, id, number, req)
+}
+
+func TestBucketCopyMultipartFitsObjectStagingBudget(t *testing.T) {
+	fixture := newBucketCopyTestClient(t)
+	ctx := t.Context()
+	const key = "docs/a-multipart"
+	for other := range fixture.sourceBytes {
+		if other != key {
+			delete(fixture.sourceBytes, other)
+		}
+	}
+	fixture.interrupt.Store(false)
+	state := filepath.Join(t.TempDir(), "state")
+	client := &bucketCopyStagingTestClient{bucketCopyTestClient: fixture, state: state}
+	plan, err := planBucketCopy(ctx, client, bucketCopyPlan{
+		Version: 1, Prefix: "docs/",
+		Source: bucketBackupRecoveryTarget{APIBase: client.BaseURL(), App: "source", Bucket: client.sourceID},
+		Target: bucketBackupRecoveryTarget{APIBase: client.BaseURL(), App: "target", Bucket: client.bucket},
+	})
+	if err != nil || len(plan.Entries) != 1 {
+		t.Fatalf("plan: %v (%+v)", err, plan)
+	}
+	maxStaged := plan.Entries[0].SizeBytes
+	report, err := applyBucketCopy(ctx, client, plan, strings.Repeat("a", 64), bucketBackupRecoveryOptions{
+		State: state, Scratch: t.TempDir(), MaxStagingBytes: maxStaged, Timeout: time.Minute,
+	})
+	if err != nil || report.Results[0].Status != "copied" ||
+		client.partPuts[1] != 1 || client.partPuts[2] != 1 || !bytes.Equal(client.objects[key], fixture.sourceBytes[key]) {
+		t.Fatalf("multipart copy failed within the staging budget: %+v, %v", report, err)
+	}
+}

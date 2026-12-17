@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
 )
 
 func TestReplicationSourceAuditFindsMissedCaptureAndResumes(t *testing.T) {
@@ -618,5 +619,56 @@ func TestSourceAuditPreservesGapAtUnobservedContinuationKey(t *testing.T) {
 	open, queryErr := store.SourceOpenGaps(ctx, policy.ID, "")
 	if queryErr != nil || len(open.Findings) != 1 {
 		t.Fatalf("continuation retired a gap without observing its current key: done=%v err=%v gaps=%+v queryErr=%v", done, err, open, queryErr)
+	}
+}
+
+type sourceAuditNullBoundaryClient struct {
+	objectClient
+}
+
+func (sourceAuditNullBoundaryClient) ListObjectBucketVersions(_ context.Context, _, _ string, req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+	const boundary, etag = "docs/null", `"current"`
+	switch {
+	case req.Limit == 1 && req.Prefix == boundary:
+		return api.ObjectVersionList{Items: []api.ObjectVersion{
+			{Key: boundary, VersionID: "null", ETag: etag, SizeBytes: 10, IsLatest: true},
+		}}, nil
+	case req.KeyMarker == "":
+		return api.ObjectVersionList{NextKeyMarker: boundary, Items: []api.ObjectVersion{
+			{Key: "docs/a", VersionID: "95a671ac-f48c-481b-91b0-576697b104b0", ETag: etag, SizeBytes: 10, IsLatest: true},
+		}}, nil
+	case req.KeyMarker == boundary && req.VersionIDMarker == "":
+		return api.ObjectVersionList{Items: []api.ObjectVersion{
+			{Key: "docs/z", VersionID: "688bd14b-9347-4b67-bfcf-6e17576e62c8", ETag: etag, SizeBytes: 10, IsLatest: true},
+		}}, nil
+	default:
+		return api.ObjectVersionList{}, errors.New("unexpected listing request")
+	}
+}
+
+func (sourceAuditNullBoundaryClient) BatchBucketObjectSyncHeadWithTags(_ context.Context, _, _ string, req api.ObjectSyncHeadBatchRequest,
+	_ api.ObjectSyncHeadTagScope,
+) (api.ObjectSyncHeadBatch, error) {
+	if len(req.Entries) != 1 || req.Entries[0].Key != "docs/null" {
+		return api.ObjectSyncHeadBatch{}, errors.New("unexpected HEAD")
+	}
+	size := int64(10)
+	return api.ObjectSyncHeadBatch{Entries: []api.ObjectSyncHeadResult{
+		{ObjectSyncHeadTarget: req.Entries[0], Status: api.ObjectSyncHeadObserved, ETag: `"current"`, SizeBytes: &size},
+	}}, nil
+}
+
+func TestSourceAuditSkipsConfirmedNullAtKeyOnlyContinuation(t *testing.T) {
+	audit := SourceAuditRunner{Placement: APIPlacement{Client: sourceAuditNullBoundaryClient{}}}
+	policy := Policy{Prefix: "docs/"}
+	first, err := audit.readPage(t.Context(), policy, workdb.ObjectReplicationSourceAudit{})
+	if err != nil || first.next.key != "docs/null" || first.lastReviewedKey != "docs/a" {
+		t.Fatalf("first page: %+v, %v", first, err)
+	}
+	next, err := audit.readPage(t.Context(), policy, workdb.ObjectReplicationSourceAudit{
+		KeyMarker: first.next.key, VersionMarker: first.next.version, LastReviewedKey: first.lastReviewedKey,
+	})
+	if err != nil || len(next.candidates) != 1 || next.skipped != 1 {
+		t.Fatalf("resume cannot get past a live null version: %+v, %v", next, err)
 	}
 }
