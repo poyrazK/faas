@@ -241,10 +241,10 @@ type pagedStagedRollbackStore struct {
 	rows []state.PendingCheckedRollback
 }
 
-func (s *pagedStagedRollbackStore) ListPendingCheckedRollbackPage(_ context.Context, after state.PendingCheckedRollbackCursor, through time.Time) ([]state.PendingCheckedRollback, error) {
+func (s *pagedStagedRollbackStore) ListPendingCheckedRollbackPage(_ context.Context, after state.PendingCheckedRollbackCursor, through time.Time, restore bool) ([]state.PendingCheckedRollback, error) {
 	var batch []state.PendingCheckedRollback
 	for _, row := range s.rows {
-		if !row.Cursor.UpdatedAt.After(after.UpdatedAt) || row.Cursor.UpdatedAt.After(through) {
+		if checkedRollbackNeedsRestore(row.Operation) != restore || !row.Cursor.UpdatedAt.After(after.UpdatedAt) || row.Cursor.UpdatedAt.After(through) {
 			continue
 		}
 		batch = append(batch, row)
@@ -300,4 +300,62 @@ func TestCheckedRollbackRestoreReachesLaterPendingPage(t *testing.T) {
 		}
 	}
 	t.Fatal("an entire page of stalled restorations hid the newer split")
+}
+
+func TestCheckedRollbackProbesBypassRestorationBacklog(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	target, current := deploy(), deploy()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	defer cancel()
+
+	store := &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
+		appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+		target:                  target.ID,
+		current:                 current.ID,
+		restore: func(work context.Context, _ api.RollbackOperation) error {
+			<-work.Done()
+			return work.Err()
+		},
+	}}
+	e.s.store = store
+	probed := make(chan struct{}, 1)
+	e.s.WithRouteProbes(preparedRollbackSender{check: func(_, _, _, method, path string) (int, bool, error) {
+		if method != "GET" || path != "/ready" {
+			t.Errorf("unexpected probe %s %s", method, path)
+		}
+		probed <- struct{}{}
+		return 204, true, nil
+	}})
+
+	start := time.Now().UTC().Add(-time.Minute)
+	for i := range 3 * api.ServiceBindingCheckBatchSize {
+		id := strconv.Itoa(i)
+		op := api.RollbackOperation{ID: id, AppID: app.ID, CurrentDeploymentID: current.ID,
+			Status: "blocked", Code: state.CodeRollbackStageHealthFailed, Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 10}}}
+		store.rows = append(store.rows, state.PendingCheckedRollback{Operation: op,
+			Cursor: state.PendingCheckedRollbackCursor{ID: id, UpdatedAt: start.Add(time.Duration(i) * time.Millisecond)}})
+	}
+	ready := api.RollbackOperation{ID: "ready", Progressive: true, Status: "ready", AppID: app.ID,
+		TargetDeploymentID: target.ID, CurrentDeploymentID: current.ID, CreatedAt: start, Scope: api.DefaultEnvScope,
+		VerificationPaths: []string{"/ready"}, Verification: &api.DatabaseSwitchVerification{Policy: api.DefaultDatabaseSwitchHealthPolicy()},
+		PreCutoverHealth: &api.RollbackPreCutoverHealth{Status: "passed", StartedAt: &start, CheckedAt: &start,
+			Probes: []api.DatabaseSwitchProbe{{Path: "/ready", Status: api.PromotionServingVerified, ObservedDeploymentID: target.ID, HTTPStatus: 204, CheckedAt: start}}},
+		Stages: []api.RollbackStage{{TrafficPercent: 10, StartedAt: start,
+			Traffic: api.RollbackLiveTraffic{Deadline: new(start.Add(5 * time.Minute))},
+			Routing: &api.RollbackRouting{Generation: 1, Status: "applied", ExpectedGateways: 1, AcknowledgedGateways: 1, AppliedAt: &start}}},
+	}
+	store.rows = append(store.rows, state.PendingCheckedRollback{Operation: ready,
+		Cursor: state.PendingCheckedRollbackCursor{ID: ready.ID, UpdatedAt: start.Add(time.Second)}})
+
+	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-probed:
+	case <-ctx.Done():
+		t.Fatal("restoration backlog hid a probe with a free slot")
+	}
 }

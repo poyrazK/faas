@@ -39,7 +39,7 @@ type PendingCheckedRollback struct {
 }
 
 type PendingCheckedRollbackPageStore interface {
-	ListPendingCheckedRollbackPage(context.Context, PendingCheckedRollbackCursor, time.Time) ([]PendingCheckedRollback, error)
+	ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, restore bool) ([]PendingCheckedRollback, error)
 }
 
 type checkedRollbackKey struct{}

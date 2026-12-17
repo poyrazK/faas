@@ -201,7 +201,7 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 			var code string
 			probes, code = s.probePreparedRollback(ctx, app, operation)
 			if code != "" {
-				return "failed", "rollback_stage_health_failed", nil, nil
+				return "failed", state.CodeRollbackStageHealthFailed, nil, nil
 			}
 		}
 	}
@@ -356,8 +356,7 @@ func (p *checkedRollbackPool) start(operation api.RollbackOperation, check func(
 type checkedRollbackWorkers struct {
 	ctx                  context.Context
 	probes, restorations checkedRollbackPool
-	pending              state.PendingCheckedRollbackCursor
-	pendingThrough       time.Time
+	progress, recovery   checkedRollbackScan
 }
 
 func newCheckedRollbackWorkers(ctx context.Context) *checkedRollbackWorkers {
@@ -379,34 +378,47 @@ func (s *server) checkedRollbackSweep(ctx context.Context) error {
 	return s.sweepCheckedRollbacks(ctx, workers)
 }
 
-func pendingCheckedRollbackBatch(ctx context.Context, store state.CheckedRollbackStore, after state.PendingCheckedRollbackCursor, through time.Time) ([]state.PendingCheckedRollback, error) {
-	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
-		return pager.ListPendingCheckedRollbackPage(ctx, after, through)
+type checkedRollbackScan struct {
+	after   state.PendingCheckedRollbackCursor
+	through time.Time
+}
+
+func (q *checkedRollbackScan) sweep(ctx context.Context, pager state.PendingCheckedRollbackPageStore, restore bool, schedule func(api.RollbackOperation) bool) error {
+	if q.through.IsZero() {
+		// Bound the scan so it wraps even when more work is requeued.
+		q.through = time.Now()
 	}
-	operations, err := store.ListPendingCheckedRollbacks(ctx)
+	rows, err := pager.ListPendingCheckedRollbackPage(ctx, q.after, q.through, restore)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	rows := make([]state.PendingCheckedRollback, 0, len(operations))
-	for _, operation := range operations {
-		rows = append(rows, state.PendingCheckedRollback{Operation: operation})
+	waiting := false
+	for _, row := range rows {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !schedule(row.Operation) {
+			waiting = true
+		}
+		// Leave the cursor before the first operation still awaiting a slot.
+		if !waiting {
+			q.after = row.Cursor
+		}
 	}
-	return rows, nil
+	if !waiting && len(rows) < api.ServiceBindingCheckBatchSize {
+		*q = checkedRollbackScan{}
+	}
+	return nil
+}
+
+func checkedRollbackNeedsRestore(operation api.RollbackOperation) bool {
+	return operation.Status == "blocked" && operation.ActiveRollbackStage() != nil
 }
 
 func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRollbackWorkers) error {
 	store, ok := s.store.(state.CheckedRollbackStore)
 	if !ok {
 		return nil
-	}
-	if workers.pendingThrough.IsZero() {
-		// Requeued operations can move to the tail. Bound each scan so
-		// it eventually wraps even while more work arrives.
-		workers.pendingThrough = time.Now()
-	}
-	batch, err := pendingCheckedRollbackBatch(ctx, store, workers.pending, workers.pendingThrough)
-	if err != nil {
-		return err
 	}
 	check := func(work context.Context, operation api.RollbackOperation) {
 		status, code, blockers, err := s.checkedRollbackCheck(work, operation)
@@ -443,48 +455,54 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
-	// Probe rounds and urgent withdrawals have independent capacity. Schedule
-	// both before synchronous checks, which may wait on unrelated app locks.
+	// Both queues can schedule work before synchronous checks take app locks.
 	now := time.Now()
 	var inline []api.RollbackOperation
-	cursor := workers.pending
-	restoreWaiting := false
-	for _, row := range batch {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		operation := row.Operation
+	progress := func(operation api.RollbackOperation) bool {
 		stage := operation.ActiveRollbackStage()
 		h := operation.PreCutoverHealth
-		if stage != nil && (operation.Status == "blocked" || operation.CutoverExpired(now) || rollbackStageExpired(stage, now)) {
-			if !workers.restorations.start(operation, check) {
-				restoreWaiting = true
+		expired := operation.CutoverExpired(now) || (stage != nil && rollbackStageExpired(stage, now))
+		if h != nil && (operation.Status == "ready" || operation.Status == "blocked") &&
+			!expired && (stage != nil || h.Status == "pending") {
+			return workers.probes.start(operation, check)
+		}
+		// Expiry only records a stop here. The restoration scan picks up
+		// the durable stop even when all probe slots are in use.
+		inline = append(inline, operation)
+		return true
+	}
+	restore := func(operation api.RollbackOperation) bool {
+		return workers.restorations.start(operation, check)
+	}
+	var sweepErr error
+	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
+		restoreErr := workers.recovery.sweep(ctx, pager, true, restore)
+		sweepErr = errors.Join(restoreErr, workers.progress.sweep(ctx, pager, false, progress))
+	} else {
+		operations, err := store.ListPendingCheckedRollbacks(ctx)
+		if err != nil {
+			return err
+		}
+		for _, operation := range operations {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
-		} else if h != nil && (operation.Status == "ready" || operation.Status == "blocked") &&
-			!operation.CutoverExpired(now) && (stage != nil || h.Status == "pending") {
-			workers.probes.start(operation, check)
-		} else {
-			inline = append(inline, operation)
-		}
-		if !restoreWaiting {
-			cursor = row.Cursor
+			if checkedRollbackNeedsRestore(operation) {
+				restore(operation)
+			} else {
+				progress(operation)
+			}
 		}
 	}
-	// Resume at the first split that could not acquire a restoration slot.
-	// At the end of the queue wrap around to work due a retry.
-	if !restoreWaiting && len(batch) < api.ServiceBindingCheckBatchSize {
-		cursor = state.PendingCheckedRollbackCursor{}
-		workers.pendingThrough = time.Time{}
-	}
-	workers.pending = cursor
 	for _, operation := range inline {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			break
 		}
 		check(ctx, operation)
 	}
-	return ctx.Err()
+	return errors.Join(sweepErr, ctx.Err())
 }
+
 func (s *server) runCheckedRollbackWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Duration(api.ServiceBindingCheckIntervalSeconds) * time.Second)
 	defer ticker.Stop()

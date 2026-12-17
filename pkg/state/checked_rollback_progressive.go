@@ -20,6 +20,20 @@ type ProgressiveRollbackStore interface {
 
 var ErrProgressiveRollbackScopeMismatch = errors.New("state: progressive rollback requires one routing scope")
 
+const CodeRollbackStageHealthFailed = "rollback_stage_health_failed"
+
+func sameActiveRollbackStage(current, observed api.RollbackOperation) bool {
+	a, b := current.ActiveRollbackStage(), observed.ActiveRollbackStage()
+	if a == nil || b == nil || a.TrafficPercent != b.TrafficPercent || !a.StartedAt.Equal(b.StartedAt) ||
+		current.TargetDeploymentID != observed.TargetDeploymentID || current.CurrentDeploymentID != observed.CurrentDeploymentID {
+		return false
+	}
+	if a.Routing == nil || b.Routing == nil {
+		return a.Routing == b.Routing
+	}
+	return a.Routing.Generation == b.Routing.Generation
+}
+
 func checkProgressiveRollbackScope(ctx context.Context, tx pgx.Tx, r api.RollbackOperation, targetScope string) error {
 	if !r.Progressive {
 		return nil
@@ -303,7 +317,7 @@ func checkRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation
 		return false, "", nil
 	}
 	if !r.ValidStageProbes(probes, now) {
-		return false, "rollback_stage_health_failed", nil
+		return false, CodeRollbackStageHealthFailed, nil
 	}
 	if stage.LastHealthyAt != nil && now.Sub(*stage.LastHealthyAt) < api.DatabaseSwitchCheckInterval {
 		return false, "", nil

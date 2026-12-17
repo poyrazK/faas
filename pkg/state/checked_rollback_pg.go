@@ -54,7 +54,7 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 	}
 	return out, nil
 }
-func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time) ([]PendingCheckedRollback, error) {
+func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, restore bool) ([]PendingCheckedRollback, error) {
 	type pendingRow struct {
 		Receipt   []byte
 		UpdatedAt time.Time
@@ -66,8 +66,11 @@ func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after Pend
 		WHERE status NOT IN ('complete', 'failed')
 		  AND (NULLIF($2::text, '') IS NULL OR (updated_at, id) > ($1, NULLIF($2::text, '')::uuid))
 		  AND updated_at <= $3
+		  AND COALESCE(status = 'blocked'
+		    AND receipt->'progressive' = 'true'::jsonb
+		    AND receipt->'stages'->-1 IS NOT NULL, false) = $4
 		ORDER BY updated_at, id
-		LIMIT $4`, after.UpdatedAt, after.ID, through, api.ServiceBindingCheckBatchSize)
+		LIMIT $5`, after.UpdatedAt, after.ID, through, restore, api.ServiceBindingCheckBatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -676,8 +679,16 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 	if err != nil {
 		return err
 	}
-	if latchOnly && r.ActiveRollbackStage() == nil {
-		return ErrCheckedRollbackChanged
+	if latchOnly {
+		if r.Status != snapshot.Status || !sameActiveRollbackStage(r, snapshot) {
+			return ErrCheckedRollbackChanged
+		}
+		// A healthy round can refresh the receipt while another worker
+		// observes a failure on the same split. Latch that failure against
+		// the current receipt while holding the operation lock.
+		if r.Status == "ready" && code == CodeRollbackStageHealthFailed {
+			snapshot.UpdatedAt = r.UpdatedAt
+		}
 	}
 	status, code, blockers, err = checkedRollbackTransition(ctx, &r, snapshot, status, code, blockers)
 	if err != nil {

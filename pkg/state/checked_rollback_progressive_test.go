@@ -28,19 +28,21 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	// operation arrived after the scan started and belongs to the next scan.
 	if _, err := pool.Exec(ctx, `
 		WITH pending AS (
-		  SELECT gen_random_uuid() AS id, 'work-' || n AS scope, n
-		  FROM generate_series(0, $4::int + 1) n
+		  SELECT gen_random_uuid() AS id, 'work-' || n || '-' || restore AS scope, n, restore
+		  FROM generate_series(0, $4::int + 1) n CROSS JOIN (VALUES (true), (false)) lanes(restore)
 		)
 		INSERT INTO deployment_rollback_operations
 		  (id, app_id, scope, target_deployment_id, current_deployment_id, status, receipt, updated_at)
 		SELECT id, $1::uuid, scope, $2::uuid, $3::uuid, 'blocked',
 		  jsonb_build_object('id', id, 'app_id', $1::uuid, 'scope', scope, 'target_deployment_id', $2::uuid,
-		    'current_deployment_id', $3::uuid, 'status', 'blocked'),
-		  CASE WHEN n <= $4 THEN $5::timestamptz ELSE $5::timestamptz + interval '1 second' END
+		    'current_deployment_id', $3::uuid, 'status', 'blocked', 'progressive', restore, 'stages',
+		    CASE WHEN restore THEN '[{"traffic_percent":10}]'::jsonb ELSE '[]'::jsonb END),
+		  CASE WHEN restore THEN $5::timestamptz - interval '1 second'
+		    WHEN n <= $4 THEN $5::timestamptz ELSE $5::timestamptz + interval '1 second' END
 		FROM pending`, app.ID, target.ID, current.ID, api.ServiceBindingCheckBatchSize, stamp); err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp)
+	page, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, false)
 	if err != nil || len(page) != api.ServiceBindingCheckBatchSize {
 		t.Fatalf("first page returned %d rows: %v", len(page), err)
 	}
@@ -48,13 +50,22 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	if !last.UpdatedAt.Equal(stamp) || last.ID == "" {
 		t.Fatalf("cursor did not use the database queue key: %+v", last)
 	}
-	tail, err := s.ListPendingCheckedRollbackPage(ctx, last, stamp)
+	tail, err := s.ListPendingCheckedRollbackPage(ctx, last, stamp, false)
 	if err != nil || len(tail) != 1 || tail[0].Cursor.ID <= last.ID {
 		t.Fatalf("second page did not continue through the tied timestamp: %+v %v", tail, err)
 	}
-	next, err := s.ListPendingCheckedRollbackPage(ctx, tail[0].Cursor, stamp.Add(time.Second))
+	next, err := s.ListPendingCheckedRollbackPage(ctx, tail[0].Cursor, stamp.Add(time.Second), false)
 	if err != nil || len(next) != 1 || !next[0].Cursor.UpdatedAt.After(stamp) {
 		t.Fatalf("the following scan cannot see the new row: %+v %v", next, err)
+	}
+	restores, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, true)
+	if err != nil || len(restores) != api.ServiceBindingCheckBatchSize {
+		t.Fatalf("restore page returned %d rows: %v", len(restores), err)
+	}
+	for _, row := range restores {
+		if row.Operation.ActiveRollbackStage() == nil || !row.Cursor.UpdatedAt.Before(stamp) {
+			t.Fatalf("restoration scan selected progress work: %+v", row)
+		}
 	}
 }
 
@@ -81,7 +92,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -424,6 +435,36 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				}
 			}
 			switch scenario {
+			case "late_stage_failure":
+				failedProbe := read()
+				fresh := check()
+				if stage := fresh.ActiveRollbackStage(); fresh.Status != "ready" || stage == nil ||
+					stage.TrafficPercent != 10 || stage.Successes != 1 || !fresh.UpdatedAt.After(failedProbe.UpdatedAt) {
+					t.Fatalf("healthy round did not update the active 10%% stage: %+v", fresh)
+				}
+				wrongGeneration := read()
+				wrongGeneration.ActiveRollbackStage().Routing.Generation++
+				if err := state.DeferRollbackStageRestore(ctx, s, wrongGeneration, state.CodeRollbackStageHealthFailed, nil); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+					t.Fatalf("accepted a failure from another routing generation: %v", err)
+				}
+				if err := state.DeferRollbackStageRestore(ctx, s, failedProbe, state.CodeRollbackStageHealthFailed, nil); err != nil {
+					t.Fatal(err)
+				}
+				held := read()
+				if held.Status != "blocked" || held.Code != state.CodeRollbackStageHealthFailed || held.Restoration != nil {
+					t.Fatalf("failed probe did not stop the same split: %+v", held)
+				}
+				weights(10)
+				for _, snapshot := range []api.RollbackOperation{fresh, held} {
+					if _, err := s.CommitRollbackStage(ctx, snapshot, probes()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+						t.Fatalf("stopped split could advance: %v", err)
+					}
+				}
+				if err := s.UpdateCheckedRollback(ctx, held, "failed", held.Code, nil); err != nil {
+					t.Fatal(err)
+				}
+				stop(state.CodeRollbackStageHealthFailed)
+				return
 			case "cancel_pending":
 				before := read()
 				held, changed, err := state.RequestCheckedRollbackCancellation(ctx, s, a.ID, app.ID, op.ID, a.ID)
@@ -839,6 +880,9 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				t.Fatalf("invalid 10%% comparison %+v", comparison)
 			}
 			if scenario == "pass" {
+				if err := state.DeferRollbackStageRestore(ctx, s, ten, state.CodeRollbackStageHealthFailed, nil); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+					t.Fatalf("10%% probe failure stopped the 50%% stage: %v", err)
+				}
 				offset := comparison.Routes[0].Windows[0].Start.Sub(windows[0].Start)
 				if offset != 0 && offset != api.RouteHealthWindow {
 					t.Fatalf("comparison outside the seeded telemetry windows: %+v", comparison)
