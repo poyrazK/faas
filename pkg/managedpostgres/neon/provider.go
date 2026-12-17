@@ -318,7 +318,7 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		// that is slow to wake fails this pass as unavailable, to be retried.
 		mapContext, cancel := context.WithTimeout(ctx, restoreLineageTimeout)
 		mapStarted := time.Now()
-		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
+		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime, true)
 		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
 		// Read before cancel(), which sets Err on every context: checked
 		// after it, any failure read as a timeout and hid its own cause
