@@ -55,11 +55,6 @@ func hostedWorkflowApprovalBinding(opts WorkflowResumeOptions, approval AgentApp
 			approval.Method == "POST" && approval.Path == path && len(approval.BodySHA256) == sha256.Size
 }
 
-func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
-	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
-		a.Category == api.AgentApprovalProduction && a.EffectiveStatus(now) == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
-}
-
 // The approval and its unique continuation are committed together. Only a
 // consumed approval on this binding can be used to look up this receipt.
 func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeOptions, want AgentApproval, review string) (*WorkflowResume, error) {
@@ -77,7 +72,8 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	if !validHostedProductionDecision(agentApprovalFromRow(row), want, binding, time.Now()) {
+	approved := agentApprovalFromRow(row)
+	if !validHostedProductionDecision(approved, want, binding, time.Now()) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}
@@ -85,17 +81,8 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 	if err != nil {
 		return nil, err
 	}
-	if !time.Now().Before(row.ExpiresAt.Time) {
-		return nil, ErrNotFound
-	}
-	id, err := q.ConsumeAgentApproval(ctx, tx, sqlc.ConsumeAgentApprovalParams{
-		KeyID: mustPgUUID(binding.KeyID), Method: binding.Method, Path: binding.Path, BodySha256: binding.BodySHA256,
-	})
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	if pgUUIDString(id) != want.ID {
-		return nil, ErrNotFound
+	if err := consumeHostedProductionDecision(ctx, tx, approved, binding); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err
@@ -115,7 +102,7 @@ func (m *MemStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResume
 	}
 	now := time.Now()
 	a := m.agentApprovals[want.ID]
-	if !validHostedProductionDecision(a, want, binding, now) || !m.hasKeyLocked(a.KeyID) {
+	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}

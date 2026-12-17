@@ -206,19 +206,31 @@ func actionStatus(row mcpdb.AgentMcpAction) string {
 	if row.Status == "pending" && !time.Now().Before(row.ExpiresAt) {
 		return "expired"
 	}
-	if row.Status == "dispatching" && !time.Now().Before(row.DecidedAt.Time.Add(hostedMCPDispatchTimeout)) {
-		return "unknown"
-	}
 	return row.Status
+}
+
+// Only a committed expiry can be presented as an unknown outcome. If a
+// concurrent finish wins, read its result in a fresh database statement.
+func (h *HostedMCP) readAction(ctx context.Context, account, id uuid.UUID) (mcpdb.AgentMcpAction, error) {
+	row, err := h.q.ExpireActionDispatch(ctx, h.pool, mcpdb.ExpireActionDispatchParams{
+		AccountID: account, ID: id, DispatchSeconds: hostedMCPDispatchSeconds,
+	})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return row, err
+	}
+	return h.q.Action(ctx, h.pool, mcpdb.ActionParams{AccountID: account, ID: id})
 }
 
 func (h *HostedMCP) receipt(ctx context.Context, t agentmcp.Thread, id string) (any, error) {
 	if !toolgrant.ValidID(id) {
 		return nil, state.ErrNotFound
 	}
-	row, err := h.q.Action(ctx, h.pool, mcpdb.ActionParams{AccountID: uuid.MustParse(t.Account), ID: uuid.MustParse(id)})
-	if err != nil {
+	row, err := h.readAction(ctx, uuid.MustParse(t.Account), uuid.MustParse(id))
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, state.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
 	}
 	return h.replay(ctx, row, t)
 }

@@ -103,7 +103,7 @@ func (h *HostedMCP) Review(w http.ResponseWriter, r *http.Request, account strin
 }
 
 func (h *HostedMCP) loadReview(w http.ResponseWriter, r *http.Request, account string, sessions *session.Manager, v *reviewView) error {
-	row, err := h.q.Action(r.Context(), h.pool, mcpdb.ActionParams{AccountID: uuid.MustParse(account), ID: uuid.MustParse(v.ID)})
+	row, err := h.readAction(r.Context(), uuid.MustParse(account), uuid.MustParse(v.ID))
 	if err != nil {
 		return err
 	}

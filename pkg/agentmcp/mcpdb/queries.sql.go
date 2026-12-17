@@ -211,6 +211,39 @@ func (q *Queries) Decide(ctx context.Context, db DBTX, arg DecideParams) (AgentM
 	return i, err
 }
 
+const expireActionDispatch = `-- name: ExpireActionDispatch :one
+UPDATE agent_mcp_actions SET status='unknown'
+WHERE account_id=$1 AND id=$2 AND status='dispatching'
+AND decided_at + make_interval(secs => $3::integer) <= clock_timestamp()
+RETURNING account_id, id, connection_id, request_key, request_sha256, sealed_request, status, created_at, expires_at, decided_at, sealed_result, notify_after
+`
+
+type ExpireActionDispatchParams struct {
+	AccountID       uuid.UUID
+	ID              uuid.UUID
+	DispatchSeconds int32
+}
+
+func (q *Queries) ExpireActionDispatch(ctx context.Context, db DBTX, arg ExpireActionDispatchParams) (AgentMcpAction, error) {
+	row := db.QueryRow(ctx, expireActionDispatch, arg.AccountID, arg.ID, arg.DispatchSeconds)
+	var i AgentMcpAction
+	err := row.Scan(
+		&i.AccountID,
+		&i.ID,
+		&i.ConnectionID,
+		&i.RequestKey,
+		&i.RequestSha256,
+		&i.SealedRequest,
+		&i.Status,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.DecidedAt,
+		&i.SealedResult,
+		&i.NotifyAfter,
+	)
+	return i, err
+}
+
 const finish = `-- name: Finish :execrows
 UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND id=$2 AND status='dispatching'
 AND decided_at + make_interval(secs => $5::integer) > clock_timestamp()

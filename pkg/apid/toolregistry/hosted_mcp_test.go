@@ -357,20 +357,30 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if review(late)("approve", late.Digest) != 409 || transport.calls.Load() != 2 {
+	latePoll := propose("late-poll")
+	if review(latePoll)("approve", latePoll.Digest) != 409 || review(late)("approve", late.Digest) != 409 || transport.calls.Load() != 2 {
 		t.Fatal("an expired dispatch reached the provider")
+	}
+	if got := status(latePoll.ID); got.Status != "unknown" {
+		t.Fatal("poll did not return the expired dispatch status", got.Status)
+	}
+	expired, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(latePoll.ID)})
+	if err != nil || expired.Status != "unknown" {
+		t.Fatal("poll returned a terminal status before it was committed", expired.Status, err)
 	}
 	if _, err := pool.Exec(ctx, "DROP TRIGGER age_hosted_test_decision ON agent_mcp_actions"); err != nil {
 		t.Fatal(err)
 	}
+	lateNotices := 0
 	if err := h.DeliverNotifications(ctx, func(ctx context.Context, _ agentmcp.Thread, call string, notice agentmcp.Notice) error {
+		lateNotices++
 		row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(late.ID)})
 		if err != nil || row.Status != "unknown" || call != withEvent.ID || notice.Status != row.Status {
 			t.Fatal("terminal status was not committed before delivery", call, notice, row.Status, err)
 		}
 		return nil
-	}); err != nil {
-		t.Fatal(err)
+	}); err != nil || lateNotices != 1 {
+		t.Fatal("expired dispatch notification", lateNotices, err)
 	}
 
 	revoked := propose("six")

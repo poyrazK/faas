@@ -47,7 +47,8 @@ metadata or a download to pin the contents. Without one the URL follows
 the current object at that key, including any replacement.
 **Anyone with the URL can download the object until it expires.** The
 default lifetime is 60 seconds and the maximum is 300 seconds. The link
-arrives through a private inbox reference. The issuing bucket grant must
+arrives through a private inbox reference. Retrying the same call returns
+the original receipt and keeps its expiry. The issuing bucket grant must
 still be live when the agent resolves it. API keys also need their own
 read grant on the source bucket. Keep links out of logs and shared transcripts.
 

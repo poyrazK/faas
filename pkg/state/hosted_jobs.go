@@ -91,17 +91,9 @@ func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID s
 	if err != nil {
 		return mapErr(err)
 	}
-	if !validHostedProductionDecision(agentApprovalFromRow(row), want, binding, time.Now()) {
+	approved := agentApprovalFromRow(row)
+	if !validHostedProductionDecision(approved, want, binding, time.Now()) {
 		return ErrNotFound
 	}
-	id, err := q.ConsumeAgentApproval(ctx, tx, sqlc.ConsumeAgentApprovalParams{
-		KeyID: mustPgUUID(binding.KeyID), Method: binding.Method, Path: binding.Path, BodySha256: binding.BodySHA256,
-	})
-	if err != nil {
-		return mapErr(err)
-	}
-	if pgUUIDString(id) != want.ID {
-		return ErrNotFound
-	}
-	return nil
+	return consumeHostedProductionDecision(ctx, tx, approved, binding)
 }

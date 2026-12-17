@@ -939,6 +939,32 @@ func (q *Queries) LockComparisonApprovalDeployment(ctx context.Context, db DBTX,
 	return i, err
 }
 
+const lockLiveHostedApprovalKey = `-- name: LockLiveHostedApprovalKey :one
+WITH locked AS MATERIALIZED (
+    SELECT id, status, revoked_at, expires_at FROM api_keys
+    WHERE id = $1::uuid AND account_id = $2::uuid
+      AND (org_id IS NULL OR org_id = $3::uuid)
+    FOR SHARE
+)
+SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > clock_timestamp())
+`
+
+type LockLiveHostedApprovalKeyParams struct {
+	KeyID     pgtype.UUID
+	AccountID pgtype.UUID
+	OrgID     pgtype.UUID
+}
+
+// Hold the key stable through the approval's committed effect. Evaluate
+// expiry after acquiring the lock, since a key update can delay admission.
+func (q *Queries) LockLiveHostedApprovalKey(ctx context.Context, db DBTX, arg LockLiveHostedApprovalKeyParams) (pgtype.UUID, error) {
+	row := db.QueryRow(ctx, lockLiveHostedApprovalKey, arg.KeyID, arg.AccountID, arg.OrgID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockPendingAgentApprovalForDecision = `-- name: LockPendingAgentApprovalForDecision :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
        created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,

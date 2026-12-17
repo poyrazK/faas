@@ -6071,6 +6071,9 @@ type Querier interface {
 	LockLeasedOperationSchedule(ctx context.Context, db DBTX, arg LockLeasedOperationScheduleParams) (CustomerOperationSchedule, error)
 	LockLegacyInvocationReceiptFence(ctx context.Context, db DBTX, id pgtype.UUID) (pgtype.UUID, error)
 	LockLifecycleSuccessorProject(ctx context.Context, db DBTX, projectID string) (string, error)
+	// Hold the key stable through the approval's committed effect. Evaluate
+	// expiry after acquiring the lock, since a key update can delay admission.
+	LockLiveHostedApprovalKey(ctx context.Context, db DBTX, arg LockLiveHostedApprovalKeyParams) (pgtype.UUID, error)
 	// Holds the row while a claim confirmation is issued, so a concurrent link
 	// rotation or expiry (both update this row) runs wholly before or after it.
 	LockLiveUnclaimedAccountByClaimToken(ctx context.Context, db DBTX, arg LockLiveUnclaimedAccountByClaimTokenParams) (pgtype.UUID, error)

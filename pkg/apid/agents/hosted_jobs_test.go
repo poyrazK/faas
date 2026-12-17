@@ -176,17 +176,22 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256([]byte("reviewed job inputs"))
-	approval, err := s.RequestAgentApproval(ctx, state.AgentApproval{
-		ID: uuid.NewString(), KeyID: key.ID, AccountID: callbackAccount, OrgID: org.ID,
-		Category: api.AgentApprovalProduction, Method: "POST", Path: "/v1/jobs/" + j.ID + "/runs",
-		BodySHA256: digest[:], ExpiresAt: f.now.Add(api.AgentApprovalTTL),
-	})
-	if err != nil {
-		t.Fatal(err)
+	requestApproval := func() state.AgentApproval {
+		t.Helper()
+		a, err := s.RequestAgentApproval(ctx, state.AgentApproval{
+			ID: uuid.NewString(), KeyID: key.ID, AccountID: callbackAccount, OrgID: org.ID,
+			Category: api.AgentApprovalProduction, Method: "POST", Path: "/v1/jobs/" + j.ID + "/runs",
+			BodySHA256: digest[:], ExpiresAt: f.now.Add(api.AgentApprovalTTL),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DecideAgentApproval(ctx, a.ID, true, callbackAccount, ""); err != nil {
+			t.Fatal(err)
+		}
+		return a
 	}
-	if err := s.DecideAgentApproval(ctx, approval.ID, true, callbackAccount, ""); err != nil {
-		t.Fatal(err)
-	}
+	approval := requestApproval()
 	checkApproval := func(want string) {
 		t.Helper()
 		got, err := s.AgentApproval(ctx, approval.ID)
@@ -229,6 +234,15 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 		t.Fatal("consumed approval produced another execution", err)
 	}
 	checkApproval(api.AgentApprovalConsumed)
+
+	approval = requestApproval()
+	if _, err := s.MarkAPIKeyRevoked(ctx, callbackAccount, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(uuid.NewString()); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("revoked key created a run: %v", err)
+	}
+	checkApproval(api.AgentApprovalApproved)
 	if rows, err := s.JobRunListByJob(ctx, j.ID, 10, 0); err != nil || len(rows) != 1 {
 		t.Fatal(rows, err)
 	}

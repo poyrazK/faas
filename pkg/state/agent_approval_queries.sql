@@ -54,6 +54,18 @@ WHERE id = (
 )
 RETURNING id;
 
+-- name: LockLiveHostedApprovalKey :one
+-- Hold the key stable through the approval's committed effect. Evaluate
+-- expiry after acquiring the lock, since a key update can delay admission.
+WITH locked AS MATERIALIZED (
+    SELECT id, status, revoked_at, expires_at FROM api_keys
+    WHERE id = sqlc.arg(key_id)::uuid AND account_id = sqlc.arg(account_id)::uuid
+      AND (org_id IS NULL OR org_id = sqlc.arg(org_id)::uuid)
+    FOR SHARE
+)
+SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
+  AND (expires_at IS NULL OR expires_at > clock_timestamp());
+
 -- name: GetAgentApproval :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
        created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,

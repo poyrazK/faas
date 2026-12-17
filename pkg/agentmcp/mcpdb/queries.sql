@@ -16,6 +16,12 @@ ORDER BY connection_id LIMIT $4;
 -- name: Action :one
 SELECT * FROM agent_mcp_actions WHERE account_id=$1 AND id=$2;
 
+-- name: ExpireActionDispatch :one
+UPDATE agent_mcp_actions SET status='unknown'
+WHERE account_id=$1 AND id=$2 AND status='dispatching'
+AND decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) <= clock_timestamp()
+RETURNING *;
+
 -- name: Replay :one
 SELECT * FROM agent_mcp_actions WHERE account_id=$1 AND request_key=$2;
 

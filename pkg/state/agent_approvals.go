@@ -158,6 +158,35 @@ func (s *PgStore) ConsumeAgentApproval(ctx context.Context, binding AgentApprova
 	return pgUUIDString(id), true, nil
 }
 
+func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
+	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
+		a.Category == api.AgentApprovalProduction && a.EffectiveStatus(now) == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
+}
+
+// Consume the exact decision while holding the live key through commit.
+func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, binding AgentApprovalBinding) error {
+	q := sqlc.New()
+	keyID := mustPgUUID(binding.KeyID)
+	if _, err := q.LockLiveHostedApprovalKey(ctx, tx, sqlc.LockLiveHostedApprovalKeyParams{
+		KeyID: keyID, AccountID: mustPgUUID(approval.AccountID), OrgID: mustPgUUID(approval.OrgID),
+	}); err != nil {
+		return mapErr(err)
+	}
+	if !time.Now().Before(approval.ExpiresAt) {
+		return ErrNotFound
+	}
+	id, err := q.ConsumeAgentApproval(ctx, tx, sqlc.ConsumeAgentApprovalParams{
+		KeyID: keyID, Method: binding.Method, Path: binding.Path, BodySha256: binding.BodySHA256,
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if pgUUIDString(id) != approval.ID {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApproval) (AgentApproval, error) {
 	var comparisonAdvance []byte
 	if request.ComparisonAdvance != nil {
@@ -449,6 +478,13 @@ func (m *MemStore) hasKeyLocked(keyID string) bool {
 		}
 	}
 	return false
+}
+
+func (m *MemStore) liveHostedApprovalKeyLocked(a AgentApproval, now time.Time) bool {
+	key, ok := m.keys[a.KeyID]
+	return ok && key.AccountID == a.AccountID && (key.OrgID == "" || key.OrgID == a.OrgID) &&
+		(key.Status == string(APIKeyStatusActive) || key.Status == string(APIKeyStatusGrace)) &&
+		key.RevokedAt == nil && (key.ExpiresAt == nil || now.Before(*key.ExpiresAt))
 }
 
 func sameApprovalBinding(a AgentApproval, b AgentApprovalBinding) bool {

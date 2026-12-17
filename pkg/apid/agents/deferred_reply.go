@@ -58,7 +58,7 @@ func needsInboxReservation(tool string) bool {
 		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact,
 		requestRollback, requestDeployment, requestScaling, requestEnv, requestResponse, requestPromotion,
 		pgRequest, pgExport, jobRequest, storedWorkflowAsk,
-		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects,
+		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects, createDownloadLink,
 		agentmcp.Propose, watchHostedApproval:
 		return true
 	}

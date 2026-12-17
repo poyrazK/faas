@@ -371,7 +371,8 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 	caller := keyCaller(callbackAccount)
 	caller.KeyID = uuid.NewString()
 	bucket := uuid.NewString()
-	caller.Storage = &storageFixture{b: state.ObjectBucket{ID: bucket}, version: uuid.NewString()}
+	storage := &storageFixture{b: state.ObjectBucket{ID: bucket}, version: uuid.NewString()}
+	caller.Storage = storage
 	caller.Observe = func(context.Context, state.App, string) bool { return true }
 	const secret = "sensitive-hosted-result"
 	const databaseID = "orders-db"
@@ -410,6 +411,15 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 		inv["operation"] = tt.operation
 		if code := f.invokeAs(t, inv, &caller); code != 200 {
 			t.Fatal(tt.operation, code)
+		}
+		if tt.access.Scope == api.ScopeStorageRead {
+			if code := f.invokeAs(t, inv, &caller); code != 200 || storage.links != 1 {
+				t.Fatal("link retry changed the receipt or signed again", code, storage.links)
+			}
+			inv["arguments"] = map[string]string{"bucket_id": bucket, "key": "reports/different"}
+			if code := f.invokeAs(t, inv, &caller); code != 409 || storage.links != 1 {
+				t.Fatal("changed link request reached the signer", code, storage.links)
+			}
 		}
 	}
 	history, err := pg.ReadManagedRealtimeChannelHistory(t.Context(), eventEndpoint, api.AgentInboxChannel, 0, 10)
