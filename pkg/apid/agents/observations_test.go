@@ -19,10 +19,10 @@ import (
 )
 
 type evidenceStore struct {
-	*state.MemStore
-	app        state.App
-	deployment state.Deployment
-	reads      int
+	*state.MemStore // teststorecheck:allow statetest.Mem does not dispatch the optional trace and log reader overrides
+	app             state.App
+	deployment      state.Deployment
+	reads           int
 }
 
 func (s *evidenceStore) AppByID(_ context.Context, id string) (state.App, error) {
