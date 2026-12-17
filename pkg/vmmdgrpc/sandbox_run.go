@@ -89,7 +89,11 @@ type sandboxActivity struct {
 	// the session's activity.
 	holds     int
 	lastEnded time.Time
-	dirty     bool
+	// diskKick asks the stats sampler for a disk reading as the last call
+	// in flight ends, before the idle ladder can quiet-pause the VM
+	// (ADR-20261214155209 amendment 2).
+	diskKick chan struct{}
+	dirty    bool
 	// pausing refuses new calls while a pause captures the VM
 	// (ADR-20261122132055 §2).
 	pausing bool
@@ -198,7 +202,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
+		diskKick: make(chan struct{}, 1), outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -272,7 +276,14 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.mu.Lock()
 	a.inFlight--
 	a.lastEnded, a.dirty = now, true
+	quiet := a.inFlight == 0
 	a.mu.Unlock()
+	if quiet {
+		select {
+		case a.diskKick <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // lastCallEnded is when the session's last call ended, zero before one has,
