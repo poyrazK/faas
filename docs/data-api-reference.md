@@ -4749,8 +4749,12 @@ a recovered runtime unhealthy. No matching retained records are not proof that
 no failures occurred. Logs that are unavailable, truncated or contain gaps remain
 explicit partial coverage; valid current observations are retained.
 
-The command exits 0 for a healthy current observation and a completely read log
-sample, and 1 for degraded/unavailable/unknown current health or partial coverage.
+The command exits 0 for a healthy current observation and 1 for
+degraded/unavailable/unknown current health or partial current coverage. A
+partial recent-log sample (`recent_diagnostics_partial`) and an unknown
+connection budget (`connection_budget_unknown`) stay listed in
+`partial_reasons` but do not change the exit code: they describe past requests
+and capacity, not the current observation.
 An older runtime without the versioned health response is reported as unsupported
 and partial; redeploy the updated runtime. HTTP errors and malformed/oversized
 responses expose fixed findings only, never raw response bodies. Public probes

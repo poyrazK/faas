@@ -339,9 +339,9 @@ func (p *Provider) RestoreWithDeferredAccounting(ctx context.Context, request ma
 		mapStarted := time.Now()
 		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
 		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
-		// Read the deadline before cancel: afterwards mapContext.Err() is
-		// always set, and every mapping error, permanent ones included, was
-		// relabelled a retryable timeout (a clone restore retried for hours).
+		// Read before cancel(), which sets Err on every context: checked
+		// after it, any failure read as a timeout and hid its own cause
+		// (prod 2026-12-16, an archived source branch).
 		timedOut := errors.Is(mapContext.Err(), context.DeadlineExceeded)
 		cancel()
 		if err != nil {
