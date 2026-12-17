@@ -271,10 +271,12 @@ func TestIncidentLifecyclePreservesEvidenceAcrossGaps(t *testing.T) {
 func TestIncidentLifecycleOverlappingMinutes(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	for _, tc := range []struct {
-		name                              string
-		gapFirst, changedRelease, expired bool
+		name                                        string
+		gapFirst, changedRelease, expired, complete bool
 	}{
 		{name: "observation first"},
+		{name: "complete observation first", complete: true},
+		{name: "complete clear first", complete: true, gapFirst: true},
 		{name: "gap first", gapFirst: true},
 		{name: "release changed", changedRelease: true},
 		{name: "late previous release", gapFirst: true, changedRelease: true},
@@ -290,7 +292,8 @@ func TestIncidentLifecycleOverlappingMinutes(t *testing.T) {
 				observed.WindowEnd = at.Add(-incidentHistoryTTL)
 			}
 			gap := lifecycleScan(at.Add(time.Minute), 0, 0)
-			gap.Partial = true
+			gap.Partial = !tc.complete
+			gap.Checks = []signalCheck{{Signal: "health", Status: "clear"}}
 			// Both readers finish collection before either passes its final
 			// authorization check. Exercise both orders without clock sleeps.
 			first, err := m.trackIncidentSignals(t.Context(), observed, appArgs{})

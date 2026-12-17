@@ -8363,6 +8363,7 @@ export class AppsService {
     until,
     windowMinutes,
     compareRollout = false,
+    includeRuntime = false,
     compareSuccess = false,
     signal = 'errors',
     startupGroup,
@@ -8393,6 +8394,10 @@ export class AppsService {
      */
     compareRollout?: boolean,
     /**
+     * Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
+     */
+    includeRuntime?: boolean,
+    /**
      * Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
      */
     compareSuccess?: boolean,
@@ -8421,6 +8426,7 @@ export class AppsService {
         'until': until,
         'window_minutes': windowMinutes,
         'compare_rollout': compareRollout,
+        'include_runtime': includeRuntime,
         'compare_success': compareSuccess,
         'signal': signal,
         'startup_group': startupGroup,

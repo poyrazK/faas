@@ -80,17 +80,21 @@ func (s *server) deploymentHistory(w http.ResponseWriter, r *http.Request, accou
 		if err != nil || len(plain) == 0 {
 			return invalid()
 		}
-		raw = string(plain)
+		raw, err = decodeDeploymentCut(plain)
+		if err != nil {
+			return invalid()
+		}
 	}
 	reader, cut, err := store.DeploymentHistorySnapshot(r.Context(), raw)
 	if err != nil || reader == nil || cut == "" || (raw != "" && raw != cut) {
 		return unavailable()
 	}
 	if token == "start" {
-		if 4+base64.RawURLEncoding.EncodedLen(len(cut)+aead.Overhead()) > api.MaxDeploymentSnapshotBytes {
+		plain, err := encodeDeploymentCut(cut, aead.Overhead())
+		if err != nil {
 			return unavailable()
 		}
-		token = "ds1." + base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, []byte(cut), binding)) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends a fresh nonce.
+		token = "ds1." + base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, plain, binding)) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends a fresh nonce.
 	}
 	return reader, token, true
 }

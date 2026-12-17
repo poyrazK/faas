@@ -302,7 +302,7 @@ func TestIncidentRemediationProductionScaling(t *testing.T) {
 			if _, err := m.planScale(t.Context(), scalePlanArgs{App: a.App, Project: a.Project, Environment: env, RAMMB: new(512), Reason: "review RAM"}); err == nil {
 				t.Fatal("accepted a named production scaling plan")
 			}
-		} else if first.Code != "review_memory" || first.Arguments["environment"] != env {
+		} else if first.Code != "review_memory" || first.Arguments["environment"] != env || first.Arguments["expected_current_deployment_id"] != "release" {
 			t.Fatalf("lost named staging action: %+v", first)
 		}
 	}
@@ -311,7 +311,7 @@ func TestIncidentRemediationProductionScaling(t *testing.T) {
 func TestIncidentRemediationScaleIdentity(t *testing.T) {
 	m, f := newOperationFixture(t)
 	ram := 512
-	args := scalePlanArgs{App: "alpha", Reason: "review memory", RAMMB: &ram, ExpectedAppID: "replaced"}
+	args := scalePlanArgs{App: "alpha", Reason: "review memory", RAMMB: &ram, ExpectedAppID: "replaced", ExpectedCurrentDeploymentID: "release-base"}
 	if _, err := m.planScale(t.Context(), args); err == nil {
 		t.Fatal("accepted a different app")
 	}
@@ -330,10 +330,63 @@ func TestIncidentRemediationScaleIdentity(t *testing.T) {
 		t.Fatal("stored a plan for a changed target")
 	}
 	args.Environment, args.Project = "", ""
-	if _, err := m.planScale(t.Context(), args); err != nil {
+	args.ExpectedCurrentDeploymentID = ""
+	if _, err := m.planScale(t.Context(), args); err == nil {
+		t.Fatal("accepted an incident without a release")
+	}
+	args.ExpectedCurrentDeploymentID = "release-base"
+	// The original fixture has no freshness timestamps.
+	if _, err := m.planScale(t.Context(), args); err == nil {
+		t.Fatal("accepted unconfirmed health")
+	}
+	var serving atomic.Value
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/apps/alpha/health" {
+			f.serveHTTP(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.AppHealthResponse{AppID: args.ExpectedAppID, Scope: api.DefaultEnvScope,
+			EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano), ValidForSeconds: 60, ServingDeploymentIDs: serving.Load().([]string)})
+	}))
+	defer server.Close()
+	m.client = api.NewClient(server.URL, testToken)
+	for _, ids := range [][]string{{"replacement"}, {"release-base", "other"}, nil} {
+		serving.Store(ids)
+		if _, err := m.planScale(t.Context(), args); err == nil || len(m.plans) != 0 {
+			t.Fatalf("accepted changed serving set %v", ids)
+		}
+	}
+	serving.Store([]string{"release-base"})
+	value, err := m.planScale(t.Context(), args)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.plans) != 1 || f.patches != 0 || f.restarts != 0 {
+	plan := value.(releasePlan)
+	if plan.ExpectedCurrentID != "release-base" {
+		t.Fatal("plan lost deployment identity")
+	}
+	serving.Store([]string{"replacement"})
+	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: plan.ID}); err == nil {
+		t.Fatal("scaled a replacement release")
+	}
+	if len(m.plans) != 1 || m.plans[plan.ID].attempted || f.patches != 0 || f.restarts != 0 {
 		t.Fatal("expected a single unapplied plan")
+	}
+	// Recovering an already committed request is safe after a rollout.
+	serving.Store([]string{"release-base"})
+	f.mu.Lock()
+	f.failScalingAfterCommit = true
+	f.mu.Unlock()
+	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: plan.ID}); err == nil {
+		t.Fatal("missing simulated lost response")
+	}
+	serving.Store([]string{"replacement"})
+	if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: plan.ID}); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.patches != 1 {
+		t.Fatalf("expected one write before the rollout, got %d", f.patches)
 	}
 }

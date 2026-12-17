@@ -14,7 +14,11 @@ import (
 )
 
 type historyStore interface {
-	state.Store
+	CreateAccount(context.Context, string, api.Plan) (state.Account, error)
+	CreateApp(context.Context, state.App) (state.App, error)
+	CreateDeployment(context.Context, state.Deployment) (state.Deployment, error)
+	UpdateDeploymentStatus(context.Context, string, state.DeploymentStatus, string) error
+	ClearDeployment(context.Context, string, string) error
 	state.DeploymentHistoryStore
 	state.VisibleAccountDeploymentHistoryStore
 }
@@ -144,7 +148,7 @@ func TestMemDeploymentHistorySnapshot(t *testing.T) {
 	})
 }
 
-func snapshotOwner(t *testing.T, s state.Store) (string, string) {
+func snapshotOwner(t *testing.T, s historyStore) (string, string) {
 	t.Helper()
 	account, err := s.CreateAccount(t.Context(), "history-snapshot@example.test", api.PlanPro)
 	if err != nil {

@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -64,6 +65,34 @@ func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome", "gregale_get_request_evidence", previewReviewTool, incidentRepairStatusTool} {
 		if !slices.ContainsFunc(catalog.Tools, func(tool *mcp.Tool) bool { return tool.Name == name }) {
 			t.Errorf("default read-only core is missing %s", name)
+		}
+	}
+}
+
+func TestCoreDiscoveryOutputFields(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		tools := connectionCatalog(t, []string{ToolsetCore}, hosted)
+		for name, fields := range map[string][]string{
+			"gregale_context":         {"workflow_tools", "workflow_next", "access", "server_version"},
+			"gregale_get_health":      {"triage", "serving_deployment_ids", "routes"},
+			"gregale_get_logs":        {"source", "truncated", "items"},
+			"gregale_wait_deployment": {"pending", "terminal"},
+			"gregale_search_docs":     {"results"},
+			"gregale_get_docs_page":   {"markdown"},
+		} {
+			i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+			if i < 0 {
+				t.Fatalf("hosted=%v: missing %s", hosted, name)
+			}
+			var schema struct{ Properties map[string]json.RawMessage }
+			if err := json.Unmarshal(mustJSON(t, tools[i].OutputSchema), &schema); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range fields {
+				if schema.Properties[field] == nil {
+					t.Errorf("hosted=%v: %s missing output field %q", hosted, name, field)
+				}
+			}
 		}
 	}
 }

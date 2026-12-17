@@ -46,7 +46,7 @@ func registeredToolOutputSchema(name string) *jsonschema.Schema {
 func toolOutputSchema(name string) map[string]any {
 	schema := toolResponseSchema(name, false)
 	if !compactReleaseDiscovery(name, schema) && toolsetOf[name] == ToolsetCore {
-		compactCoreDiscovery(schema)
+		compactCoreDiscovery(name, schema)
 	}
 	omitSchemaDefaults(schema)
 	return schema
@@ -93,12 +93,23 @@ func compactReleaseDiscovery(name string, schema map[string]any) bool {
 
 // Core discovery keeps required fields and the identifiers and continuations
 // used to resume work. The complete contract still validates every response.
-func compactCoreDiscovery(schema map[string]any) {
+func compactCoreDiscovery(tool string, schema map[string]any) {
+	// Clients use these fields to discover workflows and interpret partial
+	// results. Keep them local to each tool to avoid expanding every listing.
+	var fields []string
+	switch tool {
+	case "gregale_context":
+		fields = []string{"workflow_tools", "workflow_next", "access", "server_version"}
+	case "gregale_get_health":
+		fields = []string{"triage", "serving_deployment_ids", "routes"}
+	case "gregale_get_logs":
+		fields = []string{"source", "truncated", "items"}
+	}
 	properties, _ := schema["properties"].(map[string]any)
 	required, _ := schema["required"].([]string)
 	strict := schema["additionalProperties"] == false
 	for name, value := range properties {
-		if !strict && !slices.Contains(required, name) && !coreContinuationField(name) {
+		if !strict && !slices.Contains(required, name) && !coreContinuationField(name) && !slices.Contains(fields, name) {
 			delete(properties, name)
 			continue
 		}

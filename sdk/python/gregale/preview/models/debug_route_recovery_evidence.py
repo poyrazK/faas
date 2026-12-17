@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ..models.debug_route_latency_window import DebugRouteLatencyWindow
     from ..models.debug_route_recovery_example import DebugRouteRecoveryExample
     from ..models.debug_route_rollout_comparison import DebugRouteRolloutComparison
+    from ..models.debug_route_runtime_event import DebugRouteRuntimeEvent
     from ..models.debug_route_selector import DebugRouteSelector
     from ..models.debug_route_successful_sample import DebugRouteSuccessfulSample
 
@@ -54,6 +55,8 @@ class DebugRouteRecoveryEvidence:
     """Recorded rollout boundaries and available route telemetry for the adjacent full windows."""
     successful_sample: DebugRouteSuccessfulSample | Unset = UNSET
     """A retained 2xx request paired with a 5xx from the same release."""
+    runtime_events: list[DebugRouteRuntimeEvent] | Unset = UNSET
+    """Matching terminal events, newest first. Omitted when unavailable or incomplete."""
     latency: DebugRouteLatencyWindow | Unset = UNSET
     """Count-weighted latency for a route on one release and window."""
     latency_sample: DebugRouteLatencySample | Unset = UNSET
@@ -120,6 +123,13 @@ class DebugRouteRecoveryEvidence:
         if not isinstance(self.successful_sample, Unset):
             successful_sample = self.successful_sample.to_dict()
 
+        runtime_events: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.runtime_events, Unset):
+            runtime_events = []
+            for runtime_events_item_data in self.runtime_events:
+                runtime_events_item = runtime_events_item_data.to_dict()
+                runtime_events.append(runtime_events_item)
+
         latency: dict[str, Any] | Unset = UNSET
         if not isinstance(self.latency, Unset):
             latency = self.latency.to_dict()
@@ -173,6 +183,8 @@ class DebugRouteRecoveryEvidence:
             field_dict["rollout_comparison"] = rollout_comparison
         if successful_sample is not UNSET:
             field_dict["successful_sample"] = successful_sample
+        if runtime_events is not UNSET:
+            field_dict["runtime_events"] = runtime_events
         if latency is not UNSET:
             field_dict["latency"] = latency
         if latency_sample is not UNSET:
@@ -196,6 +208,7 @@ class DebugRouteRecoveryEvidence:
         from ..models.debug_route_latency_window import DebugRouteLatencyWindow
         from ..models.debug_route_recovery_example import DebugRouteRecoveryExample
         from ..models.debug_route_rollout_comparison import DebugRouteRolloutComparison
+        from ..models.debug_route_runtime_event import DebugRouteRuntimeEvent
         from ..models.debug_route_selector import DebugRouteSelector
         from ..models.debug_route_successful_sample import DebugRouteSuccessfulSample
 
@@ -269,6 +282,15 @@ class DebugRouteRecoveryEvidence:
         else:
             successful_sample = DebugRouteSuccessfulSample.from_dict(_successful_sample)
 
+        _runtime_events = d.pop("runtime_events", UNSET)
+        runtime_events: list[DebugRouteRuntimeEvent] | Unset = UNSET
+        if _runtime_events is not UNSET:
+            runtime_events = []
+            for runtime_events_item_data in _runtime_events:
+                runtime_events_item = DebugRouteRuntimeEvent.from_dict(runtime_events_item_data)
+
+                runtime_events.append(runtime_events_item)
+
         _latency = d.pop("latency", UNSET)
         latency: DebugRouteLatencyWindow | Unset
         if isinstance(_latency, Unset):
@@ -328,6 +350,7 @@ class DebugRouteRecoveryEvidence:
             failure_samples=failure_samples,
             rollout_comparison=rollout_comparison,
             successful_sample=successful_sample,
+            runtime_events=runtime_events,
             latency=latency,
             latency_sample=latency_sample,
             startup_breakdown=startup_breakdown,

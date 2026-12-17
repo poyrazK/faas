@@ -9,6 +9,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type countedAccountHistory struct {
@@ -133,7 +134,7 @@ func TestVisibleDeploymentPageLegacyTies(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Wrap only the original Store interface, without DeploymentHistoryStore.
-	legacy := struct{ state.Store }{store}
+	legacy := &statetest.Store{Store: store}
 	rows, more, err := VisibleDeploymentPage(ctx, legacy, creator, creator.ID, nil, cursor.Key{}, 1)
 	if err != nil || len(rows) != 1 || rows[0].ID != visibleID || more {
 		t.Fatalf("expected only visible tie, got %d rows, more=%v err=%v", len(rows), more, err)
@@ -145,7 +146,7 @@ func TestVisibleDeploymentPageLegacyTies(t *testing.T) {
 }
 
 type hiddenDeploymentStore struct {
-	state.Store
+	Store state.Store
 	reads int
 }
 
@@ -164,7 +165,7 @@ func (s *hiddenDeploymentStore) ListDeploymentsForAccountPage(_ context.Context,
 func TestVisibleDeploymentPageBoundsLegacyAdapter(t *testing.T) {
 	store, actor, _, _, _ := fixture(t, state.OrgRoleAdmin)
 	legacy := &hiddenDeploymentStore{Store: store}
-	rows, more, err := VisibleDeploymentPage(t.Context(), legacy, actor, actor.ID, nil, cursor.Key{}, 1)
+	rows, more, err := VisibleDeploymentPage(t.Context(), statetest.NewStore(legacy), actor, actor.ID, nil, cursor.Key{}, 1)
 	if !errors.Is(err, ErrDeploymentScanLimit) || rows != nil || more || legacy.reads != 16 {
 		t.Fatalf("got %d rows, more=%v, err=%v after %d reads", len(rows), more, err, legacy.reads)
 	}

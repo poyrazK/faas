@@ -145,6 +145,7 @@ func TestAgentWorkflowRuntimeCorrelation(t *testing.T) {
 				if first == "review_memory" {
 					top := ranked.RankedActions[0]
 					if len(ranked.RankedActions) != 2 || ranked.RankedActions[1].Code != "inspect_memory" || top.Arguments["expected_app_id"] != "app-one" ||
+						top.Arguments["expected_current_deployment_id"] != "current-release" ||
 						top.Arguments["ram_mb"] != nil || !slices.Equal(top.RequiredInputs, []string{"ram_mb", "reason"}) ||
 						named && (top.Arguments["project"] != "shop" || top.Arguments["environment"] != "staging" || top.Arguments["expected_environment_id"] != "env-stage") ||
 						!named && top.Arguments["expected_environment_id"] != nil {

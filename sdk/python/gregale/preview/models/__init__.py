@@ -1707,6 +1707,8 @@ from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCo
 from .debug_route_recovery_example import DebugRouteRecoveryExample
 from .debug_route_rollout_comparison import DebugRouteRolloutComparison
 from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_runtime_event import DebugRouteRuntimeEvent
+from .debug_route_runtime_event_kind import DebugRouteRuntimeEventKind
 from .debug_route_selector import DebugRouteSelector
 from .debug_route_startup_group import DebugRouteStartupGroup
 from .debug_route_successful_sample import DebugRouteSuccessfulSample
@@ -10679,6 +10681,8 @@ __all__ = (
     "DebugRouteRecoveryExample",
     "DebugRouteRolloutComparison",
     "DebugRouteRolloutWindow",
+    "DebugRouteRuntimeEvent",
+    "DebugRouteRuntimeEventKind",
     "DebugRouteSelector",
     "DebugRouteStartupGroup",
     "DebugRouteSuccessfulSample",

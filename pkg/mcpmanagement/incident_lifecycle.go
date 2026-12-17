@@ -81,7 +81,6 @@ type incidentFrame struct {
 	releases          []string
 	previous, current map[string]incidentTrack
 	followUp          []incidentSignal
-	coverageGap       bool
 	healthCheck       string
 }
 
@@ -119,7 +118,7 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 		if prior.end.After(frame.end) || prior.end.Equal(frame.end) && prior.seq > frame.seq {
 			// A late read may fill a gap or establish an intervening release
 			// change. Never rewind the latest minute or edit a published frame.
-			if !frame.newerThanBaseline(prior) || sameRelease && !prior.coverageGap {
+			if !frame.newerThanBaseline(prior) {
 				return
 			}
 			newer := *prior
@@ -133,8 +132,8 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 			frame.current = make(map[string]incidentTrack)
 			frame.followUp = nil
 			frame.replaySamples()
-		case frame.coverageGap && (prior.end.Equal(frame.end) || prior.newerThanBaseline(frame)):
-			frame.mergeGap(prior)
+		case prior.end.Equal(frame.end) || prior.newerThanBaseline(frame):
+			frame.mergeOverlap(prior)
 		}
 	}
 	if len(h.frames) >= incidentScopeLimit && h.frames[frame.scope] == nil {
@@ -160,9 +159,9 @@ func (f *incidentFrame) replaySamples() {
 }
 
 // A scan can finish after another scan has committed a newer baseline.
-// Reconcile only retained history under the lock. A coverage gap never
-// publishes an old measurement as a current finding.
-func (f *incidentFrame) mergeGap(prior *incidentFrame) {
+// Even a complete ranking cannot resolve a route the reader did not yet
+// know to recheck. Reconcile retained history without changing its response.
+func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 	if prior.end.Equal(f.end) {
 		f.previous, f.previousEnd, f.previousSeq = prior.previous, prior.previousEnd, prior.previousSeq
 		if len(f.followUp) == 0 {
@@ -315,7 +314,6 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 	if stale || len(f.releases) == 0 {
 		return nil, nil
 	}
-	f.coverageGap = out.Partial
 	for _, check := range out.Checks {
 		if check.Signal == "health" {
 			f.healthCheck = check.Status

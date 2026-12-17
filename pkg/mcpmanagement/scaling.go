@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -51,6 +52,24 @@ func validScalingReceipt(p *releasePlan, receipt api.AppScalingReceipt) bool {
 	return receipt.AppID == p.AppID && receipt.Scope == p.Scope && receipt.EnvironmentID == p.EnvironmentID && receipt.RequestID == req.RequestID && receipt.PreviousRevision == *req.ExpectedRevision && receipt.Revision >= receipt.PreviousRevision && (p.Scope != "default" || receipt.Revision > receipt.PreviousRevision) && receipt.Settings == expected && !receipt.CommittedAt.IsZero()
 }
 
+// Incident-driven plans are tied to one deployment. Manual scaling has
+// no incident baseline and retains its normal native revision checks.
+func (m *management) checkScaleDeployment(ctx context.Context, p *releasePlan) error {
+	if p.ExpectedCurrentID == "" {
+		return nil
+	}
+	h, err := m.scopedHealth(ctx, appArgs{App: p.App, Project: p.Project, Environment: namedScope(p.Scope)})
+	if err != nil {
+		return err
+	}
+	if h.AppID != p.AppID || h.Scope != p.Scope || h.EnvironmentID != p.EnvironmentID ||
+		(p.EnvironmentID != "" && h.ProjectID != p.ProjectID) || !h.Current(time.Now()) ||
+		len(h.ServingDeploymentIDs) != 1 || h.ServingDeploymentIDs[0] != p.ExpectedCurrentID {
+		return invalid("plan_stale", "cannot confirm the incident's serving deployment. Capture the incident again before reviewing scaling")
+	}
+	return nil
+}
+
 func (m *management) applyNativeScaling(ctx context.Context, p *releasePlan, retry bool) (any, error) {
 	req, err := scalingRequest(p)
 	if err != nil {
@@ -66,6 +85,11 @@ func (m *management) applyNativeScaling(ctx context.Context, p *releasePlan, ret
 		}
 		var native *api.APIError
 		if !errors.As(err, &native) || native.Problem.Status != http.StatusNotFound {
+			return nil, err
+		}
+		// A receipt remains recoverable after a rollout. Only a fresh
+		// write attempt needs to revalidate the incident deployment.
+		if err := m.checkScaleDeployment(ctx, p); err != nil {
 			return nil, err
 		}
 	}

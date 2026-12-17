@@ -126,10 +126,13 @@ func (m *management) rankIncidentActions(ctx context.Context, b *scopedIncidentB
 	case r.Runtime != nil && r.Runtime.Status == "correlated":
 		// The native settings API rejects a named production write. Never
 		// silently switch a scoped incident to unscoped write authority.
-		if eligible && a.Environment != "production" && d.Hypothesis == "workload_oom" && d.Confidence == "moderate" &&
+		if eligible && a.Environment != "production" && baseline.Observation != nil &&
+			len(baseline.Observation.ServingDeploymentIDs) == 1 && validServingDeploymentIDs(baseline.Observation.ServingDeploymentIDs) &&
+			d.Hypothesis == "workload_oom" && d.Confidence == "moderate" &&
 			r.Postgres == nil && r.Runtime.OOMInstances >= 2 && r.Runtime.OOMRequests > r.Runtime.SampleCount/2 {
 			args := incidentScopeArguments(a)
 			args["expected_app_id"] = b.AppID
+			args["expected_current_deployment_id"] = baseline.Observation.ServingDeploymentIDs[0]
 			if a.Environment != "" {
 				args["expected_environment_id"] = b.EnvironmentID
 			}

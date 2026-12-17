@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,6 +94,12 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 						Baseline: api.DebugRouteLatencyWindow{WindowStart: start.Add(-api.AppHealthMetricsWindow), WindowEnd: start, DeploymentID: "current-release", RequestCount: 150, P95MS: 90},
 						Current:  api.DebugRouteLatencyWindow{WindowStart: start, WindowEnd: end, DeploymentID: "current-release", RequestCount: 180, P95MS: 300}}
 				}
+			} else if mode == "truncated" {
+				report.Truncated = true
+				for i := range api.DebugRouteDiscoveryLimit {
+					route := api.DebugRouteSelector{Method: "GET", Path: fmt.Sprintf("/sparse/%d", i)}
+					report.Findings = append(report.Findings, api.DebugRouteFinding{Route: route, RequestCount: 1, Reason: "insufficient_traffic"})
+				}
 			} else if mode == "sparse_errors" {
 				report.Findings = []api.DebugRouteFinding{{Route: selector, RequestCount: 10, Reason: "insufficient_traffic"}}
 			} else if mode == "both" || mode == "foreign" || mode == "surge" {
@@ -106,13 +113,13 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 		case "/v1/apps/alpha/debug/requests/route-recovery":
 			f.captures.Add(1)
 			end, _ := time.Parse(time.RFC3339, q.Get("until"))
-			if mode == "sparse" || mode == "sparse_errors" {
+			if mode == "sparse" || mode == "sparse_errors" || mode == "truncated" {
 				e := api.DebugRouteRecoveryEvidence{AppID: health.AppID, Scope: health.Scope, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
 					Route: selector, WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end, ServingDeploymentIDs: health.ServingDeploymentIDs,
 					RequestCount: 75, Coverage: "observed_only"}
 				if mode == "sparse_errors" && q.Get("path") == "/orders" {
 					e.Route = api.DebugRouteSelector{Method: "GET", Path: "/orders"}
-				} else if mode == "sparse_errors" {
+				} else if mode == "sparse_errors" || mode == "truncated" && q.Get("signal") == "latency" {
 					e.Route = api.DebugRouteSelector{Method: "GET", Path: "/catalog"}
 					e.RequestCount = 150
 					e.Latency = &api.DebugRouteLatencyWindow{WindowStart: e.WindowStart, WindowEnd: end, DeploymentID: "current-release", RequestCount: e.RequestCount, P95MS: 100}
@@ -174,7 +181,7 @@ func TestIncidentSignalsSparseNeighbour(t *testing.T) {
 }
 
 func TestIncidentSignalsIndependentRecovery(t *testing.T) {
-	for _, mode := range []string{"sparse", "sparse_errors", "latency_denied", "latency_backoff", "foreign"} {
+	for _, mode := range []string{"sparse", "sparse_errors", "truncated", "latency_denied", "latency_backoff", "foreign"} {
 		t.Run(mode, func(t *testing.T) {
 			f, server := newIncidentSignalsFixture(t, false)
 			f.mode.Store(mode)
@@ -196,6 +203,11 @@ func TestIncidentSignalsIndependentRecovery(t *testing.T) {
 			}
 			resolved, outstanding, requests := 0, 1, int64(75)
 			switch mode {
+			case "truncated":
+				if f.captures.Load() != 2 || len(out.FollowUp) != 2 || out.FollowUp[0].Trend != "resolved" || out.FollowUp[1].Trend != "resolved" {
+					t.Fatalf("expected both exact reads despite truncated discovery, got %d reads and %+v", f.captures.Load(), out.FollowUp)
+				}
+				return
 			case "sparse":
 				// Enough requests to confirm 5xx recovery only.
 			case "sparse_errors":

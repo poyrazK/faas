@@ -3750,8 +3750,11 @@ workflow keeps the original scope and never drops the environment to suggest
 a write.
 
 Medium-risk actions require additional `required_inputs`. For
-`gregale_plan_scale`, keep `expected_app_id` and the named environment's
-`expected_environment_id` intact. Choose `ram_mb` from measured demand and
+`gregale_plan_scale`, keep `expected_app_id`, `expected_current_deployment_id`
+and the named environment's `expected_environment_id` intact. Gregale checks
+that the same deployment still serves all traffic before saving the plan and
+before applying it. If the deployment changes, capture the incident again.
+Choose `ram_mb` from measured demand and
 budget, then supply a `reason`. A single peak cannot establish a safe size.
 For `gregale_plan_rollback`, confirm a retained `target_deployment_id` and a
 `reason`. Show the exact resulting plan for explicit approval before applying

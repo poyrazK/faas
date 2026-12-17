@@ -8,6 +8,7 @@ import type { DebugRouteLatencyStartupWindow } from './DebugRouteLatencyStartupW
 import type { DebugRouteLatencyWindow } from './DebugRouteLatencyWindow.js';
 import type { DebugRouteRecoveryExample } from './DebugRouteRecoveryExample.js';
 import type { DebugRouteRolloutComparison } from './DebugRouteRolloutComparison.js';
+import type { DebugRouteRuntimeEvent } from './DebugRouteRuntimeEvent.js';
 import type { DebugRouteSelector } from './DebugRouteSelector.js';
 import type { DebugRouteStartupGroup } from './DebugRouteStartupGroup.js';
 import type { DebugRouteSuccessfulSample } from './DebugRouteSuccessfulSample.js';
@@ -34,6 +35,10 @@ export type DebugRouteRecoveryEvidence = {
   failure_samples?: Array<DebugRouteRecoveryExample>;
   rollout_comparison?: DebugRouteRolloutComparison;
   successful_sample?: DebugRouteSuccessfulSample;
+  /**
+   * Matching terminal events, newest first. Omitted when unavailable or incomplete.
+   */
+  runtime_events?: Array<DebugRouteRuntimeEvent>;
   latency?: DebugRouteLatencyWindow;
   latency_sample?: DebugRouteLatencySample;
   startup_breakdown?: DebugRouteLatencyStartupWindow;

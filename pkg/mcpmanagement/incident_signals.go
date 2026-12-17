@@ -188,9 +188,9 @@ func (m *management) checkIncidentRoutes(ctx context.Context, out *incidentSigna
 	bundle := &scopedIncidentBundle{App: args.App, AppID: out.AppID, Scope: out.Scope, ProjectID: out.ProjectID, EnvironmentID: out.EnvironmentID}
 	confirmed := m.readLatencyRoute(ctx, bundle, args.Environment, api.DebugRouteSelector{}, out.WindowEnd, RouteFindingWindow{}, "", &health, false)
 	selection := bundle.RouteSelection
-	// Only sample shortages are independent. Unverified scope, denied reads
-	// and backend backoff still stop all follow-up requests.
-	if confirmed && healthComplete && samplesOnly && !errors.Truncated && !errors.AttributionIncomplete {
+	// A truncated ranking limits discovery, not the exact reads of known
+	// routes. Scope, attribution, denied reads and backoff still gate both.
+	if confirmed && healthComplete && samplesOnly && !errors.AttributionIncomplete {
 		// Sparse 5xx evidence applies to the exact method and path. Other
 		// routes still need their own full-window measurement to resolve.
 		out.recheckLatency = selection.Status == "selected" || selection.Status == "no_latency_regression"
