@@ -140,7 +140,7 @@ type waitArgs struct {
 	DeploymentID       string `json:"deployment_id"`
 	WaitSeconds        int    `json:"wait_seconds,omitempty" jsonschema:"1–45 (default 20)"`
 	Project            string `json:"project,omitempty"`
-	Environment        string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment        string `json:"environment,omitempty" jsonschema:"Requires project"`
 	Until              string `json:"until,omitempty" jsonschema:"production_verified checks serving identity"`
 	PromotionAttemptID string `json:"promotion_attempt_id,omitempty" jsonschema:"Reuse on resume"`
 }

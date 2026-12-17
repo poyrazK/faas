@@ -18,7 +18,7 @@ import (
 type listActionsArgs struct {
 	App         string `json:"app"`
 	Project     string `json:"project,omitempty"`
-	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
 	Limit       int    `json:"limit,omitempty" jsonschema:"1–50 (default 20)"`
 	Before      string `json:"before,omitempty" jsonschema:"next_before for same app and scope"`
 }
@@ -26,7 +26,7 @@ type listActionsArgs struct {
 type getActionArgs struct {
 	App         string `json:"app"`
 	Project     string `json:"project,omitempty"`
-	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
 	PlanID      string `json:"plan_id"`
 }
 

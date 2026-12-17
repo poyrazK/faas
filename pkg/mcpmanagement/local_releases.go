@@ -77,7 +77,7 @@ type planLocalDeployArgs struct {
 type planEnvChangeArgs struct {
 	App         string            `json:"app" jsonschema:"Existing slug"`
 	Project     string            `json:"project,omitempty"`
-	Environment string            `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment string            `json:"environment,omitempty" jsonschema:"Requires project"`
 	Values      map[string]string `json:"values" jsonschema:"1–50 keys matching ^[A-Za-z][A-Za-z0-9_]*$, single-line values"`
 	Reason      string            `json:"reason" jsonschema:"Max 280 characters"`
 	Restart     bool              `json:"restart,omitempty" jsonschema:"Restart now, otherwise next cold wake"`

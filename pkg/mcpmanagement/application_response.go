@@ -16,7 +16,7 @@ type applicationResponseArgs struct {
 	Path         string  `json:"path,omitempty" jsonschema:"Relative path (default /)"`
 	ExpectJSON   *string `json:"expect_json,omitempty" jsonschema:"Whole JSON as text, max 4096 bytes"`
 	Project      string  `json:"project,omitempty"`
-	Environment  string  `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment  string  `json:"environment,omitempty" jsonschema:"Requires project"`
 }
 
 type applicationResponseResult struct {

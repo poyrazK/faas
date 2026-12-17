@@ -15,7 +15,7 @@ type noArgs struct{}
 type appArgs struct {
 	App         string `json:"app" jsonschema:"Slug"`
 	Project     string `json:"project,omitempty"`
-	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
 }
 
 type appsArgs struct {
@@ -416,7 +416,7 @@ func (m *management) getLatestDeployment(ctx context.Context, slug string, inclu
 type metricsArgs struct {
 	App         string `json:"app" jsonschema:"Slug"`
 	Project     string `json:"project,omitempty"`
-	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project"`
 	Range       string `json:"range,omitempty" jsonschema:"Default 5m"`
 }
 

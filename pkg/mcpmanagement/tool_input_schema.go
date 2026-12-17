@@ -60,9 +60,6 @@ func toolInputSchema[In any]() *jsonschema.Schema {
 	if app := schema.Properties["app"]; app != nil && (app.Description == "App slug" || app.Description == "app slug") {
 		app.Description = ""
 	}
-	if env := schema.Properties["environment"]; env != nil && env.Description == "Requires project. Omit both for default." {
-		env.Description = "Requires project"
-	}
 	actual, _ := toolInputSchemas.LoadOrStore(key, schema)
 	return actual.(*jsonschema.Schema)
 }
