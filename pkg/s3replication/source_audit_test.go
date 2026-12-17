@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
 
 func TestReplicationSourceAuditFindsMissedCaptureAndResumes(t *testing.T) {
@@ -115,7 +116,8 @@ func (l sourceAuditListing) ListObjectBucketVersions(ctx context.Context, app, b
 }
 
 func TestReplicationSourceAuditRechecksSuspectedGaps(t *testing.T) {
-	pool, account, app, policy := replicationTestDB(t)
+	// Exercise audit publication in the same isolated-schema layout as boot tests.
+	pool, account, app, policy := replicationTestFixture(t, pgtest.Open(t))
 	ctx := t.Context()
 	store := Store{Pool: pool}
 	if err := store.Enroll(ctx, policy); err != nil {

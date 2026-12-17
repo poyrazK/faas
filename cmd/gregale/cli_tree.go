@@ -476,6 +476,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp connect", "mcp connect"},
 	{"mcp connection", "mcp connections"},
 	{"mcp server invocation run", "mcp invocation-run"},
+	{"mcp server uptime get", "mcp uptime"},
 	{"mcp server", "mcp"},
 	{"mcp client tools", "mcp tools"},
 	{"mcp client call", "mcp call"},

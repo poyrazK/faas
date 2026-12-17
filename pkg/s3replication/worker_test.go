@@ -52,7 +52,11 @@ CREATE TABLE event_fanout_outbox(account_id uuid,source text,event_id text,event
 
 func replicationTestDB(t *testing.T) (*pgxpool.Pool, string, string, Policy) {
 	t.Helper()
-	pool := pgtest.OpenDatabase(t)
+	return replicationTestFixture(t, pgtest.OpenDatabase(t))
+}
+
+func replicationTestFixture(t *testing.T, pool *pgxpool.Pool) (*pgxpool.Pool, string, string, Policy) {
+	t.Helper()
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, fixtureTables); err != nil {
 		t.Fatal(err)

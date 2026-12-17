@@ -577,6 +577,7 @@ touch them. The tables below map each earlier name.
 | `gregale mcp tasks release` | `gregale mcp server tasks deploy` |
 | `gregale mcp tasks source-review` | `gregale mcp server tasks audit` |
 | `gregale mcp tools` | `gregale mcp client tools` |
+| `gregale mcp uptime` | `gregale mcp server uptime get` |
 | `gregale openapi dry-run` | `gregale api spec import --dry-run` |
 | `gregale openapi preview` | `gregale api spec apply --dry-run` |
 | `gregale operations policy list` | `gregale job lock-policy list` |

@@ -226,6 +226,8 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"sandbox job rerun job --detach", "sandbox-jobs rerun job --detach"},
 		{"sandbox session checkout session owner/repo", "sandbox-sessions checkout session owner/repo"},
 		{"mcp server deploy", "mcp deploy"},
+		{"mcp server uptime get --app api", "mcp uptime --app api"},
+		{"mcp server uptime --app api", "mcp uptime --app api"},
 		{"mcp client call tool", "mcp call tool"},
 		{"mcp serve", "mcp serve"},
 		{"open dashboard", "dashboard"},
@@ -394,6 +396,7 @@ func TestCliTreeSpelling(t *testing.T) {
 		{"preview show 12", "preview get 12"},
 		{"mcp serve --transport stdio", ""},
 		{"mcp doctor", "mcp server doctor"},
+		{"mcp uptime", "mcp server uptime get"},
 		{"mcp server readiness", "mcp readiness"}, // readiness sits directly under mcp (round 8)
 		{"dashboard list", ""},
 		{"run --image alpine", ""}, // a shortcut keeps its name
