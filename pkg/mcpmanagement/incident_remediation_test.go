@@ -315,6 +315,8 @@ func TestIncidentScalingNativeTrafficConflict(t *testing.T) {
 	var attempts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Header.Get(api.AgentPreviewHeader) == api.AgentPreviewBudget:
+			f.serveHTTP(w, r)
 		case r.URL.Path == "/v1/apps/alpha/health":
 			_ = json.NewEncoder(w).Encode(api.AppHealthResponse{AppID: appID, Scope: api.DefaultEnvScope,
 				EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano), ValidForSeconds: 60, ServingDeploymentIDs: []string{serving}})
@@ -336,7 +338,11 @@ func TestIncidentScalingNativeTrafficConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := value.(releasePlan).ID
+	plan := value.(releasePlan)
+	if plan.AgentBudget == nil || attempts.Load() != 0 {
+		t.Fatal("expected a budget preview without a scaling write")
+	}
+	id := plan.ID
 	for range 2 {
 		if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: id}); !knownScalingRefusal(err) {
 			t.Fatalf("unexpected conflict result: %v", err)
