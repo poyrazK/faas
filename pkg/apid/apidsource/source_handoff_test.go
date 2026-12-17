@@ -154,3 +154,38 @@ func TestDeliveryOverlappingSourceAndQuota(t *testing.T) {
 		t.Fatalf("full window reached staging: settings=%d puts=%d err=%v", settings, len(backend.puts), err)
 	}
 }
+
+type rejectedDeliveryStore struct{ *state.MemStore }
+
+func (s *rejectedDeliveryStore) CreateDeployment(context.Context, state.Deployment) (state.Deployment, error) {
+	return state.Deployment{}, state.ErrInvalidArgument
+}
+
+func TestDeliveryAbandonedUpload(t *testing.T) {
+	ctx, store := t.Context(), &rejectedDeliveryStore{state.NewMemStore()}
+	app := mustSeedApp(t, store.MemStore)
+	path, size := writeHandlerOnlyTarball(t)
+	now := time.Now().UTC()
+	backend := newMemBackend()
+	p := EnqueueParams{DeliveryID: "rejected", Kind: state.DeploymentKindGitHub, AppID: app.ID, SourcePath: path, SourceBytes: size,
+		LogSpool: t.TempDir(), Log: quietLogger(), DeliveryRate: &state.DeliveryRate{AccountID: app.AccountID, Limit: 1, Now: now}}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	undone := false
+	p.UndoDelivery = func(c context.Context) {
+		undone = true
+		if _, err := store.BeginDelivery(c, id, buildID, p.DeliveryRate); !errors.Is(err, state.ErrDeliveryInProgress) {
+			t.Fatalf("redelivery entered during rollback: %v", err)
+		}
+	}
+	_, err := enqueueWithSourceStorage(ctx, store, &recordingNotifier{}, p, backend)
+	key := "sources/" + buildID + ".tar.gz"
+	if !errors.Is(err, state.ErrInvalidArgument) || !undone || len(backend.puts[key]) == 0 {
+		t.Fatalf("rejection=%v undo=%v", err, undone)
+	}
+	if r, e := store.ReadAccountDeployRate(ctx, app.AccountID, 1, now); e != nil || r.Used != 0 {
+		t.Fatalf("charged rejected upload: %+v, %v", r, e)
+	}
+	if ok, e := state.SourceArchiveCollectible(ctx, store, key, now.Add(365*24*time.Hour), time.Hour); e != nil || !ok {
+		t.Fatalf("abandoned upload retained: %v", e)
+	}
+}

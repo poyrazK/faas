@@ -8251,6 +8251,15 @@ type GithubConnectionVerification struct {
 	Access         []byte
 }
 
+type GithubDeliveryAdmission struct {
+	DeploymentID pgtype.UUID
+	BuildID      pgtype.UUID
+	Token        pgtype.UUID
+	AccountID    pgtype.UUID
+	WindowStart  pgtype.Timestamptz
+	TouchedAt    pgtype.Timestamptz
+}
+
 type GithubDeliveryTarget struct {
 	DeliveryID string
 	AccountID  pgtype.UUID

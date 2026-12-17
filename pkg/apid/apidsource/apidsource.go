@@ -154,7 +154,10 @@ type HostingPhaseObserver interface {
 type EnqueueParams struct {
 	// AdmitDelivery admits a new submission and stages its settings after
 	// source checks, before publication. Accepted deliveries skip this step.
-	AdmitDelivery        func(context.Context, *EnqueueParams) (context.Context, error)
+	AdmitDelivery func(context.Context, *EnqueueParams) (context.Context, error)
+	// UndoDelivery rolls back staged settings on a definite rejection while
+	// the deterministic key is still exclusive to this submission.
+	UndoDelivery         func(context.Context)
 	BuildSecretAdmission *BuildSecretAdmission
 	ProjectDeployGroupID string
 	// IntentID gives durable non-webhook orchestration the same recovery
@@ -584,7 +587,13 @@ func claimDelivery(ctx context.Context, store Store, notif Notifier, p EnqueuePa
 	return claim, EnqueueResult{}, err
 }
 
-func releaseDelivery(ctx context.Context, store Store, p EnqueueParams, claim state.DeliveryClaim) {
+func releaseDelivery(ctx context.Context, store Store, p EnqueueParams, claim state.DeliveryClaim, result EnqueueResult) {
+	if result.DeploymentID != "" {
+		return
+	}
+	if !result.DeploymentAcceptanceUncertain && p.UndoDelivery != nil {
+		p.UndoDelivery(context.WithoutCancel(ctx))
+	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := store.(state.DeliveryAdmissionStore).ReleaseDelivery(cleanup, claim); err != nil && p.Log != nil {
@@ -600,7 +609,7 @@ func enqueueDeliveryImage(ctx context.Context, store Store, notif Notifier, p En
 		}
 		defer func() {
 			if retErr != nil {
-				releaseDelivery(ctx, store, p, claim)
+				releaseDelivery(ctx, store, p, claim, result)
 			}
 		}()
 		ctx = claim.Context(ctx)
@@ -801,7 +810,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			cleanupCtx := ctx
 			defer func() {
 				if retErr != nil {
-					releaseDelivery(cleanupCtx, store, p, claim)
+					releaseDelivery(cleanupCtx, store, p, claim, result)
 				}
 			}()
 			ctx = claim.Context(ctx)

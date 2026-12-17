@@ -710,7 +710,11 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			if problem != nil {
 				return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: gregale.yaml settings: %s", problem.Detail)
 			}
-			undoSettings = undo
+			if submission.DeliveryID != "" {
+				submission.UndoDelivery = undo
+			} else {
+				undoSettings = undo
+			}
 			app = updated
 			submission.ServiceRollout = app.Manifest.ExecutionMode == api.ExecutionModeService
 		}
