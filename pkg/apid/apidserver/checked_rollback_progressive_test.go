@@ -498,3 +498,77 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 		t.Fatal("older restoration retries took every available slot")
 	}
 }
+
+type leasedStagedRollbackStore struct {
+	*pagedStagedRollbackStore
+	claim  func(int) ([]state.CheckedRollbackRestorationClaim, error)
+	finish func(state.CheckedRollbackRestorationClaim)
+}
+
+func (s *leasedStagedRollbackStore) ClaimCheckedRollbackRestorations(_ context.Context, limit int) ([]state.CheckedRollbackRestorationClaim, error) {
+	return s.claim(limit)
+}
+
+func (s *leasedStagedRollbackStore) FinishCheckedRollbackRestoration(_ context.Context, claim state.CheckedRollbackRestorationClaim) error {
+	s.finish(claim)
+	return nil
+}
+
+func (s *leasedStagedRollbackStore) ListPendingCheckedRollbackPage(ctx context.Context, after state.PendingCheckedRollbackCursor, through time.Time, queue state.PendingCheckedRollbackQueue) ([]state.PendingCheckedRollback, error) {
+	if queue != state.PendingRollbackProgress {
+		return nil, state.ErrCheckedRollbackChanged
+	}
+	return s.pagedStagedRollbackStore.ListPendingCheckedRollbackPage(ctx, after, through, queue)
+}
+
+func TestCheckedRollbackClaimsOnlyAvailableRestorationSlots(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	current := deploy()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	defer cancel()
+	for i := range promotionCheckBatch - 1 {
+		workers.restorations.start(api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(work context.Context, _ api.RollbackOperation) {
+			<-work.Done()
+		})
+	}
+
+	op := api.RollbackOperation{ID: "claimed", AppID: app.ID, CurrentDeploymentID: current.ID,
+		Status: "blocked", Code: state.CodeRollbackStageHealthFailed, Progressive: true,
+		Stages: []api.RollbackStage{{TrafficPercent: 50}}}
+	finish := make(chan state.CheckedRollbackRestorationClaim, 1)
+	store := &leasedStagedRollbackStore{
+		pagedStagedRollbackStore: &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
+			appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+			restore: func(_ context.Context, got api.RollbackOperation) error {
+				if got.ID != op.ID || got.Status != "failed" {
+					t.Errorf("unexpected claimed write: %+v", got)
+				}
+				return context.DeadlineExceeded
+			},
+		}},
+		claim: func(limit int) ([]state.CheckedRollbackRestorationClaim, error) {
+			if limit != 1 {
+				t.Errorf("claimed work for %d slots, want 1", limit)
+				return nil, state.ErrCheckedRollbackChanged
+			}
+			return []state.CheckedRollbackRestorationClaim{{Operation: op, LeaseUntil: time.Now().Add(time.Minute)}}, nil
+		},
+		finish: func(got state.CheckedRollbackRestorationClaim) {
+			finish <- got
+		},
+	}
+	e.s.store = store
+	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-finish:
+		if got.Operation.ID != op.ID || got.LeaseUntil.IsZero() {
+			t.Fatalf("failed attempt lost its claim before requeue: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("failed restoration did not record its retry")
+	}
+}

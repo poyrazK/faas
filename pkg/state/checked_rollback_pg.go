@@ -94,6 +94,51 @@ func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after Pend
 	return out, nil
 }
 
+// Restoration uses rollback_health_after on blocked splits. Production health
+// verification claims the same column only on completed rollbacks.
+func (s *PgStore) ClaimCheckedRollbackRestorations(ctx context.Context, limit int) ([]CheckedRollbackRestorationClaim, error) {
+	rows, err := s.pool.Query(ctx, `
+		WITH due AS (
+			SELECT r.id, CASE WHEN r.rollback_health_after IS NULL AND r.receipt->>'code' = ANY($2::text[])
+				THEN 0 ELSE 1 END AS priority, COALESCE(r.rollback_health_after, r.updated_at) AS ready_at
+			FROM deployment_rollback_operations r
+			WHERE r.status = 'blocked' AND r.receipt->'progressive' = 'true'::jsonb
+			  AND r.receipt->'stages'->-1 IS NOT NULL
+			  AND (r.rollback_health_after IS NULL OR r.rollback_health_after <= statement_timestamp())
+			ORDER BY priority, ready_at, r.id
+			LIMIT $1 FOR UPDATE OF r SKIP LOCKED
+		), claimed AS (
+			UPDATE deployment_rollback_operations r
+			SET rollback_health_after = clock_timestamp() + interval '45 seconds'
+			FROM due WHERE r.id = due.id
+			RETURNING r.id, r.receipt, r.rollback_health_after, due.priority, due.ready_at
+		)
+		SELECT receipt, rollback_health_after FROM claimed
+		ORDER BY priority, ready_at, id`, limit, rollbackDeadlineStopCodes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var claims []CheckedRollbackRestorationClaim
+	for rows.Next() {
+		var claim CheckedRollbackRestorationClaim
+		if err := rows.Scan(&claim.Operation, &claim.LeaseUntil); err != nil {
+			return nil, err
+		}
+		claims = append(claims, claim)
+	}
+	return claims, rows.Err()
+}
+
+// Release the lease after an attempt. A split still awaiting restoration
+// becomes eligible after a cooldown, with its retry time as its queue position.
+func (s *PgStore) FinishCheckedRollbackRestoration(ctx context.Context, claim CheckedRollbackRestorationClaim) error {
+	_, err := s.pool.Exec(ctx, `UPDATE deployment_rollback_operations
+		SET rollback_health_after = CASE WHEN status = 'blocked' THEN clock_timestamp() + interval '30 seconds' END
+		WHERE id=$1 AND status IN ('blocked', 'failed') AND rollback_health_after=$2`, claim.Operation.ID, claim.LeaseUntil)
+	return err
+}
+
 // StopExpiredCheckedRollbackStages records due stops independently of probe
 // capacity. It locks only the receipts and skips those another worker holds.
 func (s *PgStore) StopExpiredCheckedRollbackStages(ctx context.Context) error {
@@ -736,6 +781,19 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 	r, err := decodeCheckedRollback(q.LockCheckedRollback(ctx, tx, sqlc.LockCheckedRollbackParams{ID: mustPgUUID(snapshot.ID), AppID: mustPgUUID(snapshot.AppID)}))
 	if err != nil {
 		return err
+	}
+	if lease, claimed := ctx.Value(checkedRollbackRestorationLeaseKey{}).(checkedRollbackRestorationLease); claimed {
+		if lease.id != r.ID || r.Status != "blocked" || r.ActiveRollbackStage() == nil {
+			return ErrCheckedRollbackChanged
+		}
+		var owned bool
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(rollback_health_after=$2 AND rollback_health_after>clock_timestamp(), false)
+			FROM deployment_rollback_operations WHERE id=$1`, r.ID, lease.until).Scan(&owned); err != nil {
+			return err
+		}
+		if !owned {
+			return ErrCheckedRollbackChanged
+		}
 	}
 	if latchOnly {
 		if r.Status != snapshot.Status || !sameActiveRollbackStage(r, snapshot) {

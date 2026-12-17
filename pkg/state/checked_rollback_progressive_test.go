@@ -87,6 +87,83 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	}
 }
 
+func TestClaimCheckedRollbackRestorations(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	other := state.NewPgStore(pool)
+	_, app, target, current := checkedRollbackFixture(t, s, false)
+	now := time.Now().UTC()
+	seed := func(status, code string, stamp time.Time, stages []api.RollbackStage) string {
+		t.Helper()
+		op := api.RollbackOperation{ID: uuid.NewString(), AppID: app.ID, Scope: uuid.NewString(),
+			TargetDeploymentID: target.ID, CurrentDeploymentID: current.ID, Status: status,
+			Code: code, Progressive: true, Stages: stages, UpdatedAt: stamp, CreatedAt: stamp}
+		if _, err := pool.Exec(ctx, `INSERT INTO deployment_rollback_operations
+			(id, app_id, scope, target_deployment_id, current_deployment_id, status, receipt, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, op.ID, app.ID, op.Scope, target.ID, current.ID, op.Status, op, stamp); err != nil {
+			t.Fatal(err)
+		}
+		return op.ID
+	}
+	stages := []api.RollbackStage{{TrafficPercent: 50}}
+	ordinary := seed("blocked", state.CodeRollbackStageHealthFailed, now.Add(-time.Minute), stages)
+	seed("blocked", api.CodeRollbackCutoverExpired, now, nil)
+	complete := seed("complete", "", now, stages)
+	if _, err := pool.Exec(ctx, `UPDATE deployment_rollback_operations SET rollback_health_after=$2 WHERE id=$1`, complete, now.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	const batch = 4
+	for i := range batch {
+		seed("blocked", api.CodeRollbackCutoverExpired, now.Add(time.Duration(i)*time.Millisecond), stages)
+	}
+	claims, err := s.ClaimCheckedRollbackRestorations(ctx, batch)
+	if err != nil || len(claims) != batch {
+		t.Fatalf("first replica claimed %d due stops: %v", len(claims), err)
+	}
+	for _, c := range claims {
+		if c.Operation.Code != api.CodeRollbackCutoverExpired || c.Operation.ActiveRollbackStage() == nil || !c.LeaseUntil.After(now) {
+			t.Fatalf("unexpected priority claim: %+v", c)
+		}
+	}
+	next, err := other.ClaimCheckedRollbackRestorations(ctx, batch)
+	if err != nil || len(next) != 1 || next[0].Operation.ID != ordinary {
+		t.Fatalf("second replica should claim only the available ordinary stop: %+v %v", next, err)
+	}
+	retry := claims[0]
+	if err := s.FinishCheckedRollbackRestoration(ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	var due time.Time
+	if err := pool.QueryRow(ctx, `SELECT rollback_health_after FROM deployment_rollback_operations WHERE id=$1`, retry.Operation.ID).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	if !due.After(now) || due.Equal(retry.LeaseUntil) {
+		t.Fatalf("failed restoration was not moved to its retry window: due=%v lease=%v", due, retry.LeaseUntil)
+	}
+	if got, err := other.ClaimCheckedRollbackRestorations(ctx, batch); err != nil || len(got) != 0 {
+		t.Fatalf("claimed a leased or cooling-down stop: %+v %v", got, err)
+	}
+
+	// A due retry no longer gets the first-attempt deadline priority.
+	if _, err := pool.Exec(ctx, `UPDATE deployment_rollback_operations SET rollback_health_after=clock_timestamp()-interval '1 second' WHERE id=$1`, retry.Operation.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiting := seed("blocked", state.CodeRollbackStageHealthFailed, now.Add(-10*time.Second), stages)
+	next, err = other.ClaimCheckedRollbackRestorations(ctx, 1)
+	if err != nil || len(next) != 1 || next[0].Operation.ID != waiting {
+		t.Fatalf("an eligible deadline retry overtook an older withdrawal: %+v %v", next, err)
+	}
+	next, err = s.ClaimCheckedRollbackRestorations(ctx, 1)
+	if err != nil || len(next) != 1 || next[0].Operation.ID != retry.Operation.ID || next[0].LeaseUntil.Equal(retry.LeaseUntil) {
+		t.Fatalf("due retry was not reclaimed with a new lease: %+v %v", next, err)
+	}
+	if err := s.FinishCheckedRollbackRestoration(ctx, retry); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT rollback_health_after FROM deployment_rollback_operations WHERE id=$1`, retry.Operation.ID).Scan(&due); err != nil || !due.Equal(next[0].LeaseUntil) {
+		t.Fatalf("stale worker changed its replacement's lease: %v %v", due, err)
+	}
+}
+
 func TestStopExpiredCheckedRollbackStages(t *testing.T) {
 	s, pool, ctx := pgStoreWithPool(t)
 	acct, app, target, current := checkedRollbackFixture(t, s, false)
@@ -201,7 +278,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "late_recovery_deadline", "expiry_scan", "expiry_cutover_scan", "expiry_cutover_latch", "expiry_cutover_legacy", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "late_recovery_deadline", "expiry_scan", "expiry_cutover_scan", "expiry_cutover_latch", "expiry_cutover_legacy", "restoration_lease", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -547,6 +624,43 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				}
 			}
 			switch scenario {
+			case "restoration_lease":
+				if err := state.DeferRollbackStageRestore(ctx, s, read(), state.CodeRollbackStageHealthFailed, nil); err != nil {
+					t.Fatal(err)
+				}
+				claim := func() state.CheckedRollbackRestorationClaim {
+					t.Helper()
+					claims, err := s.ClaimCheckedRollbackRestorations(ctx, api.ServiceBindingCheckBatchSize)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, c := range claims {
+						if c.Operation.ID == op.ID {
+							return c
+						}
+					}
+					t.Fatal("stopped split was not claimed")
+					return state.CheckedRollbackRestorationClaim{}
+				}
+				first := claim()
+				exec("UPDATE deployment_rollback_operations SET rollback_health_after=clock_timestamp()-interval '1 second' WHERE id=$1", op.ID)
+				second := claim()
+				if err := s.UpdateCheckedRollback(state.WithCheckedRollbackRestorationClaim(ctx, first), first.Operation, "failed", first.Operation.Code, nil); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+					t.Fatalf("expired claimant could restore after a replacement was assigned: %v", err)
+				}
+				weights(10)
+				if err := s.UpdateCheckedRollback(state.WithCheckedRollbackRestorationClaim(ctx, second), second.Operation, "failed", second.Operation.Code, nil); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.FinishCheckedRollbackRestoration(ctx, second); err != nil {
+					t.Fatal(err)
+				}
+				stop(state.CodeRollbackStageHealthFailed)
+				var due *time.Time
+				if err := pool.QueryRow(ctx, "SELECT rollback_health_after FROM deployment_rollback_operations WHERE id=$1", op.ID).Scan(&due); err != nil || due != nil {
+					t.Fatalf("completed restoration kept a lease or retry: %v %v", due, err)
+				}
+				return
 			case "expiry_scan":
 				exec("UPDATE deployment_rollback_operations SET receipt=jsonb_set(receipt, '{stages,0,traffic,deadline}', to_jsonb($2::timestamptz)) WHERE id=$1", op.ID, time.Now().Add(-time.Second))
 				if err := s.StopExpiredCheckedRollbackStages(ctx); err != nil {

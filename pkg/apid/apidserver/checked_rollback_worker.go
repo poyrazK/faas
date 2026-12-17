@@ -327,6 +327,12 @@ type checkedRollbackPool struct {
 	workers  sync.WaitGroup
 }
 
+func (p *checkedRollbackPool) available() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return promotionCheckBatch - len(p.inFlight)
+}
+
 func (p *checkedRollbackPool) start(operation api.RollbackOperation, check func(context.Context, api.RollbackOperation)) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -426,6 +432,31 @@ func checkedRollbackQueue(operation api.RollbackOperation) state.PendingCheckedR
 	return state.PendingRollbackRestoration
 }
 
+func (s *server) startCheckedRollbackRestorations(ctx context.Context, workers *checkedRollbackWorkers, store state.CheckedRollbackRestorationStore, check func(context.Context, api.RollbackOperation)) error {
+	available := workers.restorations.available()
+	if available == 0 {
+		return nil
+	}
+	claims, err := store.ClaimCheckedRollbackRestorations(ctx, available)
+	if err != nil {
+		return err
+	}
+	for _, claim := range claims {
+		workers.restorations.start(claim.Operation, func(work context.Context, operation api.RollbackOperation) {
+			work, cancel := context.WithDeadline(work, claim.LeaseUntil.Add(-5*time.Second))
+			check(state.WithCheckedRollbackRestorationClaim(work, claim), operation)
+			cancel()
+
+			finish, cancel := context.WithTimeout(workers.ctx, 5*time.Second)
+			defer cancel()
+			if err := store.FinishCheckedRollbackRestoration(finish, claim); err != nil && workers.ctx.Err() == nil {
+				s.log.Warn("schedule checked rollback restoration retry", "request_id", operation.ID, "err", err)
+			}
+		})
+	}
+	return nil
+}
+
 func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRollbackWorkers) error {
 	store, ok := s.store.(state.CheckedRollbackStore)
 	if !ok {
@@ -492,18 +523,23 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 	restore := func(operation api.RollbackOperation) bool {
 		return workers.restorations.start(operation, check)
 	}
+	restorationStore, useClaims := store.(state.CheckedRollbackRestorationStore)
+	if useClaims {
+		sweepErr = errors.Join(sweepErr, s.startCheckedRollbackRestorations(ctx, workers, restorationStore, check))
+	}
 	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
-		deadline := &workers.deadlineRecovery
-		continuing := !deadline.through.IsZero()
-		deadlineErr := deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
-		if deadlineErr == nil && continuing && deadline.through.IsZero() {
-			// An expiry can be recorded after the previous scan's boundary.
-			// Check the new priority work before handing slots to retries.
-			deadlineErr = deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
-		}
-		sweepErr = errors.Join(sweepErr, deadlineErr)
-		if deadline.through.IsZero() || deadlineErr != nil {
-			sweepErr = errors.Join(sweepErr, workers.recovery.sweep(ctx, pager, state.PendingRollbackRestoration, restore))
+		if !useClaims {
+			deadline := &workers.deadlineRecovery
+			continuing := !deadline.through.IsZero()
+			deadlineErr := deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
+			if deadlineErr == nil && continuing && deadline.through.IsZero() {
+				// An expiry can be recorded after the previous scan's boundary.
+				deadlineErr = deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
+			}
+			sweepErr = errors.Join(sweepErr, deadlineErr)
+			if deadline.through.IsZero() || deadlineErr != nil {
+				sweepErr = errors.Join(sweepErr, workers.recovery.sweep(ctx, pager, state.PendingRollbackRestoration, restore))
+			}
 		}
 		sweepErr = errors.Join(sweepErr, workers.progress.sweep(ctx, pager, state.PendingRollbackProgress, progress))
 	} else {
@@ -519,11 +555,13 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 			}
 			switch checkedRollbackQueue(operation) {
 			case state.PendingRollbackDeadlineRestoration:
-				if !restore(operation) {
+				if !useClaims && !restore(operation) {
 					waitingForDeadline = true
 				}
 			case state.PendingRollbackRestoration:
-				retries = append(retries, operation)
+				if !useClaims {
+					retries = append(retries, operation)
+				}
 			case state.PendingRollbackProgress:
 				progress(operation)
 			}

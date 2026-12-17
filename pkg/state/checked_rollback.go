@@ -66,6 +66,29 @@ type CheckedRollbackExpiryStore interface {
 	StopExpiredCheckedRollbackStages(context.Context) error
 }
 
+type CheckedRollbackRestorationClaim struct {
+	Operation  api.RollbackOperation
+	LeaseUntil time.Time
+}
+
+type CheckedRollbackRestorationStore interface {
+	ClaimCheckedRollbackRestorations(context.Context, int) ([]CheckedRollbackRestorationClaim, error)
+	FinishCheckedRollbackRestoration(context.Context, CheckedRollbackRestorationClaim) error
+}
+
+type checkedRollbackRestorationLeaseKey struct{}
+
+type checkedRollbackRestorationLease struct {
+	id    string
+	until time.Time
+}
+
+func WithCheckedRollbackRestorationClaim(ctx context.Context, claim CheckedRollbackRestorationClaim) context.Context {
+	return context.WithValue(ctx, checkedRollbackRestorationLeaseKey{}, checkedRollbackRestorationLease{
+		id: claim.Operation.ID, until: claim.LeaseUntil,
+	})
+}
+
 type checkedRollbackKey struct{}
 
 func withCheckedRollback(ctx context.Context, id string) context.Context {
