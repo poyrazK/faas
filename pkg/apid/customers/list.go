@@ -138,11 +138,23 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		api.WriteProblem(w, problem)
 		return
 	}
-	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
-	l := lister{s: s, ctx: r.Context(), acct: acct, in: &in, out: &out, start: start, end: end}
-	if !l.tenants() {
+	out, ok := s.Ranking(r.Context(), acct, start, end, now, in)
+	if !ok {
 		api.WriteProblem(w, api.ErrInternal("could not list customers"))
 		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// Ranking ranks the account's customers for the period [start, end) as of
+// now. It is false when the customers cannot be listed; a part it could not
+// read is named in Unavailable.
+func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, now time.Time, in RankInputs) (api.Customer360ListResponse, bool) {
+	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
+	l := lister{s: s, ctx: ctx, acct: acct, in: &in, out: &out, start: start, end: end}
+	if !l.tenants() {
+		return out, false
 	}
 	l.usage()
 	l.ai()
@@ -150,8 +162,7 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 	l.issues()
 	out.Customers = Rank(in)
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
-	w.Header().Set("Cache-Control", "private, no-store")
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out, true
 }
 
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
@@ -231,9 +242,12 @@ func (l *lister) usage() {
 		l.missing(PartCost, err)
 		return
 	}
-	if l.in.AppCostMillicents, l.in.CostCurrency, err = l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end); err != nil {
+	costs, err := l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end)
+	if err != nil {
 		l.missing(PartCost, err)
+		return
 	}
+	l.in.AppCostMillicents, l.in.CostCurrency = costs.Millicents, costs.Currency
 }
 
 // ai reads every tenant's AI gateway spend; a store without AI reads

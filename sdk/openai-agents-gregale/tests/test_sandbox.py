@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import io
 import json
 import os
@@ -65,6 +67,39 @@ def js(status: int, body: Any) -> FakeResponse:
     return FakeResponse(status, json.dumps(body).encode())
 
 
+class FakeProc:
+    """A background command: what it printed, whether it runs, what was typed."""
+
+    def __init__(self, tty: bool) -> None:
+        self.tty = tty
+        self.out = b""
+        self.running = True
+        self.exit_code: int | None = None
+        self.input: list[bytes] = []
+        self.killed = False
+
+    def print(self, data: bytes) -> None:
+        self.out += data
+
+    def finish(self, code: int) -> None:
+        self.running, self.exit_code = False, code
+
+    def typed(self, data: bytes) -> None:
+        self.input.append(data)
+
+    def read(self, offset: int) -> dict[str, Any]:
+        chunk = self.out[offset:]
+        return {
+            "handle": "h",
+            "running": self.running,
+            "exit_code": self.exit_code,
+            "stdout": base64.b64encode(chunk).decode() if chunk else None,
+            "stderr": None,
+            "stdout_offset": len(self.out),
+            "stderr_offset": 0,
+        }
+
+
 class FakeGregale:
     """Just enough of apid and the gateway for sessions whose commands run
     on this machine: /workspace is a temporary directory, and so is the
@@ -84,6 +119,10 @@ class FakeGregale:
         # A command matching this text runs, then reports this exit code.
         self.force_exit: tuple | None = None
         self.ports: dict[str, dict[int, dict[str, Any]]] = {}
+        # Background commands by handle; a test drives them.
+        self.procs: dict[str, FakeProc] = {}
+        self.background: list[dict[str, Any]] = []
+        self.persists: list[dict[str, Any]] = []
 
     def view(self, sid: str) -> dict[str, Any]:
         return {
@@ -135,8 +174,30 @@ class FakeGregale:
             return js(202, self.view(sid))
         if method == "POST" and sub == "/exec":
             req = json.loads(body or b"{}")
+            if req.get("background"):
+                self.background.append(req)
+                handle = f"h{len(self.background)}"
+                self.procs[handle] = FakeProc(tty=bool(req.get("tty")))
+                return js(200, {"handle": handle})
             self.execs.append(req)
             return js(200, self.run(req))
+        if sub.startswith("/exec/"):
+            handle, _, rest = sub[len("/exec/"):].partition("/")
+            proc = self.procs.get(handle)
+            if proc is None:
+                return js(404, {"code": "not_found", "detail": "no such command"})
+            if method == "GET" and rest == "":
+                return js(200, proc.read(int(query.get("stdout_offset", 0))))
+            if method == "POST" and rest == "input":
+                proc.typed(base64.b64decode(json.loads(body or b"{}").get("data") or ""))
+                return FakeResponse(204)
+            if method == "DELETE" and rest == "":
+                proc.killed = True
+                proc.finish(-9)
+                return FakeResponse(204)
+        if method == "POST" and sub == "/workspace:persist":
+            self.persists.append(json.loads(body or b"{}"))
+            return js(200, {"snapshot_id": "snap-1", "bytes": 10, "sha256": "x", "entries": 1, "expires_at": "2026-12-24T00:00:00Z"})
         if sub == "/files":
             path = os.path.join(self.workspace, query["path"])
             if method == "PUT":
@@ -370,3 +431,113 @@ class GregaleClientTest(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+async def _until(cond: Any) -> None:
+    for _ in range(500):
+        if cond():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("condition not met")
+
+
+class GregalePtyTest(unittest.IsolatedAsyncioTestCase):
+    """pty_exec_start and pty_write_stdin over Gregale's background commands and terminals."""
+
+    setUp = GregaleClientTest.setUp
+    started = GregaleClientTest.started
+
+    async def test_a_terminal_command_takes_input_and_reports_its_exit(self) -> None:
+        session = await self.started()
+        inner = session._inner
+        task = asyncio.create_task(inner.pty_exec_start("python3 ask.py", shell=True, tty=True, yield_time_s=1))
+        await _until(lambda: "h1" in self.fake.procs and self.fake.procs["h1"].input)
+        proc = self.fake.procs["h1"]
+        proc.print(b"name? ")
+        first = await task
+        req = self.fake.background[-1]
+        self.assertTrue(req["tty"])
+        self.assertEqual(req["cmd"], ["/bin/bash", "-i", "-l"])
+        self.assertTrue(proc.input[0].startswith(b"exec "))
+        self.assertIn(b"python3 ask.py", proc.input[0])
+        self.assertIsNotNone(first.process_id)
+        self.assertIsNone(first.exit_code)
+        self.assertIn(b"name? ", first.output)
+
+        write = asyncio.create_task(inner.pty_write_stdin(session_id=first.process_id, chars="ada\n", yield_time_s=3))
+        await _until(lambda: len(proc.input) == 2)
+        self.assertEqual(proc.input[1], b"ada\n")
+        proc.print(b"hello ada\n")
+        proc.finish(7)
+        done = await write
+        self.assertIn(b"hello ada", done.output)
+        self.assertEqual((done.exit_code, done.process_id), (7, None))
+
+    async def test_a_background_command_ends_with_its_exit_code(self) -> None:
+        session = await self.started()
+        task = asyncio.create_task(session._inner.pty_exec_start("make test", shell=True, yield_time_s=3))
+        await _until(lambda: "h1" in self.fake.procs)
+        proc = self.fake.procs["h1"]
+        proc.print(b"FAIL\n")
+        proc.finish(3)
+        update = await task
+        self.assertFalse(self.fake.background[-1].get("tty"))
+        self.assertIn(b"FAIL", update.output)
+        self.assertEqual((update.exit_code, update.process_id), (3, None))
+
+    async def test_only_terminals_take_input(self) -> None:
+        session = await self.started()
+        inner = session._inner
+        update = await inner.pty_exec_start("sleep 100", shell=True, yield_time_s=0.3)
+        self.assertIsNotNone(update.process_id)
+        with self.assertRaisesRegex(RuntimeError, "tty=True"):
+            await inner.pty_write_stdin(session_id=update.process_id, chars="x")
+        polled = await inner.pty_write_stdin(session_id=update.process_id, chars="", yield_time_s=0.3)
+        self.assertIsNone(polled.exit_code)
+        await inner.pty_terminate_all()
+
+    async def test_users_go_to_gregale_not_sudo(self) -> None:
+        session = await self.started()
+        inner = session._inner
+        await inner.pty_exec_start("id -u", shell=True, user="root", yield_time_s=0.3)
+        req = self.fake.background[-1]
+        self.assertEqual(req.get("run_as"), "root")
+        self.assertNotIn("sudo", " ".join(req["cmd"]))
+        await inner.pty_terminate_all()
+
+    async def test_terminate_all_kills_what_runs(self) -> None:
+        session = await self.started()
+        inner = session._inner
+        await inner.pty_exec_start("sleep 100", shell=True, yield_time_s=0.3)
+        await inner.pty_terminate_all()
+        self.assertTrue(self.fake.procs["h1"].killed)
+        self.assertEqual(inner._pty_processes, {})
+
+
+class GregaleExtrasTest(unittest.IsolatedAsyncioTestCase):
+    """Create options and session helpers the TypeScript client has."""
+
+    setUp = GregaleClientTest.setUp
+    started = GregaleClientTest.started
+
+    async def test_create_options_reach_the_request(self) -> None:
+        await self.started(network="web", ram_mb=2048, browser=True, record=True, docker=True, snapshot_id="snap-0", volume_gb=20, vcpu=2, kind="persistent")
+        body = self.fake.creates[-1]
+        self.assertEqual(body["snapshot_id"], "snap-0")
+        self.assertEqual((body["volume_gb"], body["vcpu"]), (20, 2))
+        self.assertTrue(body["browser"])
+        self.assertTrue(body["docker"])
+        self.assertTrue(body["record"])
+
+    async def test_a_checkpoint_fixes_the_shape(self) -> None:
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            await self.client.create(options=GregaleSandboxClientOptions(checkpoint="base", ram_mb=2048))
+        await self.started(checkpoint="base")
+        body = self.fake.creates[-1]
+        self.assertEqual(body["checkpoint"], "base")
+        self.assertNotIn("preset", body)
+
+    async def test_persist_snapshot_answers_its_id(self) -> None:
+        session = await self.started()
+        self.assertEqual(await session._inner.persist_snapshot(), "snap-1")
+        self.assertEqual(len(self.fake.persists), 1)
