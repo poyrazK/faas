@@ -613,12 +613,12 @@ func TestBucketBackupRecoveryCompletionBetweenHeadAndReceipt(t *testing.T) {
 	}
 }
 
-type abortingBackupRecoveryClient struct {
+type savedMultipartBackupRecoveryClient struct {
 	*backupRecoveryTestClient
 	upload api.ObjectMultipartUpload
 }
 
-func (c abortingBackupRecoveryClient) GetObjectMultipartUpload(context.Context, string, string, string) (api.ObjectMultipartUpload, error) {
+func (c savedMultipartBackupRecoveryClient) GetObjectMultipartUpload(context.Context, string, string, string) (api.ObjectMultipartUpload, error) {
 	return c.upload, nil
 }
 
@@ -644,7 +644,7 @@ func TestBucketBackupRecoveryContinuesAfterAbortingWriteConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture.objects[entry.Key] = []byte("competing write")
-	client := abortingBackupRecoveryClient{backupRecoveryTestClient: fixture, upload: api.ObjectMultipartUpload{
+	client := savedMultipartBackupRecoveryClient{backupRecoveryTestClient: fixture, upload: api.ObjectMultipartUpload{
 		ID: uploadID, Key: entry.Key, SizeBytes: entry.SizeBytes, State: "aborting", CompletionErrorCode: "precondition_failed",
 		IfNoneMatch: "*", ContentType: entry.ContentType, CacheControl: entry.CacheControl, ContentDisposition: entry.ContentDisposition,
 		ContentEncoding: entry.ContentEncoding, ContentLanguage: entry.ContentLanguage, Metadata: entry.UserMetadata, Tags: entry.Tags,
@@ -740,5 +740,84 @@ func TestBucketBackupRecoveryRejectsImpossibleMultipartLayout(t *testing.T) {
 	}
 	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) || len(client.writes) != 0 {
 		t.Fatalf("apply changed state before validating the layout: writes=%v stat error=%v", client.writes, err)
+	}
+}
+
+func TestBucketBackupRecoveryResumeUsesSavedAttemptAfterPartLimitChange(t *testing.T) {
+	for _, checkpoint := range []string{"verified", "completed receipt", "no attempt"} {
+		t.Run(checkpoint, func(t *testing.T) {
+			ctx := t.Context()
+			source, fixture, plan := newBackupRecoveryFixture(t)
+			manifest, err := readBucketBackupManifest(ctx, source, plan.BackupID, plan.ManifestSHA256, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var previous, next bucketBackupObject
+			for _, object := range manifest.Objects {
+				switch object.Key {
+				case "docs/competing":
+					previous = object
+				case "docs/fresh":
+					next = object
+				}
+			}
+			manifest.Objects = []bucketBackupObject{previous, next}
+			manifestData, err := json.Marshal(manifest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source[bucketBackupManifestKey(plan.BackupID)] = manifestData
+			plan.ManifestSHA256 = bucketBackupDigest(manifestData)
+
+			fixture.singlePutBytes, fixture.maxPartBytes, fixture.conditionalMultipart = next.Source.SizeBytes, 4096, true
+			plan, err = planBackupRecovery(ctx, source, fixture, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state := t.TempDir()
+			digest := strings.Repeat("a", 64)
+			run, err := startBackupRecoveryCheckpoint(filepath.Join(state, "backup-recovery.json"), digest, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var client bucketBackupRecoveryClient = fixture
+			if checkpoint != "no attempt" {
+				data := source[bucketBackupPayloadKey(plan.BackupID, previous)]
+				fixture.objects[previous.Key] = data
+				upload := api.ObjectMultipartUpload{
+					ID: uuid.NewString(), Key: previous.Key, SizeBytes: previous.Source.SizeBytes,
+					State: "completed", ETag: backupRecoveryTestETag(data), IfNoneMatch: "*",
+					ResumeFingerprint: reviewedBucketMultipartFingerprint(run.ID, previous),
+				}
+				saved := bucketBackupRecoveryCheckpoint{UploadID: upload.ID, Multipart: true}
+				if checkpoint == "verified" {
+					saved.ETag, saved.Verified = upload.ETag, true
+				} else {
+					client = savedMultipartBackupRecoveryClient{backupRecoveryTestClient: fixture, upload: upload}
+				}
+				path := filepath.Join(state, "recovery-"+bucketBackupDigest([]byte(previous.Key))+".json")
+				if err := writeBucketSyncCheckpoint(path, saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture.maxPartBytes = 4
+			report, err := applyBackupRecovery(ctx, source, client, plan, digest, bucketBackupRecoveryOptions{
+				State: state, Resume: true, Scratch: t.TempDir(), MaxStagingBytes: 1024, Timeout: time.Minute,
+			})
+			if err != nil || len(report.Results) != 2 || fixture.writes[previous.Key] != 0 {
+				t.Fatalf("unexpected resume result: %+v, %v, writes=%v", report, err, fixture.writes)
+			}
+			if checkpoint == "no attempt" {
+				if report.Results[0].Status != "failed" || !strings.Contains(report.Results[0].Detail, "4 byte part limit") ||
+					report.Results[1].Status != "not_attempted" {
+					t.Fatalf("a fresh upload must still honor the current part limit: %+v", report)
+				}
+				return
+			}
+			if report.Results[0].Status != "verified" || report.Results[1].Status != "restored" || fixture.writes[next.Key] != 1 {
+				t.Fatalf("resume should reconcile the old upload and continue with the next key: %+v, writes=%v", report, fixture.writes)
+			}
+		})
 	}
 }

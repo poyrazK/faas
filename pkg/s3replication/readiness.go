@@ -121,7 +121,7 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 	}
 	report.DrillState = "passed"
 	remaining := req.MaxBytes
-	verified := make(map[string]string, len(req.Keys))
+	verified := make(map[string]workdb.ListReplicationScrubHeadsRow, len(req.Keys))
 	for _, key := range req.Keys {
 		head, found := heads[key]
 		var sample ReplicaReadinessSample
@@ -142,14 +142,14 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 			sample = r.verifyReplicaRead(ctx, target, head.ListReplicationScrubHeadsRow, targetReady, &remaining)
 		}
 		if sample.Outcome == "verified" {
-			verified[key] = sample.TargetVersionID
+			verified[key] = head.ListReplicationScrubHeadsRow
 		} else {
 			report.DrillState = "failed"
 		}
 		report.BytesRead += sample.BytesRead
 		report.Samples = append(report.Samples, sample)
 	}
-	err = r.Store.recheckReadinessChecksumFindings(ctx, &report, verified)
+	err = r.Store.finalizeReadinessSamples(ctx, &report, verified)
 	report.FinishedAt = time.Now().UTC()
 	if err != nil {
 		return report, err
@@ -247,31 +247,50 @@ func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadines
 	return report, target, heads, tx.Commit(ctx)
 }
 
-// Check again outside the initial snapshot so findings committed during a
-// long read also count. Bind findings to the version the drill actually read.
-func (s Store) recheckReadinessChecksumFindings(ctx context.Context, report *ReplicaReadinessReceipt, verified map[string]string) error {
+// Finalize completed reads against a fresh database snapshot. This bounded
+// check also lets an interrupted drill publish usable proofs for completed keys.
+func (s Store) finalizeReadinessSamples(ctx context.Context, report *ReplicaReadinessReceipt, verified map[string]workdb.ListReplicationScrubHeadsRow) error {
 	if len(verified) == 0 {
 		return nil
 	}
-	recheck, cancel := context.WithTimeout(ctx, auditPreflightTimeout)
+	keys := make([]string, 0, len(verified))
+	for key := range verified {
+		keys = append(keys, key)
+	}
+	recheck, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditPreflightTimeout)
 	defer cancel()
-	blocked, err := readReplicaChecksumFindings(recheck, s.Pool, report.PolicyID, verified)
+	rows, err := workdb.New().ListReplicaReadinessCompletionHeads(recheck, s.Pool, workdb.ListReplicaReadinessCompletionHeadsParams{
+		PolicyID: report.PolicyID, ObjectKeys: keys,
+	})
+	current := make(map[string]workdb.ListReplicaReadinessCompletionHeadsRow, len(rows))
+	for _, head := range rows {
+		current[head.ObjectKey] = head
+	}
 	for i := range report.Samples {
 		sample := &report.Samples[i]
-		if sample.Outcome != "verified" {
+		expected, checked := verified[sample.Key]
+		if !checked {
 			continue
 		}
+		head, found := current[sample.Key]
 		switch {
 		case err != nil:
 			sample.Outcome = replicaIntegrityUnavailable
-		case blocked[sample.Key]:
+		case !found || head.SourceVersionID != expected.SourceVersionID ||
+			head.TargetVersionID != expected.TargetVersionID || head.TargetEtag != expected.TargetEtag:
+			sample.Outcome = "head_changed"
+			sample.CurrentTargetVersion = head.TargetVersionID
+		case head.ChecksumFinding:
 			sample.Outcome = replicaOpenChecksumFinding
 		default:
 			continue
 		}
 		report.DrillState = "failed"
 	}
-	return err
+	if err != nil {
+		return fmt.Errorf("recheck selected replica heads and checksum findings: %w", err)
+	}
+	return nil
 }
 
 func readReplicaChecksumFindings(ctx context.Context, db workdb.DBTX, policyID string, versions map[string]string) (map[string]bool, error) {

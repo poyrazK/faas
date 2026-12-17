@@ -125,8 +125,8 @@ func reviewedBucketMultipartFingerprint(runID string, object bucketBackupObject)
 }
 
 func recoverReviewedBucketObject(ctx context.Context, readPayload reviewedBucketPayload, client bucketBackupRecoveryClient,
-	target bucketBackupRecoveryTarget, object bucketBackupObject, catalog api.ObjectBucketList, path string,
-	options bucketBackupRecoveryOptions,
+	target bucketBackupRecoveryTarget, object bucketBackupObject, catalog api.ObjectBucketList, bucket api.ObjectBucket,
+	path string, options bucketBackupRecoveryOptions,
 ) (string, string, error) {
 	var checkpoint bucketBackupRecoveryCheckpoint
 	err := readBucketSyncCheckpoint(path, &checkpoint)
@@ -199,6 +199,12 @@ func recoverReviewedBucketObject(ctx context.Context, readPayload reviewedBucket
 			}
 		}
 		return checkpoint.ETag, "verified", nil
+	}
+	if resumeID == "" {
+		entry := bucketBackupRecoveryEntry{Key: object.Key, SizeBytes: object.Source.SizeBytes, bucketBackupMetadata: object.bucketBackupMetadata}
+		if err := validateBackupRecoveryUpload(catalog, bucket, entry); err != nil {
+			return "", "failed", err
+		}
 	}
 	return uploadReviewedBucketObject(ctx, readPayload, client, target, object, catalog, path, options, checkpoint, resumeID)
 }

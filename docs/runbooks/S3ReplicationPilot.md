@@ -715,7 +715,9 @@ destination versions using a target read credential and checks their SHA-256
 proofs. It reports current delete markers, missing replicas, changed heads,
 and checksum mismatches. A known open checksum finding reports
 `open_checksum_finding` for the affected version and skips its read. Before
-finishing, the drill also checks for findings recorded during verification.
+finishing, the drill rechecks the recorded replica heads and any checksum
+findings. If the drill is interrupted, it still checks the versions it finished
+reading so those keys can be used for recovery.
 Each attempted read reserves the object's size plus one byte from
 `--max-bytes`, which defaults to 64 MiB plus one byte. Use a larger
 budget for multipart objects. An unsuccessful selected read makes the

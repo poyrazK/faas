@@ -624,6 +624,56 @@ func (q *Queries) ListReplicaReadinessChecksumFindings(ctx context.Context, db D
 	return items, nil
 }
 
+const listReplicaReadinessCompletionHeads = `-- name: ListReplicaReadinessCompletionHeads :many
+SELECT h.object_key,h.source_version_id::text AS source_version_id,h.target_version_id::text AS target_version_id,
+       coalesce(h.target_etag,'')::text AS target_etag,
+       EXISTS (
+           SELECT 1 FROM object_replication_integrity_findings f
+           WHERE f.policy_id=h.policy_id AND f.object_key=h.object_key AND f.target_version_id=h.target_version_id
+       ) AS checksum_finding
+FROM object_replication_heads h
+WHERE h.policy_id=$1::text::uuid AND h.object_key=ANY($2::text[])
+`
+
+type ListReplicaReadinessCompletionHeadsParams struct {
+	PolicyID   string
+	ObjectKeys []string
+}
+
+type ListReplicaReadinessCompletionHeadsRow struct {
+	ObjectKey       string
+	SourceVersionID string
+	TargetVersionID string
+	TargetEtag      string
+	ChecksumFinding bool
+}
+
+func (q *Queries) ListReplicaReadinessCompletionHeads(ctx context.Context, db DBTX, arg ListReplicaReadinessCompletionHeadsParams) ([]ListReplicaReadinessCompletionHeadsRow, error) {
+	rows, err := db.Query(ctx, listReplicaReadinessCompletionHeads, arg.PolicyID, arg.ObjectKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListReplicaReadinessCompletionHeadsRow
+	for rows.Next() {
+		var i ListReplicaReadinessCompletionHeadsRow
+		if err := rows.Scan(
+			&i.ObjectKey,
+			&i.SourceVersionID,
+			&i.TargetVersionID,
+			&i.TargetEtag,
+			&i.ChecksumFinding,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReplicationAuditFindings = `-- name: ListReplicationAuditFindings :many
 SELECT object_key,code,expected_version_id::text AS expected_version_id,
        expected_delete_marker,observed_version_id,observed_delete_marker

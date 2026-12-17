@@ -2,6 +2,7 @@ package s3replication
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -212,5 +213,103 @@ func TestRecoveryReadUsesIntegrityViewOnSearchPath(t *testing.T) {
 	})
 	if err != nil || len(result.Downloads) != 1 || len(client.requests) != 1 {
 		t.Fatalf("recovery should use the same integrity view as readiness: %+v, %v", result, err)
+	}
+}
+
+func preparePairedReplicaReadiness(t *testing.T) (qualificationRun, ReplicaReadinessRunner, *recoveryReadTestClient, ReplicaReadinessRequest) {
+	t.Helper()
+	ctx := t.Context()
+	pool, account, app, policy := replicationTestDB(t)
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: fixture, ScratchDir: t.TempDir()}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	keys := []string{"docs/first", "docs/second"}
+	for _, key := range keys {
+		if _, err := seed.put(ctx, key, "", strings.NewReader(key)); err != nil {
+			t.Fatal(err)
+		}
+		runRepairTestWorker(t, Worker{Store: store, Placement: placement}, policy.ID)
+	}
+	client := &recoveryReadTestClient{readinessTargetClient: &readinessTargetClient{
+		objectClient: fixture, target: policy.TargetBucket,
+	}}
+	placement.Client = client
+	return seed, ReplicaReadinessRunner{Store: store, Placement: placement}, client, ReplicaReadinessRequest{
+		PolicyID: policy.ID, Keys: keys, MaxAuditAge: DefaultReplicaAuditMaxAge, MaxBytes: DefaultScrubReadBudget,
+	}
+}
+
+func TestInterruptedReadinessDrillPreservesCompletedProofs(t *testing.T) {
+	_, runner, client, req := preparePairedReplicaReadiness(t)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	client.afterSign = func(signed api.ObjectSignRequest) {
+		if signed.Key == req.Keys[1] {
+			stop()
+		}
+	}
+	receipt, err := runner.Run(ctx, req)
+	if !errors.Is(err, context.Canceled) || len(receipt.Samples) != 2 ||
+		receipt.Samples[0].BytesRead != int64(len(req.Keys[0])) ||
+		receipt.Samples[0].ExpectedSHA256 != receipt.Samples[0].ObservedSHA256 {
+		t.Fatalf("expected the first replica to finish before interruption: %+v, %v", receipt, err)
+	}
+	recovered, recoverErr := runner.IssueRecoveryReads(t.Context(), ReplicaRecoveryReadRequest{
+		PolicyID: req.PolicyID, Keys: req.Keys[:1], MaxReadBytes: req.MaxBytes,
+		ExpiresIn: DefaultReplicaRecoveryExpirySeconds, Receipt: receipt,
+	})
+	if receipt.Samples[0].Outcome != "verified" || recoverErr != nil || len(recovered.Downloads) != 1 {
+		t.Fatalf("interruption on the second key discarded the completed first proof: outcome=%s, recovery=%v",
+			receipt.Samples[0].Outcome, recoverErr)
+	}
+}
+
+func TestReplicaReadinessRechecksEarlierHeadAfterAllReads(t *testing.T) {
+	seed, runner, client, req := preparePairedReplicaReadiness(t)
+	ctx := t.Context()
+	first, second := req.Keys[0], req.Keys[1]
+	old, err := seed.Placement.Current(ctx, seed.policy.App, seed.policy.SourceBucket, first)
+	if err != nil || old.ETag == "" {
+		t.Fatalf("could not resolve the initial source version: %+v, %v", old, err)
+	}
+	client.afterSign = func(signed api.ObjectSignRequest) {
+		if signed.Key != second {
+			return
+		}
+		if _, err := seed.put(ctx, first, old.ETag, strings.NewReader("a newer live source version")); err != nil {
+			t.Fatal(err)
+		}
+		runRepairTestWorker(t, Worker{Store: seed.Store, Placement: seed.Placement}, seed.policy.ID)
+	}
+	receipt, err := runner.Run(ctx, req)
+	if err != nil || len(receipt.Samples) != 2 || receipt.Samples[1].Outcome != "verified" {
+		t.Fatalf("could not complete the second read: %+v, %v", receipt, err)
+	}
+	current, err := seed.Placement.Current(ctx, seed.policy.App, seed.policy.TargetBucket, first)
+	if err != nil || current.ID == "" || current.ID == receipt.Samples[0].TargetVersionID {
+		t.Fatalf("fixture did not replace the sampled destination version: %+v, %v", current, err)
+	}
+	if receipt.DrillState != "failed" || receipt.Samples[0].Outcome != "head_changed" ||
+		receipt.Samples[0].CurrentTargetVersion != current.ID {
+		t.Fatalf("the final drill must flag the replaced replica and preserve the other sample: %+v", receipt.Samples)
+	}
+	client.afterSign = nil
+	_, err = runner.IssueRecoveryReads(ctx, ReplicaRecoveryReadRequest{
+		PolicyID: req.PolicyID, Keys: req.Keys[:1], MaxReadBytes: req.MaxBytes,
+		ExpiresIn: DefaultReplicaRecoveryExpirySeconds, Receipt: receipt,
+	})
+	if err == nil || !strings.Contains(err.Error(), "fresh passing drill") {
+		t.Fatalf("recovery should reject a receipt for the superseded replica: %v", err)
+	}
+	result, err := runner.IssueRecoveryReads(ctx, ReplicaRecoveryReadRequest{
+		PolicyID: req.PolicyID, Keys: req.Keys[1:], MaxReadBytes: req.MaxBytes,
+		ExpiresIn: DefaultReplicaRecoveryExpirySeconds, Receipt: receipt,
+	})
+	if err != nil || len(result.Downloads) != 1 || result.Downloads[0].Key != second {
+		t.Fatalf("the unchanged key should remain eligible for recovery: %+v, %v", result, err)
 	}
 }

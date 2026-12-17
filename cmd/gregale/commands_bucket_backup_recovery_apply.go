@@ -165,12 +165,16 @@ func applyReviewedBucketObjects(ctx context.Context, readPayload reviewedBucketP
 ) error {
 	for i, entry := range entries {
 		results[i] = bucketBackupRecoveryResult{Key: entry.Key, SizeBytes: entry.SizeBytes, Status: "not_attempted"}
-		if entry.Action == "create" {
+		if entry.Action != "create" {
+			results[i].Status, results[i].Detail = "conflict", "destination was occupied when reviewed"
+			continue
+		}
+		// A resume can have a settled or still-active upload under the old
+		// limits. Reconcile it before validating any replacement upload.
+		if !options.Resume {
 			if err := validateBackupRecoveryUpload(catalog, bucket, entry); err != nil {
 				return err
 			}
-		} else {
-			results[i].Status, results[i].Detail = "conflict", "destination was occupied when reviewed"
 		}
 	}
 	state, err := filepath.Abs(options.State)
@@ -210,7 +214,7 @@ func applyReviewedBucketObjects(ctx context.Context, readPayload reviewedBucketP
 		path := filepath.Join(state, entryPrefix+bucketBackupDigest([]byte(entry.Key))+".json")
 		objectCtx, cancel := context.WithTimeout(ctx, options.Timeout)
 		etag, status, err := recoverReviewedBucketObject(objectCtx, readPayload, client, target, objects[i],
-			catalog, path, options)
+			catalog, bucket, path, options)
 		cancel()
 		row := &results[i]
 		row.Status, row.ETag = status, etag

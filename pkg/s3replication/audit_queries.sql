@@ -529,6 +529,16 @@ FROM object_replication_integrity_findings
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=ANY(sqlc.arg(object_keys)::text[])
   AND target_version_id IN (SELECT unnest(sqlc.arg(target_version_ids)::text[])::uuid);
 
+-- name: ListReplicaReadinessCompletionHeads :many
+SELECT h.object_key,h.source_version_id::text AS source_version_id,h.target_version_id::text AS target_version_id,
+       coalesce(h.target_etag,'')::text AS target_etag,
+       EXISTS (
+           SELECT 1 FROM object_replication_integrity_findings f
+           WHERE f.policy_id=h.policy_id AND f.object_key=h.object_key AND f.target_version_id=h.target_version_id
+       ) AS checksum_finding
+FROM object_replication_heads h
+WHERE h.policy_id=sqlc.arg(policy_id)::text::uuid AND h.object_key=ANY(sqlc.arg(object_keys)::text[]);
+
 -- name: ReadCompletedReplicationSourceAudit :one
 SELECT * FROM object_replication_source_audits
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND completed_at IS NOT NULL
