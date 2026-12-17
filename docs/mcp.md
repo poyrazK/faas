@@ -6804,6 +6804,16 @@ the release is in progress and the card is visible. Use **Open job** for failure
 evidence, **Open exact release** for the signed-in deployment, or **Copy CLI
 resume command** to continue with the same selectors in a terminal.
 
+**Production traffic** identifies the deployment assigned all production traffic
+even if the selected push failed. With the Release toolset enabled, choose
+**Verify production response**, or call `gregale_verify_github_push_release`
+with the same selectors and exact `deployment_id`. The check sends a GET to
+the canonical URL and may wake the app. **Production response** shows the
+attributed HTTP status, expected deployment, and check time. App read access
+is enough to see production traffic. An active check in MCP requires a
+deploy-enabled connection. From a linked checkout, use
+`gregale release follow --verify`.
+
 Open **Build logs** for the latest retained lines from the card's deployment and
 build. Text clients can call `gregale_get_release_build_logs` with `app`,
 `deployment_id`, and `build_id` from the release status to read the same

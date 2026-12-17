@@ -55,6 +55,11 @@ func toolInputSchema[In any]() *jsonschema.Schema {
 	case reflect.TypeFor[previewArgs]():
 		shareInputPair(schema, schema.Properties, "lookup", "failure_evidence", "fix_handoff")
 	}
+	// The shared app selector conveys this in the tool documentation.
+	// Keep help that specifies a permission, scope or fallback.
+	if app := schema.Properties["app"]; app != nil && (app.Description == "App slug" || app.Description == "app slug") {
+		app.Description = ""
+	}
 	actual, _ := toolInputSchemas.LoadOrStore(key, schema)
 	return actual.(*jsonschema.Schema)
 }

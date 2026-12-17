@@ -314,6 +314,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 	registerProductionPromotionVerification(s, m)
 	registerIncidentRepairStatus(s, m)
 	registerPreviewVerification(s, m)
+	registerFirstGitPreview(s, m)
 	registerLocalReleases(s, m)
 	registerSecretEntry(s, m)
 	registerLocalProvisioning(s, m)
@@ -382,7 +383,7 @@ func registerTool[In any](s *mcp.Server, m *management, name, description string
 	destructive := !readOnly && name != trackPreviewFixTool
 	handler := toolHandler(m, name, readOnly, handle)
 	tool := &mcp.Tool{Name: name, Title: toolTitle(name), Description: description, OutputSchema: registeredToolOutputSchema(name), Annotations: &mcp.ToolAnnotations{Title: toolTitle(name), ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: toolIdempotent(name, readOnly), OpenWorldHint: toolOpenWorld(name)}}
-	if name == previewInspectionTool {
+	if name == previewInspectionTool || name == verifyGitHubPushReleaseTool {
 		// Uses an explicit read grant but runs customer code, whose side
 		// effects and retry safety are unknown to the bridge.
 		m.toolWrites[name] = true
