@@ -54,7 +54,7 @@ class PaginationPage(Generic[T]):
     """Typed rows and the EXACT server cursor. Never converted to a datetime.
 
     Save next_before to resume after the entire page has been processed.
-    Generated legacy list-response models remain unchanged.
+    This uses next_cursor when present and falls back to legacy next_before.
     """
 
     items: tuple[T, ...]
@@ -175,7 +175,7 @@ def _paginate(
                     body = response.json()
                     if not isinstance(body, dict) or not isinstance(body.get("items"), list):
                         raise ValueError
-                    next_before = body.get("next_before")
+                    next_before = body.get("next_cursor", body.get("next_before"))
                     if next_before is not None and not isinstance(next_before, str):
                         raise ValueError
                     if len(body["items"]) > size or any(not isinstance(row, dict) for row in body["items"]):

@@ -1226,11 +1226,17 @@ export class DeploymentsService {
   }
   /**
    * List deployments for an app.
-   * Paged backwards (newest first) for the app identified by `slug`.
-   * `next_before` is an opaque RFC3339Nano cursor from the last row in
-   * the page; pass it as `before` to fetch older deployments. Unknown or
+   * Newest first for the app identified by `slug`, ordered by creation
+   * time and then deployment ID, both descending. Pass `next_cursor` as
+   * `before` to include ties. A legacy timestamp excludes the entire
+   * timestamp from the next page. Unknown or
    * cross-account app slugs return the same IDOR-safe 404 surface as the
    * other app-scoped endpoints.
+   * Filters combine with AND before pagination. Specify each at most
+   * once and repeat the same selection with every snapshot. Status is
+   * evaluated on each read. Time bounds are inclusive and since must
+   * be at or before until. Time-filtered results preserve fractional
+   * seconds in created_at.
    *
    * @returns DeploymentListResponse A paginated list of deployments for the app.
    * @throws ApiError
@@ -1238,7 +1244,13 @@ export class DeploymentsService {
   public static listAppDeployments({
     slug,
     limit = 50,
+    commitSha,
+    status,
+    environment,
+    since,
+    until,
     before,
+    snapshot,
     includeProductionGraph,
   }: {
     /**
@@ -1250,9 +1262,33 @@ export class DeploymentsService {
      */
     limit?: number,
     /**
-     * RFC3339Nano cursor from a previous response's next_before.
+     * Match one full lowercase Git SHA before applying the page limit. Repeat the same value with each snapshot continuation.
+     */
+    commitSha?: string,
+    /**
+     * Current deployment status.
+     */
+    status?: 'pending' | 'building' | 'imaging' | 'snapshotting' | 'live' | 'failed' | 'superseded' | 'cancelled' | 'built',
+    /**
+     * Exact deployment scope. The legacy default scope and named production environment are distinct.
+     */
+    environment?: string,
+    /**
+     * Created at or after this RFC3339 timestamp with up to nine fractional digits.
+     */
+    since?: string,
+    /**
+     * Created at or before this RFC3339 timestamp with up to nine fractional digits.
+     */
+    until?: string,
+    /**
+     * Opaque next_cursor or a legacy RFC3339Nano timestamp.
      */
     before?: string,
+    /**
+     * Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
+     */
+    snapshot?: string,
     /**
      * Include the app's deployment from the active Production release graph on the first page, when one exists.
      */
@@ -1266,10 +1302,17 @@ export class DeploymentsService {
       },
       query: {
         'limit': limit,
+        'commit_sha': commitSha,
+        'status': status,
+        'environment': environment,
+        'since': since,
+        'until': until,
         'before': before,
+        'snapshot': snapshot,
         'include_production_graph': includeProductionGraph,
       },
       errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         404: `code: not_found`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -2821,9 +2864,9 @@ export class DeploymentsService {
   }
   /**
    * List deployments across all apps on the account.
-   * Paged backwards (newest first). `next_before` is an opaque cursor
-   * (RFC3339Nano of the `created_at`); pass it on the next request to
-   * page backwards. Empty `next_before` means end of list.
+   * Newest first, ordered by creation time and then deployment ID, both
+   * descending. Pass `next_cursor` as `before` to include ties. A legacy
+   * timestamp excludes the entire timestamp from the next page.
    *
    * @returns DeploymentListResponse A paginated list of deployments.
    * @throws ApiError
@@ -2831,15 +2874,20 @@ export class DeploymentsService {
   public static listDeployments({
     limit = 50,
     before,
+    snapshot,
   }: {
     /**
      * Page size (1–200, default 50).
      */
     limit?: number,
     /**
-     * RFC3339Nano cursor from a previous response's `next_before`.
+     * Opaque next_cursor or a legacy RFC3339Nano timestamp.
      */
     before?: string,
+    /**
+     * Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
+     */
+    snapshot?: string,
   }): CancelablePromise<DeploymentListResponse> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2847,6 +2895,7 @@ export class DeploymentsService {
       query: {
         'limit': limit,
         'before': before,
+        'snapshot': snapshot,
       },
       errors: {
         401: `code: unauthorized`,

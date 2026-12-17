@@ -42,8 +42,8 @@ export interface DeploymentPagination {
   iterateBuilds(params?: BuildParams, options?: PaginationOptions): AsyncGenerator<BuildResponse, void, unknown>;
 }
 
-type CursorParams = { limit?: number; before?: string };
-type CursorPage = { items: unknown[]; next_before?: string | null };
+type CursorParams = { limit?: number; before?: string; snapshot?: string };
+type CursorPage = { items: unknown[]; next_before?: string | null; next_cursor?: string; snapshot?: string };
 type PageRequest<Params, Page> = (params: Params, options?: RequestOptions) => CancelablePromise<Page>;
 
 function limit(value: number | undefined, name: string): number {
@@ -84,9 +84,15 @@ function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
       });
       remaining();
       if (!page || !Array.isArray(page.items) || page.items.length > requested ||
-          (page.next_before != null && typeof page.next_before !== 'string')) throw new PaginationError('invalid_page');
+          (page.next_before != null && typeof page.next_before !== 'string') ||
+          (page.next_cursor !== undefined && typeof page.next_cursor !== 'string')) throw new PaginationError('invalid_page');
+      if (filters.snapshot) {
+        if (typeof page.snapshot !== 'string' || !page.snapshot || page.snapshot === 'start' ||
+            (filters.snapshot !== 'start' && filters.snapshot !== page.snapshot)) throw new PaginationError('invalid_page');
+        filters.snapshot = page.snapshot;
+      }
       // Capture progress before yielding: consumer mutations cannot redirect the walk.
-      const next = page.next_before || undefined;
+      const next = (page.next_cursor ?? page.next_before) || undefined;
       if (next && seen.has(next)) throw new PaginationError('repeated_cursor');
       if (next) seen.add(next);
       pages++; items += page.items.length;

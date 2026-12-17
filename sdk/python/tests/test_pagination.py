@@ -180,6 +180,23 @@ async def test_shared_node_python_pagination(case, factory, mode):
         await close(client)
 
 
+async def test_deployment_iterator_prefers_the_tie_breaking_cursor():
+    boundaries = []
+
+    async def handler(request):
+        boundaries.append(request.url.params.get("before"))
+        page = {"items": [row("a")], "next_before": "2026-11-14T00:00:00Z", "next_cursor": CURSOR}
+        return httpx.Response(200, json=page if len(boundaries) == 1 else {"items": []})
+
+    client = client_for(handler)
+    try:
+        pages = [page async for page in client.aiter_deployment_pages()]
+        assert pages[0].next_before == CURSOR
+        assert boundaries == [None, CURSOR]
+    finally:
+        await close(client)
+
+
 @pytest.mark.parametrize("module", [list_app_deployments, list_deployments, preview_list_app, preview_list_account])
 def test_generated_calls_accept_lossless_strings_and_legacy_datetimes(module):
     args = ("api",) if "list_app_" in module.__name__ else ()

@@ -23,6 +23,30 @@ async function collect<T>(source: AsyncIterable<T>): Promise<T[]> {
   return result;
 }
 
+test('deployment iteration resumes the pinned snapshot at the precise cursor', async () => {
+  const calls: URLSearchParams[] = [];
+  const client = createClient('https://pagination.test', { fetch: async url => {
+    calls.push(new URL(String(url)).searchParams);
+    return Response.json(calls.length === 1
+      ? { items: [], next_before: '2026-11-14T00:00:00Z', next_cursor: cursor, snapshot: 'ds1.pin' }
+      : { items: [], snapshot: 'ds1.pin' });
+  } });
+  const pages = client.deployments.iterateDeploymentPages({ snapshot: 'start' });
+  const first = await pages.next();
+  assert.ok(!first.done);
+  first.value.snapshot = 'altered';
+  await collect(pages);
+  assert.deepEqual(calls.map(p => [p.get('before'), p.get('snapshot')]), [[null, 'start'], [cursor, 'ds1.pin']]);
+});
+
+test('deployment iteration rejects a missing or changed snapshot before yielding', async () => {
+  for (const snapshot of [undefined, 'ds1.other']) {
+    const client = createClient('https://pagination.test', { fetch: async () => Response.json({ items: [], snapshot }) });
+    const pages = client.deployments.iterateAppDeploymentPages({ slug: 'api', snapshot: 'ds1.pin' });
+    await assert.rejects(pages.next(), error => error instanceof PaginationError && error.code === 'invalid_page');
+  }
+});
+
 const cases = [
   {
     name: 'app deployments', path: '/v1/apps/my%2Fapp/deployments',
