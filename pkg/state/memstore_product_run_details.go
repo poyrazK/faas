@@ -43,7 +43,7 @@ func (m *MemStore) GetProductRunDetails(ctx context.Context, s ProductRunDetails
 				c.Statement = &api.ProductRunStatement{ID: doc.ID, CreatedAt: doc.CreatedAt.UTC()}
 			}
 			if doc.Kind == "credit_note" && doc.OperationID == id {
-				if doc.AmountMillicents >= 0 || doc.AmountMillicents < -c.UnitPriceMillicents || c.CreditMillicents < -c.UnitPriceMillicents-doc.AmountMillicents {
+				if doc.AmountMillicents >= 0 || doc.AmountMillicents < -c.ChargeMillicents() || c.CreditMillicents < -c.ChargeMillicents()-doc.AmountMillicents {
 					return api.ProductRunDetails{}, ErrConflict
 				}
 				c.CreditMillicents += doc.AmountMillicents

@@ -32,10 +32,16 @@ type productCommand struct {
 	amountMillicents                                                                         int64
 	after                                                                                    int
 	suspended, self                                                                          bool
+	// creditFee credits the month's plan fee (ADR-20261215162338 amendment 1).
+	creditFee bool
 	// trialEndsAt and endTrial move or end a customer's trial
 	// (ADR-20261021195901).
 	trialEndsAt string
 	endTrial    bool
+	// maxUnits is a usage-priced start's most units (ADR-20261216100339).
+	maxUnits int64
+	// keyID is a customer API key (ADR-20261216185411).
+	keyID string
 }
 
 func parseProductCommand(args []string) (productCommand, error) {
@@ -116,6 +122,11 @@ func parseProductCommand(args []string) (productCommand, error) {
 	case "customers activity":
 		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
 		fs.StringVar(&c.cursor, "cursor", "", "next activity page cursor")
+	case "customers keys":
+		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
+	case "customers revoke-key":
+		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
+		fs.StringVar(&c.keyID, "id", "", "API key UUID")
 	case "customers workspaces":
 		fs.StringVar(&c.authTokenFile, "auth-token-file", "", "private file containing a short-lived Application Auth user access token")
 	case "customers onboard":
@@ -143,8 +154,10 @@ func parseProductCommand(args []string) (productCommand, error) {
 		fs.BoolVar(&c.self, "self", false, "use authenticated customer's view")
 	case "quote":
 		fs.StringVar(&c.feature, "feature", "", "assigned product feature")
+		fs.Int64Var(&c.maxUnits, "max-units", 0, "for a usage-priced feature, price a start of at most this many units")
 	case "start":
 		fs.StringVar(&c.quote, "quote", "", "confirmed quote from gregale product quote")
+		fs.Int64Var(&c.maxUnits, "max-units", 0, "for a usage-priced feature, the most units this run may bill (required for one)")
 		fs.StringVar(&c.feature, "feature", "", "assigned product feature")
 		fs.StringVar(&c.input, "input", "", "input JSON file")
 		fs.StringVar(&c.key, "key", "", "stable idempotency key for this work")
@@ -209,6 +222,9 @@ func parseProductCommand(args []string) (productCommand, error) {
 			return c, errors.New("--tenant requires a canonical customer UUID; --cursor must be a bounded activity continuation")
 		}
 	}
+	if c.verb == "customers keys" && !validCustomerOperationUUID(c.tenant) || c.verb == "customers revoke-key" && (!validCustomerOperationUUID(c.tenant) || !validCustomerOperationUUID(c.keyID)) {
+		return c, errors.New("--tenant and --id require canonical UUIDs")
+	}
 	if c.verb == "customers assign" && (c.tenant == "" || c.plan == "") {
 		return c, errors.New("--tenant and --plan are required")
 	}
@@ -251,6 +267,9 @@ func parseProductCommand(args []string) (productCommand, error) {
 	}
 	if c.verb == "quote" && c.feature == "" {
 		return c, errors.New("--feature is required")
+	}
+	if c.maxUnits < 0 || c.maxUnits > api.ProductControlMaxUnitsPerStart {
+		return c, fmt.Errorf("--max-units must be from 1 to %d", api.ProductControlMaxUnitsPerStart)
 	}
 	if c.verb == "start" {
 		if raw, err := hex.DecodeString(c.quote); err != nil || len(raw) != 32 {
@@ -408,6 +427,10 @@ func runProductCommand(ctx context.Context, client *Client, c productCommand) (a
 			err = validateProductCustomerActivity(page, c)
 		}
 		return page, err
+	case "customers keys":
+		return client.ListProductCustomerKeys(ctx, c.app, c.tenant)
+	case "customers revoke-key":
+		return client.RevokeProductCustomerKey(ctx, c.app, c.tenant, c.keyID)
 	case "customers assign":
 		return client.SetProductCustomer(ctx, c.app, api.ProductCustomer{TenantID: c.tenant, Plan: c.plan, Revision: c.revision, Suspended: c.suspended, AuthOrganizationID: c.authOrg})
 	case "customers trial":
@@ -462,6 +485,7 @@ func runProductCommand(ctx context.Context, client *Client, c productCommand) (a
 		if view.Customer.TrialEndsAt != nil {
 			out["trial_ends_at"] = view.Customer.TrialEndsAt
 		}
+		quoteUnits(out, view, grant, c, next)
 		return out, nil
 	case "start":
 		return startProductFeature(ctx, client, c)
@@ -488,7 +512,29 @@ func startProductFeature(ctx context.Context, client *Client, c productCommand) 
 	if err != nil {
 		return nil, err
 	}
-	return client.StartProductFeature(ctx, api.ProductStartRequest{App: c.app, Feature: c.feature, Input: canonical, ExpectedQuote: c.quote}, c.key)
+	return client.StartProductFeature(ctx, api.ProductStartRequest{App: c.app, Feature: c.feature, Input: canonical, ExpectedQuote: c.quote, MaxUnits: c.maxUnits}, c.key)
+}
+
+// quoteUnits adds a usage-priced feature's terms to a quote and, with
+// --max-units, the most a start of that many units costs
+// (ADR-20261216100339).
+func quoteUnits(out map[string]any, view api.ProductPortal, grant api.ProductFeatureGrant, c productCommand, next int64) {
+	if grant.MonthlyUnits == 0 {
+		return
+	}
+	left := view.IncludedUnitsRemaining[c.feature]
+	if usage := view.Catalog.Spec.Features[c.feature].Usage; usage != nil {
+		out["unit"] = usage.Unit
+	}
+	out["usage_price_millicents"], out["monthly_units"], out["included_units"] = grant.UsagePriceMillicents, grant.MonthlyUnits, grant.IncludedUnits
+	out["remaining_units"], out["included_units_remaining"] = view.RemainingUnits[c.feature], left
+	if c.maxUnits > 0 {
+		price := grant.UsagePriceMillicents
+		if view.Customer.InTrial(time.Now()) {
+			price = 0
+		}
+		out["max_units"], out["max_charge_millicents"] = c.maxUnits, next+price*max(0, c.maxUnits-left)
+	}
 }
 
 func writeProductOutput(out io.Writer, value any, asJSON bool) error {

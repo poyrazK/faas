@@ -86,7 +86,7 @@ func organization(r *http.Request, store AccessStore, audit authz.AuditEmitter, 
 		return owner, member, fence, lookupProblem(err)
 	}
 	if org.Personal || org.DeletedPending || org.Status == state.OrgStatusDeletedPending ||
-		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID) {
+		key != nil && (key.AppID != "" || key.OrgID != "" && key.OrgID != org.ID && !authmw.LoginKeyActsAsPerson(r.Context(), store, key, actor.ID)) {
 		return owner, member, fence, notFound()
 	}
 	if member, err = store.OrgMemberByAccount(r.Context(), org.ID, actor.ID); err != nil {

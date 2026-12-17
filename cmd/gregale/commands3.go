@@ -809,12 +809,21 @@ func warnBuildOnlySecrets(pairs []secretsPair, becoming []string) {
 // customer values, so PORT=9999 was accepted and silently ignored on
 // production-us rc.294 (Hunt 14 H14-44).
 func warnPlatformOwnedEnvKey(key string) {
+	if note := platformOwnedEnvKeyNote(key); note != "" {
+		PrintWarn(osStderr, "%s", note)
+	}
+}
+
+// platformOwnedEnvKeyNote is warnPlatformOwnedEnvKey's text, or "" for a key
+// the app receives as set.
+func platformOwnedEnvKeyNote(key string) string {
 	switch {
 	case key == "PORT":
-		PrintWarn(osStderr, "PORT is ignored: Gregale sets it at runtime to the port the app must listen on")
+		return "PORT is saved but ignored: Gregale sets it at runtime to the port the app must listen on"
 	case api.IsPlatformIdentityEnvKey(key):
-		PrintWarn(osStderr, "%s is ignored: Gregale sets it at runtime to the workload's identity", key)
+		return key + " is saved but ignored: Gregale sets it at runtime to the workload's identity"
 	}
+	return ""
 }
 
 func writeSecretsPairs(ctx context.Context, client *Client, app string, pairs []secretsPair, scope, secretClass string, restart bool, waitOptions ...secretSetWaitOptions) int {

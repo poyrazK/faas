@@ -32,6 +32,7 @@ func productBillingFlags(fs *flag.FlagSet, c *productCommand) {
 		if c.verb == "statements credit" {
 			fs.StringVar(&c.billingID, "id", "", "stable credit note UUID; preserve for retries")
 			fs.Int64Var(&c.amountMillicents, "amount-millicents", 0, "positive credit amount in millicents")
+			fs.BoolVar(&c.creditFee, "fee", false, "credit the month's plan fee instead of a run")
 		}
 	case "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
 		fs.StringVar(&c.document, "document", "", "finalized statement or credit note UUID")
@@ -65,10 +66,22 @@ func validateProductBillingCommand(c productCommand) error {
 			return errors.New("--review-hash from statements review is required")
 		}
 	case "statements waive", "statements credit":
-		if !validID(c.operation) || strings.TrimSpace(c.reason) == "" || len(c.reason) > api.ProductControlBillingReasonMaxBytes {
-			return errors.New("--operation UUID and a reason of at most 512 bytes are required")
+		if strings.TrimSpace(c.reason) == "" || len(c.reason) > api.ProductControlBillingReasonMaxBytes {
+			return errors.New("a reason of at most 512 bytes is required")
 		}
-		if c.verb == "statements credit" && (!validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxUnitPriceMillicents) {
+		if c.creditFee {
+			if c.operation != "" {
+				return errors.New("use either --operation UUID or --fee")
+			}
+			if !validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxMonthlyFeeMillicents {
+				return errors.New("--id must be a stable credit UUID and --amount-millicents must fit the monthly fee limit")
+			}
+			break
+		}
+		if !validID(c.operation) {
+			return errors.New("--operation UUID is required (or --fee to credit the plan fee)")
+		}
+		if c.verb == "statements credit" && (!validID(c.billingID) || c.amountMillicents <= 0 || c.amountMillicents > api.ProductControlMaxRunChargeMillicents) {
 			return errors.New("--id must be a stable credit UUID and --amount-millicents must fit the per-operation price limit")
 		}
 	case "statements handoff", "statements handoff-status", "statements export", "statements export-status", "statements export-credit", "statements export-credit-status":
@@ -108,7 +121,11 @@ func runProductBillingCommand(ctx context.Context, client *Client, c productComm
 	case "statements waive":
 		return client.WaiveProductReceipt(ctx, c.app, c.period, c.operation, api.ProductWaiverRequest{TenantID: c.tenant, Reason: c.reason})
 	case "statements credit":
-		return client.CreditProductReceipt(ctx, c.app, c.period, api.ProductCreditRequest{ID: c.billingID, TenantID: c.tenant, OperationID: c.operation, AmountMillicents: c.amountMillicents, Reason: c.reason})
+		req := api.ProductCreditRequest{ID: c.billingID, TenantID: c.tenant, OperationID: c.operation, AmountMillicents: c.amountMillicents, Reason: c.reason}
+		if c.creditFee {
+			req.Target = api.ProductCreditTargetFee
+		}
+		return client.CreditProductReceipt(ctx, c.app, c.period, req)
 	case "statements handoff":
 		return client.HandoffProductBilling(ctx, c.app, c.period, c.document, api.ProductHandoffRequest{TenantID: c.tenant, ExternalInvoiceID: c.invoice})
 	case "statements handoff-status":

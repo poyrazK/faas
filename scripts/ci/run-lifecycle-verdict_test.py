@@ -243,6 +243,18 @@ class CoverageTests(unittest.TestCase):
         with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
 
 
+    def test_release_template_clones_requires_every_runtime_base(self):
+        cases, exits = self.template_inputs()
+        runtime = ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + c for c in gate.RUNTIME_BASE_CASES]
+        self.write("template-clones", gate.SOURCE, cases + runtime)
+        exits = dict(exits, runtime_bases=0)
+        result = gate.template_clone_verdict(self.host, self.root, exits)
+        self.assertTrue(result["release_binaries"])
+        self.assertIn("TestSourceRuntimeBasesMetal/python312_cold_boot", result["runtime_base_tests"])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, dict(exits, runtime_bases=1))
+        self.write("template-clones", gate.SOURCE, cases + runtime[:-2])
+        with self.assertRaises(ValueError): gate.template_clone_verdict(self.host, self.root, exits)
+
     def native_inputs(self):
         cases, _ = self.template_inputs()
         cases += ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in gate.NATIVE_RECOVERY_CASES]

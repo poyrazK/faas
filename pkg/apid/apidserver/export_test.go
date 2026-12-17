@@ -3117,6 +3117,9 @@ func (s *server) RefuseCheckpointDirectOnlyPostgresLoginsForTest(ctx context.Con
 // ErrCloneCheckpointUnavailable is the checkpoint path's refusal.
 var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
 
+// CloneCoordinatorErrorCode is the stable failure category a clone records.
+var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
+
 // ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
 // linker, and managed_postgres_notice_email_enabled on when enabled.
 func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
@@ -3143,6 +3146,12 @@ func (s *server) NoticeManagedPostgresRestoreSlot(ctx context.Context, notice ma
 // NoticeManagedPostgresPlanExcess runs the plan excess sweep's notify hook.
 func (s *server) NoticeManagedPostgresPlanExcess(ctx context.Context, notice managedpostgres.PlanExcessNotice) error {
 	return s.noticeManagedPostgresPlanExcess(ctx, notice)
+}
+
+// ValidateSandboxRunningBillingModeForTest checks a sandbox_running_billing_mode
+// value (ADR-20261214155209 amendment 1).
+func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingMode(value)
 }
 
 // CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro

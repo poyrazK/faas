@@ -54,22 +54,34 @@ type ProductBillingLine struct {
 	Unresolved          int64     `json:"unresolved"`
 	AmountMillicents    int64     `json:"amount_millicents"`
 	ChangedAt           time.Time `json:"changed_at"`
+	// A usage-priced feature's line (ADR-20261216100339) also groups by
+	// unit and admitted usage price: its successful runs billed Units, of
+	// which IncludedUnits were free, and UsageAmountMillicents of
+	// AmountMillicents is their charge.
+	Unit                  string `json:"unit,omitempty"`
+	UsagePriceMillicents  int64  `json:"usage_price_millicents,omitempty"`
+	Units                 int64  `json:"units,omitempty"`
+	IncludedUnits         int64  `json:"included_units,omitempty"`
+	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
 }
 
 // Documents are immutable. Credit notes reduce a finalized statement without
 // rewriting it. Each document is handed to the owner's invoicer independently.
 type ProductBillingDocument struct {
-	ID               string                `json:"id"`
-	Kind             string                `json:"kind"`
-	TenantID         string                `json:"tenant_id"`
-	Period           string                `json:"period"`
-	Currency         string                `json:"currency"`
-	AmountMillicents int64                 `json:"amount_millicents"`
-	StatementID      string                `json:"statement_id,omitempty"`
-	OperationID      string                `json:"operation_id,omitempty"`
-	Reason           string                `json:"reason,omitempty"`
-	CreatedAt        time.Time             `json:"created_at"`
-	Snapshot         *ProductBillingReview `json:"snapshot,omitempty"`
+	ID               string `json:"id"`
+	Kind             string `json:"kind"`
+	TenantID         string `json:"tenant_id"`
+	Period           string `json:"period"`
+	Currency         string `json:"currency"`
+	AmountMillicents int64  `json:"amount_millicents"`
+	StatementID      string `json:"statement_id,omitempty"`
+	OperationID      string `json:"operation_id,omitempty"`
+	// CreditTarget is a credit note's target: run or fee
+	// (ADR-20261215162338 amendment 1).
+	CreditTarget string                `json:"credit_target,omitempty"`
+	Reason       string                `json:"reason,omitempty"`
+	CreatedAt    time.Time             `json:"created_at"`
+	Snapshot     *ProductBillingReview `json:"snapshot,omitempty"`
 	// Invoice is a statement's export to the account's billing provider
 	// (ADR-20261018212918); nil until an export starts.
 	Invoice *ProductDocumentInvoice `json:"invoice,omitempty"`
@@ -147,12 +159,30 @@ type ProductWaiverRequest struct {
 	Reason   string `json:"reason"`
 }
 
+// Credit note targets (ADR-20261215162338 amendment 1): a credit note
+// credits one successful run, or the month's plan fee.
+const (
+	ProductCreditTargetRun = "run"
+	ProductCreditTargetFee = "fee"
+)
+
 type ProductCreditRequest struct {
-	ID               string `json:"id"`
-	TenantID         string `json:"tenant_id"`
-	OperationID      string `json:"operation_id"`
+	ID       string `json:"id"`
+	TenantID string `json:"tenant_id"`
+	// OperationID names the credited run; empty when Target is fee.
+	OperationID      string `json:"operation_id,omitempty"`
 	AmountMillicents int64  `json:"amount_millicents"`
 	Reason           string `json:"reason"`
+	// Target is run (the default) or fee.
+	Target string `json:"target,omitempty"`
+}
+
+// CreditTarget is the request's target, run when unset.
+func (r ProductCreditRequest) CreditTarget() string {
+	if r.Target == "" {
+		return ProductCreditTargetRun
+	}
+	return r.Target
 }
 
 type ProductInvoiceHandoff struct {

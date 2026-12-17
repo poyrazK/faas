@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openai-agents-gregale"
+version = "0.0.0"
+description = "Gregale sandbox sessions as an OpenAI Agents SDK sandbox client (ADR-20261027090013 §12). Not published until sandbox sessions launch."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["openai-agents>=0.27.0,<0.28.0", "gregale-sandbox-e2b"]
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

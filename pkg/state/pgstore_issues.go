@@ -1036,6 +1036,9 @@ func (s *PgStore) GetIssueDetail(ctx context.Context, app, id string, since, unt
 		}
 		out.Events = append(out.Events, api.IssueOccurrence{ID: issueID(e.ID), OriginalIssueID: issueID(e.ProvenanceIssueID), OccurrenceCount: e.OccurrenceCount, OccurrenceCountExact: e.OccurrenceWeightKnown || e.OccurrenceCount > 1 || event.SourceKind != "http", IssueEvent: event, GroupingExplanation: issues.ExplainGrouping(event, int(e.GroupingVersion), e.Fingerprint), DebugRequestID: issueDebugRequest(ctx, q, tx, issueID(r.AccountID), issueID(r.AppID), issueID(e.DeploymentID), event), DeploymentID: issueID(e.DeploymentID), ReceivedAt: e.ReceivedAt.Time, VerifiedConsumerID: issueID(e.VerifiedConsumerID), VerifiedPlatformTenantID: issueID(e.VerifiedPlatformTenantID), Attribution: attr})
 	}
+	if err := attachIssueRuntimeLogs(ctx, q, tx, r.AppID, out.Events); err != nil {
+		return out, err
+	}
 	if len(events) > api.IssuePageSize {
 		last := out.Events[len(out.Events)-1]
 		out.NextEventCursor = EncodeIssueCursor(IssueCursor{Time: last.OccurredAt, ID: last.ID})
