@@ -735,6 +735,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release approval disable", "approvals off"},
 	{"release canary evidence", "canary gate"},
 	{"release rollback status", "rollback switch"},
+	{"release rollback target list", "rollback targets"},
 	{"test coverage report", "test coverage-trend"},
 	{"test recovery report", "test recovery-trend"},
 	{"trigger dlq list", "triggers dlq"},

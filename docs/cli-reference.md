@@ -878,25 +878,6 @@ gregale release rollback --from-incident INCIDENT_ID
 gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
 
-### rollback targets
-
-List production rollback targets, health evidence, protection and blockers
-
-`gregale rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
-| `--before-revision <N>` | list targets older than this revision |  |
-| `--json` | machine-readable output |  |
-
-Examples:
-
-```sh
-gregale rollback targets my-api
-```
-
 ### rollback protect
 
 Retain a production revision and its signed layers for up to seven days
@@ -1962,7 +1943,7 @@ gregale release runtime v42 --app my-function --target RELEASE_ID --json
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale release rollback [status|targets|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale release rollback [status|target|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2041,11 +2022,17 @@ A switch can be cancelled until it starts switching the release and the bindings
 
 With --operation UUID in place of a switch ID, it reads a rollback operation, as `gregale rollback status` does.
 
-#### release rollback targets
+#### release rollback target
 
 List production rollback targets, health evidence, protection and blockers
 
-`gregale release rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
+`gregale release rollback target <list>`
+
+##### release rollback target list
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2057,7 +2044,7 @@ List production rollback targets, health evidence, protection and blockers
 Examples:
 
 ```sh
-gregale release rollback targets my-api
+gregale release rollback target list my-api
 ```
 
 #### release rollback protect

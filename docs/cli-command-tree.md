@@ -710,6 +710,7 @@ touch them. The tables below map each earlier name.
 | `gregale redis cli` | `gregale redis exec` |
 | `gregale registry published` | `gregale registry deploy` |
 | `gregale rollback switch` | `gregale release rollback status` |
+| `gregale rollback targets` | `gregale release rollback target list` |
 | `gregale routes awake` | `gregale api route activity` |
 | `gregale routes health profile-history` | `gregale api route health profiles` |
 | `gregale routes health review-release` | `gregale api route health check --review` |
