@@ -203,7 +203,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.4"
+__version__ = "0.1.5"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not

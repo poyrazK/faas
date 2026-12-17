@@ -4582,6 +4582,18 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_docker_unavailable`
+
+HTTP 409 Conflict · Docker unavailable
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_previews_off`
+
+HTTP 503 Service Unavailable · Sandbox previews are off
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
 ### `saved_insight_limit`
 
 HTTP 409 Conflict · Saved insight limit reached
