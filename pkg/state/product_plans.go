@@ -73,7 +73,7 @@ func productPlanTerms(c api.ProductCatalog, name string, starts map[string]produ
 	for feature, grant := range p.Features {
 		used := starts[feature].total
 		out.Features = append(out.Features, api.ProductPlanFeatureTerms{Name: feature, Label: c.Spec.Features[feature].Label, MonthlyStarts: grant.MonthlyStarts, UnitPriceMillicents: grant.UnitPriceMillicents, Starts: used, RemainingStarts: max(0, grant.MonthlyStarts-used),
-			IncludedStarts: grant.IncludedStarts})
+			IncludedStarts: grant.IncludedStarts}.WithUsage(c.Spec.Features[feature], grant))
 	}
 	sort.Slice(out.Features, func(i, j int) bool { return out.Features[i].Name < out.Features[j].Name })
 	return out

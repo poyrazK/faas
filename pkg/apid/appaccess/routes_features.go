@@ -154,6 +154,12 @@ var featureRouteActions = map[string]authz.OrgAction{
 	// mcp-stats (ADR-20261126082046) names customers and revenue, like
 	// monetization-funnel.
 	"GET /v1/apps/{slug}/mcp-stats": authz.OrgActionManageAppSecurity,
+	// mcp-status (ADR-20261209184217) holds call counts and latency only.
+	"GET /v1/apps/{slug}/mcp-status": authz.OrgActionReadApp,
+	// consumer-email (ADR-20261209184217 §5) decides whether Gregale mails
+	// the app's customers, like the sign-up settings it lives with.
+	"GET /v1/apps/{slug}/consumer-email": authz.OrgActionManageAppSecurity,
+	"PUT /v1/apps/{slug}/consumer-email": authz.OrgActionManageAppSecurity,
 	// mcp-listing (ADR-20261126175800) publishes a public page for the app.
 	"GET /v1/apps/{slug}/mcp-listing":    authz.OrgActionReadApp,
 	"PUT /v1/apps/{slug}/mcp-listing":    authz.OrgActionManageAppSecurity,

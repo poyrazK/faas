@@ -35,6 +35,7 @@ func cmdMCPListing(args []string) int {
 	summary := fs.String("summary", "", "one or two sentences on what the server does (publish)")
 	registry := fs.String("registry-name", "", "MCP registry name, such as io.github.<user>/<server> (publish)")
 	showUsage := fs.Bool("show-usage", false, "show the open customer count on the page (publish)")
+	showStatus := fs.Bool("show-status", false, "show availability, errors and latency from real calls on the page (publish)")
 	scanReview := fs.String("scan-review", "", "why high-severity tool safety scan findings are safe for customers' models; publishes despite them (publish, audited)")
 	probeSecret := fs.String("probe-secret", "", "app secret holding a bearer token the deploy gate sends to list a candidate's tools, for a server that checks credentials itself (publish)")
 	checksFile := fs.String("checks", "", "behavior checks file (gregale-mcp.tests.json format) every production deploy must pass; run against the live server first (publish)")
@@ -55,7 +56,7 @@ func cmdMCPListing(args []string) int {
 	case "publish":
 		set := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
-		req := api.PutMCPListingRequest{Title: *title, Summary: *summary, RegistryName: *registry, ShowUsage: *showUsage, ProbeSecret: *probeSecret,
+		req := api.PutMCPListingRequest{Title: *title, Summary: *summary, RegistryName: *registry, ShowUsage: *showUsage, ShowStatus: *showStatus, ProbeSecret: *probeSecret,
 			ScanReviewReason: *scanReview, DropBehaviorChecks: *dropChecks}
 		if *checksFile != "" && *dropChecks {
 			return printErr("MCP listing", errors.New("--checks and --drop-checks are exclusive"))
@@ -217,7 +218,7 @@ func behaviorResultLine(name, code, path string) string {
 
 // mcpListingKeep fills the fields whose flags were not given from the
 // published listing, so a republish after a tool change keeps the title,
-// summary, registry name and usage badge.
+// summary, registry name, usage badge and status block.
 func mcpListingKeep(req api.PutMCPListingRequest, current api.MCPListingResponse, set map[string]bool) api.PutMCPListingRequest {
 	if !set["title"] {
 		req.Title = current.Title
@@ -230,6 +231,9 @@ func mcpListingKeep(req api.PutMCPListingRequest, current api.MCPListingResponse
 	}
 	if !set["show-usage"] {
 		req.ShowUsage = current.ShowUsage
+	}
+	if !set["show-status"] {
+		req.ShowStatus = current.ShowStatus
 	}
 	if !set["probe-secret"] {
 		req.ProbeSecret = current.ProbeSecret
@@ -265,6 +269,9 @@ func renderMCPListing(w io.Writer, l api.MCPListingResponse) {
 	_, _ = fmt.Fprintf(w, "Tools:     %d (%s)\n", len(l.Tools), strings.Join(names, ", "))
 	if l.ShowUsage {
 		_, _ = fmt.Fprintln(w, "Usage:     the page shows the open customer count")
+	}
+	if l.ShowStatus {
+		_, _ = fmt.Fprintln(w, "Status:    the page shows availability, errors and latency from real calls (gregale mcp server uptime)")
 	}
 	if l.ContractSHA256 != "" {
 		_, _ = fmt.Fprintf(w, "Contract:  %s; production deploys that break these tools need gregale mcp server deploy --allow-breaking\n", shortSHA(l.ContractSHA256))

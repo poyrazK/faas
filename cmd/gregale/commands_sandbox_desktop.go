@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	sandboxDesktopUsage         = "usage: gregale sandbox desktop profiles <list|rm> [args]"
+	sandboxDesktopUsage         = "usage: gregale sandbox desktop <profiles|run|runs> [args]"
 	sandboxDesktopProfilesUsage = "usage: gregale sandbox desktop profiles <list|rm> [args]"
 )
 
@@ -22,8 +22,13 @@ func cmdSandboxDesktop(args []string) int {
 		PrintUsage(os.Stderr, sandboxDesktopUsage, "sandbox-desktop")
 		return 1
 	}
-	if args[0] == "profiles" {
+	switch args[0] {
+	case "profiles":
 		return cmdSandboxDesktopProfiles(args[1:])
+	case "run":
+		return cmdSandboxDesktopRun(args[1:])
+	case "runs":
+		return cmdSandboxDesktopRuns(args[1:])
 	}
 	printCommandValidation(os.Stderr, "unknown sandbox desktop subcommand %q\n", args[0])
 	return unknownSubcommandChoices(os.Stderr, "sandbox-desktop", parent, args[0])

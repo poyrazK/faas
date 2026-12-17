@@ -149,10 +149,11 @@ func setupSpec(r *http.Request, c *ownerContext, f url.Values) (setupPublication
 			plan.Features = map[string]api.ProductFeatureGrant{}
 		}
 		plan.Label = f.Get(prefix + "_label")
-		// Setup edits starts and price; included starts set through the
-		// API stay (ADR-20261021154511).
-		included := plan.Features[f.Get("feature")].IncludedStarts
-		plan.Features[f.Get("feature")] = api.ProductFeatureGrant{MonthlyStarts: starts, UnitPriceMillicents: price, IncludedStarts: included}
+		// Setup edits starts and price; included starts and usage terms set
+		// through the API stay (ADR-20261021154511, ADR-20261216100339).
+		grant := plan.Features[f.Get("feature")]
+		grant.MonthlyStarts, grant.UnitPriceMillicents = starts, price
+		plan.Features[f.Get("feature")] = grant
 		p.Spec.Plans[name] = plan
 	}
 	catalog, err := productcontrol.Compile(p.Spec)

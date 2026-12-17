@@ -1952,6 +1952,7 @@ export type { SandboxComparisonID } from './models/SandboxComparisonID.js';
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
+export type { SandboxUsageSummaryResponse } from './models/SandboxUsageSummaryResponse.js';
 export type { SavedPreviewRollout } from './models/SavedPreviewRollout.js';
 export type { SaveReleasePerformanceSnapshotRequest } from './models/SaveReleasePerformanceSnapshotRequest.js';
 export type { SaveStoredWorkflowDraftRequest } from './models/SaveStoredWorkflowDraftRequest.js';

@@ -44,7 +44,6 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
-| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -4483,55 +4482,6 @@ List blocked outbound connections, with why and how to allow each
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
-
-
-## sandbox
-
-Run code in disposable sandboxes and inspect past runs
-
-`gregale sandbox [<subcommand>]`
-
-### sandbox egress
-
-Read or change the account&#39;s default egress policy for web sessions
-
-#### sandbox egress policy
-
-Read or change the account&#39;s default egress policy for web sessions
-
-`gregale sandbox egress policy <get|set|clear>`
-
-##### sandbox egress policy get
-
-Show the account&#39;s egress policy
-
-`gregale sandbox egress policy get`
-
-##### sandbox egress policy set
-
-Replace the account&#39;s egress policy
-
-`gregale sandbox egress policy set [--allow <RULE>] [--deny <RULE>]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--allow <RULE>` | allow a rule: a domain, domain:port, or a public range with an optional :port (repeatable) |  |
-| `--deny <RULE>` | deny a domain or a public range on every port (repeatable) |  |
-
-Examples:
-
-```sh
-gregale sandbox egress policy set --allow github.com --allow db.example.com:5432 --allow 203.0.113.0/24:22
-gregale sandbox egress policy set --deny 198.51.100.7
-```
-
-The rules replace the policy whole. Web sessions started afterwards take it; running ones keep theirs. A session&#39;s own rules must stay inside it. Ports and address ranges need a paid plan.
-
-##### sandbox egress policy clear
-
-Remove the account&#39;s egress policy, so each session&#39;s own rules decide
-
-`gregale sandbox egress policy clear`
 
 
 ## invocation

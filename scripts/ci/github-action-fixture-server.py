@@ -9,7 +9,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-DEPLOYMENT_ID = "00000000000000000000000000000001"
+# The same shape the real API returns: a dashed UUID.
+DEPLOYMENT_ID = "00000000-0000-0000-0000-000000000001"
 
 
 class Handler(BaseHTTPRequestHandler):

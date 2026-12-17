@@ -1051,6 +1051,57 @@ agents connected to Gregale's MCP server can call
   units this month, most used first: the customers an upgrade prompt is
   about to reach.
 
+### Server status
+
+See how reliable and fast a sold MCP server is, from your consumers' real
+calls (Gregale sends no probes, so an idle server shows no calls):
+
+```bash
+gregale mcp server uptime --app my-mcp             # the last 7 UTC days
+gregale mcp server uptime --app my-mcp --days 30   # up to 90
+```
+
+`GET /v1/apps/my-mcp/mcp-status?days=30` returns the same as JSON, and
+agents can call `gregale_get_mcp_server_status`. `gregale mcp server stats`
+prints the 7-day line under its tables.
+
+- **Availability** is 100 × (1 − platform errors / counted calls): only
+  calls that failed before your server began to answer count against it.
+- **Errors** also count the 5xx your server returned.
+- **Refusals** the gateway authored (auth, limits, spend caps) are the
+  platform working: they are left out of counted calls.
+- **Latency** (p50, p95) covers calls your server answered.
+- A day with fewer than 20 counted calls shows "not enough calls".
+- Hours that overlap a maintenance window (`gregale alert maintenance
+  create --app my-mcp ...`, any scope) are shown as maintenance and left
+  out of availability; their calls still count toward errors and latency.
+  The public status block shows them too.
+
+### Consumer email
+
+Gregale can email your server's consumers for you. It is off by default;
+turn it on once sign-up is set up:
+
+```
+gregale mcp server email set --app my-mcp on
+gregale mcp server email get --app my-mcp
+```
+
+(`PUT /v1/apps/my-mcp/consumer-email` with `{"enabled": true}`.)
+
+- What is sent: when a production deploy goes live under a breaking-change
+  override (a tool changed incompatibly or was removed), each consumer gets
+  an email naming the tools, with a link to your listing's changelog.
+  Changes released before you turned email on are never sent.
+- Only trusted addresses are mailed: an OAuth sign-in through Google or
+  Apple (your JWT rule verifying with that provider's own keys) whose token
+  marks the email verified (`email_verified`). Addresses from your own
+  identity provider, or typed into the sign-up form, are never mailed.
+- Every email has a one-click unsubscribe link. It stops email from your
+  server to that consumer only, and changes nothing else.
+- At most 1,000 emails a day per server, and at most one a day to each
+  consumer. Your webhooks (`mcp.contract.changed`) still fire.
+
 ### MCP listing
 
 Give a sold MCP server a public page that people and agents can find and
@@ -1078,7 +1129,11 @@ and shows:
   with their current prices, and a sign-up link while sign-up is open;
 - one-click install links for Cursor and VS Code, and a client
   configuration to paste into other MCP clients;
-- with `--show-usage`, the number of open customers.
+- with `--show-usage`, the number of open customers;
+- with `--show-status`, the [server status](#server-status) of the last
+  30 days (availability, errors, p50/p95 latency), a 90-day daily strip
+  and any open readiness incident. Percentages only: call counts stay
+  private. It needs the server status release.
 
 The page serves only while the app takes sign-ups. Its JSON is at
 `GET /v1/consumer-signup/my-mcp/listing`, which needs no credential. The

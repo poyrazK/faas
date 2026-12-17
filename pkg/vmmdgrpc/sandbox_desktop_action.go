@@ -303,6 +303,9 @@ func desktopInnerCommand(kind, text, direction string, d *vmmdpb.RunSandboxDeskt
 			return nil, "reason must be one of " + strings.Join(api.SandboxDesktopHelpReasons, ", ")
 		}
 		return []string{"request-help"}, ""
+	case api.SandboxDesktopActionHelpStatus:
+		// ADR-20261215080439 §5: how the last help request ended.
+		return []string{"help-status"}, ""
 	case api.SandboxDesktopActionTypeSecret:
 		// Amendment 27 §2: runTypeSecret adds the credential's sites and
 		// hands the guest its value on standard input.

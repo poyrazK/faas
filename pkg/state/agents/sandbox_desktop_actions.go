@@ -55,7 +55,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		return "button must be left, middle or right"
 	}
 	switch kind {
-	case "desktop_screenshot", "desktop_windows":
+	case "desktop_screenshot", "desktop_windows", api.SandboxDesktopActionHelpStatus:
 	case "desktop_click":
 		if a.Text != "" {
 			// A click by text (amendment 25): the one place the text is.

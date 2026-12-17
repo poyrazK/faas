@@ -304,7 +304,13 @@ func ownerGrantDescription(catalog api.ProductCatalog, customer api.ProductCusto
 		// Included starts come first at no charge (ADR-20261021154511).
 		price = strconv.FormatInt(grant.IncludedStarts, 10) + " included, then " + price
 	}
-	return price + strconv.FormatInt(grant.MonthlyStarts, 10) + " starts / UTC month"
+	out := price + strconv.FormatInt(grant.MonthlyStarts, 10) + " starts / UTC month"
+	if usage := catalog.Spec.Features[feature].Usage; usage != nil {
+		// Units cost extra beyond the included ones (ADR-20261216100339).
+		out += "; " + ownerMoney(catalog.Spec.Currency, grant.UsagePriceMillicents) + " per " + usage.Unit + " beyond " +
+			strconv.FormatInt(grant.IncludedUnits, 10) + " included, up to " + strconv.FormatInt(grant.MonthlyUnits, 10) + " / UTC month"
+	}
+	return out
 }
 
 func (s *Service) reviewOwnerReceipt(r *http.Request, c *ownerContext, a *ownerAction) error {
@@ -318,6 +324,11 @@ func (s *Service) reviewOwnerReceipt(r *http.Request, c *ownerContext, a *ownerA
 	}
 	confirmation := c.data.Confirmation
 	confirmation.Details = []dashboard.ProductControlComparison{{Feature: "Operation", After: e.OperationID}, {Feature: "Original unit price", After: ownerMoney(e.Receipt.Currency, e.Receipt.UnitPriceMillicents)}, {Feature: "Reason", After: a.Reason}}
+	if e.Receipt.Unit != "" {
+		// A usage run's units are part of its charge (ADR-20261216100339).
+		confirmation.Details = append(confirmation.Details, dashboard.ProductControlComparison{Feature: "Units billed",
+			After: strconv.FormatInt(e.Receipt.Units, 10) + " " + e.Receipt.Unit + " · " + ownerMoney(e.Receipt.Currency, e.Receipt.UsageAmountMillicents)})
+	}
 	if a.Action == "waive" {
 		if e.ResolvedState != "" && e.WaivedAt == nil {
 			return state.ErrConflict
@@ -327,7 +338,7 @@ func (s *Service) reviewOwnerReceipt(r *http.Request, c *ownerContext, a *ownerA
 		return nil
 	}
 	amount, _ := strconv.ParseInt(a.Amount, 10, 64)
-	if e.ResolvedState != api.OperationSucceeded || e.WaivedAt != nil || amount > e.Receipt.UnitPriceMillicents {
+	if e.ResolvedState != api.OperationSucceeded || e.WaivedAt != nil || amount > e.Receipt.ChargeMillicents() {
 		return state.ErrConflict
 	}
 	review, err := c.billing.ReviewProductBilling(r.Context(), a.scope(c))
