@@ -457,10 +457,35 @@ func (b *browserFeatures) formActions(t *testing.T) {
 // true without the caller answering it.
 func (b *browserFeatures) dialog(t *testing.T) {
 	b.open(t, "/form")
-	b.mustAct(t, map[string]any{"kind": "click", "selector": "#ask"}, "sandbox_browser_form_actions_unavailable")
+	// A snapshot ref, not a CSS selector: selectors are form actions,
+	// switched off apart from dialogs.
+	b.mustAct(t, map[string]any{"kind": "click", "ref": b.ref(t, "button", "Ask")})
 	if got := b.title(t); got != "confirm:true" {
 		t.Errorf("after the confirm the title is %q, want confirm:true", got)
 	}
+}
+
+// ref is the snapshot ref of the visible element with this role and name.
+func (b *browserFeatures) ref(t *testing.T, role, name string) int {
+	t.Helper()
+	end := b.mustAct(t, map[string]any{"kind": "snapshot"})
+	var page struct {
+		Elements []struct {
+			Ref  int    `json:"ref"`
+			Role string `json:"role"`
+			Name string `json:"name"`
+		} `json:"elements"`
+	}
+	if json.Unmarshal(end.Result, &page) != nil {
+		t.Fatalf("snapshot answered no page: %s", tail(string(end.Result), 300))
+	}
+	for _, e := range page.Elements {
+		if e.Role == role && e.Name == name {
+			return e.Ref
+		}
+	}
+	t.Fatalf("the snapshot has no %s %q: %s", role, name, tail(string(end.Result), 500))
+	return 0
 }
 
 // pdfAndScreenshot: a pdf action keeps a PDF and a full-page screenshot is
