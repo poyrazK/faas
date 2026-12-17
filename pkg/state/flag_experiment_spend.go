@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -32,9 +33,10 @@ type FlagExperimentSpendArm struct {
 // issue events into its units and reads them per variant
 // (ADR-20261215190241). Subject-unit experiments have neither.
 type FlagExperimentSpendStore interface {
-	// FoldFlagExperimentSpend adds AI minutes and issue events from the
-	// experiment's spend_through (its start when unset) up to until,
-	// exclusive, and advances spend_through to until.
+	// FoldFlagExperimentSpend adds AI minutes from the experiment's
+	// spend_through (its start when unset) up to until, exclusive, and
+	// issue events of that window moved api.FlagExperimentIssueFoldLag
+	// earlier, and advances spend_through to until.
 	FoldFlagExperimentSpend(ctx context.Context, x FlagExperiment, until time.Time) error
 	FlagExperimentSpendArms(ctx context.Context, experimentID string) ([]FlagExperimentSpendArm, error)
 	// FillFlagExperimentAICostPreValues gives up to limit units without a
@@ -123,9 +125,12 @@ func (s *PgStore) FoldFlagExperimentSpend(ctx context.Context, x FlagExperiment,
 			WindowFrom: window(from), WindowUntil: window(until)}); err != nil {
 			return fmt.Errorf("flag experiment fold AI spend: %w", err)
 		}
+		// Issue events wait until their customer attribution has settled:
+		// each window is folded once, so an event attributed later would
+		// never count (ADR-20261215190241 amendment 1).
 		if _, err := q.FoldFlagExperimentIssueSpend(ctx, tx, sqlc.FoldFlagExperimentIssueSpendParams{
 			ExperimentID: uuidToPgtype(x.ID), ProjectID: uuidToPgtype(x.ProjectID), EnvironmentSlug: x.EnvironmentSlug,
-			WindowFrom: window(from), WindowUntil: window(until)}); err != nil {
+			WindowFrom: window(from.Add(-api.FlagExperimentIssueFoldLag)), WindowUntil: window(until.Add(-api.FlagExperimentIssueFoldLag))}); err != nil {
 			return fmt.Errorf("flag experiment fold issue spend: %w", err)
 		}
 		expected := pgtype.Timestamptz{}

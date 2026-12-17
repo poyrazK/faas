@@ -17302,6 +17302,7 @@
       "request_count",
       "response_bytes",
       "source_kind",
+      "unbilled_compute_ms",
       "updated_at",
       "window_start"
     ],
@@ -17323,6 +17324,27 @@
       "requests",
       "updated_at",
       "window_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "customer_margin_checks",
+    "columns": [
+      "account_id",
+      "checked_at",
+      "negative_customers",
+      "period_start"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "customer_margin_negatives",
+    "columns": [
+      "account_id",
+      "cost_millicents",
+      "margin_millicents",
+      "platform_tenant_id",
+      "revenue_millicents"
     ],
     "kind": "operational"
   },

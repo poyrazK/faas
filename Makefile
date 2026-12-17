@@ -1943,6 +1943,15 @@ test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-2
 
 SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale deepagents-sandbox mastra-sandbox
 
+SANDBOX_SDK_OUT ?= dist/sandbox-sdk
+
+.PHONY: sandbox-sdk-pack
+sandbox-sdk-pack: ## Pack the sandbox SDKs (sdk/SANDBOX_SDK_VERSION) into $(SANDBOX_SDK_OUT) as npm tarballs and wheels for beta accounts, then install them in a clean project and venv and import each; LIVE=1 also runs the adapter live smokes against the installed copies (needs GREGALE_API_KEY)
+	@python3 scripts/sandbox_sdk_pack.py check
+	@rm -rf $(SANDBOX_SDK_OUT)
+	@python3 scripts/sandbox_sdk_pack.py pack --out $(SANDBOX_SDK_OUT)
+	@python3 scripts/sandbox_sdk_pack.py verify --out $(SANDBOX_SDK_OUT) $(if $(LIVE),--live)
+
 .PHONY: sandbox-adapters-smoke
 sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against a deployed Gregale: opens and closes real sessions; needs GREGALE_API_KEY (GREGALE_API_BASE, GREGALE_SMOKE_LABEL, ADAPTERS="a b" optional), Python 3.12+, Node 22.13+
 	@test -n "$$GREGALE_API_KEY" || { echo "sandbox-adapters-smoke: set GREGALE_API_KEY" >&2; exit 2; }
