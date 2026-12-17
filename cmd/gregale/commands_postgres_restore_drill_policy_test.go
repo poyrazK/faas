@@ -33,12 +33,14 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 		"restore_drill_verification_receipt_invalid", "restore_drill_verification_receipt_target_mismatch", "fixture_forbidden"}
 
 	scenarios := []struct {
-		name         string
-		count, exit  int
-		changePolicy func(map[string]any, []map[string]any)
-		flags        []string
+		name            string
+		count, exit     int
+		expiresMidCheck bool
+		changePolicy    func(map[string]any, []map[string]any)
+		flags           []string
 	}{
 		{name: "all pass", count: 2},
+		{name: "evidence expires during another database check", count: 2, exit: 1, expiresMidCheck: true},
 		{name: "mixed verdicts in policy order", count: len(ids), exit: 1},
 		{name: "empty policy", exit: 1, changePolicy: func(p map[string]any, _ []map[string]any) {
 			p["databases"] = []any{}
@@ -57,6 +59,11 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 	}
 	for _, tc := range scenarios {
 		t.Run(tc.name, func(t *testing.T) {
+			limits := slices.Clone(ages)
+			firstDeadline := make(chan time.Time, 1)
+			if tc.expiresMidCheck {
+				limits[0] = time.Second
+			}
 			orgPath := "/v1/orgs/" + org + "/postgres/databases/"
 			var mu sync.Mutex
 			reads := make(map[string]int)
@@ -73,8 +80,8 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 				reads[id]++
 				mu.Unlock()
 				q := req.URL.Query()
-				if q.Get("max_age") != ages[i].String() || q.Get("require_scheduled_checks") != "true" {
-					t.Errorf("did not use %s policy limit and strict checks: %s", ages[i], req.URL)
+				if q.Get("max_age") != limits[i].String() || q.Get("require_scheduled_checks") != "true" {
+					t.Errorf("did not use %s policy limit and strict checks: %s", limits[i], req.URL)
 				}
 				if i == 5 {
 					api.WriteProblem(w, api.NewProblem(http.StatusForbidden, "fixture_forbidden", "Forbidden", "Private fixture detail."))
@@ -82,12 +89,27 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 				}
 				check := api.ManagedPostgresRestoreDrillCheck{
 					SourceDatabaseID: id, ScheduleRevision: revision, RequireScheduledChecks: true,
-					EvaluatedAt: at, MaxAgeSeconds: ages[i].Seconds(), Status: "passed", Code: "restore_drill_fresh", Passed: true,
+					EvaluatedAt: at, MaxAgeSeconds: limits[i].Seconds(), Status: "passed", Code: "restore_drill_fresh", Passed: true,
 				}
 				age := 3600.0
-				if tc.exit != 0 && i == 1 {
+				checkedAt := at
+				if tc.expiresMidCheck {
+					if i == 0 {
+						check.EvaluatedAt = time.Now().UTC()
+						checkedAt = check.EvaluatedAt.Add(-900 * time.Millisecond)
+						age = 0.9
+						firstDeadline <- checkedAt.Add(limits[i])
+					} else {
+						select {
+						case deadline := <-firstDeadline:
+							time.Sleep(time.Until(deadline) + 100*time.Millisecond)
+						case <-req.Context().Done():
+							return
+						}
+					}
+				} else if tc.exit != 0 && i == 1 {
 					check.Passed, check.Status, check.Code = false, "stale", wantCodes[i]
-					age = ages[i].Seconds() + 1
+					age = limits[i].Seconds() + 1
 				}
 				if i == 2 {
 					check.ScheduleRevision = drifted
@@ -95,7 +117,7 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 				check.CheckAgeSeconds = &age
 				check.LatestAttempt = &api.ManagedPostgresRestoreDrillRun{
 					SourceDatabaseID: id, RunID: runID, ScheduleRevision: check.ScheduleRevision, Status: "passed", Step: "complete",
-					CheckedAt: &at, CleanedAt: &at, CheckResults: []api.ManagedPostgresRestoreDrillRowCheckResult{{Name: "marker", Status: "passed"}},
+					CheckedAt: &checkedAt, CleanedAt: &checkedAt, CheckResults: []api.ManagedPostgresRestoreDrillRowCheckResult{{Name: "marker", Status: "passed"}},
 				}
 				_ = json.NewEncoder(w).Encode(check)
 			}))
@@ -107,7 +129,7 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 			targets := make([]map[string]any, max(1, tc.count))
 			for i := range targets {
 				file := fmt.Sprintf("receipt %d.json", i)
-				targets[i] = map[string]any{"database_id": ids[i], "verification_receipt": file, "max_age": ages[i].String()}
+				targets[i] = map[string]any{"database_id": ids[i], "verification_receipt": file, "max_age": limits[i].String()}
 				if i == 3 {
 					continue
 				}
@@ -166,6 +188,7 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 					DatabaseID    string   `json:"database_id"`
 					Code          string   `json:"code"`
 					MaxAgeSeconds float64  `json:"max_age_seconds"`
+					CheckAge      float64  `json:"check_age_seconds"`
 					Expected      string   `json:"expected_schedule_revision"`
 					Observed      *string  `json:"observed_schedule_revision"`
 					FollowUp      []string `json:"follow_up_command_args"`
@@ -181,10 +204,16 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 			}
 			for i, result := range report.Databases {
 				code := wantCodes[i]
-				if exit == 0 {
+				if exit == 0 || tc.expiresMidCheck && i != 0 {
 					code = "restore_drill_fresh"
 				}
-				if result.DatabaseID != ids[i] || result.Code != code || result.MaxAgeSeconds != ages[i].Seconds() {
+				if tc.expiresMidCheck && i == 0 {
+					code = "restore_drill_evidence_stale"
+					if result.CheckAge <= result.MaxAgeSeconds {
+						t.Errorf("expired verdict omitted its final age: %+v", result)
+					}
+				}
+				if result.DatabaseID != ids[i] || result.Code != code || result.MaxAgeSeconds != limits[i].Seconds() {
 					t.Errorf("database %d has unexpected verdict: %+v", i, result)
 				}
 				wantReads := 1
@@ -197,7 +226,8 @@ func TestPostgresRestoreDrillCLICheckPolicy(t *testing.T) {
 				if i == 2 && (result.Expected != revision || result.Observed == nil || *result.Observed != drifted) {
 					t.Errorf("schedule drift omitted revision identities: %+v", result)
 				}
-				if exit != 0 && i > 0 && !slices.Equal(result.FollowUp, []string{"gregale", "--org", org, "postgres", "recovery", "status", ids[i], "--json"}) {
+				wantFollowUp := exit != 0 && (tc.expiresMidCheck && i == 0 || !tc.expiresMidCheck && i > 0)
+				if wantFollowUp && !slices.Equal(result.FollowUp, []string{"gregale", "--org", org, "postgres", "recovery", "status", ids[i], "--json"}) {
 					t.Errorf("missing read-only follow-up: %+v", result)
 				}
 			}

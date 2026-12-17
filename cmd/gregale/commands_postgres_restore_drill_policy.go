@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type restoreDrillPolicyVerdict struct {
 	CheckAgeSeconds          *float64 `json:"check_age_seconds,omitempty"`
 	LatestRunID              string   `json:"latest_run_id,omitempty"`
 	FollowUpCommandArgs      []string `json:"follow_up_command_args,omitempty"`
+	checkStartedAt           time.Time
 }
 
 func cmdPostgresRestoreDrillPolicy(path string) int {
@@ -85,18 +87,37 @@ func cmdPostgresRestoreDrillPolicy(path string) int {
 		})
 	}
 	_ = checks.Wait()
-	passedCount := 0
-	for _, verdict := range report.Databases {
-		if verdict.Passed {
-			passedCount++
-		}
-	}
-	if passedCount != len(report.Databases) {
-		report.Status, report.Code, report.Passed = "blocked", "restore_drill_policy_blocked", false
-	} else if policy.Scope != nil {
+	if policy.Scope != nil && !slices.ContainsFunc(report.Databases, func(verdict restoreDrillPolicyVerdict) bool {
+		return !verdict.Passed
+	}) {
 		if err := checkRestoreDrillPolicyScope(context.Background(), client, policy); err != nil {
 			return printErr("Could not confirm restore drill policy coverage", err)
 		}
+	}
+	decidedAt := time.Now()
+	passedCount := 0
+	for i := range report.Databases {
+		verdict := &report.Databases[i]
+		if !verdict.Passed {
+			continue
+		}
+		if verdict.CheckAgeSeconds == nil || *verdict.CheckAgeSeconds < 0 {
+			verdict.Status, verdict.Code, verdict.Passed = "unavailable", "restore_drill_evidence_unavailable", false
+			continue
+		}
+		// The API evaluated evidence at some point after the request started.
+		// Use that local bound to allow for network time without comparing clocks.
+		age := *verdict.CheckAgeSeconds + decidedAt.Sub(verdict.checkStartedAt).Seconds()
+		verdict.CheckAgeSeconds = &age
+		if age > verdict.MaxAgeSeconds {
+			verdict.Status, verdict.Code, verdict.Passed = "stale", "restore_drill_evidence_stale", false
+			continue
+		}
+		verdict.FollowUpCommandArgs = nil
+		passedCount++
+	}
+	if passedCount != len(report.Databases) {
+		report.Status, report.Code, report.Passed = "blocked", "restore_drill_policy_blocked", false
 	}
 	if jsonOutput {
 		if code := jsonOut(writeJSON(report)); code != 0 {
@@ -169,6 +190,7 @@ func evaluateRestoreDrillPolicyTarget(ctx context.Context, client *api.Client, o
 		return result
 	}
 	result.ExpectedScheduleRevision = receipt.ScheduleRevision
+	result.checkStartedAt = time.Now()
 	verdict, err := checkPostgresRestoreDrillFreshness(ctx, client, org, target.DatabaseID, target.age, true, receipt.ScheduleRevision)
 	if err != nil {
 		result.Status, result.Code = "error", restoreDrillPolicyErrorCode(err)
@@ -178,9 +200,11 @@ func evaluateRestoreDrillPolicyTarget(ctx context.Context, client *api.Client, o
 	result.ObservedScheduleRevision, result.CheckAgeSeconds = verdict.ObservedScheduleRevision, verdict.CheckAgeSeconds
 	if verdict.LatestAttempt != nil {
 		result.LatestRunID = verdict.LatestAttempt.RunID
-	}
-	if result.Passed {
-		result.FollowUpCommandArgs = nil
+		if checked := verdict.LatestAttempt.CheckedAt; result.Passed && result.CheckAgeSeconds == nil &&
+			checked != nil && !checked.IsZero() && !checked.After(verdict.EvaluatedAt) {
+			age := verdict.EvaluatedAt.Sub(*checked).Seconds()
+			result.CheckAgeSeconds = &age
+		}
 	}
 	return result
 }

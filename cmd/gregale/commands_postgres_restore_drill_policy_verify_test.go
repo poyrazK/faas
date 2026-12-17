@@ -452,6 +452,23 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 		if row := joined.Databases[1]; joined.Admissions != 0 || row.RunID != newerRunID || row.RunOrigin != "joined" {
 			t.Fatalf("zero-admission retry did not join the visible run: %+v", joined)
 		}
+		writeRestoreDrillPolicyFixture(t, filepath.Join(work, "proof", ids[1]+".json"), map[string]any{
+			"schema_version": 1, "organization": "acme", "source_database_id": ids[1], "schedule_revision": revision,
+			"status": "interrupted", "run_id": newerRunID, "run_origin": "joined",
+			"resume_command_args": []string{"saved-command-is-never-run"},
+		})
+		mu.Lock()
+		previous := runs[ids[1]]
+		superseded = &previous
+		runs[ids[1]] = newRun(ids[1], freshRunID, true)
+		mu.Unlock()
+		resumed := verify("0", 0)
+		mu.Lock()
+		lookedUpJoinedRun := supersededReads == 1
+		mu.Unlock()
+		if row := resumed.Databases[1]; !lookedUpJoinedRun || resumed.Admissions != 0 || row.RunID != freshRunID || row.RunOrigin != "reused" {
+			t.Fatalf("ordinary retry did not reuse the newer proof after reading the saved run: %+v", resumed)
+		}
 		expectedRequests = append(expectedRequests, checkpoint.RequestID)
 		expectedFinalAdmissions = 1
 	}

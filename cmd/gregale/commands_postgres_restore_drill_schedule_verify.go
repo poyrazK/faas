@@ -162,7 +162,7 @@ func (v *restoreDrillVerifier) verify(ctx context.Context, requestID, runID stri
 			v.receipt.Status, v.receipt.Code, v.receipt.Detail = "interrupted", "restore_drill_verify_run_unavailable", "Could not read the selected scheduled run. Resume with the same run ID."
 			return
 		}
-		v.waitAndCheck(ctx, run)
+		v.waitForSavedRun(ctx, run)
 	default:
 		if v.followEvidence(ctx) {
 			return
@@ -192,12 +192,7 @@ func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID str
 	}
 	run, err := v.client.GetManagedPostgresRestoreDrillRun(ctx, r.Organization, r.SourceDatabaseID, r.RunID)
 	if err == nil {
-		v.waitAndCheck(ctx, run)
-		if r.Code == "restore_drill_verify_run_superseded" {
-			// The original run passed and cleaned up. Follow the newer live
-			// evidence for the same revision without requesting another run.
-			v.followEvidence(ctx)
-		}
+		v.waitForSavedRun(ctx, run)
 		return
 	}
 	var problem *api.APIError
@@ -212,6 +207,15 @@ func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID str
 		return
 	}
 	r.Status, r.Code, r.Detail = "interrupted", "restore_drill_recovery_run_unavailable", "Could not read the matching drill. Retry recovery with the same request key."
+}
+
+func (v *restoreDrillVerifier) waitForSavedRun(ctx context.Context, run api.ManagedPostgresRestoreDrillRun) {
+	v.waitAndCheck(ctx, run)
+	if (v.admissions != nil || v.recoveryOnly) && v.receipt.Code == "restore_drill_verify_run_superseded" {
+		// The saved run passed and cleaned up. Follow the newer evidence for
+		// the reviewed revision without requesting another run.
+		v.followEvidence(ctx)
+	}
 }
 
 func (v *restoreDrillVerifier) readEvidence(ctx context.Context) bool {
