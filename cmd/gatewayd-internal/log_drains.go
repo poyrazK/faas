@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"filippo.io/age"
 	"github.com/gofrs/flock"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/gateway"
 	"github.com/onebox-faas/faas/pkg/logdrain"
@@ -876,7 +876,7 @@ func newAppLogDrainHTTPClient() *http.Client {
 
 // newAppLogDrainUnsealer opens drain authentication headers with the edge
 // readers (edgeReaders); nil leaves drains with a header undeliverable.
-func newAppLogDrainUnsealer(identities []*age.X25519Identity) func([]byte) (string, error) {
+func newAppLogDrainUnsealer(identities []*agekey.Identity) func([]byte) (string, error) {
 	if len(identities) == 0 {
 		return nil
 	}

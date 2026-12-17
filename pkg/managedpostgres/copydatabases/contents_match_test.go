@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -31,8 +31,8 @@ func TestCopyDatabaseContentsRetainedMatchBindsOriginalWindowCiphertextAndClosur
 	}
 	imported := contentsRestore(t, f, preparation, d, source)
 	owner := uuid.New()
-	key, _ := age.GenerateX25519Identity()
-	rotated, _ := age.GenerateX25519Identity()
+	key, _ := agekey.GenerateClassicIdentity()
+	rotated, _ := agekey.GenerateClassicIdentity()
 	var sealed copycontents.SealedMatch
 	var target copyarchive.RestoreTarget
 	var readMatch copycontents.Match
@@ -63,11 +63,11 @@ func TestCopyDatabaseContentsRetainedMatchBindsOriginalWindowCiphertextAndClosur
 	if err != nil || !closure.MatchesForWorker(preparation, imported, owner, sealed.OpenedAt) {
 		t.Fatal("actual comparison/window binding", err)
 	}
-	retained, err := copycontents.OpenMatch([]*age.X25519Identity{rotated, nil, key}, manifest, target, owner, imported, sealed)
+	retained, err := copycontents.OpenMatch([]*agekey.Identity{rotated, nil, key}, manifest, target, owner, imported, sealed)
 	if err != nil || !retained.Matches(manifest, target, sealed) {
 		t.Fatal("original retained match recovery", err)
 	}
-	if _, err := copycontents.OpenMatch([]*age.X25519Identity{rotated}, manifest, target, owner, imported, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
+	if _, err := copycontents.OpenMatch([]*agekey.Identity{rotated}, manifest, target, owner, imported, sealed); !errors.Is(err, pgerrors.ErrUnavailable) {
 		t.Fatal("current key substituted original recipient", err)
 	}
 	again, err := copycontents.SealMatch(key.Recipient(), manifest, target, owner, imported, sealed.OpenedAt, readMatch)
@@ -106,7 +106,7 @@ func TestCopyDatabaseContentsRetainedMatchBindsOriginalWindowCiphertextAndClosur
 			case "public_recipient_forgery":
 				// Correct age encryption and headers do not replace the MAC held
 				// only by the original private source manifest.
-				ns, raw, err := secretbox.OpenBytesMulti([]*age.X25519Identity{key}, sealed.Ciphertext)
+				ns, raw, err := secretbox.OpenBytesMulti([]*agekey.Identity{key}, sealed.Ciphertext)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -124,7 +124,7 @@ func TestCopyDatabaseContentsRetainedMatchBindsOriginalWindowCiphertextAndClosur
 			}
 			h := sha256.Sum256(input.Ciphertext)
 			input.CiphertextSHA256 = hex.EncodeToString(h[:])
-			got, err := copycontents.OpenMatch([]*age.X25519Identity{key, rotated}, manifest, target, owner, imported, input)
+			got, err := copycontents.OpenMatch([]*agekey.Identity{key, rotated}, manifest, target, owner, imported, input)
 			if err == nil || !reflect.DeepEqual(got, copycontents.RetainedMatch{}) || retained.Matches(manifest, target, input) {
 				t.Fatal("substitution manufactured retained data proof", err)
 			}

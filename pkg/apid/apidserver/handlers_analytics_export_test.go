@@ -9,8 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/analyticsexport"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -63,7 +62,7 @@ func TestAnalyticsExportDownload(t *testing.T) {
 func TestAnalyticsExportDestinations(t *testing.T) {
 	e, _, _ := flagEventsRuntime(t, api.PlanPro)
 	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
-	fleet, err := age.GenerateX25519Identity()
+	fleet, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +108,7 @@ func TestAnalyticsExportDestinations(t *testing.T) {
 		t.Fatalf("list = %d %s", list.Code, list.Body.String())
 	}
 	sealed := apidserverExportDestinationSecret(t, e, "stream")
-	ns, plain, err := secretbox.OpenBytesMulti([]*age.X25519Identity{fleet}, sealed)
+	ns, plain, err := secretbox.OpenBytesMulti([]*agekey.Identity{fleet}, sealed)
 	if err != nil || ns != analyticsexport.SealNamespace || string(plain) != d.SigningSecret {
 		t.Fatalf("sealed secret opens to %q in %q (%v); want the signing secret", plain, ns, err)
 	}

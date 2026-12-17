@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/runfiles"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -29,8 +29,8 @@ func TestStoredFileTransferAuthorizationRetentionAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, _ := age.GenerateX25519Identity()
-	svc := runfiles.Service{Store: store, Storage: backend, Recipients: []*age.X25519Recipient{identity.Recipient()}, Identities: []*age.X25519Identity{identity}}
+	identity, _ := agekey.GenerateClassicIdentity()
+	svc := runfiles.Service{Store: store, Storage: backend, Recipients: []*agekey.Recipient{identity.Recipient()}, Identities: []*agekey.Identity{identity}}
 	principal := uuid.NewString()
 	access := runfiles.Access{Account: acct, Principal: &principal}
 	data := bytes.Repeat([]byte("run-file"), 300000)

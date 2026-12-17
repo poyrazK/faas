@@ -6,8 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
 )
 
@@ -23,13 +22,13 @@ const (
 
 // loadControlSealDomain loads the control seal-domain identity and its
 // previous twin once the role stages them; nil before.
-func loadControlSealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadControlSealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	return loadSealDomain(getenv, envSealDomainControlIdentity, sealdomain.Control)
 }
 
 // loadDeliverySealDomain loads the delivery seal-domain identity and its
 // previous twin once the role stages them; nil before.
-func loadDeliverySealDomain(getenv func(string) string) ([]*age.X25519Identity, error) {
+func loadDeliverySealDomain(getenv func(string) string) ([]*agekey.Identity, error) {
 	return loadSealDomain(getenv, envSealDomainDeliveryIdentity, sealdomain.Delivery)
 }
 
@@ -122,7 +121,7 @@ func refuseFleetIdentity(hostKeyDir, env, opens string) error {
 	return nil
 }
 
-func loadSealDomain(getenv func(string) string, env string, domain sealdomain.Domain) ([]*age.X25519Identity, error) {
+func loadSealDomain(getenv func(string) string, env string, domain sealdomain.Domain) ([]*agekey.Identity, error) {
 	path := getenv(env)
 	if path == "" {
 		return nil, nil
@@ -137,10 +136,10 @@ func loadSealDomain(getenv func(string) string, env string, domain sealdomain.Do
 // domainReaders returns the identities that open a domain's values: the
 // domain first, then legacy (the fleet and host identities) for values
 // sealed before the domain, each once.
-func domainReaders(domain, legacy []*age.X25519Identity) []*age.X25519Identity {
-	out := make([]*age.X25519Identity, 0, len(domain)+len(legacy))
+func domainReaders(domain, legacy []*agekey.Identity) []*agekey.Identity {
+	out := make([]*agekey.Identity, 0, len(domain)+len(legacy))
 	seen := map[string]bool{}
-	for _, id := range append(append([]*age.X25519Identity(nil), domain...), legacy...) {
+	for _, id := range append(append([]*agekey.Identity(nil), domain...), legacy...) {
 		if id == nil || seen[id.Recipient().String()] {
 			continue
 		}

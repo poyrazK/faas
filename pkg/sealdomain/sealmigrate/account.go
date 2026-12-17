@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/executionpayload"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -63,7 +62,7 @@ var accountKinds = []string{
 // id. legacy are the fleet and host identities that open values sealed
 // before the domain. Run it only after every apid holds the domain
 // identity: a re-sealed value no longer opens with the fleet identity.
-func MigrateAccount(ctx context.Context, store AccountStore, domain *age.X25519Identity, legacy []*age.X25519Identity) (MigrationReport, error) {
+func MigrateAccount(ctx context.Context, store AccountStore, domain *agekey.Identity, legacy []*agekey.Identity) (MigrationReport, error) {
 	if store == nil || domain == nil || len(legacy) == 0 {
 		return MigrationReport{}, errors.New("sealmigrate: account migration needs the store, the domain identity and the legacy identities")
 	}
@@ -104,7 +103,7 @@ func MigrateAccount(ctx context.Context, store AccountStore, domain *age.X25519I
 	return report, nil
 }
 
-func resealAccountValue(v state.AccountSealedValue, domain *age.X25519Identity, legacy []*age.X25519Identity) ([]byte, resealOutcome, error) {
+func resealAccountValue(v state.AccountSealedValue, domain *agekey.Identity, legacy []*agekey.Identity) ([]byte, resealOutcome, error) {
 	switch v.Kind {
 	case state.AccountSealedMFASecret:
 		return resealEnvelope(v.Sealed, domain, legacy, func(env secretbox.Envelope) bool {
@@ -157,10 +156,10 @@ func resealAccountValue(v state.AccountSealedValue, domain *age.X25519Identity, 
 // resealEnvelope is resealBlob for a secretbox.Seal envelope: it opens the
 // envelope with the legacy identities and re-seals its keys to the domain
 // alone. valid rejects an envelope that is not the column's kind.
-func resealEnvelope(blob []byte, domain *age.X25519Identity, legacy []*age.X25519Identity, valid func(secretbox.Envelope) bool) ([]byte, resealOutcome, error) {
+func resealEnvelope(blob []byte, domain *agekey.Identity, legacy []*agekey.Identity, valid func(secretbox.Envelope) bool) ([]byte, resealOutcome, error) {
 	env, err := secretbox.OpenMulti(legacy, blob)
 	if err != nil {
-		if _, domainErr := secretbox.OpenMulti([]*age.X25519Identity{domain}, blob); domainErr == nil {
+		if _, domainErr := secretbox.OpenMulti([]*agekey.Identity{domain}, blob); domainErr == nil {
 			return nil, resealCurrent, nil
 		}
 		return nil, resealFailed, nil
@@ -169,7 +168,7 @@ func resealEnvelope(blob []byte, domain *age.X25519Identity, legacy []*age.X2551
 	if !valid(env) {
 		return nil, resealFailed, nil
 	}
-	sealed, err := secretbox.SealTo([]*age.X25519Recipient{domain.Recipient()}, env)
+	sealed, err := secretbox.SealTo([]*agekey.Recipient{domain.Recipient()}, env)
 	if err != nil {
 		return nil, resealFailed, err
 	}

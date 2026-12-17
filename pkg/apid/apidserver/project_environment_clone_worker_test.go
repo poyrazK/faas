@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copycontents"
@@ -162,9 +162,9 @@ func TestCloneWorkerKeysKeepRotationAndRejectPartialInstall(t *testing.T) {
 	oldRecipient, oldIDs, oldHMAC := setSecretRecipient, mfaIdentities, hostHMACKey
 	t.Cleanup(func() { setSecretRecipient, mfaIdentities, hostHMACKey = oldRecipient, oldIDs, oldHMAC })
 	dir := t.TempDir()
-	keys := []*age.X25519Identity{}
+	keys := []*agekey.Identity{}
 	for _, n := range []string{"faas_fleet_age_identity", "faas_host_age_identity", "faas_host_age_identity_previous"} {
-		id, err := age.GenerateX25519Identity()
+		id, err := agekey.GenerateClassicIdentity()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,14 +6,14 @@ import (
 	"errors"
 	"testing"
 
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/s3gateway"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func capturedCloneObjectWorkerCredentialContract(t *testing.T, srv *server, store *cloneObjectCheckpointFailureStore, account state.Account, project state.Project, app state.App, lease state.ProjectEnvironmentCloneLease, sources []state.ObjectS3Credential, identity *age.X25519Identity) state.ProjectEnvironmentCloneLease {
+func capturedCloneObjectWorkerCredentialContract(t *testing.T, srv *server, store *cloneObjectCheckpointFailureStore, account state.Account, project state.Project, app state.App, lease state.ProjectEnvironmentCloneLease, sources []state.ObjectS3Credential, identity *agekey.Identity) state.ProjectEnvironmentCloneLease {
 	t.Helper()
 	ctx := context.Background()
 	stamp, stamped, err := store.AppRuntimeConfigChangedAt(ctx, app.ID)
@@ -82,7 +82,7 @@ func capturedCloneObjectWorkerCredentialContract(t *testing.T, srv *server, stor
 	// encryption keys. The durable receipts pin both generated values and IDs.
 	registry, recipient := srv.objectStorage, setSecretRecipient
 	srv.objectStorage = nil
-	setSecretRecipient = func() *age.X25519Recipient { return nil }
+	setSecretRecipient = func() *agekey.Recipient { return nil }
 	replayed, replayIDs, replayCount, replayErr := srv.prepareProjectEnvironmentCloneObjectCredentials(ctx, lease)
 	srv.objectStorage, setSecretRecipient = registry, recipient
 	if replayErr != nil || replayed.Operation.Revision != lease.Operation.Revision || len(replayIDs) != 1 || replayIDs[0] != ids[0] || replayCount != count || store.credentialWrites != 2 {

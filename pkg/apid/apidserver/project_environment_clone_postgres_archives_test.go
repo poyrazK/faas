@@ -19,6 +19,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyarchive"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/copyinventory"
@@ -77,7 +78,7 @@ func (b *archiveWorkerStorage) Get(ctx context.Context, key string) (io.ReadClos
 	return b.StorageBackend.Get(ctx, key)
 }
 
-func cloneArchiveWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *archiveWorkerFailureStore, copyinventory.ExportPlan, uint32, *age.X25519Identity, clonePostgresArchiveStorage, *archiveWorkerStorage, clonePostgresArchiveProduce, *int) {
+func cloneArchiveWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *archiveWorkerFailureStore, copyinventory.ExportPlan, uint32, *agekey.Identity, clonePostgresArchiveStorage, *archiveWorkerStorage, clonePostgresArchiveProduce, *int) {
 	t.Helper()
 	f, original, sourceID, identity, read, _ := cloneInventoryWorkerFixture(t)
 	inventory, err := f.srv.projectEnvironmentClonePostgresInventory(t.Context(), f.lease, sourceID, read)
@@ -114,7 +115,7 @@ func cloneArchiveWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *archiveW
 	b := &archiveWorkerStorage{StorageBackend: local}
 	artifact := clonePostgresArchiveStorage{ID: "private-artifacts", Fingerprint: strings.Repeat("e", 64), Backend: b}
 	calls := new(int)
-	produce := func(ctx context.Context, d copyinventory.DatabaseExport, key *age.X25519Recipient, w io.Writer) (copyarchive.Receipt, error) {
+	produce := func(ctx context.Context, d copyinventory.DatabaseExport, key *agekey.Recipient, w io.Writer) (copyarchive.Receipt, error) {
 		(*calls)++
 		if deadline, ok := ctx.Deadline(); !ok || deadline.After(f.lease.ExpiresAt) || key.String() != identity.Recipient().String() {
 			return copyarchive.Receipt{}, managedpostgres.ErrConflict
@@ -128,7 +129,7 @@ func cloneArchiveWorkerFixture(t *testing.T) (cloneCoordinatorFixture, *archiveW
 // wire format. SQL inventory, receipt persistence, upload and verified recovery
 // remain real. Export authentication and pg_dump are covered by copyarchive's
 // own contracts; CI's plain TCP bootstrap is not a qualified export connection.
-func cloneWorkerArchiveFixture(ctx context.Context, d copyinventory.DatabaseExport, key *age.X25519Recipient, output io.Writer) (copyarchive.Receipt, error) {
+func cloneWorkerArchiveFixture(ctx context.Context, d copyinventory.DatabaseExport, key *agekey.Recipient, output io.Writer) (copyarchive.Receipt, error) {
 	if err := ctx.Err(); err != nil {
 		return copyarchive.Receipt{}, err
 	}
@@ -188,19 +189,19 @@ func TestPGClonePostgresArchiveWorkerRecoversCommittedReceiptWithOriginalKeyAndN
 	if err != nil {
 		t.Fatal(err)
 	}
-	current, _ := age.GenerateX25519Identity()
-	setSecretRecipient = func() *age.X25519Recipient { return current.Recipient() }
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current, nil, previous} }
+	current, _ := agekey.GenerateClassicIdentity()
+	setSecretRecipient = func() *agekey.Recipient { return current.Recipient() }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current, nil, previous} }
 	r, err := f.srv.projectEnvironmentClonePostgresArchive(t.Context(), f.lease, plan, oid, artifact, 1, archiveWorkerLimits(), nil)
 	if err != nil || !copyarchive.SameReceipt(r, saved.Receipt) || *calls != 1 || b.puts != 1 {
 		t.Fatalf("handoff redumped/replaced encrypted input: %v", err)
 	}
 	gets := b.gets
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{current} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{current} }
 	if _, err := f.srv.projectEnvironmentClonePostgresArchive(t.Context(), f.lease, plan, oid, artifact, 8<<20, archiveWorkerLimits(), produce); !errors.Is(err, managedpostgres.ErrUnavailable) || b.gets != gets || *calls != 1 {
 		t.Fatalf("missing retained key recaptured source: %v", err)
 	}
-	mfaIdentities = func() []*age.X25519Identity { return []*age.X25519Identity{previous} }
+	mfaIdentities = func() []*agekey.Identity { return []*agekey.Identity{previous} }
 	drift := artifact
 	drift.Fingerprint = strings.Repeat("f", 64)
 	if _, err := f.srv.projectEnvironmentClonePostgresArchive(t.Context(), f.lease, plan, oid, drift, 8<<20, archiveWorkerLimits(), produce); !errors.Is(err, managedpostgres.ErrConflict) || b.gets != gets {

@@ -7,8 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -54,7 +53,7 @@ func TestRegistryAuth_FollowsTheBuildDomain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for who, want := range map[*age.X25519Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
+			for who, want := range map[*agekey.Identity]bool{fleet: tc.fleetOpens, domain: tc.domainOpens} {
 				ns, plain, err := secretbox.OpenBytes(who, row.PasswordEncrypted)
 				if opened := err == nil && ns == "registry_creds" && string(plain) == registryAuthMark; opened != want {
 					t.Errorf("%s opens = %v, want %v", who.Recipient(), opened, want)
@@ -99,7 +98,7 @@ func TestLoadSealDomainsBuild(t *testing.T) {
 	}
 }
 
-func withBuildRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, domain *age.X25519Recipient, mode sealdomain.WriteMode) {
+func withBuildRecipients(t *testing.T, fleet *agekey.Recipient, staged bool, domain *agekey.Recipient, mode sealdomain.WriteMode) {
 	t.Helper()
 	prevFleet, prevDomain, prevMode := *apidserver.SetSecretRecipient, *apidserver.BuildDomainRecipient, *apidserver.BuildWriteMode
 	t.Cleanup(func() {
@@ -107,11 +106,11 @@ func withBuildRecipients(t *testing.T, fleet *age.X25519Recipient, staged bool, 
 	})
 	*apidserver.SetSecretRecipient = nil
 	if fleet != nil {
-		*apidserver.SetSecretRecipient = func() *age.X25519Recipient { return fleet }
+		*apidserver.SetSecretRecipient = func() *agekey.Recipient { return fleet }
 	}
 	*apidserver.BuildDomainRecipient = nil
 	if staged {
-		*apidserver.BuildDomainRecipient = func() *age.X25519Recipient { return domain }
+		*apidserver.BuildDomainRecipient = func() *agekey.Recipient { return domain }
 	}
 	*apidserver.BuildWriteMode = mode
 }

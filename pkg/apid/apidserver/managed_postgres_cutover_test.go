@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -63,15 +63,15 @@ func cutoverAPIFixture(t *testing.T) (apidserver.SourceRefTestEnv, *managedpostg
 			t.Fatal(err)
 		}
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sink, err := apidserver.NewAppSecretCredentialSink((*env.Store()), func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return []byte("test-key") })
+	sink, err := apidserver.NewAppSecretCredentialSink((*env.Store()), func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return []byte("test-key") })
 	if err != nil {
 		t.Fatal(err)
 	}
-	(*sink.Identities()) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	(*sink.Identities()) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	(*sink.Probe()) = func(_ context.Context, _ string, _ managedpostgres.CredentialAccess, major int) error {
 		if major != 17 {
 			t.Fatal(major)
@@ -210,9 +210,9 @@ func TestManagedPostgresCutoverAPIScopeAndTenant(t *testing.T) {
 }
 func TestManagedPostgresCredentialVerifierRejectsEnvelopeDrift(t *testing.T) {
 	env, _, _ := cutoverAPIFixture(t)
-	identity, _ := age.GenerateX25519Identity()
-	sink, _ := apidserver.NewAppSecretCredentialSink((*env.Store()), func() *age.X25519Recipient { return identity.Recipient() }, func() []byte { return []byte("test-key") })
-	(*sink.Identities()) = func() []*age.X25519Identity { return []*age.X25519Identity{identity} }
+	identity, _ := agekey.GenerateClassicIdentity()
+	sink, _ := apidserver.NewAppSecretCredentialSink((*env.Store()), func() *agekey.Recipient { return identity.Recipient() }, func() []byte { return []byte("test-key") })
+	(*sink.Identities()) = func() []*agekey.Identity { return []*agekey.Identity{identity} }
 	calls := 0
 	(*sink.Probe()) = func(_ context.Context, _ string, _ managedpostgres.CredentialAccess, _ int) error {
 		calls++

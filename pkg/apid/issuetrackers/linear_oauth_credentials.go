@@ -7,7 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/issuetracker"
 	"github.com/onebox-faas/faas/pkg/secretbox"
@@ -26,13 +26,13 @@ type LinearOAuthCredential struct {
 	WebhookSecret string
 }
 
-func SealLinearOAuthCredential(recipient *age.X25519Recipient, credential LinearOAuthCredential) ([]byte, error) {
-	return SealLinearOAuthCredentialTo([]*age.X25519Recipient{recipient}, credential)
+func SealLinearOAuthCredential(recipient *agekey.Recipient, credential LinearOAuthCredential) ([]byte, error) {
+	return SealLinearOAuthCredentialTo([]*agekey.Recipient{recipient}, credential)
 }
 
 // SealLinearOAuthCredentialTo is SealLinearOAuthCredential for several
 // recipients (ADR 20261022111812).
-func SealLinearOAuthCredentialTo(recipients []*age.X25519Recipient, credential LinearOAuthCredential) ([]byte, error) {
+func SealLinearOAuthCredentialTo(recipients []*agekey.Recipient, credential LinearOAuthCredential) ([]byte, error) {
 	if len(recipients) == 0 || slices.Contains(recipients, nil) || !validLinearScope(credential.Scope) || !validLinearToken(credential.ClientID) || !validLinearToken(credential.Tokens.AccessToken) || !validLinearToken(credential.Tokens.RefreshToken) || credential.Tokens.ExpiresAt.IsZero() || (credential.WebhookSecret != "" && !issuetracker.ValidLinearWebhookSecret(credential.WebhookSecret)) {
 		return nil, errors.New("invalid scoped Linear OAuth credential")
 	}
@@ -42,7 +42,7 @@ func SealLinearOAuthCredentialTo(recipients []*age.X25519Recipient, credential L
 	}
 	return secretbox.SealBytesTo(recipients, linearOAuthNamespace, raw, 0)
 }
-func OpenLinearOAuthCredential(ids []*age.X25519Identity, expected LinearCredentialScope, sealed []byte) (LinearOAuthCredential, error) {
+func OpenLinearOAuthCredential(ids []*agekey.Identity, expected LinearCredentialScope, sealed []byte) (LinearOAuthCredential, error) {
 	namespace, raw, err := secretbox.OpenBytesMulti(ids, sealed)
 	var c LinearOAuthCredential
 	if err != nil || namespace != linearOAuthNamespace || json.Unmarshal(raw, &c) != nil || c.Scope != expected || !validLinearScope(expected) || !validLinearToken(c.ClientID) || !validLinearToken(c.Tokens.AccessToken) || !validLinearToken(c.Tokens.RefreshToken) || c.Tokens.ExpiresAt.IsZero() || (c.WebhookSecret != "" && !issuetracker.ValidLinearWebhookSecret(c.WebhookSecret)) {
@@ -77,13 +77,13 @@ func LinearOAuthStateHash(nonce string) string {
 	sum := sha256.Sum256([]byte(nonce))
 	return hex.EncodeToString(sum[:])
 }
-func SealLinearOAuthFlow(recipient *age.X25519Recipient, c LinearOAuthFlowSecret) ([]byte, error) {
-	return SealLinearOAuthFlowTo([]*age.X25519Recipient{recipient}, c)
+func SealLinearOAuthFlow(recipient *agekey.Recipient, c LinearOAuthFlowSecret) ([]byte, error) {
+	return SealLinearOAuthFlowTo([]*agekey.Recipient{recipient}, c)
 }
 
 // SealLinearOAuthFlowTo is SealLinearOAuthFlow for several recipients (ADR
 // 20261022111812).
-func SealLinearOAuthFlowTo(recipients []*age.X25519Recipient, c LinearOAuthFlowSecret) ([]byte, error) {
+func SealLinearOAuthFlowTo(recipients []*agekey.Recipient, c LinearOAuthFlowSecret) ([]byte, error) {
 	if len(recipients) == 0 || slices.Contains(recipients, nil) {
 		return nil, errors.New("OAuth sealing unavailable")
 	}
@@ -93,7 +93,7 @@ func SealLinearOAuthFlowTo(recipients []*age.X25519Recipient, c LinearOAuthFlowS
 	}
 	return secretbox.SealBytesTo(recipients, linearOAuthFlowNamespace, raw, 0)
 }
-func OpenLinearOAuthFlow(ids []*age.X25519Identity, row state.LinearOAuthFlow) (LinearOAuthFlowSecret, error) {
+func OpenLinearOAuthFlow(ids []*agekey.Identity, row state.LinearOAuthFlow) (LinearOAuthFlowSecret, error) {
 	ns, raw, err := secretbox.OpenBytesMulti(ids, row.Sealed)
 	var c LinearOAuthFlowSecret
 	if err != nil || ns != linearOAuthFlowNamespace || json.Unmarshal(raw, &c) != nil || c.AppID != row.AppID || c.AccountID != row.AccountID || c.Hash != row.Hash || c.IssueID != row.IssueID || c.ExpectedRevision != row.ExpectedRevision {

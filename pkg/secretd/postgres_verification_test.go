@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
 	"github.com/onebox-faas/faas/pkg/pki"
@@ -66,8 +66,8 @@ func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
 	for _, mode := range []string{"valid", "compute_caller", "unknown_caller", "stale_lease", "changed_target", "other_account", "other_member", "digest", "kid", "ref", "stored_ref", "hash", "fingerprint", "other_bound_account", "corrupt", "audit_failure", "sql_failure", "rotation", "legacy_unbound"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t, 0)
-			runtime, _ := age.GenerateX25519Identity()
-			next, _ := age.GenerateX25519Identity()
+			runtime, _ := agekey.GenerateClassicIdentity()
+			next, _ := agekey.GenerateClassicIdentity()
 			key := []byte(strings.Repeat("k", 32))
 			value := "postgresql://pg-user:synthetic-password@db.example.test/app?sslmode=require"
 			bound := secretbox.Binding{AccountID: "account-1"}
@@ -89,7 +89,7 @@ func TestPostgresCutoverVerificationKeepsRuntimeCustody(t *testing.T) {
 			store := &postgresVerificationStore{fakeStore: f.store, current: true, credential: secretd.PostgresCredential{AccountID: "account-1", AppID: "app-1", Key: "DATABASE_URL", Access: "read_write", ProviderIdentity: "pg-user", Ref: ref, Kid: runtime.Recipient().String(), ValueHash: hash, Ciphertext: cipher, Major: 17}}
 			caller := pki.ApidPostgresVerifierClient
 			calls := 0
-			server := secretd.NewServer(store, []*age.X25519Identity{next, runtime}, 100, nil).WithPeerNode(func(context.Context) (string, error) { return caller, nil })
+			server := secretd.NewServer(store, []*agekey.Identity{next, runtime}, 100, nil).WithPeerNode(func(context.Context) (string, error) { return caller, nil })
 			reg := prometheus.NewRegistry()
 			metrics, err := secretd.NewMetrics(reg)
 			if err != nil {

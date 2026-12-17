@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
 	secretdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/secretd/v1"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	main "github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialdelivery"
@@ -31,8 +31,8 @@ func (c *postgresVerificationClient) VerifyPostgresCutover(_ context.Context, re
 }
 
 func TestCutoverVerifierDelegatesRuntimeKeysAndKeepsFleetCompatibility(t *testing.T) {
-	fleet, _ := age.GenerateX25519Identity()
-	runtime, _ := age.GenerateX25519Identity()
+	fleet, _ := agekey.GenerateClassicIdentity()
+	runtime, _ := agekey.GenerateClassicIdentity()
 	key := []byte(strings.Repeat("k", 32))
 	for _, mode := range []string{"runtime", "fleet", "remote_failure", "corrupt_fleet"} {
 		t.Run(mode, func(t *testing.T) {

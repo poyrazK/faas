@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/mcphosting"
@@ -70,7 +70,7 @@ func testManagedCatalogObserver(t *testing.T, store state.Store) {
 	if _, err := observers.CompleteMCPCatalogObserver(ctx, job, fakeReceipt, "", 30*time.Second); !errors.Is(err, state.ErrMCPCatalogMonitorChanged) {
 		t.Fatal("completed lease replayed")
 	}
-	identity, _ := age.GenerateX25519Identity()
+	identity, _ := agekey.GenerateClassicIdentity()
 	putToken := func(value string) {
 		sealed, err := secretbox.Seal(identity.Recipient(), secretbox.Envelope{"READER_TOKEN": value})
 		if err != nil {
@@ -83,7 +83,7 @@ func testManagedCatalogObserver(t *testing.T, store state.Store) {
 	putToken("FIRST_PRIVATE_TOKEN")
 	tokens := []string{}
 	mu := sync.Mutex{}
-	runner := ObserverRunner{Store: store, Domain: "apps.example.com", Identities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{identity} }, Probe: func(_ context.Context, endpoint, token, version string) ([]byte, error) {
+	runner := ObserverRunner{Store: store, Domain: "apps.example.com", Identities: func(context.Context) []*agekey.Identity { return []*agekey.Identity{identity} }, Probe: func(_ context.Context, endpoint, token, version string) ([]byte, error) {
 		if endpoint != "https://managed-catalog.apps.example.com/mcp" || version != mcphosting.ProtocolVersion {
 			t.Error("wrong app origin or protocol")
 		}

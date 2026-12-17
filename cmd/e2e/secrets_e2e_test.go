@@ -31,8 +31,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -275,7 +274,7 @@ func TestSecretsDeleteNotFound(t *testing.T) {
 // guarantee that the 503 "host age identities not loaded" path
 // doesn't fire on a test that only intended to check the seal.
 func writeTestRecipient(path string) error {
-	id, err := age.GenerateX25519Identity()
+	id, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		return err
 	}

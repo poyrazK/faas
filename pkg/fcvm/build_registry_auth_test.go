@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 )
@@ -38,7 +37,7 @@ func secretsEnvOf(t *testing.T, files []byte) map[string]string {
 
 func TestBuilderSecretsCarryTheRegistryDockerConfig(t *testing.T) {
 	m := newTestManager(&fakeRunner{}, &fakeVMM{})
-	m.SetRegistryIdentities([]*age.X25519Identity{newIdentity(t)})
+	m.SetRegistryIdentities([]*agekey.Identity{newIdentity(t)})
 	runtimeID := newIdentity(t)
 	m.SetHostIdentity(runtimeID)
 	buildSecret := sealEnv(t, runtimeID, secretbox.Envelope{"NPM_TOKEN": "npm"})
@@ -81,7 +80,7 @@ func TestBuilderSecretsCarryTheRegistryDockerConfig(t *testing.T) {
 // identity leaves the builder anonymous rather than failing it.
 func TestRegistryDockerConfigOnlyForBuildersThatCanOpenIt(t *testing.T) {
 	m := newTestManager(&fakeRunner{}, &fakeVMM{})
-	m.SetRegistryIdentities([]*age.X25519Identity{newIdentity(t)})
+	m.SetRegistryIdentities([]*agekey.Identity{newIdentity(t)})
 	creds := []BuildRegistryCredential{{Registry: "ghcr.io", Username: "octo", PasswordSealed: sealRegistryPassword(t, m, registryCredentialNamespace, "gh-pw")}}
 
 	if files, _, err := m.prepareWakeFiles(context.Background(), WakeRequest{BuildRegistryCredentials: creds}); err != nil || len(files) != 0 {

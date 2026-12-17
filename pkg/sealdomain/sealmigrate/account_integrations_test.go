@@ -5,8 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"filippo.io/age"
-
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/productemail"
 	"github.com/onebox-faas/faas/pkg/sealdomain"
@@ -21,7 +20,7 @@ import (
 func TestMigrateAccountIntegrations(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
 	blob := func(namespace, value string) []byte {
-		b, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, namespace, []byte(value), 0)
+		b, err := secretbox.SealBytesTo([]*agekey.Recipient{fleet.Recipient()}, namespace, []byte(value), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +40,7 @@ func TestMigrateAccountIntegrations(t *testing.T) {
 	} {
 		f.put(v)
 	}
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,13 +83,13 @@ func TestMigrateAccountProductEmail(t *testing.T) {
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedProductEmailPause, ID: "s1", Sealed: value("evidence-s1")})
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedProductEmailRecipient, ID: "d1", Sealed: value("evidence-d1")})
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedProductEmailUnsubscribe, ID: "d1", Sealed: value("d1")})
-	other, err := secretbox.SealTo([]*age.X25519Recipient{fleet.Recipient()}, secretbox.Envelope{"MFA_SECRET": "JBSWY3DPEHPK3PXP"})
+	other, err := secretbox.SealTo([]*agekey.Recipient{fleet.Recipient()}, secretbox.Envelope{"MFA_SECRET": "JBSWY3DPEHPK3PXP"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.put(state.AccountSealedValue{Kind: state.AccountSealedProductEmailGrant, ID: "s2", Sealed: other})
 
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +98,10 @@ func TestMigrateAccountProductEmail(t *testing.T) {
 		t.Fatalf("report = %+v, want %+v", report, want)
 	}
 	grant := f.rows[state.AccountSealedProductEmailGrant]["s1"].Sealed
-	if _, err := productemail.Open([]*age.X25519Identity{fleet}, "s1", grant); err == nil {
+	if _, err := productemail.Open([]*agekey.Identity{fleet}, "s1", grant); err == nil {
 		t.Fatal("the fleet identity still opens the re-sealed grant")
 	}
-	if got, err := productemail.Open([]*age.X25519Identity{domain}, "s1", grant); err != nil || got != token {
+	if got, err := productemail.Open([]*agekey.Identity{domain}, "s1", grant); err != nil || got != token {
 		t.Fatalf("re-sealed grant open = %q, %v; want its subscription binding kept", got, err)
 	}
 }
@@ -113,7 +112,7 @@ func TestMigrateAccountProductEmail(t *testing.T) {
 func TestMigrateAccountRealtime(t *testing.T) {
 	domain, fleet := mustIdentity(t), mustIdentity(t)
 	blob := func(namespace, value string) []byte {
-		b, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, namespace, []byte(value), 0)
+		b, err := secretbox.SealBytesTo([]*agekey.Recipient{fleet.Recipient()}, namespace, []byte(value), 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +131,7 @@ func TestMigrateAccountRealtime(t *testing.T) {
 	} {
 		f.put(v)
 	}
-	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*agekey.Identity{fleet})
 	if err != nil {
 		t.Fatal(err)
 	}

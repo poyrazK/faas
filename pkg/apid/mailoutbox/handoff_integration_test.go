@@ -11,14 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"filippo.io/age"
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/migrations"
+	"github.com/onebox-faas/faas/pkg/agekey"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 	"github.com/onebox-faas/faas/pkg/internalmail"
@@ -60,10 +61,17 @@ CREATE TABLE scenario_test_action_policies(app_id uuid PRIMARY KEY REFERENCES ap
 		t.Fatal(err)
 	}
 	addOrgBillingPolicyFixture(t, pool)
-	names, err := fs.Glob(migrations.FS, "*_internal_mail_*.sql")
-	if err != nil {
-		t.Fatal(err)
+	// maild's tables come from the internal mail migrations and the customer
+	// email ones that extend them (ADR-20261209094951), in version order.
+	var names []string
+	for _, pattern := range []string{"*_internal_mail_*.sql", "*_customer_email_*.sql"} {
+		matched, err := fs.Glob(migrations.FS, pattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, matched...)
 	}
+	slices.Sort(names)
 	for _, name := range names {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
@@ -82,7 +90,7 @@ CREATE TABLE scenario_test_action_policies(app_id uuid PRIMARY KEY REFERENCES ap
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity, err := age.GenerateX25519Identity()
+	identity, err := agekey.GenerateClassicIdentity()
 	if err != nil {
 		t.Fatal(err)
 	}
