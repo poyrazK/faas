@@ -15,6 +15,7 @@ import (
 // a package declares and converts to, so the 66 Store-sized interfaces this replaced made this
 // test compile peak at 4.9 GB of heap instead of 1.5 GB (ADR-982).
 type contractTestStore interface {
+	state.APIConsumerQuotaStore
 	state.ExecutionPipelineProgressStore
 	state.ExecutionPipelineCallbackStore
 	state.ExecutionPipelineStore
