@@ -28,7 +28,7 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	// operation arrived after the scan started and belongs to the next scan.
 	if _, err := pool.Exec(ctx, `
 		WITH pending AS (
-		  SELECT gen_random_uuid() AS id, 'work-' || n || '-' || queue AS scope, n, queue
+		  SELECT gen_random_uuid() AS id, 'work-' || n || '-' || replace(queue, '_', '-') AS scope, n, queue
 		  FROM generate_series(0, $4::int + 1) n
 		  CROSS JOIN (VALUES ('progress'), ('restoration'), ('deadline_restoration')) lanes(queue)
 		)
