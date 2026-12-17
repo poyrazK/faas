@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261216213210120_enable_consumer_team_member_webhooks.sql
+-- filename: 20261217095900900_enable_consumer_team_member_webhooks.sql
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';

@@ -1,5 +1,5 @@
 -- migration-compat: expand
--- filename: 20261216192328010_api_consumer_member_admissions.sql
+-- filename: 20261217095900600_api_consumer_member_admissions.sql
 
 -- ADR-20261209184216 §5: a team member's monthly unit cap is admitted
 -- against one counter row per member, locked after the consumer's plan

@@ -145,7 +145,7 @@ Each invite carries a random token (stored hashed, valid
 
 1. Schema (members, plan `max_members`, key and identity `member_id`,
    member usage days), limits, state store with Mem/Pg contract tests.
-   Built: migrations `20261216152912010`–`050`, `api.ConsumerTeam*` in
+   Built: migrations `20261217095900100`–`500`, `api.ConsumerTeam*` in
    `pkg/api/limits.go`, `state.APIConsumerTeamStore`
    (`pkg/state/api_consumer_members.go`). The store creates the owner row
    lazily inside the first invite, retires expired invites before counting
@@ -176,7 +176,7 @@ Each invite carries a random token (stored hashed, valid
    so a redelivery is not counted twice and a failed rollup never fails the
    bill. The plan policy carries the team's active members; a capped
    member is admitted against `api_consumer_member_admissions` (migration
-   `20261216192328010`), locked after the consumer's and route's rows, and
+   `20261217095900600`), locked after the consumer's and route's rows, and
    a denial consumes nothing and crosses no team alert. The plan refusal's
    upgrade link goes only to owners and admins; the member-cap 429 carries
    none. The OAuth join runs inside enrollment: an invite found by the
@@ -205,7 +205,7 @@ Each invite carries a random token (stored hashed, valid
    the member (key join and OAuth join), `consumer.member_removed` in the
    one that removes a joined member; a withdrawn invite sends nothing. The
    source id is the member id, so each fires once per member. Migrations
-   `20261216213210100`–`120` widen the outbox event CHECK in three steps.
+   `20261217095900700`–`900` widen the outbox event CHECK in three steps.
    `consumer.usage_threshold` carries `member_id` for a team member's call
    (not stored on the alert row). Journey `TestConsumerTeams`.
 

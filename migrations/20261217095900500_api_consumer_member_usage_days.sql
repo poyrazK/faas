@@ -1,4 +1,4 @@
--- filename: 20261216152912050_api_consumer_member_usage_days.sql
+-- filename: 20261217095900500_api_consumer_member_usage_days.sql
 -- migration-compat: expand
 -- ADR-20261209184216 §5: per-member daily usage inside a team's shared
 -- pool, kept 400 days. Attribution only; billing stays per consumer.

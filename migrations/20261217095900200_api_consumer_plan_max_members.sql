@@ -1,8 +1,8 @@
--- filename: 20261216152912020_api_consumer_plan_max_members.sql
+-- filename: 20261217095900200_api_consumer_plan_max_members.sql
 -- migration-compat: expand
 -- ADR-20261209184216 §2: the seats a consumer plan allows. 1 is today's
 -- single-user consumer; api.ConsumerTeamMembersMax (100) is the ceiling.
--- The CHECK is validated by 20261216152912030.
+-- The CHECK is validated by 20261217095900300.
 
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
