@@ -256,3 +256,24 @@ scan in front, because native captures compare the mirrors
 invalidate the prime's native snapshot grant. A failed enrollment read also
 keeps the scan in front. On 2026-11-19 none of production's 81 organization
 apps ran under such a standard.
+
+### 2026-12-16 update on staging and scan reuse
+
+For a cached remote layer, imaged can use the storage reader's
+`LocalFileLinker` to pin the opened file in a private staging directory.
+Extraction and hashing only read that link. Replacing or evicting the
+cache entry leaves the staged file intact. When linking is unavailable,
+imaged copies from the same reader.
+
+When the published digest still matches the stored file identity, imaged
+checks existing reuse rules before launching Grype. A miss starts Grype.
+Without a published digest, hashing and Grype still run concurrently.
+The `per-deploy scan stamped` log includes `published_digest` and
+`grype_started`. A nonempty `reused_from` with `grype_started=false`
+means this attempt avoided extraction entirely.
+
+Enforce mode still requires a fresh deployment scan and a second digest
+after the scan. Before handing a completed checkpoint to the scheduler,
+imaged hashes the stored bytes again. For remote layers this final hash
+reads the storage stream directly. A read error or a digest mismatch
+requires a fresh scan before handoff.

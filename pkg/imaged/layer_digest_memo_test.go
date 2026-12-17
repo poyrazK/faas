@@ -2,7 +2,6 @@ package imaged
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -134,7 +133,6 @@ func TestScanArtifactDigestUsesTheRecordedDigestOnlyForTheStoredBytes(t *testing
 	if err := os.WriteFile(other, []byte("other bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	otherDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("other bytes")))
 	for _, tc := range []struct {
 		name   string
 		staged bool
@@ -143,7 +141,7 @@ func TestScanArtifactDigestUsesTheRecordedDigestOnlyForTheStoredBytes(t *testing
 	}{
 		{name: "a copy staged from the node cache", staged: true, scan: func(*storage.LocalStorageBackend) string { return filepath.Dir(other) }, want: "sha256:recorded"},
 		{name: "the local backend's stored file in place", scan: func(be *storage.LocalStorageBackend) string { return localLayerPath(t, be, memoLayerKey) }, want: "sha256:recorded"},
-		{name: "another file read in place", scan: func(*storage.LocalStorageBackend) string { return other }, want: otherDigest},
+		{name: "another file read in place", scan: func(*storage.LocalStorageBackend) string { return other }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			local := newMemoBackend(t)
@@ -154,16 +152,16 @@ func TestScanArtifactDigestUsesTheRecordedDigestOnlyForTheStoredBytes(t *testing
 			putLayer(t, be, memoLayerKey, "layer v1")
 			h := &Handler{layerDigests: &publishedLayerDigests{}}
 			h.layerDigests.record(be, memoLayerKey, "sha256:recorded")
-			got, err := h.scanArtifactDigest(be, memoLayerKey, tc.scan(local))
-			if err != nil || got != tc.want {
-				t.Fatalf("scanArtifactDigest = %q, %v; want %q", got, err, tc.want)
+			got := h.takePublishedScanDigest(be, memoLayerKey, tc.scan(local))
+			if got != tc.want {
+				t.Fatalf("published digest = %q; want %q", got, tc.want)
 			}
 		})
 	}
 
 	h := &Handler{layerDigests: &publishedLayerDigests{}}
-	if got, err := h.scanArtifactDigest(newMemoBackend(t), memoLayerKey, other); err != nil || got != otherDigest {
-		t.Fatalf("without a recorded digest = %q, %v; want the file's hash %q", got, err, otherDigest)
+	if got := h.takePublishedScanDigest(newMemoBackend(t), memoLayerKey, other); got != "" {
+		t.Fatalf("without a recorded digest got %q, want a full hash", got)
 	}
 }
 

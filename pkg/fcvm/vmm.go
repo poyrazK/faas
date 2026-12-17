@@ -60,6 +60,9 @@ import (
 // kernel/base rootfs in (cheap) and link the per-app layer / snapshot files, then
 // reference them by their in-chroot basenames.
 type JailerVMM struct {
+	// At most one capture may add an extra storage writer at a time.
+	overlapSnapshotUpload sync.Mutex
+
 	// sealedPlain keeps decrypted sealed snapshots on this node (slice
 	// 3d-5); nil decrypts each wake into the instance's staging.
 	sealedPlain                   *SealedPlainCache
@@ -4238,45 +4241,18 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	}
 	timer.mark("publish_vmstate")
 
+	upload := snapshotUpload{store: store}
 	if spec.StorageKey != "" && store != nil && !memPublishedLocally {
-		// nolint:forbidigo // memTmpPath is a vmmd-allocated tmp under
-		// os.TempDir(); not a customer-supplied location, so the
-		// openCustomerFile guard does not apply.
-		f, oerr := os.Open(memTmpPath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot mem for publish: %w", oerr)
-		} else {
-			var mem io.Reader = f
-			if base := v.memDeltaBaseFor(spec, diffBytes, memBytes); base != "" {
-				mem = storage.WithMemoryDeltaBase(f, base)
-				if spec.memDeltaUsed != nil {
-					*spec.memDeltaUsed = base
-				}
-			}
-			if perr := store.Put(ctx, spec.StorageKey, mem); perr != nil {
-				_ = f.Close()
-				return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot mem: %w", perr)
-			}
-			_ = f.Close()
-		}
+		upload.memoryPath = memTmpPath
+		upload.memoryBase = v.memDeltaBaseFor(spec, diffBytes, memBytes)
 	}
-	timer.mark("publish_mem")
-
 	if driveKey != "" {
-		// nolint:forbidigo // frozenDrivePath is a vmmd-created immutable clone.
-		f, oerr := os.Open(frozenDrivePath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot private drive for publish: %w", oerr)
-		}
-		if perr := store.Put(ctx, driveKey, storage.WithDriveDeltaBase(f, v.driveBaseKey(l.Instance))); perr != nil {
-			_ = f.Close()
-			return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot private drive: %w", perr)
-		}
-		if cerr := f.Close(); cerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: close snapshot private drive: %w", cerr)
-		}
+		upload.driveKey, upload.drivePath = driveKey, frozenDrivePath
+		upload.driveBase = v.driveBaseKey(l.Instance)
 	}
-	timer.mark("publish_drive")
+	if err := v.publishSnapshotData(ctx, spec, upload, timer); err != nil {
+		return SnapshotInfo{}, err
+	}
 
 	// Logical snapshot lengths are required for Firecracker compatibility,
 	// but they are not the disk footprint of a sparse memory image. Resolve

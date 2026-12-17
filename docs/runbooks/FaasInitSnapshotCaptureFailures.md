@@ -36,6 +36,22 @@ to find `wake.park_failed` and its closed reason, then inspect the same app's
 logs if the reason is `before_checkpoint_failed`. The metric labels deliberately
 contain no app, deployment, instance, or raw error text.
 
+### Check remote publication time
+
+Find the `vmm: snapshot capture timing` entry for the instance in the vmmd
+journal. On an eligible remote init capture, `publish_mem_drive_ms`
+measures elapsed time for the memory and frozen drive uploads running
+together. Compare it with the sum of `publish_mem_ms` and
+`publish_drive_ms` on sequential captures of similar size. VM state
+publishes first and has its own `publish_vmstate_ms` in both cases.
+
+Each VM manager allows one overlapping pair at a time. Other captures
+continue sequentially. Both uploads must finish successfully before the
+worker acknowledges the capture. On failure, the worker cancels the other
+upload and waits for it to stop before removing the capture's objects.
+Check storage errors and the `site=prime` failure rate alongside p95 when
+comparing deployments.
+
 ## Recover
 
 Resolve the vmmd or storage failure shown by the logs. Re-run a failed

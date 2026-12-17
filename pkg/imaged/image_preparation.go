@@ -404,13 +404,9 @@ func (h *Handler) validatePreparedImageScan(ctx context.Context, app state.App, 
 		if err != nil {
 			return err
 		}
-		dir, cleanup, err := h.stageScanExt4(ctx, be, app, dep)
-		if err == nil {
-			defer cleanup()
-			digest, hashErr := digestScanArtifact(dir)
-			if hashErr == nil && digest == result.ArtifactDigest {
-				return nil
-			}
+		digest, hashErr := h.digestStoredScanArtifact(ctx, be, app, dep)
+		if hashErr == nil && digest == result.ArtifactDigest && checkVerifiedScanGate(app.SecurityPolicy, dep, dep.ScanStatus, &result) == nil {
+			return nil
 		}
 	}
 	return h.runDeployScan(ctx, app, dep)
