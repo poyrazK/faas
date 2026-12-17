@@ -75,4 +75,8 @@ Environment=FAAS_SANDBOX_PREVIEW_DOMAIN={{ faas_sandbox_preview_domain | default
 # ADR-20261124075005 amendment 2: admit preset desktop on the shared desktop
 # base; its live view needs the preview domain.
 Environment=FAAS_SANDBOX_DESKTOP_BASE=1
+# ADR-20261124075005 amendment 27: request_help and typed credentials on
+# desktop sessions (group_vars/control_plane/sandbox_presets.yml).
+Environment=FAAS_AGENT_DESKTOP_HELP={{ '1' if (faas_agent_desktop_help | default(false) | bool) else '0' }}
+Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if (faas_agent_desktop_type_secret | default(false) | bool) else '0' }}
 {% endif %}
