@@ -1378,7 +1378,7 @@ const claimAgentDeliveries = `-- name: ClaimAgentDeliveries :many
 UPDATE agent_deliveries SET state='sending', lease_token=$1::text,
   lease_expires_at=now()+make_interval(secs => $2::float8), attempts=attempts+1, updated_at=now()
  WHERE id IN (SELECT d.id FROM agent_deliveries d
-   WHERE d.state IN ('pending','reconciling') AND d.next_attempt_at<=now() AND d.deadline_at>now() AND d.destination<>'email' 
+   WHERE d.state IN ('pending','reconciling') AND d.next_attempt_at<=now() AND d.deadline_at>now() AND d.destination<>'email'
    AND NOT EXISTS (SELECT 1 FROM agent_deliveries o WHERE o.idempotency_key=d.idempotency_key AND o.state='sending')
    ORDER BY d.next_attempt_at, d.id LIMIT $3::integer FOR UPDATE SKIP LOCKED)
  RETURNING id::text AS id,account_id::text AS account_id,run_id::text AS run_id,destination,idempotency_key,
