@@ -15,9 +15,10 @@ available during the pilot so the scanner can resume from its saved boundary
 and the worker can recognize source history that has moved backwards. Each
 bucket can participate in one policy.
 
-The pilot supports objects up to 1 GiB. Copies through 64 MiB use guarded
-signed PUT with a SHA-256 checksum. Larger copies require conditional
-multipart uploads and SHA-256 part checksums on the destination placement.
+The pilot supports objects up to 1 GiB. Copies use guarded signed PUT with
+a SHA-256 checksum up to 64 MiB or the destination's advertised single-PUT
+limit, whichever is lower. Larger copies require conditional multipart
+uploads and SHA-256 part checksums on the destination placement.
 Both placements must return immutable public versions and verified object
 headers, metadata, and tags. The worker uses the destination bucket's
 normal write accounting, defaults, and tracked receipts.
@@ -56,8 +57,10 @@ After enrollment, run the backfill alongside the normal copy worker.
 ```
 
 The scanner reads up to 100 source versions per request and commits each page's
-work and continuation together in PostgreSQL. Restart the same command after an
-interruption. Use `backfill --once` to checkpoint at most one page per invocation.
+work and continuation together in PostgreSQL. If a continuation key's current
+version is absent from the page, the scanner checks that key before advancing.
+Restart the same command after an interruption. Use `backfill --once` to
+checkpoint at most one page per invocation.
 A completed scan can be invoked again to read its status. Pausing the copy
 worker still allows inventory and live writes to queue work.
 
@@ -412,9 +415,9 @@ audit. Preview the repair, then add `--apply` to enqueue it.
 ```
 
 The preview checks that the exact source version is still current and that
-the destination has neither a current object nor a delete marker. For objects
-through 64 MiB the worker uses a create-only signed PUT and rechecks the
-destination after obtaining the tracked upload. Larger repairs require
+the destination has neither a current object nor a delete marker. At or below
+the worker's single-PUT cutoff, it uses a create-only signed PUT and rechecks
+the destination after obtaining the tracked upload. Larger repairs require
 conditional multipart completion with SHA-256 on the destination. The control
 plane checks the destination after taking custody of the key and before
 dispatching completion, including a check for delete markers. Keep the pilot's
@@ -501,9 +504,9 @@ progress. Grafana shows the last completed scrub's bytes and outcomes.
 
 Use a completed scrub's `checksum_mismatch` finding to repair one current
 replica up to 1 GiB. This path uses the pilot's private versioned buckets
-and exclusive destination write access. Objects over 64 MiB require
-conditional multipart completion and SHA-256 part checksums. Preview the exact key before
-adding `--apply`.
+and exclusive destination write access. Objects above the worker's single-PUT
+cutoff require conditional multipart completion and SHA-256 part checksums.
+Preview the exact key before adding `--apply`.
 
 ```sh
 ./s3-bucket-replicator repair --policy POLICY_UUID --scrub-id SCRUB_UUID --key 'OBJECT_KEY'

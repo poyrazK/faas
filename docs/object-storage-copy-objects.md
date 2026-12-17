@@ -104,8 +104,8 @@ source changes or competing destination writes as conflicts. A successful
 copy is read back to verify its bytes, headers, custom metadata, and tags.
 Placements must expose those metadata fields through the API. Large objects
 require conditional multipart support on the destination. Allow space for
-one staged object in `--scratch` and one temporary multipart part in `--state`.
-Use `--max-staging-bytes` to set the per-object scratch budget.
+one staged object in `--scratch`. Multipart uploads read directly from that
+staged object. Use `--max-staging-bytes` to set the per-object scratch budget.
 
 To resume on another worker, keep the reviewed plan and the entire private
 `--state` directory, then repeat apply with `--resume`. The state includes

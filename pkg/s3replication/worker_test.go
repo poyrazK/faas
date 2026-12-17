@@ -90,6 +90,8 @@ func replicationTestFixture(t *testing.T, pool *pgxpool.Pool) (*pgxpool.Pool, st
 		"20261217094921280_object_replication_source_audit_windows.sql",
 		"20261217094921290_object_replication_source_audit_evidence.sql",
 		"20261217094921300_object_replication_source_open_gaps.sql",
+		"20261217094921310_object_replication_advertised_put_limit.sql",
+		"20261217094921311_object_replication_advertised_put_limit_validate.sql",
 	} {
 		migration, err := os.ReadFile("../../migrations/" + file)
 		if err != nil {
@@ -220,6 +222,11 @@ func (f *fixturePlacement) serveVersion(w http.ResponseWriter, r *http.Request, 
 }
 
 func (f *fixturePlacement) BaseURL() string { return f.policy.APIBase }
+
+func (f *fixturePlacement) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
+	return api.ObjectBucketList{Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: singlePutLimit}, nil
+}
+
 func (f *fixturePlacement) GetObjectBucketVersioning(context.Context, string, string) (api.ObjectBucketVersioning, error) {
 	return api.ObjectBucketVersioning{State: "ready", DesiredStatus: "Enabled", ObservedStatus: "Enabled"}, nil
 }

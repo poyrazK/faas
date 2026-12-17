@@ -19,6 +19,9 @@ func (f backfillListing) ListObjectBucketVersions(
 	ctx context.Context, app, bucket string, req api.ObjectVersionListRequest,
 ) (api.ObjectVersionList, error) {
 	if req.Limit != backfillPageSize {
+		if req.Limit == 1 && req.Prefix != "docs/file" {
+			return api.ObjectVersionList{}, nil
+		}
 		return f.fixturePlacement.ListObjectBucketVersions(ctx, app, bucket, req)
 	}
 	if app != f.policy.App || bucket != f.policy.SourceBucket || req.Prefix != f.policy.Prefix || req.Delimiter != "" {
@@ -259,5 +262,47 @@ func TestBackfillCopiesPreEnrollmentObject(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.puts != 1 || !bytes.Equal(f.dst[f.dstHead].data, baseline.data) {
 		t.Fatal("the destination did not receive the existing source bytes")
+	}
+}
+
+func TestBackfillQueuesCurrentVersionOmittedAtContinuation(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	f := newFixturePlacement(t, pool, policy, account, app)
+	baseline := f.publish(ctx, t, "before-enrollment-at-boundary", true)
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+
+	client := backfillListing{f, func(req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+		switch {
+		case req.KeyMarker == "":
+			return api.ObjectVersionList{
+				Items:         []api.ObjectVersion{{Key: "docs/earlier", IsLatest: true, DeleteMarker: true, VersionID: uuid.NewString()}},
+				NextKeyMarker: "docs/file", NextVersionIDMarker: baseline.version.ID,
+			}, nil
+		case req.KeyMarker == "docs/file" && req.VersionIDMarker == baseline.version.ID:
+			return api.ObjectVersionList{Items: []api.ObjectVersion{
+				{Key: "docs/file", VersionID: uuid.NewString(), ETag: `"previous"`, SizeBytes: 8},
+			}}, nil
+		default:
+			return api.ObjectVersionList{}, errors.New("unexpected backfill cursor")
+		}
+	}}
+	runner := BackfillRunner{Store: store, Placement: APIPlacement{Client: client}}
+	for i := range 2 {
+		if done, err := runner.RunPage(ctx, policy.ID); err != nil || done != (i == 1) {
+			t.Fatalf("backfill page %d: done=%t, %v", i, done, err)
+		}
+	}
+	var queued int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2",
+		policy.ID, baseline.version.ID).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("backfill queued %d copies of the current continuation version: %v", queued, err)
+	}
+	status, err := store.backfillStatus(ctx, policy.ID)
+	if err != nil || status == nil || status.EnumerationCompletedAt == nil || status.Pages != 2 || status.Pending != 1 {
+		t.Fatalf("continuation work was not tracked in the completed backfill: %+v, %v", status, err)
 	}
 }

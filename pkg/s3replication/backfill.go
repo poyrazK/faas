@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -20,10 +21,11 @@ type BackfillRunner struct {
 }
 
 type backfillScan struct {
-	policy Policy
-	cursor sourceVersionCursor
-	pages  int64
-	done   bool
+	policy          Policy
+	cursor          sourceVersionCursor
+	pages           int64
+	done            bool
+	boundaryTracked bool
 }
 
 // RunPage enumerates and checkpoints at most one page. It returns true once
@@ -48,6 +50,24 @@ func (r BackfillRunner) RunPage(ctx context.Context, policyID string) (bool, err
 	if err != nil {
 		return false, err
 	}
+	// A provider may return the continuation version separately from its
+	// entries. Resolve that key before advancing past its remaining history.
+	if scan.cursor.key != "" && !scan.boundaryTracked && !slices.ContainsFunc(page.Items, func(item api.ObjectVersion) bool {
+		return item.Key == scan.cursor.key && item.IsLatest
+	}) {
+		item, err := r.Placement.currentVersion(ctx, scan.policy.App, scan.policy.SourceBucket, scan.cursor.key)
+		if err != nil {
+			return false, fmt.Errorf("check backfill continuation key %q: %w", scan.cursor.key, err)
+		}
+		if immutableID(item.VersionID) && !item.DeleteMarker {
+			if item.SizeBytes < 0 || item.SizeBytes > api.MaxObjectUploadBytes {
+				return false, errors.New("invalid current size at the backfill continuation key")
+			}
+			batch.items = append(batch.items, sourceVersionCandidate{
+				Key: item.Key, Version: item.VersionID, ETag: item.ETag, Size: item.SizeBytes,
+			})
+		}
+	}
 	saved, err := r.Store.commitBackfillPage(ctx, scan, batch)
 	return saved && batch.next.key == "", err
 }
@@ -64,6 +84,7 @@ func readBackfill(ctx context.Context, db backfilldb.DBTX, policyID string) (bac
 		policy: Policy{ID: policyID, APIBase: row.ApiBase, App: row.Slug, Prefix: row.Prefix,
 			SourceBucket: row.SourceBucket, TargetBucket: row.TargetBucket},
 		cursor: sourceVersionCursor{row.KeyMarker, row.VersionMarker}, pages: row.Pages, done: row.Done,
+		boundaryTracked: row.BoundaryTracked,
 	}, nil
 }
 

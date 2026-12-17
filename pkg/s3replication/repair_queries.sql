@@ -78,6 +78,7 @@ RETURNING r.id::text AS id, r.object_key, r.source_version_id::text AS source_ve
     coalesce(r.corruption_target_etag,'')::text AS corruption_target_etag,
     coalesce(r.upload_id::text,'')::text AS upload_id, r.payload_proof,
     coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint)::jsonb AS multipart_checkpoint,
+    (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)::boolean AS is_multipart,
     r.attempts, r.confirmed_failures, r.error_code, r.retry_streak;
 
 -- name: SaveReplicationRepairAttempt :execrows
@@ -117,12 +118,18 @@ ON CONFLICT DO NOTHING;
 
 -- name: SaveReplicationRepairMultipartProgress :execrows
 UPDATE object_replication_repairs r SET
-    multipart_checkpoint=CASE WHEN r.multipart_size_bytes IS NOT NULL THEN sqlc.arg(checkpoint)::jsonb END,
-    multipart_corruption_checkpoint=CASE WHEN r.multipart_corruption_size_bytes IS NOT NULL THEN sqlc.arg(checkpoint)::jsonb END
+    size_bytes=0, available_at='infinity'::timestamptz,
+    multipart_size_bytes=CASE WHEN r.scrub_id IS NULL THEN coalesce(r.multipart_size_bytes,r.size_bytes) END,
+    multipart_available_at=CASE WHEN r.scrub_id IS NULL THEN coalesce(r.multipart_available_at,r.available_at) END,
+    multipart_checkpoint=CASE WHEN r.scrub_id IS NULL THEN sqlc.arg(checkpoint)::jsonb END,
+    corruption_available_at=CASE WHEN r.scrub_id IS NOT NULL THEN 'infinity'::timestamptz END,
+    multipart_corruption_size_bytes=CASE WHEN r.scrub_id IS NOT NULL THEN coalesce(r.multipart_corruption_size_bytes,r.size_bytes) END,
+    multipart_corruption_available_at=CASE WHEN r.scrub_id IS NOT NULL THEN coalesce(r.multipart_corruption_available_at,r.corruption_available_at) END,
+    multipart_corruption_checkpoint=CASE WHEN r.scrub_id IS NOT NULL THEN sqlc.arg(checkpoint)::jsonb END
 FROM object_replication_policies p
 WHERE r.id=sqlc.arg(id)::text::uuid AND r.policy_id=p.id AND p.id=sqlc.arg(policy_id)::text::uuid AND p.enabled
   AND p.lease_token=sqlc.arg(token)::text::uuid AND p.lease_until>now() AND r.state='pending'
-  AND (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)
+  AND coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes)>0
   AND r.upload_id IS NOT DISTINCT FROM NULLIF(sqlc.arg(upload_id)::text,'')::uuid
   AND ((coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint) IS NULL) = (sqlc.arg(upload_id)::text=''));
 

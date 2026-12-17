@@ -48,7 +48,7 @@ RETURNING p.api_base, a.slug, p.source_bucket_id::text, p.target_bucket_id::text
 	if err != nil {
 		return nil, err
 	}
-	if w.Size > singlePutLimit || w.Multipart != nil {
+	if w.plannedMultipart() {
 		if _, err := tx.Exec(ctx, `
 UPDATE object_replication_policies SET lease_until=now()+make_interval(secs=>$3)
 WHERE id=$1::uuid AND lease_token=$2::uuid`, w.ID, w.Token, multipartLeaseDuration.Seconds()); err != nil {
@@ -65,12 +65,23 @@ FROM object_replication_heads WHERE policy_id=$1::uuid AND object_key=$2`, polic
 	return &w, tx.Commit(ctx)
 }
 
+func (s Store) ExtendMultipartLease(ctx context.Context, w Work) error {
+	tag, err := s.Pool.Exec(ctx, `
+UPDATE object_replication_policies SET lease_until=clock_timestamp()+make_interval(secs=>$3)
+WHERE id=$1::uuid AND lease_token=$2::uuid AND enabled AND lease_until>clock_timestamp()`,
+		w.ID, w.Token, multipartLeaseDuration.Seconds())
+	if err == nil && tag.RowsAffected() != 1 {
+		return ErrLeaseLost
+	}
+	return err
+}
+
 func claimReplicationItem(ctx context.Context, tx pgx.Tx, w *Work) error {
 	q := workdb.New()
 	repair, err := q.ClaimReplicationRepair(ctx, tx, w.ID)
 	switch {
 	case err == nil:
-		w.Repair = &RepairIdentity{ID: repair.ID, MissingTargetVersion: repair.MissingTargetVersion}
+		w.Repair = &RepairIdentity{ID: repair.ID, MissingTargetVersion: repair.MissingTargetVersion, Multipart: repair.IsMultipart}
 		if repair.CorruptionDigest != "" {
 			w.Repair.Corruption = &CorruptionRepairIdentity{
 				TargetETag: repair.CorruptionTargetEtag, SHA256: repair.CorruptionDigest,

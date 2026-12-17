@@ -1,7 +1,11 @@
 -- name: ReadBackfill :one
 SELECT p.api_base, a.slug, p.source_bucket_id::text AS source_bucket, p.target_bucket_id::text AS target_bucket, p.prefix,
        coalesce(b.key_marker,'')::text AS key_marker, coalesce(b.version_marker,'')::text AS version_marker,
-       coalesce(b.pages,0)::bigint AS pages, (b.completed_at IS NOT NULL)::boolean AS done
+       coalesce(b.pages,0)::bigint AS pages, (b.completed_at IS NOT NULL)::boolean AS done,
+       EXISTS (
+           SELECT 1 FROM object_replication_backfill_items i
+           WHERE i.policy_id=p.id AND i.source_version_id=NULLIF(NULLIF(b.version_marker,''),'null')::uuid
+       )::boolean AS boundary_tracked
 FROM object_replication_policies p
 JOIN apps a ON a.id=p.app_id AND a.account_id=p.account_id AND a.status<>'deleted'
 JOIN object_buckets src ON src.id=p.source_bucket_id AND src.account_id=p.account_id AND src.app_id=p.app_id

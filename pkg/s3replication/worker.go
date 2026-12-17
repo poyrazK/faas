@@ -20,13 +20,7 @@ func (w Worker) RunOnce(ctx context.Context, policyID string) (bool, error) {
 	if err != nil || work == nil {
 		return false, err
 	}
-	deadline := transferDeadline
-	if work.Size > singlePutLimit || work.Multipart != nil {
-		deadline = multipartDeadline
-	}
-	transferCtx, cancel := context.WithTimeout(ctx, deadline)
-	outcome := w.process(transferCtx, *work)
-	cancel()
+	outcome := w.transfer(ctx, *work)
 	scheduleRetry(*work, &outcome)
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finishCancel()
@@ -35,7 +29,32 @@ func (w Worker) RunOnce(ctx context.Context, policyID string) (bool, error) {
 
 func blocked(code string) Outcome { return Outcome{State: "blocked", Code: code} }
 
-func (w Worker) process(ctx context.Context, work Work) Outcome {
+func (w Worker) transfer(ctx context.Context, work Work) Outcome {
+	multipart := work.plannedMultipart()
+	if !multipart && work.UploadID == "" && !work.DeleteMarker && work.Size > 0 {
+		preflight, cancel := context.WithTimeout(ctx, transferPreflightTimeout)
+		defer cancel()
+		limit, err := w.Placement.SinglePutLimit(preflight, work.Policy)
+		if err != nil {
+			return retry("placement_unavailable")
+		}
+		multipart = work.Size > limit
+		if multipart {
+			if err := w.Store.ExtendMultipartLease(preflight, work); err != nil {
+				return retry("checkpoint_unavailable")
+			}
+		}
+	}
+	deadline := transferDeadline
+	if multipart {
+		deadline = multipartDeadline
+	}
+	transfer, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	return w.process(transfer, work, multipart)
+}
+
+func (w Worker) process(ctx context.Context, work Work, multipart bool) Outcome {
 	if err := w.Placement.CheckVersioning(ctx, work.Policy); err != nil {
 		return retry("placement_unavailable")
 	}
@@ -52,7 +71,7 @@ func (w Worker) process(ctx context.Context, work Work) Outcome {
 			return blocked("repair_head_changed")
 		}
 		if work.DeleteMarker || work.Size < 0 || work.Size > MaxPilotObjectBytes ||
-			(work.Multipart != nil && work.Size <= singlePutLimit) ||
+			(work.Multipart != nil && work.Size == 0) ||
 			(work.UploadID != "" && work.Proof.SHA256 != corruption.SHA256) ||
 			(work.Multipart != nil && work.Multipart.Preparing != nil && work.Multipart.Preparing.SHA256 != corruption.SHA256) {
 			return blocked("invalid_corruption_repair_proof")
@@ -126,7 +145,7 @@ func (w Worker) process(ctx context.Context, work Work) Outcome {
 	if outcome := w.checkTarget(ctx, work); outcome.State != "" {
 		return outcome
 	}
-	if work.Size > singlePutLimit {
+	if multipart {
 		work.Multipart = &MultipartCheckpoint{Preparing: &staged.Proof}
 		if err := w.Store.SaveMultipartProgress(ctx, work); err != nil {
 			return retry("checkpoint_unavailable")

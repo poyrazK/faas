@@ -75,7 +75,7 @@ func partETag(n int32) string { return fmt.Sprintf(`"part-%d"`, n) }
 
 func (m *multipartFixture) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
 	return api.ObjectBucketList{
-		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, Items: []api.ObjectBucket{
+		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: MaxPilotObjectBytes, Items: []api.ObjectBucket{
 			{ID: m.policy.TargetBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true},
 		},
 	}, nil
@@ -423,5 +423,112 @@ func TestMultipartUnsupportedRecoversPreviouslyAdmittedSession(t *testing.T) {
 	}
 	if id != fixture.session.ID || state != "pending" || code != "multipart_session_pending" || fixture.creates != 1 {
 		t.Fatalf("durable session was lost or replaced: id=%s state=%s code=%s creates=%d", id, state, code, fixture.creates)
+	}
+}
+
+type limitedSinglePutFixture struct {
+	*multipartFixture
+	limit int64
+}
+
+func (f *limitedSinglePutFixture) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	catalog, err := f.multipartFixture.ListObjectBuckets(ctx, app)
+	catalog.MaxSinglePutBytes = f.limit
+	return catalog, err
+}
+
+func (f *limitedSinglePutFixture) SignBucketObject(ctx context.Context, app, bucket string, req api.ObjectSignRequest) (api.ObjectSignedRequest, error) {
+	if req.Method == http.MethodPut && req.SizeBytes != nil && *req.SizeBytes > f.limit {
+		f.t.Errorf("worker requested a signed PUT of %d bytes against a %d byte limit", *req.SizeBytes, f.limit)
+		return api.ObjectSignedRequest{}, &api.APIError{Problem: api.Problem{Status: http.StatusBadRequest}}
+	}
+	return f.multipartFixture.SignBucketObject(ctx, app, bucket, req)
+}
+
+func TestReplicationUsesMultipartBelowPreferredPUTLimit(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	const key = "docs/file"
+	const limit = 16 << 20
+	f := newFixturePlacement(t, pool, policy, account, app)
+	m := newMultipartFixture(t, f)
+	client := &limitedSinglePutFixture{multipartFixture: m, limit: limit}
+	placement := APIPlacement{Client: client, ScratchDir: t.TempDir()}
+	worker := Worker{Store: store, Placement: placement}
+	m.dropAcks = false
+	payload := bytes.Repeat([]byte{'x'}, limit+1)
+	f.publishBytes(ctx, t, "above-advertised-limit", true, payload)
+	runRepairTestWorker(t, worker, policy.ID)
+
+	original := m.session
+	if original.State != "completed" || original.SizeBytes != int64(len(payload)) {
+		t.Fatalf("worker did not complete the initial multipart copy: %+v", original)
+	}
+	delete(f.dst, original.VersionID)
+	f.dstHead = ""
+	m.session, m.dropAcks = api.ObjectMultipartUpload{}, true
+	m.parts, m.partPuts = map[int32][]byte{}, map[int32]int{}
+
+	repair := RepairRunner{Store: store, Placement: placement}
+	req := RepairRequest{PolicyID: policy.ID, AuditID: completedMissingAudit(t, store, placement, policy.ID), Key: key}
+	job, err := repair.Plan(ctx, req, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	var size int64
+	var prepared bool
+	if err := pool.QueryRow(ctx, `
+SELECT multipart_size_bytes, multipart_checkpoint ? 'preparing'
+FROM object_replication_repairs WHERE id=$1 AND available_at='infinity'::timestamptz`, job.ID).Scan(&size, &prepared); err != nil || size != int64(len(payload)) || !prepared {
+		t.Fatalf("small repair lost its multipart preparation: size=%d prepared=%t %v", size, prepared, err)
+	}
+	// Resume an already reserved upload even when the current catalog would
+	// allow a single PUT for a fresh job.
+	client.limit, m.dropAcks = singlePutLimit, false
+	mustExec(t, pool, "UPDATE object_replication_repairs SET multipart_available_at=now() WHERE id=$1", job.ID)
+	runRepairTestWorker(t, worker, policy.ID)
+	repaired, err := repair.Plan(ctx, req, false)
+	if err != nil || repaired.State != "completed" || repaired.TargetVersion == original.VersionID ||
+		m.creates != 2 || !bytes.Equal(f.dst[repaired.TargetVersion].data, payload) {
+		t.Fatalf("multipart repair did not resume its saved upload: %+v, sessions=%d, %v", repaired, m.creates, err)
+	}
+
+	damaged := f.dst[repaired.TargetVersion]
+	damaged.data[0] ^= 1
+	m.session = api.ObjectMultipartUpload{}
+	m.parts, m.partPuts = map[int32][]byte{}, map[int32]int{}
+	m.ifMatch, client.limit = damaged.version.ETag, limit
+	mustExec(t, pool, "INSERT INTO object_version_references(id,bucket_id,object_key,native_version_id,versions_observed) VALUES($1,$2,$3,$4,true)",
+		damaged.version.ID, policy.TargetBucket, key, "native-damaged")
+	scrub := ScrubRunner{Store: store, Placement: placement}
+	scrubID, err := scrub.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scrub.RunBatch(ctx, policy.ID, scrubID, int64(len(payload))+1); err != nil {
+		t.Fatal(err)
+	}
+	corruption := CorruptionRepairRequest{PolicyID: policy.ID, ScrubID: scrubID, Key: key}
+	job, err = repair.PlanCorruption(ctx, corruption, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	repaired, err = repair.PlanCorruption(ctx, corruption, false)
+	if err != nil || repaired.State != "completed" || m.creates != 3 ||
+		!bytes.Equal(f.dst[repaired.TargetVersion].data, payload) || f.dst[damaged.version.ID].data[0] == payload[0] {
+		t.Fatalf("small corruption repair did not complete through multipart and retain the old version: %+v, %v", repaired, err)
+	}
+	var nativeVersion string
+	if err := pool.QueryRow(ctx, `
+SELECT r.multipart_corruption_size_bytes,g.expected_native_version_id
+FROM object_replication_repairs r JOIN object_replication_multipart_guards g ON g.upload_id=r.upload_id
+WHERE r.id=$1`, job.ID).Scan(&size, &nativeVersion); err != nil || size != int64(len(payload)) || nativeVersion != "native-damaged" {
+		t.Fatalf("small corruption repair lost its guarded journal: size=%d native=%q %v", size, nativeVersion, err)
 	}
 }

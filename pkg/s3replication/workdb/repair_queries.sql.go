@@ -129,6 +129,7 @@ RETURNING r.id::text AS id, r.object_key, r.source_version_id::text AS source_ve
     coalesce(r.corruption_target_etag,'')::text AS corruption_target_etag,
     coalesce(r.upload_id::text,'')::text AS upload_id, r.payload_proof,
     coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint)::jsonb AS multipart_checkpoint,
+    (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)::boolean AS is_multipart,
     r.attempts, r.confirmed_failures, r.error_code, r.retry_streak
 `
 
@@ -144,6 +145,7 @@ type ClaimReplicationRepairRow struct {
 	UploadID             string
 	PayloadProof         []byte
 	MultipartCheckpoint  []byte
+	IsMultipart          bool
 	Attempts             int32
 	ConfirmedFailures    int32
 	ErrorCode            string
@@ -165,6 +167,7 @@ func (q *Queries) ClaimReplicationRepair(ctx context.Context, db DBTX, policyID 
 		&i.UploadID,
 		&i.PayloadProof,
 		&i.MultipartCheckpoint,
+		&i.IsMultipart,
 		&i.Attempts,
 		&i.ConfirmedFailures,
 		&i.ErrorCode,
@@ -1224,12 +1227,18 @@ func (q *Queries) SaveReplicationRepairAttempt(ctx context.Context, db DBTX, arg
 
 const saveReplicationRepairMultipartProgress = `-- name: SaveReplicationRepairMultipartProgress :execrows
 UPDATE object_replication_repairs r SET
-    multipart_checkpoint=CASE WHEN r.multipart_size_bytes IS NOT NULL THEN $1::jsonb END,
-    multipart_corruption_checkpoint=CASE WHEN r.multipart_corruption_size_bytes IS NOT NULL THEN $1::jsonb END
+    size_bytes=0, available_at='infinity'::timestamptz,
+    multipart_size_bytes=CASE WHEN r.scrub_id IS NULL THEN coalesce(r.multipart_size_bytes,r.size_bytes) END,
+    multipart_available_at=CASE WHEN r.scrub_id IS NULL THEN coalesce(r.multipart_available_at,r.available_at) END,
+    multipart_checkpoint=CASE WHEN r.scrub_id IS NULL THEN $1::jsonb END,
+    corruption_available_at=CASE WHEN r.scrub_id IS NOT NULL THEN 'infinity'::timestamptz END,
+    multipart_corruption_size_bytes=CASE WHEN r.scrub_id IS NOT NULL THEN coalesce(r.multipart_corruption_size_bytes,r.size_bytes) END,
+    multipart_corruption_available_at=CASE WHEN r.scrub_id IS NOT NULL THEN coalesce(r.multipart_corruption_available_at,r.corruption_available_at) END,
+    multipart_corruption_checkpoint=CASE WHEN r.scrub_id IS NOT NULL THEN $1::jsonb END
 FROM object_replication_policies p
 WHERE r.id=$2::text::uuid AND r.policy_id=p.id AND p.id=$3::text::uuid AND p.enabled
   AND p.lease_token=$4::text::uuid AND p.lease_until>now() AND r.state='pending'
-  AND (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)
+  AND coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes)>0
   AND r.upload_id IS NOT DISTINCT FROM NULLIF($5::text,'')::uuid
   AND ((coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint) IS NULL) = ($5::text=''))
 `

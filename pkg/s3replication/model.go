@@ -20,6 +20,7 @@ const MaxPilotObjectBytes = 1 << 30
 const singlePutLimit = 64 << 20
 const leaseDuration = 2 * time.Minute
 const transferDeadline = 75 * time.Second
+const transferPreflightTimeout = 10 * time.Second
 const multipartLeaseDuration = 12 * time.Minute
 const multipartDeadline = 10 * time.Minute
 
@@ -88,10 +89,15 @@ type Work struct {
 	Repair                             *RepairIdentity
 }
 
+func (w Work) plannedMultipart() bool {
+	return w.Multipart != nil || w.Size > singlePutLimit || (w.Repair != nil && w.Repair.Multipart)
+}
+
 type RepairIdentity struct {
 	ID                   string
 	MissingTargetVersion string
 	Corruption           *CorruptionRepairIdentity
+	Multipart            bool
 }
 
 type CorruptionRepairIdentity struct {
@@ -127,6 +133,7 @@ type Outcome struct {
 
 type Repository interface {
 	Claim(context.Context, string) (*Work, error)
+	ExtendMultipartLease(context.Context, Work) error
 	SaveAttempt(context.Context, Work, string, Proof) error
 	SaveDeleteAttempt(context.Context, Work, string) error
 	SaveMultipartProgress(context.Context, Work) error
@@ -154,6 +161,7 @@ type StagedPayload struct {
 
 type Placement interface {
 	CheckVersioning(context.Context, Policy) error
+	SinglePutLimit(context.Context, Policy) (int64, error)
 	Current(context.Context, string, string, string) (Version, error)
 	HasVersion(context.Context, string, string, string, string, bool) (bool, error)
 	DeleteMarker(context.Context, Work) (api.ObjectDeletion, error)

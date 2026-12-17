@@ -200,7 +200,7 @@ func (w Worker) checkMultipartSource(ctx context.Context, work Work) Outcome {
 func matchesMultipart(w Work, u api.ObjectMultipartUpload) bool {
 	p := w.Proof
 	if !immutableID(u.ID) || u.ID != w.UploadID || u.Key != w.Key || u.SizeBytes != w.Size ||
-		w.Size <= singlePutLimit || w.Size > MaxPilotObjectBytes || u.PartSizeBytes != w.Multipart.PartSize ||
+		w.Size <= 0 || w.Size > MaxPilotObjectBytes || u.PartSizeBytes != w.Multipart.PartSize ||
 		u.PartSizeBytes < api.MinMultipartPartBytes || u.PartSizeBytes > api.MaxObjectSinglePutBytes ||
 		u.PartCount < 1 || u.PartCount > api.MaxMultipartParts || int64(u.PartCount) != (w.Size-1)/u.PartSizeBytes+1 ||
 		w.Multipart.Preparing != nil || u.ResumeFingerprint != multipartFingerprint(w, p) || u.ChecksumAlgorithm != "SHA256" {

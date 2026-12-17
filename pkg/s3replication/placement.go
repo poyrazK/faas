@@ -51,6 +51,20 @@ func (p APIPlacement) CheckVersioning(ctx context.Context, policy Policy) error 
 	return nil
 }
 
+func (p APIPlacement) SinglePutLimit(ctx context.Context, policy Policy) (int64, error) {
+	if p.Client.BaseURL() != policy.APIBase {
+		return 0, errors.New("worker API endpoint differs from the enrolled endpoint")
+	}
+	catalog, err := p.Client.ListObjectBuckets(ctx, policy.App)
+	if err != nil {
+		return 0, err
+	}
+	if catalog.MaxSinglePutBytes <= 0 {
+		return 0, errors.New("placement did not report its single PUT limit")
+	}
+	return catalog.MaxSinglePutBytes, nil
+}
+
 func (p APIPlacement) CheckAuditTarget(ctx context.Context, policy Policy) error {
 	if p.Client.BaseURL() != policy.APIBase {
 		return errors.New("audit API endpoint differs from the enrolled endpoint")
@@ -70,26 +84,31 @@ func (p APIPlacement) checkVersionedBucket(ctx context.Context, app, bucket stri
 }
 
 func (p APIPlacement) Current(ctx context.Context, app, bucket, key string) (Version, error) {
+	item, err := p.currentVersion(ctx, app, bucket, key)
+	return Version{ID: item.VersionID, ETag: item.ETag, Deleted: item.DeleteMarker}, err
+}
+
+func (p APIPlacement) currentVersion(ctx context.Context, app, bucket, key string) (api.ObjectVersion, error) {
 	page, err := p.Client.ListObjectBucketVersions(ctx, app, bucket, api.ObjectVersionListRequest{Prefix: key, Limit: 1})
 	if err != nil {
-		return Version{}, err
+		return api.ObjectVersion{}, err
 	}
 	if len(page.CommonPrefixes) != 0 || len(page.Items) > 1 ||
 		len(page.Items) == 0 && (page.NextKeyMarker != "" || page.NextVersionIDMarker != "") {
-		return Version{}, errors.New("invalid current version listing")
+		return api.ObjectVersion{}, errors.New("invalid current version listing")
 	}
 	if len(page.Items) == 0 {
-		return Version{}, nil
+		return api.ObjectVersion{}, nil
 	}
 	item := page.Items[0]
 	if !strings.HasPrefix(item.Key, key) || !item.IsLatest ||
 		!immutableID(item.VersionID) && item.VersionID != "null" || !item.DeleteMarker && !validETag(item.ETag) {
-		return Version{}, errors.New("invalid current version identity")
+		return api.ObjectVersion{}, errors.New("invalid current version identity")
 	}
 	if item.Key != key {
-		return Version{}, nil
+		return api.ObjectVersion{}, nil
 	}
-	return Version{ID: item.VersionID, ETag: item.ETag, Deleted: item.DeleteMarker}, nil
+	return item, nil
 }
 
 func (p APIPlacement) HasVersion(ctx context.Context, app, bucket, key, version string, marker bool) (bool, error) {
