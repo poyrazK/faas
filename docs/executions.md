@@ -544,7 +544,7 @@ there is no separate price.
 **Output retention.** Source and input are erased as soon as a run finishes.
 The result, stdout, stderr and inline artifacts are kept for your plan's log
 window (the table above, the same window as job logs) and then cleared. After
-that, `gregale runs get` still shows the run, its status, failure and usage,
+that, `gregale sandbox get` still shows the run, its status, failure and usage,
 but its output is empty and `output_expired_at` says when it was cleared. Copy anything you need to keep before the window
 ends, for example with `--output-dir` or by storing artifacts.
 
