@@ -7,7 +7,7 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE agent_inbox_calls ADD COLUMN IF NOT EXISTS answered_at timestamptz;
 
 -- +goose StatementBegin
-CREATE VIEW agent_inbox_pending_callbacks AS
+CREATE OR REPLACE VIEW agent_inbox_pending_callbacks AS
 SELECT endpoint_id,thread_id,tool_call_id,'gregale_run'::text AS operation
   FROM agent_run_callbacks WHERE delivered_at IS NULL
 UNION ALL
