@@ -881,12 +881,13 @@ gregale release rollback --app my-api --from-comparison COMPARISON_ID
 
 List production rollback targets, health evidence, protection and blockers
 
-`gregale rollback targets [<slug>] [--app <SLUG>] [--before-revision <N>] [--json]`
+`gregale rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--before-revision <N>` | cursor from the previous page of targets |  |
+| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
+| `--before-revision <N>` | list targets older than this revision |  |
 | `--json` | machine-readable output |  |
 
 Examples:
@@ -2043,12 +2044,13 @@ With --operation UUID in place of a switch ID, it reads a rollback operation, as
 
 List production rollback targets, health evidence, protection and blockers
 
-`gregale release rollback targets [<slug>] [--app <SLUG>] [--before-revision <N>] [--json]`
+`gregale release rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--before-revision <N>` | cursor from the previous page of targets |  |
+| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
+| `--before-revision <N>` | list targets older than this revision |  |
 | `--json` | machine-readable output |  |
 
 Examples:

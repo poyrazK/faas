@@ -26,7 +26,9 @@ class AppRollbackTargets:
     targets: list[AppRollbackTarget]
     last_healthy_deployment_id: UUID | Unset = UNSET
     next_before_revision: int | Unset = UNSET
-    """Cursor for the next page of rollback candidates. Omitted when the list is exhausted."""
+    """Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target."""
+    next_cursor: str | Unset = UNSET
+    """Continuation token for the next page of rollback targets. Omitted when the list is exhausted."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,6 +49,8 @@ class AppRollbackTargets:
 
         next_before_revision = self.next_before_revision
 
+        next_cursor = self.next_cursor
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -61,6 +65,8 @@ class AppRollbackTargets:
             field_dict["last_healthy_deployment_id"] = last_healthy_deployment_id
         if next_before_revision is not UNSET:
             field_dict["next_before_revision"] = next_before_revision
+        if next_cursor is not UNSET:
+            field_dict["next_cursor"] = next_cursor
 
         return field_dict
 
@@ -91,6 +97,8 @@ class AppRollbackTargets:
 
         next_before_revision = d.pop("next_before_revision", UNSET)
 
+        next_cursor = d.pop("next_cursor", UNSET)
+
         app_rollback_targets = cls(
             app_id=app_id,
             current_deployment_id=current_deployment_id,
@@ -98,6 +106,7 @@ class AppRollbackTargets:
             targets=targets,
             last_healthy_deployment_id=last_healthy_deployment_id,
             next_before_revision=next_before_revision,
+            next_cursor=next_cursor,
         )
 
         app_rollback_targets.additional_properties = d

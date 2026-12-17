@@ -12,9 +12,13 @@ export type AppRollbackTargets = {
   current_revision: number;
   last_healthy_deployment_id?: string;
   /**
-   * Cursor for the next page of rollback candidates. Omitted when the list is exhausted.
+   * Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target.
    */
   next_before_revision?: number;
+  /**
+   * Continuation token for the next page of rollback targets. Omitted when the list is exhausted.
+   */
+  next_cursor?: string;
   targets: Array<AppRollbackTarget>;
 };
 

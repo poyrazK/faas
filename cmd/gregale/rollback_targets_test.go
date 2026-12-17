@@ -30,6 +30,14 @@ func TestRollbackTargetsCLI(t *testing.T) {
 				page.Targets = []api.AppRollbackTarget{}
 				page.NextBeforeRevision = 0
 			}
+			if cursor := r.URL.Query().Get("cursor"); cursor != "" {
+				if cursor != "42:"+checkTargetID || r.URL.Query().Has("before_revision") {
+					t.Errorf("cursor query = %q", r.URL.RawQuery)
+				}
+				page.Targets = []api.AppRollbackTarget{}
+				page.NextCursor = ""
+				page.NextBeforeRevision = 0
+			}
 			_ = write(page)
 		case "GET /v1/apps/shop":
 			_ = write(api.AppResponse{ID: "app", Slug: "shop"})
@@ -64,7 +72,10 @@ func TestRollbackTargetsCLI(t *testing.T) {
 	list.NextBeforeRevision = 42
 	run(true, "--before-revision 42", "targets", "shop")
 	run(true, "No more rollback targets", "targets", "shop", "--before-revision", "42")
-	list.NextBeforeRevision = 0
+	list.NextCursor = "42:" + checkTargetID
+	run(true, "--cursor "+list.NextCursor, "targets", "shop")
+	run(true, "No more rollback targets", "targets", "shop", "--cursor", list.NextCursor)
+	list.NextCursor, list.NextBeforeRevision = "", 0
 	run(true, "Code rollback: passed", "check", "shop", "--last-healthy", "--expected-current", "v43")
 	run(false, "expected", "shop", "--last-healthy", "--expected-current=v42")
 	run(false, "--last-healthy", "shop", "--last-healthy", "--acknowledge-releases")

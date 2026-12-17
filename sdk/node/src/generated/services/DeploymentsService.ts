@@ -2309,15 +2309,20 @@ export class DeploymentsService {
   public static listAppRollbackTargets({
     slug,
     beforeRevision,
+    cursor,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     /**
-     * Resume listing at revisions older than the cursor returned by the preceding page.
+     * List candidates older than this revision. Use the cursor parameter for a stable continuation.
      */
     beforeRevision?: number,
+    /**
+     * Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+     */
+    cursor?: string,
   }): CancelablePromise<AppRollbackTargets | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
@@ -2327,6 +2332,7 @@ export class DeploymentsService {
       },
       query: {
         'before_revision': beforeRevision,
+        'cursor': cursor,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

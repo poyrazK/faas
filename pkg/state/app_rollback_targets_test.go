@@ -89,8 +89,8 @@ func TestAppRollbackTargets(t *testing.T) {
 		for i := 0; i < 12; i++ {
 			current = deploy()
 		}
-		page, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, 0)
-		if err != nil || len(page.Targets) != 10 || page.NextBeforeRevision <= 0 || page.LastHealthyDeploymentID != next.ID {
+		page, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, 0, "")
+		if err != nil || len(page.Targets) != 10 || page.NextBeforeRevision <= 0 || !strings.HasSuffix(page.NextCursor, ":"+next.ID) || page.LastHealthyDeploymentID != next.ID {
 			t.Fatalf("first page: %+v %v", page, err)
 		}
 		seen := make(map[string]bool)
@@ -100,7 +100,7 @@ func TestAppRollbackTargets(t *testing.T) {
 		if !seen[next.ID] {
 			t.Fatal("first page skipped the older last-healthy target")
 		}
-		more, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision)
+		more, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision, next.ID)
 		if err != nil || more.NextBeforeRevision != 0 || more.CurrentDeploymentID != current.ID || more.LastHealthyDeploymentID != next.ID {
 			t.Fatalf("second page: %+v %v", more, err)
 		}

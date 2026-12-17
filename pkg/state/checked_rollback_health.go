@@ -142,10 +142,11 @@ func (m *MemStore) startRollbackHealthLocked(r *api.RollbackOperation) {
 }
 
 type RollbackHealthClaim struct {
-	Operation      api.RollbackOperation
-	AccountID      string
-	LeaseUntil     time.Time
-	GatewayTimeout bool
+	Operation        api.RollbackOperation
+	AccountID        string
+	LeaseUntil       time.Time
+	GatewayTimeout   bool
+	GatewayAppliedAt *time.Time
 }
 
 type RollbackHealthStore interface {
@@ -167,10 +168,11 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
           case when gate.waiting and route.gateways_applied_at is not null then
             jsonb_build_object('generation',route.generation,'status','applied','applied_at',route.gateways_applied_at,
               'expected_gateways',route.gateway_count,'acknowledged_gateways',route.gateway_count)
-          end as routing, greatest(gate.started_at,route.gateways_applied_at) as verification_started_at
+          end as routing, greatest(gate.started_at,route.gateways_applied_at) as verification_started_at, route.gateways_applied_at
    from deployment_rollback_operations op
    cross join lateral (select coalesce(op.receipt->'stages'->1->'routing' is not null and not (op.receipt ? 'routing')
        and op.receipt->'verification'->'current'->>'status'='checking',false) as waiting,
+       coalesce(op.receipt->'stages'->1->'routing' is not null and op.receipt->'verification'->'current'->>'status'='checking',false) as checking,
        (op.receipt#>>'{verification,current,started_at}')::timestamptz as started_at) gate
    left join lateral (
      select r.generation,r.gateways_applied_at, cardinality(gateways.expected) as gateway_count
@@ -179,7 +181,7 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
      where r.rollback_id=op.id and r.target_percent is null and r.gateways_applied_at is not null
        and cardinality(gateways.expected)>0 and gateways.expected <@ `+projectRollbackValidGatewayAcks+`
        and `+projectRollbackRouteCurrent+`
-   ) route on gate.waiting
+   ) route on gate.checking
    where op.status='complete' and op.rollback_health_after<=now()
      and (op.receipt->'verification'->'current'->>'status'='checking' or op.receipt->>'auto_undo_status'='pending'
           or op.receipt->'live_traffic'->>'status'='checking')
@@ -193,7 +195,7 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
         jsonb_set(r.receipt,'{verification,current,started_at}',to_jsonb(due.verification_started_at))
         || jsonb_build_object('routing',due.routing) end
   from due, apps a where r.id=due.id and a.id=r.app_id
-  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout`, limit)
+  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout,due.gateways_applied_at`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +203,7 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
 	var out []RollbackHealthClaim
 	for rows.Next() {
 		var c RollbackHealthClaim
-		if err := rows.Scan(&c.Operation, &c.AccountID, &c.LeaseUntil, &c.GatewayTimeout); err != nil {
+		if err := rows.Scan(&c.Operation, &c.AccountID, &c.LeaseUntil, &c.GatewayTimeout, &c.GatewayAppliedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -230,13 +232,13 @@ func (m *MemStore) ClaimRollbackHealth(_ context.Context, limit int) ([]Rollback
 }
 
 type rollbackHealthWrite struct {
-	traffic                        *RollbackTrafficObservation
-	latencyConfirmation            *rollbackLatencyConfirmationWrite
-	trafficChanged, monitorChanged bool
-	stopAutoUndo                   string
-	expected                       string
-	claim                          *RollbackHealthClaim
-	run                            api.DatabaseSwitchVerificationRun
+	traffic                                         *RollbackTrafficObservation
+	latencyConfirmation                             *rollbackLatencyConfirmationWrite
+	trafficChanged, monitorChanged, gatewaysChanged bool
+	stopAutoUndo                                    string
+	expected                                        string
+	claim                                           *RollbackHealthClaim
+	run                                             api.DatabaseSwitchVerificationRun
 }
 
 // Applying a round and requesting a retry use the same locked identity and
@@ -296,6 +298,13 @@ func (w rollbackHealthWrite) apply(r *api.RollbackOperation, due *time.Time, liv
 	deadline := prev.StartedAt.Add(time.Duration(v.Policy.TimeoutSeconds) * time.Second)
 	if !live {
 		run.Status, run.Code, run.FinishedAt = "failed", "health_release_changed", &now
+	} else if w.gatewaysChanged {
+		run = *prev
+		run.Probes, run.LastFailure, run.StableSince, run.Successes = nil, nil, nil, 0
+		run.Code = "awaiting_gateways"
+		if !now.Before(deadline) {
+			run.Status, run.Code, run.FinishedAt = "failed", "rollback_gateway_timeout", &now
+		}
 	} else if !now.Before(deadline) && run.Status == "checking" {
 		run.Status, run.Code, run.FinishedAt = "failed", "health_timeout", &now
 	}
@@ -371,11 +380,31 @@ func (s *PgStore) writeRollbackHealth(ctx context.Context, account, app, id stri
 		err := checkRollbackTrafficRouteTx(ctx, tx, r, gen, observation)
 		w.trafficChanged = errors.Is(err, ErrCheckedRollbackChanged)
 		w.monitorChanged = errors.Is(err, ErrRollbackMonitorChanged)
+		w.gatewaysChanged = errors.Is(err, errRollbackGatewayEvidencePending)
+		if w.gatewaysChanged && w.latencyConfirmation != nil {
+			w.latencyConfirmation.readErr = err
+		}
 		if w.claim == nil && (w.trafficChanged || w.monitorChanged) {
 			return r, ErrConflict
 		}
-		if err != nil && !w.trafficChanged && !w.monitorChanged {
+		if err != nil && !w.trafficChanged && !w.monitorChanged && !w.gatewaysChanged {
 			return r, err
+		}
+	}
+	if live && r.Progressive && r.Routing != nil && w.claim != nil && !w.claim.GatewayTimeout &&
+		w.traffic == nil && w.latencyConfirmation == nil && w.stopAutoUndo == "" {
+		applied, err := lockRollbackFinalGatewayConfirmation(ctx, tx, r, r.Routing.Generation)
+		switch {
+		case errors.Is(err, ErrCheckedRollbackChanged):
+			live = false
+		case err != nil:
+			return r, err
+		case applied == nil || w.claim.GatewayAppliedAt == nil || !applied.Equal(*w.claim.GatewayAppliedAt):
+			w.gatewaysChanged = true
+		default:
+			if v := r.Verification; v != nil && v.Current != nil && v.Current.StableSince != nil && v.Current.StableSince.Before(*applied) {
+				w.gatewaysChanged = true
+			}
 		}
 	}
 	next, err := w.apply(&r, due, live, now.UTC())

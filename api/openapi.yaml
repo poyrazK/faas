@@ -39090,11 +39090,17 @@ paths:
       parameters:
         - name: before_revision
           in: query
-          description: Resume listing at revisions older than the cursor returned by the preceding page.
+          description: List candidates older than this revision. Use the cursor parameter for a stable continuation.
           schema:
             type: integer
             format: int32
             minimum: 1
+        - name: cursor
+          in: query
+          description: Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+          schema:
+            type: string
+            maxLength: 48
       responses:
         '200':
           description: Current release, previous revisions, health and protection.
@@ -131673,7 +131679,10 @@ components:
           type: integer
           format: int32
           minimum: 1
-          description: Cursor for the next page of rollback candidates. Omitted when the list is exhausted.
+          description: Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target.
+        next_cursor:
+          type: string
+          description: Continuation token for the next page of rollback targets. Omitted when the list is exhausted.
         targets:
           type: array
           items: { $ref: '#/components/schemas/AppRollbackTarget' }

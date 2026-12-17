@@ -19,9 +19,10 @@ and timestamps. A release can have passed its health checks and still be
 blocked by a migration or a missing artifact.
 
 Each page shows up to ten targets. The first includes the last healthy
-revision when available. Use the printed `--before-revision` command to
-see older targets. In JSON, pass `next_before_revision` as the next
-request's `before_revision` query parameter or CLI flag value.
+revision when available. Use the printed `--cursor` command to see older
+targets. In JSON, pass `next_cursor` as the next request's `cursor` query
+parameter or CLI flag value. The cursor remembers which target the first
+page pinned.
 
 `protect` retains the deployment record, root filesystem, sidecars and
 signatures for 1 second to 168 hours. The default is 168 hours. Renewing a

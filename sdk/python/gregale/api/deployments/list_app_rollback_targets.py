@@ -14,11 +14,14 @@ def _get_kwargs(
     slug: str,
     *,
     before_revision: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> dict[str, Any]:
 
     params: dict[str, Any] = {}
 
     params["before_revision"] = before_revision
+
+    params["cursor"] = cursor
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -95,6 +98,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     before_revision: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> Response[AppRollbackTargets | Problem]:
     """List recent and protected production rollback targets.
 
@@ -105,6 +109,7 @@ def sync_detailed(
     Args:
         slug (str):
         before_revision (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -117,6 +122,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         before_revision=before_revision,
+        cursor=cursor,
     )
 
     response = client.get_httpx_client().request(
@@ -131,6 +137,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     before_revision: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> AppRollbackTargets | Problem | None:
     """List recent and protected production rollback targets.
 
@@ -141,6 +148,7 @@ def sync(
     Args:
         slug (str):
         before_revision (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -154,6 +162,7 @@ def sync(
         slug=slug,
         client=client,
         before_revision=before_revision,
+        cursor=cursor,
     ).parsed
 
 
@@ -162,6 +171,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     before_revision: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> Response[AppRollbackTargets | Problem]:
     """List recent and protected production rollback targets.
 
@@ -172,6 +182,7 @@ async def asyncio_detailed(
     Args:
         slug (str):
         before_revision (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -184,6 +195,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         before_revision=before_revision,
+        cursor=cursor,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -196,6 +208,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     before_revision: int | Unset = UNSET,
+    cursor: str | Unset = UNSET,
 ) -> AppRollbackTargets | Problem | None:
     """List recent and protected production rollback targets.
 
@@ -206,6 +219,7 @@ async def asyncio(
     Args:
         slug (str):
         before_revision (int | Unset):
+        cursor (str | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,5 +234,6 @@ async def asyncio(
             slug=slug,
             client=client,
             before_revision=before_revision,
+            cursor=cursor,
         )
     ).parsed

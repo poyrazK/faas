@@ -5,13 +5,15 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) rollbackCandidates(ctx context.Context, app state.App, before int) (api.AppRollbackTargets, *api.Problem) {
+func (s *server) rollbackCandidates(ctx context.Context, app state.App, before int, pinned string) (api.AppRollbackTargets, *api.Problem) {
 	var empty api.AppRollbackTargets
 	store, ok := s.store.(state.AppRollbackTargetStore)
 	if !ok {
@@ -24,7 +26,7 @@ func (s *server) rollbackCandidates(ctx context.Context, app state.App, before i
 	if current == "" {
 		return empty, rollbackPreflightProblem(state.ErrCheckedRollbackChanged)
 	}
-	list, err := store.AppRollbackTargetsPage(ctx, app.AccountID, app.ID, current, before)
+	list, err := store.AppRollbackTargetsPage(ctx, app.AccountID, app.ID, current, before, pinned)
 	if err != nil {
 		return empty, api.ErrCapacity("could not read rollback targets")
 	}
@@ -37,16 +39,12 @@ func (s *server) appRollbackTargets(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	before := 0
-	if raw := r.URL.Query().Get("before_revision"); raw != "" {
-		revision, err := strconv.ParseInt(raw, 10, 32)
-		if err != nil || revision <= 0 {
-			api.WriteProblem(w, api.ErrValidation("before_revision must be a positive revision number"))
-			return
-		}
-		before = int(revision)
+	before, pinned, problem := appRollbackTargetCursor(r)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
 	}
-	list, problem := s.rollbackCandidates(r.Context(), app, before)
+	list, problem := s.rollbackCandidates(r.Context(), app, before, pinned)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -68,6 +66,37 @@ func (s *server) appRollbackTargets(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func appRollbackTargetCursor(r *http.Request) (int, string, *api.Problem) {
+	query := r.URL.Query()
+	before, cursor := query.Get("before_revision"), query.Get("cursor")
+	var pinned string
+	if cursor != "" {
+		if before != "" {
+			return 0, "", api.ErrValidation("provide cursor or before_revision")
+		}
+		var found bool
+		before, pinned, found = strings.Cut(cursor, ":")
+		if !found || before == "" || len(cursor) > 48 {
+			return 0, "", api.ErrValidation("provide the next_cursor from the previous page")
+		}
+		if pinned != "" {
+			id, err := uuid.Parse(pinned)
+			if err != nil || id == uuid.Nil {
+				return 0, "", api.ErrValidation("provide the next_cursor from the previous page")
+			}
+			pinned = id.String()
+		}
+	}
+	if before == "" {
+		return 0, "", nil
+	}
+	revision, err := strconv.ParseInt(before, 10, 32)
+	if err != nil || revision <= 0 {
+		return 0, "", api.ErrValidation("provide a valid cursor or a positive before_revision")
+	}
+	return int(revision), pinned, nil
 }
 
 func (s *server) inspectAppRollbackTarget(r *http.Request, app state.App, req api.RollbackRequest, t *api.AppRollbackTarget) ([]state.ProjectRollbackProtectionArtifact, *api.Problem) {
@@ -164,7 +193,7 @@ func (s *server) pinLastHealthy(r *http.Request, app state.App, req *api.Rollbac
 	if req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil || req.AcknowledgeReleases || req.RestoreDatabases || req.PromotionAttemptID != "" || req.ComparisonID != "" || req.RestoreLastPassing || req.AlertRuleID != nil {
 		return r, api.ErrValidation("last_healthy requires an exact deployment pair without release acknowledgement, database restore or other selectors")
 	}
-	list, problem := s.rollbackCandidates(r.Context(), app, 0)
+	list, problem := s.rollbackCandidates(r.Context(), app, 0, "")
 	if problem != nil {
 		return r, problem
 	}

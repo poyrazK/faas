@@ -13,12 +13,17 @@ import (
 
 var ErrProgressiveRollbackGatewaysUnavailable = errors.New("state: serving gateways must support progressive rollback")
 
+func lockProgressiveGatewayRoster(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('gregale.progressive-gateway-roster.v1:' || 'compute_nodes'::regclass::oid::text, 0))`)
+	return err
+}
+
 // Require a fresh report from the current boot of every serving gateway.
 // Membership changes take the exclusive roster lock. Acquire the shared
 // lock in its own statement so the membership read sees any commit it waited
 // for. Report row locks also keep gateway boots stable through publication.
 func checkProgressiveRollbackGateways(ctx context.Context, tx pgx.Tx) error {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('gregale.progressive-gateway-roster.v1:' || 'compute_nodes'::regclass::oid::text, 0))`); err != nil {
+	if err := lockProgressiveGatewayRoster(ctx, tx); err != nil {
 		return err
 	}
 	var ready bool

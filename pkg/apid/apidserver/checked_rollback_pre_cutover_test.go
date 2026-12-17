@@ -25,6 +25,13 @@ func (s preparedRollbackSender) ProbeStatus(_ context.Context, slug, id, token, 
 	return s.check(slug, id, token, method, path)
 }
 
+func TestCheckedRollbackSweepReservesTimeForProbeAndWrite(t *testing.T) {
+	probe := api.RollbackProbeRoundTimeout(api.ReleaseProbePathsMax)
+	if checkedRollbackSweepTimeout()-probe < 2*checkedRollbackCheckTimeout {
+		t.Fatalf("sweep budget %s leaves too little time around a %s probe round", checkedRollbackSweepTimeout(), probe)
+	}
+}
+
 func TestCodeRollbackHealthPrepared(t *testing.T) {
 	old := routeProbeChallengeDelay
 	routeProbeChallengeDelay = 0

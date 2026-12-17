@@ -729,9 +729,30 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				testProgressiveLatencyUndo(t, s, pool, read(), a.ID, scenario, exec, telemetry)
 				return
 			}
-			if claims, err := s.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) != 1 ||
-				claims[0].GatewayTimeout || !claims[0].Operation.Verification.Current.StartedAt.Equal(*final.AppliedAt) {
+			claims, err := s.ClaimRollbackHealth(ctx, 1)
+			if err != nil || len(claims) != 1 || claims[0].GatewayTimeout ||
+				!claims[0].Operation.Verification.Current.StartedAt.Equal(*final.AppliedAt) {
 				t.Fatalf("final probes were not anchored to gateway confirmation: %+v %v", claims, err)
+			}
+			if scenario == "pass" {
+				const changed = "rollback-ack-a"
+				epoch, err := s.RegisterGatewayTrafficEpoch(ctx, changed, uuid.NewString(), epochs[changed].Generation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				epochs[changed] = epoch
+				reportGateway(t, epoch)
+				claim := claims[0]
+				run := *claim.Operation.Verification.Current
+				now := time.Now().UTC()
+				run.Successes, run.Rounds, run.StableSince, run.Probes = 1, 1, &now, probes()
+				got, err := s.FinishRollbackHealth(ctx, claim, run)
+				if err != nil || got.Verification.Current.Code != "awaiting_gateways" || got.Verification.Current.Successes != 0 {
+					t.Fatalf("accepted a probe across a gateway restart: %+v %v", got, err)
+				}
+				if err := ack(full, changed); err != nil {
+					t.Fatal(err)
+				}
 			}
 			r.Stages[0].TrafficPercent = 50
 			if r.PassedRollbackStages() {
@@ -801,6 +822,23 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 	o, err := s.ObserveRollbackTraffic(ctx, trafficClaim.Operation)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scenario == "guard_latency_undo" {
+		var previousAcks []byte
+		if err := pool.QueryRow(ctx, "select gateway_boot_acks from project_rollback_http_recovery where rollback_id=$1", source.ID).Scan(&previousAcks); err != nil {
+			t.Fatal(err)
+		}
+		exec("update project_rollback_http_recovery set gateway_boot_acks='{}' where rollback_id=$1", source.ID)
+		if got, err := s.ObserveRollbackTraffic(ctx, trafficClaim.Operation); err != nil || got.Report.ObservationAnchor != nil {
+			t.Fatalf("read traffic before the gateways acknowledged again: %+v %v", got, err)
+		}
+		got, err := s.FinishRollbackTraffic(ctx, trafficClaim, o)
+		if err != nil || got.LiveTraffic.Reason != "awaiting_gateways" || got.AutoUndoStatus != "" {
+			t.Fatalf("committed pre-restart traffic evidence: %+v %v", got, err)
+		}
+		exec("update project_rollback_http_recovery set gateway_boot_acks=$2 where rollback_id=$1", source.ID, previousAcks)
+		exec("update deployment_rollback_operations set rollback_health_after=clock_timestamp() where id=$1", source.ID)
+		trafficClaim = claim()
 	}
 	got, err := s.FinishRollbackTraffic(ctx, trafficClaim, o)
 	if err != nil || got.Verification.Current.Code != "live_latency_violated" || !got.PassedRollbackStages() {

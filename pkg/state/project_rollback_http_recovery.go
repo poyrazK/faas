@@ -35,6 +35,12 @@ const projectRollbackValidGatewayAcks = `(CASE WHEN NOT ` + projectRollbackUsesB
 	WHERE r.gateway_boot_acks->>g = o.boot_id::text AND o.progressive_rollback_boot=o.boot_id
 ) END)`
 
+// An applied timestamp is only usable while the acknowledgements of every
+// expected gateway still belong to their current processes.
+const projectRollbackFinalAppliedAt = `CASE WHEN r.gateway_boot_acks IS NULL OR (
+    cardinality(` + projectRollbackPendingGateways + `)>0 AND ` + projectRollbackPendingGateways + ` <@ ` + projectRollbackValidGatewayAcks + `
+) THEN r.gateways_applied_at END`
+
 // A later serving period of the same deployment is a different cutover.
 // Service-mode cutovers use the handoff's checked rollback ID through drain.
 const projectRollbackRouteCurrent = `

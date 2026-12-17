@@ -41,6 +41,7 @@ type AppRollbackTargets struct {
 	CurrentRevision         int                 `json:"current_revision"`
 	LastHealthyDeploymentID string              `json:"last_healthy_deployment_id,omitempty"`
 	NextBeforeRevision      int                 `json:"next_before_revision,omitempty"`
+	NextCursor              string              `json:"next_cursor,omitempty"`
 	Targets                 []AppRollbackTarget `json:"targets"`
 }
 
@@ -51,9 +52,26 @@ func (c *Client) AppRollbackTargets(ctx context.Context, slug string) (AppRollba
 // AppRollbackTargetsPage returns a page before the supplied revision. Zero
 // selects the first page, including the most recently verified target.
 func (c *Client) AppRollbackTargetsPage(ctx context.Context, slug string, beforeRevision int) (AppRollbackTargets, error) {
-	path := "/v1/apps/" + url.PathEscape(slug) + "/rollbacks/targets"
+	query := url.Values{}
 	if beforeRevision != 0 {
-		path += "?" + url.Values{"before_revision": {strconv.Itoa(beforeRevision)}}.Encode()
+		query.Set("before_revision", strconv.Itoa(beforeRevision))
+	}
+	return c.listAppRollbackTargets(ctx, slug, query)
+}
+
+// AppRollbackTargetsAfter follows the previous page's pin-stable cursor.
+func (c *Client) AppRollbackTargetsAfter(ctx context.Context, slug, cursor string) (AppRollbackTargets, error) {
+	query := url.Values{}
+	if cursor != "" {
+		query.Set("cursor", cursor)
+	}
+	return c.listAppRollbackTargets(ctx, slug, query)
+}
+
+func (c *Client) listAppRollbackTargets(ctx context.Context, slug string, query url.Values) (AppRollbackTargets, error) {
+	path := "/v1/apps/" + url.PathEscape(slug) + "/rollbacks/targets"
+	if len(query) != 0 {
+		path += "?" + query.Encode()
 	}
 	var out AppRollbackTargets
 	err := c.doWithoutIdempotencyKey(ctx, http.MethodGet, path, nil, &out)

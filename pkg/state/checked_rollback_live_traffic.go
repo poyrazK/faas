@@ -13,6 +13,7 @@ import (
 )
 
 var ErrRollbackMonitorChanged = errors.New("state: rollback requires unchanged production route budgets")
+var errRollbackGatewayEvidencePending = errors.New("state: rollback requires evidence from the current gateway acknowledgements")
 
 func appRollbackTrafficPolicy(c api.RouteMonitorConfig, latency bool) ProjectRollbackLiveTrafficPolicy {
 	if !latency {
@@ -87,7 +88,7 @@ func (s *PgStore) ObserveRollbackTraffic(ctx context.Context, r api.RollbackOper
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	var account string
 	var applied *time.Time
-	err = tx.QueryRow(ctx, `select a.account_id::text,r.generation,r.gateways_applied_at
+	err = tx.QueryRow(ctx, `select a.account_id::text,r.generation,`+projectRollbackFinalAppliedAt+`
  from project_rollback_http_recovery r join apps a on a.id=r.app_id
  where r.operation_id is null and r.rollback_id=$1 and r.app_id=$2 and r.target_id=$3
  and r.generation is not null and `+projectRollbackRouteCurrent, r.ID, r.AppID, r.TargetDeploymentID).Scan(&account, &o.Generation, &applied)
@@ -116,6 +117,27 @@ func checkRollbackTrafficRouteTx(ctx context.Context, tx pgx.Tx, r api.RollbackO
 	if err := checkRollbackMonitorTx(ctx, tx, &r, observation); err != nil {
 		return err
 	}
+	if r.Progressive && r.Routing != nil {
+		if generation == 0 {
+			generation = r.Routing.Generation
+		}
+		applied, err := lockRollbackFinalGatewayConfirmation(ctx, tx, r, generation)
+		if err != nil {
+			return err
+		}
+		if applied == nil {
+			return errRollbackGatewayEvidencePending
+		}
+		anchor := rollbackTrafficAnchor(r.Verification.Current.StartedAt, *applied)
+		if observation != nil && observation.Report.ObservationAnchor != nil && !observation.Report.ObservationAnchor.Equal(anchor) {
+			return errRollbackGatewayEvidencePending
+		}
+		if observation == nil && r.AutoUndoStatus == "started" &&
+			(r.LiveTraffic.ObserveAfter == nil || !r.LiveTraffic.ObserveAfter.Equal(anchor)) {
+			return errRollbackGatewayEvidencePending
+		}
+		return nil
+	}
 	if generation == 0 {
 		return nil
 	}
@@ -130,6 +152,36 @@ func checkRollbackTrafficRouteTx(ctx context.Context, tx pgx.Tx, r api.RollbackO
 		return ErrCheckedRollbackChanged
 	}
 	return nil
+}
+
+// Serialize against roster changes and acknowledgements, and pin the
+// expected boot rows while the caller records evidence or admits an undo.
+func lockRollbackFinalGatewayConfirmation(ctx context.Context, tx pgx.Tx, op api.RollbackOperation, generation int64) (*time.Time, error) {
+	if err := lockProgressiveGatewayRoster(ctx, tx); err != nil {
+		return nil, err
+	}
+	var locked int64
+	err := tx.QueryRow(ctx, `select generation from project_rollback_http_recovery
+		where rollback_id=$1 and generation=$2 and operation_id is null and target_percent is null for update`, op.ID, generation).Scan(&locked)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCheckedRollbackChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `select o.node_name from project_rollback_http_recovery r
+		join gateway_traffic_runtime_observations o on o.node_name=any(`+projectRollbackPendingGateways+`)
+		where r.rollback_id=$1 order by o.node_name for share of o`, op.ID); err != nil {
+		return nil, err
+	}
+	var applied *time.Time
+	err = tx.QueryRow(ctx, `select `+projectRollbackFinalAppliedAt+` from project_rollback_http_recovery r
+		where r.rollback_id=$1 and r.app_id=$2 and r.target_id=$3 and `+projectRollbackRouteCurrent,
+		op.ID, op.AppID, op.TargetDeploymentID).Scan(&applied)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrCheckedRollbackChanged
+	}
+	return applied, err
 }
 
 // Evaluate only complete, unpooled windows. Recompute statuses from counts
@@ -299,7 +351,14 @@ func (w rollbackHealthWrite) applyTraffic(r *api.RollbackOperation, live bool, n
 		g.Status = "failed"
 		code = "live_traffic_timeout"
 	default:
-		*g = rollbackTrafficResult(*r, *w.traffic, now)
+		if w.gatewaysChanged {
+			*g = api.RollbackLiveTraffic{
+				Status: "checking", Reason: "awaiting_gateways", MonitorRevision: g.MonitorRevision,
+				VerifyLatency: g.VerifyLatency, RouteGeneration: g.RouteGeneration, Deadline: g.Deadline, CheckedAt: &now,
+			}
+		} else {
+			*g = rollbackTrafficResult(*r, *w.traffic, now)
+		}
 		switch g.Status {
 		case "checking":
 			next := now.Add(15 * time.Second)

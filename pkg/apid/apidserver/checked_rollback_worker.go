@@ -14,6 +14,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+const checkedRollbackCheckTimeout = 15 * time.Second
+
+func checkedRollbackSweepTimeout() time.Duration {
+	// Leave time for both the longest prepared round and its progress or
+	// withdrawal write before the sweep's context expires.
+	return 2*checkedRollbackCheckTimeout + api.RollbackProbeRoundTimeout(api.ReleaseProbePathsMax)
+}
+
 func (s *server) checkedRollbackCheck(ctx context.Context, operation api.RollbackOperation) (string, string, []api.BindingCheckFinding, error) {
 	if operation.CutoverExpired(time.Now()) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
@@ -32,7 +40,7 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		}
 		expectedCurrent -= stage.TrafficPercent
 	}
-	timeout := 15 * time.Second
+	timeout := checkedRollbackCheckTimeout
 	if h := operation.PreCutoverHealth; h != nil && h.Status == "pending" || stage != nil && stage.Routing.Confirmed() {
 		timeout += api.RollbackProbeRoundTimeout(len(operation.VerificationPaths))
 	}
@@ -298,6 +306,10 @@ func (s *server) notifyCheckedRollback(ctx context.Context, r api.RollbackOperat
 	}
 }
 func (s *server) checkedRollbackSweep(ctx context.Context) error {
+	return s.sweepCheckedRollbacks(ctx, ctx)
+}
+
+func (s *server) sweepCheckedRollbacks(ctx, probeParent context.Context) error {
 	store, ok := s.store.(state.CheckedRollbackStore)
 	if !ok {
 		return nil
@@ -306,8 +318,8 @@ func (s *server) checkedRollbackSweep(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	check := func(operation api.RollbackOperation) {
-		status, code, blockers, err := s.checkedRollbackCheck(ctx, operation)
+	check := func(work context.Context, operation api.RollbackOperation) {
+		status, code, blockers, err := s.checkedRollbackCheck(work, operation)
 		if err != nil {
 			status = operation.Status
 			code = "rollback_check_unavailable"
@@ -322,17 +334,17 @@ func (s *server) checkedRollbackSweep(ctx context.Context) error {
 			return store.UpdateCheckedRollback(writeCtx, operation, status, code, blockers)
 		}
 		if operation.ActiveRollbackStage() != nil {
-			err = s.withRollbackRestore(ctx, operation, update)
-			if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && ctx.Err() == nil {
-				holdErr := state.DeferRollbackStageRestore(ctx, store, operation, code, blockers)
+			err = s.withRollbackRestore(work, operation, update)
+			if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && work.Err() == nil {
+				holdErr := state.DeferRollbackStageRestore(work, store, operation, code, blockers)
 				if holdErr != nil && !errors.Is(holdErr, state.ErrCheckedRollbackChanged) {
 					s.log.Warn("block progressive rollback while awaiting recovery", "request_id", operation.ID, "err", holdErr)
 				}
 			}
 		} else {
-			err = update(ctx)
+			err = update(work)
 		}
-		if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && ctx.Err() == nil {
+		if err != nil && !errors.Is(err, state.ErrCheckedRollbackChanged) && work.Err() == nil {
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
@@ -348,11 +360,15 @@ func (s *server) checkedRollbackSweep(ctx context.Context) error {
 		if h := operation.PreCutoverHealth; h != nil && (h.Status == "pending" || operation.ActiveRollbackStage() != nil) && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(time.Now()) {
 			if started < promotionCheckBatch {
 				started++
-				probes.Go(func() { check(operation) })
+				probes.Go(func() {
+					work, cancel := context.WithTimeout(probeParent, checkedRollbackSweepTimeout())
+					defer cancel()
+					check(work, operation)
+				})
 			}
 			continue
 		}
-		check(operation)
+		check(ctx, operation)
 	}
 	return ctx.Err()
 }
@@ -361,7 +377,7 @@ func (s *server) runCheckedRollbackWorker(ctx context.Context) {
 	defer ticker.Stop()
 	for {
 		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := s.checkedRollbackSweep(bounded); err != nil && ctx.Err() == nil {
+		if err := s.sweepCheckedRollbacks(bounded, ctx); err != nil && ctx.Err() == nil {
 			s.log.Warn("checked rollback sweep", "err", err)
 		}
 		cancel()

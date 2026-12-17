@@ -168,6 +168,9 @@ func checkAppRollbackUndoTx(ctx context.Context, tx pgx.Tx, r *api.RollbackOpera
 	}
 	if trafficUndoRequired(source, req, admission) {
 		if err := checkRollbackTrafficRouteTx(ctx, tx, source, source.LiveTraffic.RouteGeneration, req.confirmation); err != nil {
+			if errors.Is(err, errRollbackGatewayEvidencePending) {
+				return ErrAppRollbackUndoChanged
+			}
 			return err
 		}
 		if rollbackLatencyUndoTriggered(source) {
