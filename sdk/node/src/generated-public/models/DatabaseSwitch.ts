@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DatabaseSwitchDrain } from './DatabaseSwitchDrain.js';
+import type { DatabaseSwitchVerification } from './DatabaseSwitchVerification.js';
 /**
  * A rollback that restores the app's managed PostgreSQL database with the code. The database is restored to restore_point as a new database, and the app moves to it and to the target release while it is fenced.
  */
@@ -14,9 +15,14 @@ export type DatabaseSwitch = {
    */
   scope: string;
   /**
-   * From fencing until completed the app does not serve. aborting unwinds everything done before the bindings switched.
+   * The app resumes before checking_health. A terminal health_failed result means the database switch committed and serving health could not be confirmed.
    */
-  phase: 'restoring' | 'staging' | 'verifying' | 'fencing' | 'settling' | 'draining' | 'switching' | 'resuming' | 'aborting' | 'completed' | 'failed' | 'cancelled';
+  phase: 'restoring' | 'staging' | 'verifying' | 'fencing' | 'settling' | 'draining' | 'switching' | 'resuming' | 'checking_health' | 'aborting' | 'completed' | 'health_failed' | 'failed' | 'cancelled';
+  /**
+   * Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent for older switches and switches that keep the release.
+   */
+  health_status?: string;
+  verification?: DatabaseSwitchVerification;
   /**
    * The release serving when the switch was requested; the switch aborts if another one serves before it switches.
    */

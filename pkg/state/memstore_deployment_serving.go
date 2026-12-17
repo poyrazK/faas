@@ -9,6 +9,12 @@ import "time"
 // recently rather than the one created most recently. The caller holds
 // m.mu.
 func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
+	m.putDeploymentAtLocked(id, d, time.Now().UTC())
+}
+
+// putDeploymentAtLocked lets a checked cutover record the promotion and
+// its receipt at the same instant, even if the clock advances mid-write.
+func (m *MemStore) putDeploymentAtLocked(id string, d Deployment, now time.Time) {
 	if d.Status == DeployLive && d.TrafficPercent == 100 && routeRemovalProductionScope(d.Scope) {
 		if p, ok := m.routeRemovalPolicies[d.AppID]; ok && p.BaselineDeploymentID != id {
 			p.BaselineDeploymentID = id
@@ -34,12 +40,10 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 		if d.Status == DeployLive && d.TrafficPercent == 100 &&
 			(prev.Status == DeployLive && prev.TrafficPercent < 100 || prev.Status != DeployLive && prev.RolloutCompletedAt != nil) {
-			now := time.Now().UTC()
 			d.PromotedAt = &now
 		}
 	}
 	if existed && prev.Status != DeployLive && d.Status == DeployLive && IsServiceRollout(d) {
-		now := time.Now().UTC()
 		d.RolloutStartedAt = &now
 	}
 	d.StageState = preserveDeploymentStageAdmission(prev, d, existed)
@@ -58,7 +62,7 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 			m.deploymentServingEndedAt = map[string]time.Time{}
 		}
 		// Strictly increasing, so two transitions in one tick still order.
-		at := time.Now().UTC()
+		at := now
 		if !at.After(m.lastServingEndedAt) {
 			at = m.lastServingEndedAt.Add(time.Nanosecond)
 		}

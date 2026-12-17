@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -25,6 +26,70 @@ type CheckedRollbackStore interface {
 	CommitCheckedRollback(context.Context, api.RollbackOperation) (api.RollbackOperation, error)
 	UpdateCheckedRollback(context.Context, api.RollbackOperation, string, string, []api.BindingCheckFinding) error
 }
+
+// The cursor uses the queue timestamp, which can differ from the receipt's
+// timestamp after a readiness or scheduling write.
+type PendingCheckedRollbackCursor struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+type PendingCheckedRollback struct {
+	Operation api.RollbackOperation
+	Cursor    PendingCheckedRollbackCursor
+}
+
+type PendingCheckedRollbackQueue string
+
+const (
+	PendingRollbackProgress            PendingCheckedRollbackQueue = "progress"
+	PendingRollbackRestoration         PendingCheckedRollbackQueue = "restoration"
+	PendingRollbackDeadlineRestoration PendingCheckedRollbackQueue = "deadline_restoration"
+)
+
+var rollbackDeadlineStopCodes = []string{
+	api.CodeRollbackCutoverExpired,
+	"rollback_stage_gateway_timeout",
+	"rollback_stage_regression_timeout",
+	"rollback_stage_timeout",
+}
+
+func RollbackDeadlineStop(code string) bool {
+	return slices.Contains(rollbackDeadlineStopCodes, code)
+}
+
+type PendingCheckedRollbackPageStore interface {
+	ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, queue PendingCheckedRollbackQueue) ([]PendingCheckedRollback, error)
+}
+
+type CheckedRollbackExpiryStore interface {
+	StopExpiredCheckedRollbackStages(context.Context) error
+}
+
+type CheckedRollbackRestorationClaim struct {
+	Operation  api.RollbackOperation
+	LeaseUntil time.Time
+}
+
+type CheckedRollbackRestorationStore interface {
+	ClaimCheckedRollbackRestoration(context.Context, string) (CheckedRollbackRestorationClaim, error)
+	ClaimCheckedRollbackRestorations(context.Context, int) ([]CheckedRollbackRestorationClaim, error)
+	FinishCheckedRollbackRestoration(context.Context, CheckedRollbackRestorationClaim) error
+}
+
+type checkedRollbackRestorationLeaseKey struct{}
+
+type checkedRollbackRestorationLease struct {
+	id    string
+	until time.Time
+}
+
+func WithCheckedRollbackRestorationClaim(ctx context.Context, claim CheckedRollbackRestorationClaim) context.Context {
+	return context.WithValue(ctx, checkedRollbackRestorationLeaseKey{}, checkedRollbackRestorationLease{
+		id: claim.Operation.ID, until: claim.LeaseUntil,
+	})
+}
+
 type checkedRollbackKey struct{}
 
 func withCheckedRollback(ctx context.Context, id string) context.Context {
