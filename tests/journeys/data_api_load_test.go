@@ -61,7 +61,20 @@ try {
     COMMENT ON FUNCTION api.load_pause() IS '@gregale:rpc';
     CREATE OR REPLACE FUNCTION api.load_import_summary() RETURNS text
     LANGUAGE sql STABLE AS $$ SELECT count(*) || ':' || coalesce(sum(n), 0) FROM api.load_import $$;
-    COMMENT ON FUNCTION api.load_import_summary() IS '@gregale:rpc';` + "`" + `)
+    COMMENT ON FUNCTION api.load_import_summary() IS '@gregale:rpc';
+    -- Approved RPCs need an explicit EXECUTE grant to the API's login role,
+    -- found as the starter's rpc:permissions tool finds it; without it
+    -- PostgREST does not see them (load run 4 got 404 on every call).
+    DO $grant$ DECLARE m text; r text; n int := 0; BEGIN
+      m := substring(shobj_description((SELECT oid FROM pg_roles WHERE rolname = session_user), 'pg_authid')
+        FROM '^gregale:credential:v1:([a-f0-9]{40}):migration$');
+      FOR r IN SELECT rolname FROM pg_roles WHERE rolcanlogin
+          AND shobj_description(oid, 'pg_authid') = 'gregale:credential:v1:' || m || ':data_api' LOOP
+        EXECUTE format('GRANT EXECUTE ON FUNCTION api.load_pause(), api.load_import_summary() TO %I', r);
+        n := n + 1;
+      END LOOP;
+      IF n = 0 THEN RAISE EXCEPTION 'no Data API login role to grant the load RPCs to'; END IF;
+    END $grant$;` + "`" + `)
 } finally {
   await client.end()
 }
