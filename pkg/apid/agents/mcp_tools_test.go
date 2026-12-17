@@ -186,6 +186,9 @@ func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
 			if code := f.invokeAs(t, inv, &caller); code != 200 || feed.link.Callback == nil {
 				t.Fatalf("admit: %d, callback: %v", code, feed.link.Callback)
 			}
+			if feed.link.Callback.Operation != tc.operation {
+				t.Fatalf("MCP invocation type was lost: %q", feed.link.Callback.Operation)
+			}
 			reserved, err := pg.AgentDeferredReply(ctx, eventEndpoint, thread, feed.link.Callback.ToolCallID)
 			if err != nil || reserved.Operation != tc.operation || reserved.Grant.IssuerOrg != "org" ||
 				reserved.Grant.IssuerAccount != "issuer" || reserved.Grant.IssuerRevision != access.revision {
@@ -200,6 +203,9 @@ func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
 			}
 			if tc.changeRevision {
 				access.revision++
+				// Older invocations must recover the actual operation and
+				// issuer from the original reservation.
+				feed.link.Callback.Operation = ""
 				for _, read := range []func(context.Context, agents.CallbackCaller, string) (state.Execution, *api.Problem){
 					f.h.TaskReceipt, f.h.TaskDeliveryReceipt,
 				} {

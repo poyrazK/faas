@@ -108,6 +108,12 @@ func (s *Service) ReadSchema(ctx context.Context, database Database) (ReadOnlyQu
 	})
 }
 
+// ReadMigrationSchema uses the active data resource and captures the table
+// identities needed to review and subsequently guard a migration.
+func (s *Service) ReadMigrationSchema(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresMigrationSchemaSQL, func(Provider) fixedCatalogRead { return nil })
+}
+
 type fixedCatalogRead func(context.Context, string) (ReadOnlyQueryResult, error)
 
 func (s *Service) readFixedCatalog(ctx context.Context, database Database, sql string, fixedReader func(Provider) fixedCatalogRead) (ReadOnlyQueryResult, error) {

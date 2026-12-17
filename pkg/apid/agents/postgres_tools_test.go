@@ -38,6 +38,13 @@ func pgFixture(t *testing.T) (*agents.CallbackCaller, *agents.Observations, *age
 			return q, nil
 		},
 	}
+	a.MigrationSchema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		q, err := a.Schema(ctx, id)
+		kind, relation, empty, oid := "relation_identity", "orders", "", "12345"
+		q.Rows = append(q.Rows, []*string{&kind, &relation, &empty, &oid})
+		q.RowCount = len(q.Rows)
+		return q, err
+	}
 	c.Postgres = a
 	return c, o, b, call
 }
@@ -134,11 +141,11 @@ func TestAgentPostgresMigrationApproval(t *testing.T) {
 	exercisePostgresApproval(t, nil, nil)
 }
 
-func exercisePostgresApproval(t *testing.T, schema func(context.Context, string) (api.ManagedPostgresQueryResponse, error), apply func([]byte)) {
+func exercisePostgresApproval(t *testing.T, migrationSchema func(context.Context, string) (api.ManagedPostgresQueryResponse, error), apply func([]byte)) {
 	t.Helper()
 	c, o, b, call := pgFixture(t)
-	if schema != nil {
-		c.Postgres.Schema = schema
+	if migrationSchema != nil {
+		c.Postgres.MigrationSchema = migrationSchema
 	}
 	store := o.Store.(*evidenceStore)
 	ctx, owner := t.Context(), callbackAccount
@@ -231,8 +238,17 @@ func exercisePostgresApproval(t *testing.T, schema func(context.Context, string)
 		t.Fatal(got)
 	}
 	delete(args, "approval_id")
+	args["column"] = "denied_note"
+	preview = invoke(plan, args)
+	if preview["status"] != "planned" {
+		t.Fatal(preview)
+	}
+	args["review_id"] = preview["review_id"]
 	second := invoke(request, args)
-	id = second["approval_id"].(string)
+	id, ok = second["approval_id"].(string)
+	if !ok {
+		t.Fatal(second)
+	}
 	if err := store.DecideAgentApproval(ctx, id, false, owner, ""); err != nil {
 		t.Fatal(err)
 	}

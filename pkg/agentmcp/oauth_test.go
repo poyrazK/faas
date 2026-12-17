@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -97,5 +99,40 @@ func TestOAuthMCPBoundCalls(t *testing.T) {
 	live = false
 	if client.Call(t.Context(), "publish", args).Status != "unknown" || calls.Load() != 3 {
 		t.Fatal("sent a revoked call or retried a write")
+	}
+}
+
+func TestOAuthMCPResponseSurvivesSendCutoff(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	send, closeWindow := context.WithCancel(ctx)
+	defer closeWindow()
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.Copy(io.Discard, r.Body); err != nil {
+			t.Error(err)
+			return
+		}
+		calls.Add(1)
+		// The response can be delivered only after the send window closes.
+		<-send.Done()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"confirmed"}]}}`)
+	}))
+	defer server.Close()
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL, "access-token", nil, func(context.Context) bool { return true })
+	trace := &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				closeWindow()
+			}
+		},
+	}
+	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), send, "publish", json.RawMessage(`{}`))
+	if out.Status != "completed" || calls.Load() != 1 {
+		t.Fatalf("sent action lost its result: %s, requests %d", out.Status, calls.Load())
+	}
+	if late := client.CallBefore(ctx, send, "publish", json.RawMessage(`{}`)); late.Status != "failed" || calls.Load() != 1 {
+		t.Fatalf("closed window reached provider: %s, requests %d", late.Status, calls.Load())
 	}
 }

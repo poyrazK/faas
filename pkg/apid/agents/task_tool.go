@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -64,7 +65,9 @@ func (h *Handler) startTask(ctx context.Context, grant CallbackToken, inv rapInv
 }
 
 func (h *Handler) admitToolTask(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, request api.InvokeExecutionTaskRequest) *api.Problem {
-	callback := &state.ExecutionTaskCallback{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
+	callback := &state.ExecutionTaskCallback{
+		EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt, Operation: inv.Operation,
+	}
 	if inv.CallID != nil {
 		callback.ProviderCallID = *inv.CallID
 	}
@@ -72,7 +75,7 @@ func (h *Handler) admitToolTask(ctx context.Context, grant CallbackToken, inv ra
 	if err == nil {
 		return nil
 	}
-	if (inv.Operation == toolListMCPTools || inv.Operation == toolCallMCPTool) &&
+	if isMCPTaskOperation(inv.Operation) &&
 		(errors.Is(err, state.ErrExecutionOutboundIntegrationUnavailable) || errors.Is(err, state.ErrExecutionTaskUnavailable)) {
 		return h.answerTool(ctx, grant, inv, "MCP connection or tool unavailable.")
 	}
@@ -205,13 +208,57 @@ func (h *Handler) taskReceipt(ctx context.Context, caller CallbackCaller, id str
 	if err != nil {
 		return state.Execution{}, errRealtimeEndpointNotFound()
 	}
-	mcp := strings.HasPrefix(link.Ref.Name, agentmcp.Prefix)
+	mcp, err := h.isMCPTaskReceipt(ctx, link)
+	if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+		return state.Execution{}, errRealtimeEndpointNotFound()
+	}
+	if err != nil {
+		return state.Execution{}, api.ErrCapacity("task thread authorization unavailable")
+	}
 	if mcp || delivery {
 		if p := h.authorizeTaskThread(ctx, link.AccountID, c, mcp); p != nil {
 			return state.Execution{}, p
 		}
 	}
 	return row, nil
+}
+
+func isMCPTaskOperation(operation string) bool {
+	return operation == toolListMCPTools || operation == toolCallMCPTool
+}
+
+func (h *Handler) isMCPTaskReceipt(ctx context.Context, link state.ExecutionTaskInvocation) (bool, error) {
+	c := link.Callback
+	if c.Operation != "" {
+		return isMCPTaskOperation(c.Operation), nil
+	}
+	if !strings.HasPrefix(link.Ref.Name, agentmcp.Prefix) {
+		return false, nil
+	}
+	// Older invocations lack an operation. The inbox saved it when possible;
+	// otherwise use the immutable adapter definition to recognize legacy MCP.
+	if store := h.deferredStore(); store != nil {
+		r, err := store.AgentDeferredReply(ctx, c.EndpointID, c.ThreadID, c.ToolCallID)
+		if err == nil {
+			if r.CallID != c.ToolCallID || r.Grant.AccountID != link.AccountID ||
+				!r.Grant.IssuedAt.Truncate(time.Microsecond).Equal(c.IssuedAt.Truncate(time.Microsecond)) {
+				return false, state.ErrConflict
+			}
+			return isMCPTaskOperation(r.Operation), nil
+		}
+		if !errors.Is(err, state.ErrNotFound) {
+			return false, err
+		}
+	}
+	if h.MCPConnections == nil {
+		return false, state.ErrNotFound
+	}
+	version, err := h.MCPConnections.ExecutionTaskVersionByName(ctx, link.AccountID, link.Ref.Name, link.Ref.Version)
+	if err != nil {
+		return false, err
+	}
+	_, mcp := mcpConnection(version, CallbackToken{AccountID: link.AccountID, EndpointID: c.EndpointID})
+	return mcp, nil
 }
 
 func (h *Handler) authorizeTaskThread(ctx context.Context, account string, c *state.ExecutionTaskCallback, mcp bool) *api.Problem {

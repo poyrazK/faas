@@ -947,7 +947,7 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 		}
 		a := m.agentApprovals[want.ID]
 		now := time.Now()
-		if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+		if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
 			return JobRun{}, nil, ErrNotFound
 		}
 		a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now

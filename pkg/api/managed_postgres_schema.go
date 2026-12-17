@@ -44,6 +44,12 @@ SELECT 'index', r.relname::text, c.relname::text,
 FROM relations r JOIN pg_catalog.pg_index i ON i.indrelid = r.oid
 JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid`
 
+// ManagedPostgresMigrationSchemaSQL includes the identity of each ordinary
+// table in the same snapshot as its reviewed schema.
+const ManagedPostgresMigrationSchemaSQL = ManagedPostgresSchemaSQL + `
+UNION ALL
+SELECT 'relation_identity', relname::text, '', oid::text FROM relations WHERE relkind = 'r'`
+
 // GetManagedPostgresSchema reads a bounded catalog result with the same value
 // shape as a read-only query. It accepts no caller-supplied SQL.
 func (c *Client) GetManagedPostgresSchema(ctx context.Context, databaseID string) (ManagedPostgresQueryResponse, error) {

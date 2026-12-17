@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -93,8 +92,8 @@ func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID, 
 		return mapErr(err)
 	}
 	approved := agentApprovalFromRow(row)
-	if !validHostedProductionDecision(approved, want, binding, time.Now()) {
+	if !validHostedProductionDecision(approved, want, binding) {
 		return ErrNotFound
 	}
-	return consumeHostedProductionDecision(ctx, tx, approved, binding, scope)
+	return consumeHostedProductionDecision(ctx, tx, approved, scope)
 }

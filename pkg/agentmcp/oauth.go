@@ -8,8 +8,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/toolinvocation"
@@ -166,6 +168,39 @@ func (c *OAuthClient) reflects(raw []byte) bool {
 			}
 		}
 	}
+}
+
+// CallBefore bounds connection and request writes by the send window. After
+// the transport confirms the request was written, ctx bounds the response.
+func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args json.RawMessage) api.ToolInvocationOutcome {
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopSend := context.AfterFunc(sendCtx, cancel)
+	defer stopSend()
+	deadline, bounded := sendCtx.Deadline()
+	windowClosed := func() bool {
+		return sendCtx.Err() != nil || bounded && !time.Now().Before(deadline)
+	}
+	if windowClosed() {
+		return api.ToolInvocationOutcome{Status: "failed"}
+	}
+	trace := &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) {
+			if windowClosed() {
+				cancel()
+			}
+		},
+		WroteRequest: func(result httptrace.WroteRequestInfo) {
+			if result.Err == nil {
+				if windowClosed() {
+					cancel()
+				} else {
+					stopSend()
+				}
+			}
+		},
+	}
+	return c.Call(httptrace.WithClientTrace(requestCtx, trace), name, args)
 }
 
 // Call is made once after a durable claim and a matching live catalog.

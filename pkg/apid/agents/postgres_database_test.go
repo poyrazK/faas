@@ -39,7 +39,10 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 	schema := func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
 		return read(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: 100})
 	}
-	exercisePostgresApproval(t, schema, func(script []byte) {
+	migrationSchema := func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		return read(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresMigrationSchemaSQL, MaxRows: 100})
+	}
+	exercisePostgresApproval(t, migrationSchema, func(script []byte) {
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -62,6 +65,21 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 			if _, err := conn.Exec(ctx, "ROLLBACK; ALTER TABLE public.orders "+change.undo); err != nil {
 				t.Fatal(err)
 			}
+		}
+		// Move the original out of the public catalog and substitute an
+		// ordinary table with the same visible schema.
+		if _, err := conn.Exec(ctx, `CREATE SCHEMA held;
+			ALTER TABLE public.orders SET SCHEMA held;
+			CREATE TABLE public.orders (id integer PRIMARY KEY, "région" text)`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.Exec(ctx, string(script))
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("review accepted a replacement table: %v", err)
+		}
+		if _, err := conn.Exec(ctx, "ROLLBACK; DROP TABLE public.orders; ALTER TABLE held.orders SET SCHEMA public"); err != nil {
+			t.Fatal(err)
 		}
 		if _, err := conn.Exec(ctx, string(script)); err != nil {
 			t.Fatal(err)

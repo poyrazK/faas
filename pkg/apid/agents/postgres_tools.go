@@ -42,13 +42,14 @@ type PostgresBinding struct {
 // PostgresAccess is assembled for this invocation. Missing data and schema
 // functions deny those operations even when the host advertises them.
 type PostgresAccess struct {
-	Bindings func(context.Context, state.App) ([]PostgresBinding, error)
-	Schema   func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
-	Query    func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error)
-	Insights func(context.Context, string, time.Duration) (api.ManagedPostgresQueryInsights, error)
-	Health   func(context.Context, string, string) (api.ManagedPostgresTableHealth, error)
-	Prepare  func(context.Context, state.App, PostgresBinding, []byte) (string, error)
-	Run      func(context.Context, state.App, PostgresBinding, string, []byte, func() bool) (string, string)
+	Bindings        func(context.Context, state.App) ([]PostgresBinding, error)
+	Schema          func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
+	MigrationSchema func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
+	Query           func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error)
+	Insights        func(context.Context, string, time.Duration) (api.ManagedPostgresQueryInsights, error)
+	Health          func(context.Context, string, string) (api.ManagedPostgresTableHealth, error)
+	Prepare         func(context.Context, state.App, PostgresBinding, []byte) (string, error)
+	Run             func(context.Context, state.App, PostgresBinding, string, []byte, func() bool) (string, string)
 }
 
 var pgTypes = []string{"text", "integer", "bigint", "boolean", "uuid", "date", "timestamp with time zone"}

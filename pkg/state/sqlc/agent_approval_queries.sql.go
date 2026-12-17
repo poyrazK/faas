@@ -212,6 +212,35 @@ func (q *Queries) ConsumeAgentApproval(ctx context.Context, db DBTX, arg Consume
 	return id, err
 }
 
+const consumeLiveHostedApproval = `-- name: ConsumeLiveHostedApproval :execrows
+WITH locked AS MATERIALIZED (
+    SELECT id, key_id, expires_at FROM agent_approval_requests
+    WHERE id=$2::uuid AND status='approved'
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE agent_approval_requests a
+SET status='consumed', consumed_at=clock_timestamp()
+FROM locked l JOIN api_keys k ON k.id=l.key_id
+WHERE a.id=l.id AND l.expires_at > clock_timestamp()
+  AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+  AND $1::timestamptz > clock_timestamp()
+`
+
+type ConsumeLiveHostedApprovalParams struct {
+	CallbackExpiresAt pgtype.Timestamptz
+	ApprovalID        pgtype.UUID
+}
+
+// Evaluate expiries after taking the approval lock. The caller already holds
+// the key row and the callback thread stable through commit.
+func (q *Queries) ConsumeLiveHostedApproval(ctx context.Context, db DBTX, arg ConsumeLiveHostedApprovalParams) (int64, error) {
+	result, err := db.Exec(ctx, consumeLiveHostedApproval, arg.CallbackExpiresAt, arg.ApprovalID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countPendingAgentApprovals = `-- name: CountPendingAgentApprovals :one
 SELECT count(*)::int FROM agent_approval_requests
 WHERE key_id = $1::uuid AND status = 'pending' AND expires_at > now()

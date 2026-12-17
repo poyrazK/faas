@@ -109,24 +109,33 @@ func (s *server) bindPostgresReads(a *agents.PostgresAccess, account string, sco
 		if !allowed("GET /v1/postgres/databases/{id}/schema") {
 			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 		}
-		return s.agentPostgresQuery(scoped(ctx), account, id, nil)
+		return s.agentPostgresQuery(scoped(ctx), account, id, nil, false)
+	}
+	a.MigrationSchema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		if !allowed("GET /v1/postgres/databases/{id}/schema") {
+			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
+		}
+		return s.agentPostgresQuery(scoped(ctx), account, id, nil, true)
 	}
 	a.Query = func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
 		if !allowed("POST /v1/postgres/databases/{id}/query") {
 			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 		}
-		return s.agentPostgresQuery(scoped(ctx), account, id, &q)
+		return s.agentPostgresQuery(scoped(ctx), account, id, &q, false)
 	}
 }
 
-func (s *server) agentPostgresQuery(ctx context.Context, account, id string, q *api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+func (s *server) agentPostgresQuery(ctx context.Context, account, id string, q *api.ManagedPostgresQueryRequest, migration bool) (api.ManagedPostgresQueryResponse, error) {
 	d, err := s.managedPostgres.Get(ctx, account, id)
 	if err != nil || d.ID != id || d.AccountID != account || d.OrgID != "" && d.OrgID != managedpostgres.Organization(ctx) {
 		return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 	}
 	var result managedpostgres.ReadOnlyQueryResult
 	action, statement := "postgres.schema_read", api.ManagedPostgresSchemaSQL
-	if q == nil {
+	if migration {
+		statement = api.ManagedPostgresMigrationSchemaSQL
+		result, err = s.managedPostgres.ReadMigrationSchema(ctx, d)
+	} else if q == nil {
 		result, err = s.managedPostgres.ReadSchema(ctx, d)
 	} else {
 		action, statement = "postgres.query_executed", q.SQL

@@ -74,7 +74,7 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 		return nil, mapErr(err)
 	}
 	approved := agentApprovalFromRow(row)
-	if !validHostedProductionDecision(approved, want, binding, time.Now()) {
+	if !validHostedProductionDecision(approved, want, binding) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}
@@ -82,7 +82,7 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 	if err != nil {
 		return nil, err
 	}
-	if err := consumeHostedProductionDecision(ctx, tx, approved, binding, scope); err != nil {
+	if err := consumeHostedProductionDecision(ctx, tx, approved, scope); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -104,7 +104,7 @@ func (m *MemStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResume
 	}
 	now := time.Now()
 	a := m.agentApprovals[want.ID]
-	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+	if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}

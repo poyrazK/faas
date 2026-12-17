@@ -4,6 +4,7 @@ package agents_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -290,6 +291,74 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 		invoke(token, lane, "request_rollback", uuid.NewString(), rollback)
 		if after, err := s.AgentApproval(ctx, receipt.ID); err != nil || after.Status != api.AgentApprovalApproved {
 			t.Fatalf("revoked callback spent approval: %s, %v", after.Status, err)
+		}
+	})
+
+	t.Run("key expires while approval claim waits", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		const lane = "expiry-during-claim"
+		issued := time.Now().Add(-time.Minute)
+		scope := state.HostedApprovalScope{AccountID: owner, OrgID: org.ID, KeyID: key.ID,
+			AppID: app.ID, EndpointID: endpoint.ID, ThreadID: lane, IssuedAt: issued, ExpiresAt: issued.Add(time.Hour)}
+		sum := sha256.Sum256([]byte(lane))
+		want, err := s.RequestAgentApproval(ctx, state.AgentApproval{
+			ID: uuid.NewString(), KeyID: key.ID, AccountID: owner, OrgID: org.ID, Category: api.AgentApprovalProduction,
+			Method: "POST", Path: "/v1/apps/" + app.Slug + "/tasks", BodySHA256: sum[:], ExpiresAt: time.Now().Add(api.AgentApprovalTTL),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.DecideAgentApproval(ctx, want.ID, true, owner, ""); err != nil {
+			t.Fatal(err)
+		}
+		blocker, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer blocker.Rollback(ctx)
+		if err := state.LockAgentCallbackThread(ctx, blocker, endpoint.ID, lane); err != nil {
+			t.Fatal(err)
+		}
+		var pid int32
+		if err := blocker.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			t.Fatal(err)
+		}
+		var expires time.Time
+		if err := f.pool.QueryRow(ctx, "UPDATE api_keys SET expires_at=clock_timestamp()+interval '4 seconds' WHERE id=$1 RETURNING expires_at", key.ID).Scan(&expires); err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() { result <- s.ConsumeHostedAgentApproval(ctx, want, scope) }()
+		for {
+			var waiting bool
+			if err := f.pool.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND $1=ANY(pg_blocking_pids(pid))
+			)`, pid).Scan(&waiting); err != nil {
+				t.Fatal(err)
+			}
+			if waiting {
+				break
+			}
+			select {
+			case err := <-result:
+				t.Fatalf("authorization failed to wait for the callback lock: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if _, err := blocker.Exec(ctx, "SELECT pg_sleep(greatest(0, extract(epoch FROM ($1::timestamptz-clock_timestamp()))))", expires); err != nil {
+			t.Fatal(err)
+		}
+		if err := blocker.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-result; !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("expired key could claim the approval: %v", err)
+		}
+		if after, err := s.AgentApproval(ctx, want.ID); err != nil || after.Status != api.AgentApprovalApproved {
+			t.Fatalf("expired key spent the approval: %s, %v", after.Status, err)
 		}
 	})
 }

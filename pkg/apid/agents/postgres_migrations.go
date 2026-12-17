@@ -22,10 +22,9 @@ type postgresPlan struct {
 
 // The mutation has no SQL argument. Both identifiers have already passed
 // the lowercase identifier grammar. Qualify types to avoid search_path.
-func (args postgresArgs) addition() (string, []byte) {
+func (args postgresArgs) addition() string {
 	types := map[string]string{"text": "text", "integer": "int4", "bigint": "int8", "boolean": "bool", "uuid": "uuid", "date": "date", "timestamp with time zone": "timestamptz"}
-	statement := fmt.Sprintf(`ALTER TABLE ONLY public."%s" ADD COLUMN "%s" pg_catalog.%s;`, args.Table, args.Column, types[args.Type])
-	return statement, []byte("BEGIN; SET LOCAL lock_timeout = '1s'; SET LOCAL statement_timeout = '5s'; " + statement + " COMMIT;")
+	return fmt.Sprintf(`ALTER TABLE ONLY public."%s" ADD COLUMN "%s" pg_catalog.%s;`, args.Table, args.Column, types[args.Type])
 }
 
 func postgresSchemaFingerprint(rows []schemaRow) string {
@@ -65,7 +64,7 @@ BEGIN
 END
 $gregale_schema$;
 %s
-COMMIT;`, table, api.ManagedPostgresSchemaSQL, postgresSchemaFingerprint(rows), statement))
+COMMIT;`, table, api.ManagedPostgresMigrationSchemaSQL, postgresSchemaFingerprint(rows), statement))
 }
 
 func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresArgs) (postgresPlan, error) {
@@ -73,11 +72,15 @@ func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresA
 	if err != nil {
 		return postgresPlan{}, err
 	}
-	rows, truncated, err := a.schemaRows(ctx, b.ID)
+	catalog, err := a.MigrationSchema(ctx, b.ID)
+	if err != nil {
+		return postgresPlan{}, err
+	}
+	rows, truncated, err := parsePostgresCatalog(b.ID, catalog)
 	if err != nil || truncated {
 		return postgresPlan{}, state.ErrNotFound
 	}
-	table := false
+	table, identity := false, false
 	for _, row := range rows {
 		if row.Relation != args.Table {
 			continue
@@ -85,14 +88,17 @@ func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresA
 		if row.Kind == "relation" && row.Definition == "r" {
 			table = true
 		}
+		if row.Kind == "relation_identity" && row.Definition != "" {
+			identity = true
+		}
 		if row.Kind == "column" && row.Name == args.Column {
 			return postgresPlan{}, state.ErrConflict
 		}
 	}
-	if !table {
+	if !table || !identity {
 		return postgresPlan{}, state.ErrNotFound
 	}
-	statement, reviewedScript := args.addition()
+	statement := args.addition()
 	script := guardedPostgresAddition(args.Table, statement, rows)
 	deployment, err := a.Prepare(ctx, app, b, script)
 	if err != nil || deployment == "" {
@@ -102,16 +108,14 @@ func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresA
 	if len(summary) > api.MaxAgentReasonChars {
 		return postgresPlan{}, state.ErrInvalidArgument
 	}
-	// Preserve existing review IDs for the same statement and catalog. The
-	// task admission pins the bytes of the guarded script independently.
-	raw, _ := json.Marshal([]any{"hosted-postgres-column-v1", app.ID, app.Slug, b, deployment, rows, reviewedScript})
+	raw, _ := json.Marshal([]any{"hosted-postgres-column-v2", app.ID, app.Slug, b, deployment, rows, statement})
 	digest := sha256.Sum256(raw)
 	return postgresPlan{b, deployment, hex.EncodeToString(digest[:]), statement, summary, script}, nil
 }
 
 func (h *Handler) postgresMigration(ctx context.Context, g CallbackToken, inv rapInvocation, c *CallbackCaller, app state.App, args postgresArgs) (any, error) {
 	a := c.Postgres
-	if a.Prepare == nil || a.Run == nil || a.Schema == nil || app.ProjectID != "" ||
+	if a.Prepare == nil || a.Run == nil || a.MigrationSchema == nil || app.ProjectID != "" ||
 		!c.Observe(ctx, app, pgTaskRoute) || !c.Observe(ctx, app, pgAttachRoute) {
 		return nil, state.ErrNotFound
 	}

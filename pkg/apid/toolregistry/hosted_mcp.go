@@ -246,5 +246,5 @@ func (h *HostedMCP) inspect(ctx context.Context, t agentmcp.Thread, ref mcpdb.Bi
 		return tool, result, err
 	}
 	defer cancel()
-	return tool, client.Call(callCtx, name, dispatch.Arguments), nil
+	return tool, client.CallBefore(ctx, callCtx, name, dispatch.Arguments), nil
 }

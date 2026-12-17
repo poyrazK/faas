@@ -66,6 +66,21 @@ WITH locked AS MATERIALIZED (
 SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
   AND (expires_at IS NULL OR expires_at > clock_timestamp());
 
+-- name: ConsumeLiveHostedApproval :execrows
+-- Evaluate expiries after taking the approval lock. The caller already holds
+-- the key row and the callback thread stable through commit.
+WITH locked AS MATERIALIZED (
+    SELECT id, key_id, expires_at FROM agent_approval_requests
+    WHERE id=sqlc.arg(approval_id)::uuid AND status='approved'
+    FOR UPDATE SKIP LOCKED
+)
+UPDATE agent_approval_requests a
+SET status='consumed', consumed_at=clock_timestamp()
+FROM locked l JOIN api_keys k ON k.id=l.key_id
+WHERE a.id=l.id AND l.expires_at > clock_timestamp()
+  AND (k.expires_at IS NULL OR k.expires_at > clock_timestamp())
+  AND sqlc.arg(callback_expires_at)::timestamptz > clock_timestamp();
+
 -- name: GetAgentApproval :one
 SELECT id, key_id, account_id, org_id, category, method, path, body_sha256, status, decided_by,
        created_at, decided_at, consumed_at, expires_at, decision_note, reason, budget_cost_millicents, comparison_advance,

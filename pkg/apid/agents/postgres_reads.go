@@ -154,7 +154,14 @@ func (a *PostgresAccess) schemaRows(ctx context.Context, id string) ([]schemaRow
 		return nil, false, state.ErrNotFound
 	}
 	q, err := a.Schema(ctx, id)
-	if err != nil || q.DatabaseID != id || len(q.Columns) != 4 || q.RowCount != len(q.Rows) {
+	if err != nil {
+		return nil, false, err
+	}
+	return parsePostgresCatalog(id, q)
+}
+
+func parsePostgresCatalog(id string, q api.ManagedPostgresQueryResponse) ([]schemaRow, bool, error) {
+	if q.DatabaseID != id || len(q.Columns) != 4 || q.RowCount != len(q.Rows) {
 		return nil, false, state.ErrNotFound
 	}
 	for i, name := range []string{"kind", "relation", "name", "definition"} {

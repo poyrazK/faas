@@ -172,22 +172,22 @@ func (s *PgStore) ConsumeHostedAgentApproval(ctx context.Context, want AgentAppr
 			return mapErr(err)
 		}
 		a := agentApprovalFromRow(row)
-		if !validHostedProductionDecision(a, want, binding, time.Now()) {
+		if !validHostedProductionDecision(a, want, binding) {
 			return ErrNotFound
 		}
-		return consumeHostedProductionDecision(ctx, tx, a, binding, scope)
+		return consumeHostedProductionDecision(ctx, tx, a, scope)
 	})
 }
 
-func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
+func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding) bool {
 	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
-		a.Category == api.AgentApprovalProduction && a.EffectiveStatus(now) == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
+		a.Category == api.AgentApprovalProduction && a.Status == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
 }
 
 // Consume the exact decision while holding the live key through commit.
-func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, binding AgentApprovalBinding, scope HostedApprovalScope) error {
+func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, scope HostedApprovalScope) error {
 	q := sqlc.New()
-	keyID := mustPgUUID(binding.KeyID)
+	keyID := mustPgUUID(approval.KeyID)
 	if _, err := q.LockLiveHostedApprovalKey(ctx, tx, sqlc.LockLiveHostedApprovalKeyParams{
 		KeyID: keyID, AccountID: mustPgUUID(approval.AccountID), OrgID: mustPgUUID(approval.OrgID),
 	}); err != nil {
@@ -196,16 +196,13 @@ func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval Ag
 	if err := scope.lockLiveCallback(ctx, tx); err != nil {
 		return err
 	}
-	if !time.Now().Before(approval.ExpiresAt) {
-		return ErrNotFound
-	}
-	id, err := q.ConsumeAgentApproval(ctx, tx, sqlc.ConsumeAgentApprovalParams{
-		KeyID: keyID, Method: binding.Method, Path: binding.Path, BodySha256: binding.BodySHA256,
+	rows, err := q.ConsumeLiveHostedApproval(ctx, tx, sqlc.ConsumeLiveHostedApprovalParams{
+		ApprovalID: mustPgUUID(approval.ID), CallbackExpiresAt: pgtype.Timestamptz{Time: scope.ExpiresAt, Valid: true},
 	})
 	if err != nil {
 		return mapErr(err)
 	}
-	if pgUUIDString(id) != approval.ID {
+	if rows != 1 {
 		return ErrNotFound
 	}
 	return nil
@@ -547,7 +544,7 @@ func (m *MemStore) ConsumeHostedAgentApproval(_ context.Context, want AgentAppro
 	a := m.agentApprovals[want.ID]
 	now := time.Now()
 	binding := AgentApprovalBinding{KeyID: want.KeyID, Method: want.Method, Path: want.Path, BodySHA256: want.BodySHA256}
-	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+	if !validHostedProductionDecision(a, want, binding) || !now.Before(a.ExpiresAt) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
 		return ErrNotFound
 	}
 	a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
