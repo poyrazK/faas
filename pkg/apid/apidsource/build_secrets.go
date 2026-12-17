@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -144,8 +145,11 @@ func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams, profil
 	if profile.DockerfileBuild != nil && len(profile.DockerfileBuild.SecretNames()) == 0 {
 		return nil
 	}
-	unknown := api.NewProblem(http.StatusServiceUnavailable, "build_secret_check_unavailable",
-		"Could not check build secrets", "Retry when build secret metadata is available.")
+	if a := p.BuildSecretAdmission; a != nil && a.appID == p.AppID && a.scope == workflowScope(p.Scope) &&
+		profile.DockerfileBuild != nil && slices.Equal(a.keys, profile.DockerfileBuild.SecretNames()) {
+		return nil
+	}
+	unknown := buildSecretCheckUnavailable()
 	reader, ok := store.(interface {
 		AppByID(context.Context, string) (state.App, error)
 	})
@@ -156,19 +160,36 @@ func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams, profil
 	if err != nil {
 		return unknown
 	}
+	_, problem := AdmitBuildSecrets(ctx, store, app, p.Scope, profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild))
+	return problem
+}
+
+func buildSecretCheckUnavailable() *api.Problem {
+	return api.NewProblem(http.StatusServiceUnavailable, "build_secret_check_unavailable",
+		"Could not check build secrets", "Retry when build secret metadata is available.")
+}
+
+// BuildSecretAdmission records the exact keys checked for a project service
+// before the project reserves quota. The worker still resolves their values.
+type BuildSecretAdmission struct {
+	appID, scope string
+	keys         []string
+}
+
+// AdmitBuildSecrets validates one service before a batch reservation.
+func AdmitBuildSecrets(ctx context.Context, store Store, app state.App, scope string, options *api.DockerfileBuildOptions) (*BuildSecretAdmission, *api.Problem) {
 	var unavailable []string
-	options := profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild)
-	for _, check := range BuildSecretChecks(ctx, store, app, p.Scope, options) {
+	for _, check := range BuildSecretChecks(ctx, store, app, scope, options) {
 		switch check.Status {
 		case "missing", "not_ready":
 			unavailable = append(unavailable, check.Key)
 		case api.SourceConfigurationUnknown:
-			return unknown
+			return nil, buildSecretCheckUnavailable()
 		}
 	}
 	if len(unavailable) == 0 {
-		return nil
+		return &BuildSecretAdmission{app.ID, workflowScope(scope), options.SecretNames()}, nil
 	}
-	return api.NewProblem(http.StatusConflict, "build_secret_unavailable", "Build secrets unavailable",
-		"Build secrets "+strings.Join(unavailable, ", ")+" are unavailable in scope "+workflowScope(p.Scope)+". Check their references or add build-only keys with gregale env set --build-only.")
+	return nil, api.NewProblem(http.StatusConflict, "build_secret_unavailable", "Build secrets unavailable",
+		"Build secrets "+strings.Join(unavailable, ", ")+" are unavailable in scope "+workflowScope(scope)+". Check their references or add build-only keys with gregale env set --build-only.")
 }

@@ -680,7 +680,23 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview {
 			limit, limitName = resource.Plan.PreviewDeploysPerHour(), "PR preview share of the account deploy rate limit"
 		}
-		rate, err := g.store.ConsumeAccountDeployRate(ctx, resource.ResourceOwnerID(), limit, timeNow().UTC())
+		owner, now := resource.ResourceOwnerID(), timeNow().UTC()
+		var rate state.AccountDeployRateSnapshot
+		var err error
+		if submission.DeliveryID == "" {
+			rate, err = g.store.ConsumeAccountDeployRate(ctx, owner, limit, now)
+		} else {
+			// Refuse a full window before staging settings. Only the store's
+			// deployment transaction can consume the slot for this delivery.
+			reader, ok := g.store.(state.AccountDeployRateStore)
+			if !ok {
+				return nil, status.Error(codes.Unavailable, "EnqueueBuild: could not read deploy rate")
+			}
+			rate, err = reader.ReadAccountDeployRate(ctx, owner, limit, now)
+			rate.Allowed = rate.Remaining > 0
+			id, _ := apidsource.GitHubDeliveryIDs(submission.DeliveryID, submission.AppID)
+			ctx = state.ContextWithDeliveryRate(ctx, id, owner, limit, now)
+		}
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
 		}
@@ -731,7 +747,7 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// A new spool is disposable on replay. Once a deployment may reference
 	// this attempt's copy, keep it for the worker even on a lost response.
 	accepted := params.DeliveryID != "" && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain)
-	if spooled != req.SourcePath && (!admitted || err != nil && !accepted) {
+	if spooled != req.SourcePath && (!admitted || res.SourceReused || err != nil && !accepted) {
 		_ = os.Remove(spooled)
 	}
 	if err != nil {
@@ -1028,6 +1044,10 @@ func (g *githubdBridge) storeActivity(ctx context.Context, store githubdBridgeAc
 func (g *githubdBridge) asGRPC(op string, err error) error {
 	if err == nil {
 		return nil
+	}
+	var rate *state.DeliveryRateLimitError
+	if errors.As(err, &rate) {
+		return status.Errorf(codes.ResourceExhausted, "EnqueueBuild: %s", rate.Error())
 	}
 	// First try the RFC 7807 path. The cmd/apid pgstore wraps
 	// platform errors with errors.Join, so we walk the chain

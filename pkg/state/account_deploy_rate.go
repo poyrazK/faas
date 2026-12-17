@@ -74,26 +74,7 @@ func currentDeployRateRow(row accountDeployRateRow, now time.Time) accountDeploy
 }
 
 func (s *MemStore) ConsumeAccountDeployRate(ctx context.Context, accountID string, limit int, now time.Time) (AccountDeployRateSnapshot, error) {
-	now, err := validateDeployRateInput(accountID, limit, now)
-	if err != nil {
-		return AccountDeployRateSnapshot{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.checkOrgAccessLocked(ctx); err != nil {
-		return AccountDeployRateSnapshot{}, err
-	}
-	if _, ok := s.billingResourceAccountLocked(accountID); !ok {
-		return AccountDeployRateSnapshot{}, ErrNotFound
-	}
-	row := currentDeployRateRow(s.accountDeployRates[accountID], now)
-	if row.Used >= limit {
-		s.accountDeployRates[accountID] = row
-		return deployRateSnapshot(row, limit, false), nil
-	}
-	row.Used++
-	s.accountDeployRates[accountID] = row
-	return deployRateSnapshot(row, limit, true), nil
+	return s.ReserveAccountDeployRate(ctx, accountID, limit, 1, now)
 }
 
 func (s *MemStore) ReadAccountDeployRate(_ context.Context, accountID string, limit int, now time.Time) (AccountDeployRateSnapshot, error) {
@@ -110,45 +91,8 @@ func (s *MemStore) ReadAccountDeployRate(_ context.Context, accountID string, li
 	return deployRateSnapshot(row, limit, true), nil
 }
 
-func (s *PgStore) ConsumeAccountDeployRate(ctx context.Context, accountID string, limit int, now time.Time) (snapshot AccountDeployRateSnapshot, err error) {
-	now, err = validateDeployRateInput(accountID, limit, now)
-	if err != nil {
-		return AccountDeployRateSnapshot{}, err
-	}
-	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err = tx.Exec(ctx, `
-		INSERT INTO account_deploy_rate_limits (account_id, deploys_used, deploys_window_start, updated_at)
-		VALUES ($1, 0, $2, $2)
-		ON CONFLICT (account_id) DO NOTHING`, accountID, now); err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	row := accountDeployRateRow{}
-	if err = tx.QueryRow(ctx, `
-		SELECT deploys_used, deploys_window_start
-		FROM account_deploy_rate_limits
-		WHERE account_id = $1
-		FOR UPDATE`, accountID).Scan(&row.Used, &row.WindowStart); err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	row = currentDeployRateRow(row, now)
-	allowed := row.Used < limit
-	if allowed {
-		row.Used++
-	}
-	if _, err = tx.Exec(ctx, `
-		UPDATE account_deploy_rate_limits
-		SET deploys_used = $2, deploys_window_start = $3, updated_at = $4
-		WHERE account_id = $1`, accountID, row.Used, row.WindowStart, now); err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	return deployRateSnapshot(row, limit, allowed), nil
+func (s *PgStore) ConsumeAccountDeployRate(ctx context.Context, accountID string, limit int, now time.Time) (AccountDeployRateSnapshot, error) {
+	return s.ReserveAccountDeployRate(ctx, accountID, limit, 1, now)
 }
 
 func (s *PgStore) ReadAccountDeployRate(ctx context.Context, accountID string, limit int, now time.Time) (AccountDeployRateSnapshot, error) {

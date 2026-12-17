@@ -12,7 +12,7 @@ from pathlib import Path
 
 INTERVALS = ("time_to_ready_ms", "build_queue_ms", "build_execution_ms",
              "post_build_image_ms", "hosting_verification_ms")
-STAGES = ("source_download", "image_build", "security_scan", "snapshot_prepare", "readiness")
+STAGES = ("source_download", "dependency_restore", "image_build", "security_scan", "snapshot_prepare", "readiness")
 CACHE = ("hit", "miss", "invalidated", "bypassed")
 REASONS = {
     "hit": ("exact_match",),

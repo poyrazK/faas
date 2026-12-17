@@ -9687,6 +9687,15 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 			}
 		}
 	}
+	rate, err := deliveryRateForCreate(ctx, d.ID)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
+	if rate.deploymentID != "" {
+		if err := checkDeliveryRate(m.reserveAccountDeployRateLocked(rate.accountID, rate.limit, 1, rate.now)); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
 		m.projectEnvironmentWorkloadSpecs[reviewedSpec.ID] = reviewedSpec
@@ -13633,6 +13642,7 @@ func (m *MemStore) BuildByID(_ context.Context, id string) (Build, error) {
 	if !ok {
 		return Build{}, ErrNotFound
 	}
+	b.Preemptions = m.buildPreemptions[id]
 	return b, nil
 }
 

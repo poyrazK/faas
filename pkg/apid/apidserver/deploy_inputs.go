@@ -595,7 +595,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 	}
 
 	if sourcePath != "" {
-		if !s.admitAccountDeploy(w, r, acct) {
+		if !eligibleAccountDeploy(w, r, acct) {
 			return
 		}
 		// PR-B: the prior-deployment supersede is folded into
@@ -621,6 +621,7 @@ func (s *server) createDeploymentMultipart(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
+			AdmitDelivery:             s.admitSourceDeploy(w.Header(), acct),
 			PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 			BuildNotBefore:            buildNotBefore,
 			OperationDefinitions:      sourceOperationSpecs(manifest),

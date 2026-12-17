@@ -58,6 +58,16 @@ class DeploymentTimingsTest(unittest.TestCase):
         self.assertEqual(values["hosting_verification_ms"]["p50"], 500)
         self.assertNotIn("private", json.dumps(result))
 
+    def test_dependency_restore_duration(self):
+        row = {"app_id": "a", "id": "d", "timings": {"time_to_ready_ms": 6000},
+               "stage_state": {"history": [
+                   {"name": "dependency_restore", "status": "completed", "duration_ms": 4300},
+                   {"name": "dependency_restore", "status": "failed", "duration_ms": 900},
+               ]}}
+        result = report([row, {"deployment": row}])
+        self.assertEqual(result["ready_intervals_ms"]["stage_dependency_restore_ms"],
+                         {"n": 1, "p50": 4300, "p95": 4300})
+
     def test_no_assumed_success(self):
         with self.assertRaises(ValueError):
             report([{"message": "not a deployment"}])

@@ -1,7 +1,9 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -10,8 +12,11 @@ import (
 
 	githubdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/githubd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -86,13 +91,16 @@ func TestEnqueueBuild_SecretAdmissionAndDeliveryQuota(t *testing.T) {
 }
 
 func TestProjectApplyDiscardsRejectedBuildArchive(t *testing.T) {
-	s, _, _, key := projectSecretsTestServer(t, api.ScopesAdminOnly)
+	s, store, acct, key := projectSecretsTestServer(t, api.ScopesAdminOnly)
 	compose := "services:\n  back:\n    build: {context: ./back, secrets: [npm_token]}\n    ports: ['8080:8080']\nsecrets:\n  npm_token:\n    environment: NPM_TOKEN\n"
 	rec := projectSecretsRequestCompose(t, s, key, "/v1/projects", "", nil, compose)
 	var out api.ApplyResponse
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Builds) != 1 ||
 		out.Builds[0].DeploymentID != "" || !strings.Contains(out.Builds[0].Error, "NPM_TOKEN") {
 		t.Fatalf("expected refused project build, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rate, err := store.MemStore.ReadAccountDeployRate(t.Context(), acct.ID, acct.Plan.DeploysPerHour(), time.Now()); err != nil || rate.Used != 0 {
+		t.Fatalf("rejected project build charged quota: %+v, %v", rate, err)
 	}
 	dir := filepath.Join(spoolRoot(), "projects", "*", out.ProjectID)
 	archives, err := filepath.Glob(filepath.Join(dir, "*.tar.gz"))
@@ -102,5 +110,110 @@ func TestProjectApplyDiscardsRejectedBuildArchive(t *testing.T) {
 	dirs, err := filepath.Glob(dir)
 	if err != nil || len(dirs) != 1 {
 		t.Fatalf("expected a project spool: %v, %v", dirs, err)
+	}
+}
+
+type deliveryCreateFailure struct {
+	MemStore *state.MemStore
+	err      error
+}
+
+func (s *deliveryCreateFailure) CreateDeployment(context.Context, state.Deployment) (state.Deployment, error) {
+	return state.Deployment{}, s.err
+}
+
+func TestEnqueueBuild_SettingsOnCreateFailure(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	for _, tc := range []struct {
+		name     string
+		err      error
+		preserve bool
+	}{
+		{"rejected", api.ErrStoredWorkflowDefinitionsQuota(api.PlanPro, 1, 2), false},
+		{"unknown", errors.New("lost commit acknowledgement"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := statetest.NewMem(&deliveryCreateFailure{MemStore: state.NewMemStore(), err: tc.err})
+			acct, err := store.CreateAccount(ctx, "settings@example.com", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app, err := store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "settings", Type: state.AppTypeApp, Status: state.AppActive})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bridge := newBridge(t, store, &bridgeStubNotifier{})
+			var staged, undone bool
+			bridge.applySettings = func(_ context.Context, _ state.Account, app state.App, _ *gregalemanifest.Manifest, _ sourcePush) (state.App, func(context.Context), *api.Problem) {
+				staged = true
+				return app, func(context.Context) { undone = true }, nil
+			}
+			path, _ := stageFixtureFile(t, bridge.stagingRoot, "repo", []byte("x"))
+			size := writeBridgeSourceArchive(t, path, map[string]string{
+				"index.js":     "x",
+				"gregale.yaml": "workflows:\n  - name: process_order\n    steps:\n      - name: charge\n        run: charge_order\n",
+			})
+			_, err = bridge.EnqueueBuild(ctx, &githubdpb.EnqueueBuildRequest{
+				AccountId: acct.ID, AppId: app.ID, CommitSha: strings.Repeat("a", 40), DeliveryId: "push",
+				SourcePath: path, SourceUrl: "https://codeload.example.com/repo/tar.gz/abc123", SourceBytes: size,
+				Branch: "main", Pusher: "octocat", EventKind: githubdpb.EnqueueBuildEventKind_EVENT_KIND_PUSH,
+			})
+			if err == nil || !staged || undone == tc.preserve {
+				t.Fatalf("staged=%v undone=%v err=%v", staged, undone, err)
+			}
+			files, err := filepath.Glob(filepath.Join(bridge.spool, "*.tar.gz"))
+			if err != nil || (tc.preserve && len(files) != 1) || (!tc.preserve && len(files) != 0) {
+				t.Fatalf("spool files = %v, %v", files, err)
+			}
+		})
+	}
+}
+
+func TestProjectBuildSecretBatchQuota(t *testing.T) {
+	s, store, acct, key := projectSecretsTestServer(t, api.ScopesAdminOnly)
+	compose := "services:\n  back:\n    build: {context: ./back, secrets: [npm_token]}\n    ports: ['8080:8080']\n  worker:\n    build: ./worker\n    ports: ['8081:8080']\nsecrets:\n  npm_token:\n    environment: NPM_TOKEN\n"
+	rec := projectSecretsRequestCompose(t, s, key, "/v1/projects", "", nil, compose)
+	var out api.ApplyResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || len(out.Builds) != 2 {
+		t.Fatalf("project apply = %d %s", rec.Code, rec.Body.String())
+	}
+	var accepted, refused int
+	for _, b := range out.Builds {
+		if b.DeploymentID != "" {
+			accepted++
+		}
+		if strings.Contains(b.Error, "NPM_TOKEN") {
+			refused++
+		}
+	}
+	rate, err := store.MemStore.ReadAccountDeployRate(t.Context(), acct.ID, acct.Plan.DeploysPerHour(), time.Now())
+	if accepted != 1 || refused != 1 || err != nil || rate.Used != 1 {
+		t.Fatalf("builds=%+v rate=%+v err=%v", out.Builds, rate, err)
+	}
+}
+
+func TestSourceDeployMetadataFailureDoesNotCharge(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	ctx := t.Context()
+	s, store, acct, _ := projectSecretsTestServer(t, api.ScopesAdminOnly)
+	app, err := store.MemStore.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "metadata-outage", Type: state.AppTypeApp, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := stageFixtureFile(t, t.TempDir(), "repo", []byte("x"))
+	size := writeBridgeSourceArchive(t, path, map[string]string{"Dockerfile": "FROM alpine\n"})
+	headers := make(http.Header)
+	// The narrow store can load the app but has no secret metadata reader.
+	_, err = apidsource.Enqueue(ctx, &bridgeStubStore{app: app, account: acct}, &bridgeStubNotifier{}, apidsource.EnqueueParams{
+		AppID: app.ID, Kind: state.DeploymentKindDockerfile, SourcePath: path, SourceBytes: size,
+		Log: discLog(), LogSpool: t.TempDir(), AdmitDelivery: s.admitSourceDeploy(headers, acct),
+		DockerfileBuild: &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}}},
+	})
+	if problem := api.AsProblem(err); problem == nil || problem.Status != http.StatusServiceUnavailable || problem.Code != "build_secret_check_unavailable" {
+		t.Fatalf("expected retryable metadata failure, got %v", err)
+	}
+	if rate, err := store.MemStore.ReadAccountDeployRate(ctx, acct.ID, acct.Plan.DeploysPerHour(), time.Now()); err != nil || rate.Used != 0 || len(headers) != 0 {
+		t.Fatalf("metadata failure charged quota: %+v, %v, %v", rate, err, headers)
 	}
 }

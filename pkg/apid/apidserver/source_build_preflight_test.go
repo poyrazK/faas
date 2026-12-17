@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
@@ -39,6 +40,14 @@ func TestSourceRef_BuildSecretPreflight(t *testing.T) {
 		t.Fatalf("missing secret: %d %s", code, body)
 	}
 	store := *e.Store()
+	checkRate := func(want int) {
+		t.Helper()
+		rate, err := store.ReadAccountDeployRate(t.Context(), *e.AcctID(), api.PlanPro.DeploysPerHour(), time.Now().UTC())
+		if err != nil || rate.Used != want {
+			t.Fatalf("source-ref deploy rate = %+v, %v, want %d", rate, err, want)
+		}
+	}
+	checkRate(0)
 	if deps, err := store.ListDeploymentsForApp(t.Context(), *e.AppID(), 10, 0); err != nil || len(deps) != 0 {
 		t.Fatalf("preflight created a deployment: %d, %v", len(deps), err)
 	}
@@ -50,6 +59,7 @@ func TestSourceRef_BuildSecretPreflight(t *testing.T) {
 	if code != http.StatusAccepted || json.Unmarshal([]byte(body), &accepted) != nil || accepted.BuildID == "" || strings.Contains(body, "sealed-fixture") {
 		t.Fatalf("configured secret: %d %s", code, body)
 	}
+	checkRate(1)
 }
 
 func TestSourceConfigurationBuildSecretsFollowReviewedSettings(t *testing.T) {

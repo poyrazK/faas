@@ -845,7 +845,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		// A prebuilt image owns its whole FROM chain, like a Dockerfile build.
 		kind = state.DeploymentKindDockerfile
 	}
-	if !s.admitAccountDeploy(w, r, acct) {
+	if !eligibleAccountDeploy(w, r, acct) {
 		return
 	}
 	sourceURL := opts.SourceURL
@@ -860,6 +860,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery:             s.admitSourceDeploy(w.Header(), acct),
 		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),

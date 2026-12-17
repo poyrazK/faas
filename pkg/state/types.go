@@ -3611,7 +3611,9 @@ type Build struct {
 	LogPath      string
 	StartedAt    time.Time
 	FinishedAt   time.Time
-	EnqueuedAt   time.Time // set at CreateBuild; builderd measures queue wait against it (ADR-030)
+	// Preemptions is populated by BuildByID alongside the timing fields.
+	Preemptions int
+	EnqueuedAt  time.Time // set at CreateBuild; builderd measures queue wait against it (ADR-030)
 	// CancelledAt is the wall-clock at which the build row
 	// transitioned to BuildCancelled. Set by MarkBuildCancelled
 	// (ADR-124). Nil for every other row.

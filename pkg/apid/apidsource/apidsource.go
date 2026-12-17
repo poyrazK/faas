@@ -152,9 +152,10 @@ type HostingPhaseObserver interface {
 // bridge stamps it from req.Pusher.Login; the apid paths leave
 // it empty.
 type EnqueueParams struct {
-	// AdmitDelivery charges a new delivery and stages its settings after
+	// AdmitDelivery admits a new submission and stages its settings after
 	// source checks, before publication. Accepted deliveries skip this step.
 	AdmitDelivery        func(context.Context, *EnqueueParams) (context.Context, error)
+	BuildSecretAdmission *BuildSecretAdmission
 	ProjectDeployGroupID string
 	// IntentID gives durable non-webhook orchestration the same recovery
 	// guarantees as DeliveryID. The two namespaces cannot collide.
@@ -317,6 +318,9 @@ type EnqueueResult struct {
 	// SourceRejected means admission refused this submission before any
 	// deployment or source publication. Its caller can discard its spool.
 	SourceRejected bool
+
+	// A concurrent attempt committed a different spool for this delivery.
+	SourceReused bool
 
 	// DeploymentAcceptanceUncertain reports a failed read or write at the
 	// acceptance boundary of a replayable operation.
@@ -748,7 +752,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		if p.AdmitDelivery != nil {
 			ctx, err = p.AdmitDelivery(ctx, &p)
 			if err != nil {
-				return EnqueueResult{}, err
+				return EnqueueResult{SourceRejected: true}, err
 			}
 		}
 		buildRegistryScope = sourceBuildRegistryScope(p)
@@ -867,8 +871,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// A deterministic ID conflict means this delivery/app pair crossed
 		// the commit boundary during an earlier attempt. Recover the durable
 		// row rather than creating duplicate customer work.
-		if !replayable || !errors.Is(err, state.ErrConflict) {
-			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !errors.Is(err, state.ErrReleaseReviewChanged)}
+		conflict := errors.Is(err, state.ErrConflict) || (p.DeliveryID != "" && errors.Is(err, state.ErrDeploymentSubmissionConflict))
+		if !replayable || !conflict {
+			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !state.DeploymentCreateRejected(err)}
 			return out, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
 		}
 		idempotent, ok := store.(interface {
@@ -895,6 +900,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 
 	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
 	out.DeploymentID = d.ID
+	out.SourceReused = p.DeliveryID != "" && d.SourcePath != "" && d.SourcePath != p.SourcePath
 	return out, err
 }
 

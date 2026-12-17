@@ -417,7 +417,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
-	if !s.admitAccountDeploy(w, r, acct) {
+	if !eligibleAccountDeploy(w, r, acct) {
 		return
 	}
 
@@ -476,6 +476,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		}
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery:               s.admitSourceDeploy(w.Header(), acct),
 		OperationID:                 operationID,
 		Rebuild:                     rebuildSource,
 		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),

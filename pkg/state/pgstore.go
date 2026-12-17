@@ -8846,6 +8846,15 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
+	rate, err := deliveryRateForCreate(ctx, created.ID)
+	if err != nil {
+		return Deployment{}, 0, err
+	}
+	if rate.deploymentID != "" {
+		if err := checkDeliveryRate(reserveAccountDeployRateTx(ctx, tx, rate.accountID, rate.limit, 1, rate.now)); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
 	}
@@ -14844,9 +14853,9 @@ func (s *PgStore) BuildByID(ctx context.Context, id string) (Build, error) {
 		`select id, deployment_id, kind, source_bytes, status, coalesce(failure_class,''), coalesce(log_path,''),
 		        started_at, finished_at, enqueued_at,
 		        cancelled_at, cancelled_by_deployment_cascade,
-		        coalesce(cache_status,''), coalesce(cache_key_sha256,'')
+		        coalesce(cache_status,''), coalesce(cache_key_sha256,''), preemptions
 		 from builds where id = $1`, id)
-	return scanBuild(row)
+	return scanBuildRow(row, true)
 }
 
 func (s *PgStore) BuildByDeployment(ctx context.Context, deploymentID string) (Build, error) {
@@ -28560,6 +28569,10 @@ func scanDeployments(rows pgx.Rows) ([]Deployment, error) {
 }
 
 func scanBuild(row pgx.Row) (Build, error) {
+	return scanBuildRow(row, false)
+}
+
+func scanBuildRow(row pgx.Row, withPreemptions bool) (Build, error) {
 	b := Build{}
 	var kind, statusStr, fc, cacheStatus, cacheKeySHA256 string
 	// pgtype.Timestamptz is the canonical nullable timestamptz
@@ -28578,7 +28591,11 @@ func scanBuild(row pgx.Row) (Build, error) {
 	// the trap by always being a value type with a `.Valid`
 	// flag.
 	var startedAt, finishedAt, cancelledAt pgtype.Timestamptz
-	if err := row.Scan(&b.ID, &b.DeploymentID, &kind, &b.SourceBytes, &statusStr, &fc, &b.LogPath, &startedAt, &finishedAt, &b.EnqueuedAt, &cancelledAt, &b.CancelledByDeploymentCascade, &cacheStatus, &cacheKeySHA256); err != nil {
+	dest := []any{&b.ID, &b.DeploymentID, &kind, &b.SourceBytes, &statusStr, &fc, &b.LogPath, &startedAt, &finishedAt, &b.EnqueuedAt, &cancelledAt, &b.CancelledByDeploymentCascade, &cacheStatus, &cacheKeySHA256}
+	if withPreemptions {
+		dest = append(dest, &b.Preemptions)
+	}
+	if err := row.Scan(dest...); err != nil {
 		return Build{}, mapErr(err)
 	}
 	if startedAt.Valid {

@@ -62,3 +62,14 @@ func TestProjectPartialData(t *testing.T) {
 		t.Fatalf("zero queue vs unavailable execution: %s, %v", wire, err)
 	}
 }
+
+func TestProjectPreemptedBuild(t *testing.T) {
+	base := time.Unix(1700000000, 0).UTC()
+	d := state.Deployment{ID: "d", BuildID: "b"}
+	b := state.Build{ID: "b", DeploymentID: "d", Preemptions: 1, EnqueuedAt: base,
+		StartedAt: base.Add(32 * time.Second), FinishedAt: base.Add(35 * time.Second)}
+	got := Project(d, b)
+	if got == nil || got.BuildQueueMS != nil || got.BuildExecutionMS == nil || *got.BuildExecutionMS != 3000 {
+		t.Fatalf("expected only the last execution, got %+v", got)
+	}
+}

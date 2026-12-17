@@ -69,6 +69,9 @@ func testBuildPreemption(t *testing.T, store preemptionStore, ctx context.Contex
 		if err != nil {
 			t.Fatal(err)
 		}
+		if got.Preemptions != want {
+			t.Fatalf("BuildByID preemptions = %d, want %d", got.Preemptions, want)
+		}
 		if got.Status != state.BuildQueued || !got.StartedAt.IsZero() {
 			t.Fatalf("after give-back %d: status %s started_at %v; want queued with no start", want, got.Status, got.StartedAt)
 		}

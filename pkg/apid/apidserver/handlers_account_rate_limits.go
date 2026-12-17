@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -62,6 +63,17 @@ func (s *server) getAccountRateLimits(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (s *server) admitAccountDeploy(w http.ResponseWriter, r *http.Request, acct state.Account) bool {
+	if !eligibleAccountDeploy(w, r, acct) {
+		return false
+	}
+	if p := s.chargeAccountDeploy(r.Context(), w.Header(), acct); p != nil {
+		api.WriteProblem(w, p)
+		return false
+	}
+	return true
+}
+
+func eligibleAccountDeploy(w http.ResponseWriter, r *http.Request, acct state.Account) bool {
 	// Spec §4.7: past_due blocks deploys. Account.Active admits
 	// past_due (its apps keep serving), and nothing else refused a
 	// deploy, so a customer who stopped paying could keep deploying.
@@ -75,20 +87,35 @@ func (s *server) admitAccountDeploy(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrEmailVerificationRequired())
 		return false
 	}
+	return true
+}
+
+// Source submissions check account eligibility immediately. Charge only after
+// Enqueue has resolved the effective builder and validated its build secrets.
+func (s *server) admitSourceDeploy(headers http.Header, acct state.Account) func(context.Context, *apidsource.EnqueueParams) (context.Context, error) {
+	return func(ctx context.Context, _ *apidsource.EnqueueParams) (context.Context, error) {
+		if p := s.chargeAccountDeploy(ctx, headers, acct); p != nil {
+			return nil, p
+		}
+		return ctx, nil
+	}
+}
+
+func (s *server) chargeAccountDeploy(ctx context.Context, headers http.Header, acct state.Account) *api.Problem {
 	now := timeNow().UTC()
-	snapshot, err := s.consumeAccountDeployRate(r.Context(), acct, now)
+	snapshot, err := s.consumeAccountDeployRate(ctx, acct, now)
 	if err != nil {
-		writeCustomerInternalProblem(w, r, s.log, "apply account deploy rate limits",
+		return customerInternalProblem(s.log, "apply account deploy rate limits",
 			"Gregale could not check this account's deployment limit.",
 			"Retry the deployment in a moment; if it continues, contact support.", err)
-		return false
 	}
-	writeDeployRateHeaders(w.Header(), snapshot, now)
+	if headers != nil {
+		writeDeployRateHeaders(headers, snapshot, now)
+	}
 	if !snapshot.Allowed {
-		api.WriteProblem(w, api.ErrDeployRateLimited(snapshot.Limit, deployRateResetSeconds(snapshot, now)))
-		return false
+		return api.ErrDeployRateLimited(snapshot.Limit, deployRateResetSeconds(snapshot, now))
 	}
-	return true
+	return nil
 }
 
 // projectDeployRateShortfall reports, as a customer message, that a project

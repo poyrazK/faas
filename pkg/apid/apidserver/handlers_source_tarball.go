@@ -287,7 +287,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 
 	sourceURL := "local-tar://" + sidecar.Repo
 	commitSHA := sidecar.Ref // informational only; not used by the build pipeline
-	if !s.admitAccountDeploy(w, r, acct) {
+	if !eligibleAccountDeploy(w, r, acct) {
 		return
 	}
 
@@ -296,6 +296,7 @@ func (s *server) handleSourceTarballDeploy(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery:             s.admitSourceDeploy(w.Header(), acct),
 		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rollout.Scope, sourceOperationSpecs(manifest)),

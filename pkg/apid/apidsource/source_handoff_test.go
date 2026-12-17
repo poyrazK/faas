@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -64,5 +65,31 @@ func TestEnqueuePublishesSourceBeforeDurableWork(t *testing.T) {
 				t.Fatalf("claim: %+v %v", build, err)
 			}
 		})
+	}
+}
+
+func TestDeliveryRateAfterFailedSourceUpload(t *testing.T) {
+	ctx, store := t.Context(), state.NewMemStore()
+	app := mustSeedApp(t, store)
+	path, size := stageSource(t, t.TempDir())
+	now := time.Now().UTC()
+	p := EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindGitHub, DeliveryID: "same-push",
+		SourcePath: path, SourceBytes: size, LogSpool: t.TempDir(), Log: quietLogger(),
+		AdmitDelivery: func(ctx context.Context, p *EnqueueParams) (context.Context, error) {
+			id, _ := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+			return state.ContextWithDeliveryRate(ctx, id, app.AccountID, 1, now), nil
+		},
+	}
+	backend := newMemBackend()
+	backend.putErr = errors.New("storage temporarily unavailable")
+	for want := 0; want < 2; want++ {
+		result, err := enqueueWithSourceStorage(ctx, store, &recordingNotifier{}, p, backend)
+		if want == 0 && (err == nil || result.DeploymentID != "") || want == 1 && (err != nil || result.BuildID == "") {
+			t.Fatalf("attempt %d: %+v, %v", want, result, err)
+		}
+		if rate, err := store.ReadAccountDeployRate(ctx, app.AccountID, 1, now); err != nil || rate.Used != want {
+			t.Fatalf("attempt %d: rate %+v, %v", want, rate, err)
+		}
+		backend.putErr = nil
 	}
 }

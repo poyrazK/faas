@@ -61,9 +61,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/featurehints"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
+	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/reconcile"
@@ -1069,14 +1071,26 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	}
 	out := make([]appliedBuild, 0, len(touched))
 	selected, accepted := reconcile.ProjectDeploymentSelection(touched), make(map[string]bool, len(touched))
+	if !acct.MayDeploy() {
+		for _, app := range touched {
+			out = append(out, appliedBuild{Slug: app.Slug, AppID: app.ID, Error: acct.DeployBlockedProblem().Detail})
+		}
+		return out
+	}
 	// The whole selection deploys or none of it: a budget that runs out
 	// part-way left the project on mixed releases.
-	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched), timeNow().UTC())
+	admissions, refused := s.projectBuildSecretAdmissions(ctx, r, touched, environment, scanDir, cronPlans)
+	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched)-len(refused), timeNow().UTC())
 	// service:<name> build contexts wait for the build of the service whose
 	// image they read (ADR-20261209221722).
 	imagePins := buildimagepins.New(s.store, acct.ID, project.ID, environment, touched)
 	for _, app := range touched {
 		res := appliedBuild{Slug: app.Slug, AppID: app.ID}
+		if refusal := refused[app.ID]; refusal != "" {
+			res.Error = refusal
+			out = append(out, res)
+			continue
+		}
 		if rateShortfall != "" {
 			res.Error = rateShortfall
 			out = append(out, res)
@@ -1084,15 +1098,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, accepted); blocker != "" {
 			res.Error = blocker
-			out = append(out, res)
-			continue
-		}
-		// Project apply admits builds through consumeAccountDeployRate
-		// directly, so it skipped the account gate admitAccountDeploy
-		// applies to every other deploy path (spec §4.7: past_due and
-		// later cannot deploy).
-		if !acct.MayDeploy() {
-			res.Error = acct.DeployBlockedProblem().Detail
 			out = append(out, res)
 			continue
 		}
@@ -1242,23 +1247,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			// Held until the apply returns: a service the apply skips
 			// after this point leaves its upload open for a retry.
 			defer localImage.release()
-		}
-		rate, rateErr := state.AccountDeployRateSnapshot{Allowed: true}, error(nil)
-		if !rateReserved {
-			rate, rateErr = s.consumeAccountDeployRate(ctx, acct, timeNow().UTC())
-		}
-		if rateErr != nil {
-			_ = os.Remove(staged)
-			s.log.Warn("apid: apply deploy-rate admission failed", "app_id", app.ID, "account_id", acct.ID, "err", rateErr)
-			res.Error = "deploy admission failed (server logs carry the detail)"
-			out = append(out, res)
-			continue
-		}
-		if !rate.Allowed {
-			_ = os.Remove(staged)
-			res.Error = fmt.Sprintf("deploy rate limit reached; window resets at %s", rate.WindowResetsAt.UTC().Format(time.RFC3339))
-			out = append(out, res)
-			continue
 		}
 		manifest, manifestProblem := loadSourceRefManifest(staged, sourceApp, acct.Plan, s.agentStepsAllowed(acct))
 		if manifestProblem != nil {
@@ -1467,6 +1455,10 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if localImage.uploadID != "" {
 			useProjectLocalImage(&enqParams, localImage)
 		}
+		enqParams.BuildSecretAdmission = admissions[app.ID]
+		if !rateReserved {
+			enqParams.AdmitDelivery = s.admitSourceDeploy(nil, acct)
+		}
 		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
 		// A definite preflight refusal has no deployment referencing the
 		// archive. Keep it on uncertain acceptance or a failed handoff.
@@ -1554,6 +1546,57 @@ func composeDockerBuildContext(scanDir string, workload reposcan.Workload, app s
 	}
 	info, err := fs.Stat(os.DirFS(scanDir), path.Join(root, dockerfile))
 	return err == nil && info.Mode().IsRegular()
+}
+
+// A batch reserves capacity before the first service is staged. Exclude
+// rejected builds from that reservation and keep independent services eligible.
+// A single service is charged by Enqueue after its normal preflight.
+func (s *server) projectBuildSecretAdmissions(ctx context.Context, r *http.Request, apps []state.App, scope, scanDir string, plans map[string]projectDeploymentCronPlan) (map[string]*apidsource.BuildSecretAdmission, map[string]string) {
+	if len(apps) < 2 {
+		return nil, nil
+	}
+	admissions := make(map[string]*apidsource.BuildSecretAdmission)
+	refused := make(map[string]string)
+	for _, app := range apps {
+		if plan, ok := plans[app.ID]; ok && plan.plan.Reuse != nil {
+			continue
+		}
+		if !reconcileProductionEnvironment(scope) {
+			resolved, err := state.ResolveAppForEnvironment(ctx, s.store, app, scope)
+			if err != nil {
+				refused[app.ID] = "environment workload settings could not be loaded"
+				continue
+			}
+			app = resolved
+		}
+		options := app.Manifest.DockerfileBuild
+		if len(options.SecretNames()) == 0 || app.Manifest.ProjectImage != "" || app.Type == state.AppTypeFunction ||
+			projectLocalImageUpload(ctx, projectAppServiceName(app)) != "" {
+			continue
+		}
+		if app.Manifest.BuildDockerfile == "" && options.InlineDockerfile() == "" {
+			root, err := sourcecontext.EffectiveRoot(app.RootDir)
+			if err != nil {
+				refused[app.ID] = "invalid build context"
+				continue
+			}
+			profile, err := frameworkprofile.AnalyzeDir(filepath.Join(scanDir, root))
+			if err != nil {
+				refused[app.ID] = "could not check the build context"
+				continue
+			}
+			if fw, _ := frameworkprofile.BuildFramework(profile.Framework); fw != markers.FrameworkDocker {
+				continue
+			}
+		}
+		admission, problem := apidsource.AdmitBuildSecrets(ctx, s.store, app, scope, options)
+		if problem != nil {
+			refused[app.ID] = projectApplyEnqueueError(r, problem)
+			continue
+		}
+		admissions[app.ID] = admission
+	}
+	return admissions, refused
 }
 
 // orderAppsByWorkload keeps build enqueueing aligned with the Compose graph.
