@@ -9,6 +9,51 @@ client = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client)
 
 
+class DeferredDiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.names = {"gregale_context", "gregale_find_tools"}
+        self.required = {"gregale_context", "gregale_preflight"}
+        self.forbidden = {"gregale_apply_deploy"}
+        self.calls = []
+        self.match = {"name": "gregale_preflight", "listed": True, "read_only": True}
+
+    def request(self, method, params):
+        self.assertEqual(method, "mcpServer/tool/call")
+        self.assertEqual(params["tool"], "gregale_find_tools")
+        self.calls.append(params["arguments"])
+        return {"structuredContent": {"tools": [self.match]}}
+
+    def check(self):
+        return client.check_tool_inventory(self, "thread", self.names, self.required, self.forbidden)
+
+    def test_exact_discovery_and_preview_only_write_check(self):
+        self.assertEqual(self.check(), 1)
+        self.assertEqual(self.calls, [
+            {"query": "gregale_apply_deploy", "limit": 1, "preview": True},
+            {"query": "gregale_preflight", "limit": 1, "preview": False},
+        ])
+
+    def test_rejects_write_exposure_and_inexact_or_unavailable_tools(self):
+        for change in ({"name": "gregale_apply_deploy"}, {"name": "gregale_other"},
+                       {"listed": False}, {"read_only": False}):
+            old = self.match
+            self.match = {**old, **change}
+            with self.assertRaises(RuntimeError):
+                self.check()
+            self.match = old
+
+    def test_static_catalog_still_requires_all_tools(self):
+        self.names.remove("gregale_find_tools")
+        with self.assertRaises(RuntimeError):
+            self.check()
+        self.names.update(self.required)
+        self.assertEqual(self.check(), 0)
+        self.names.update(self.forbidden)
+        with self.assertRaises(RuntimeError):
+            self.check()
+        self.assertEqual(self.calls, [])
+
+
 class WorkflowDiscoveryTest(unittest.TestCase):
     def setUp(self):
         self.health = "gregale_get_health"

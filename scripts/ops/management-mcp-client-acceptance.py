@@ -1542,6 +1542,36 @@ def remote_fixture_acceptance(args):
         print(json.dumps({"action_history": "passed", "workload_action_history": "passed", "environment_action_history": "passed", "environment_rollback_outcomes": "passed", "environment_promotion_outcomes": "passed", "budget_action_history": "passed", "action_outcomes": "passed", "outcome_discovery": "passed", "deployment_outcomes": "passed", "promotion_outcomes": "passed", "rollback_outcomes": "passed", "service_rollback_outcomes": "passed", "service_abort_outcomes": "passed", "named_service_abort_outcomes": "passed", "saved_plan_review": "passed", "plan_applicability": "passed", "plan_drift": "passed", "recovery_resources": "passed", "recovery_discovery": "passed", "client": "codex", "fixture": True, "transport": "streamable-http", "tools": tools, "oauth_login": "passed", "discovery": "passed", "read_calls": "passed", "source_planning": "passed", "scoped_telemetry": "passed", "rollout_watch": "passed", "resources": "passed", "restart": "passed", "refresh": "passed", "revocation": "passed", "request_diagnostics": request_mode, "request_discovery": "passed" if request_mode else "not_requested", "performance_diagnosis": "passed" if request_mode else "not_requested", "empty_performance": "passed" if request_mode == "approved" else "not_requested", "residency_diagnosis": "passed" if request_mode else "not_requested", "empty_residency": "passed" if request_mode == "approved" else "not_requested", "critical_paths": "passed" if request_mode else "not_requested", "empty_critical_paths": "passed" if request_mode == "approved" else "not_requested", "deployment_comparison": "passed" if request_mode else "not_requested", "empty_comparison": "passed" if request_mode == "approved" else "not_requested", "regression_inbox": "passed" if request_mode else "not_requested", "regression_resource": "passed" if request_mode else "not_requested", "fleet_regressions": "passed" if request_mode else "not_requested", "incident_bundle": "passed" if request_mode else "not_requested", "selected_trace": "passed" if request_mode else "not_requested", "partial_trace": "passed" if request_mode == "approved" else "not_requested", "empty_regressions": "passed" if request_mode == "approved" else "not_requested", "request_explanations": "passed" if request_mode else "not_requested", "empty_request_explanation": "passed" if request_mode == "approved" else "not_requested", "request_critical_path": "passed" if request_mode else "not_requested", "empty_request_critical_path": "passed" if request_mode == "approved" else "not_requested", "guest_execution": "passed" if request_mode else "not_requested", "missing_guest_execution": "passed" if request_mode == "approved" else "not_requested", "request_regression_context": "passed" if request_mode else "not_requested", "missing_request_regression": "passed" if request_mode == "approved" else "not_requested", "request_dependency_comparison": "passed" if request_mode else "not_requested", "missing_request_dependency_comparison": "passed" if request_mode == "approved" else "not_requested", "truncated_request_dependency_comparison": "passed" if request_mode == "approved" else "not_requested", "dependency_impact": "passed" if request_mode else "not_requested", "empty_dependency_impact": "passed" if request_mode == "approved" else "not_requested", "request_analytics": "passed" if request_mode else "not_requested", "empty_request_analytics": "passed" if request_mode == "approved" else "not_requested", "request_analytics_timeseries": "passed" if request_mode else "not_requested", "empty_request_analytics_timeseries": "passed" if request_mode == "approved" else "not_requested", "request_wake": "passed" if request_mode else "not_requested", "missing_request_wake": "passed" if request_mode == "approved" else "not_requested", "invalid_request_wake": "passed" if request_mode == "approved" else "not_requested", "request_wake_recommendation": "passed" if request_mode == "approved" else "not_requested", "wake_pagination": "passed" if request_mode else "not_requested", "wake_history_pagination": "passed" if request_mode else "not_requested", "wake_timeline": "passed" if request_mode else "not_requested", "empty_wake_timeline": "passed" if request_mode == "approved" else "not_requested", "wake_history": "passed" if request_mode else "not_requested", "empty_wake_history": "passed" if request_mode == "approved" else "not_requested", "error_triage": "passed" if request_mode else "not_requested", "empty_error_triage": "passed" if request_mode == "approved" else "not_requested", "profiles": "passed" if request_mode else "not_requested", "empty_profiles": "passed" if request_mode == "approved" else "not_requested", "model_requests": 0, "deployment_writes": 0}))
 
 
+def check_tool_inventory(rpc, thread_id, names, required, forbidden=()):
+    """Resolve deferred tools by exact name without calling a write tool."""
+    missing = required - names
+    if set(forbidden) & names:
+        raise RuntimeError("Fixture exposed write tools without opt-in")
+    if "gregale_find_tools" not in names:
+        if missing:
+            raise RuntimeError("Gregale MCP tool inventory is incomplete: " + ", ".join(sorted(missing)))
+        return 0
+
+    def find(name, preview):
+        result = rpc.request("mcpServer/tool/call", {
+            "threadId": thread_id, "server": "gregale", "tool": "gregale_find_tools",
+            "arguments": {"query": name, "limit": 1, "preview": preview},
+        })
+        value = result.get("structuredContent")
+        if result.get("isError") or not isinstance(value, dict) or not isinstance(value.get("tools"), list):
+            raise RuntimeError("Codex tool discovery failed for " + name)
+        return next((tool for tool in value["tools"] if tool.get("name") == name), None)
+
+    for name in sorted(forbidden):
+        if find(name, True) is not None:
+            raise RuntimeError("Fixture exposed deferred write tool " + name)
+    for name in sorted(missing):
+        tool = find(name, False)
+        if not tool or tool.get("listed") is not True or (forbidden and tool.get("read_only") is not True):
+            raise RuntimeError("Codex could not discover " + name)
+    return len(missing)
+
+
 def check_core_catalog(inventory, uploads):
     """Check the schemas Codex imported, including changes that keep the same tool name."""
     tools = inventory if isinstance(inventory, dict) else {item["name"]: item for item in inventory}
@@ -1713,11 +1743,10 @@ def main():
                                       "model_requests": 0, "deployment_writes": 0, **evidence}))
                     return
                 required = {"gregale_get_route_budgets", "gregale_plan_route_budgets", "gregale_preflight", "gregale_watch_rollout", "gregale_context", "gregale_list_apps", "gregale_plan_deploy", "gregale_plan_source_deploy", "gregale_plan_workload_rollout", "gregale_plan_service_abort", "gregale_get_rollout", "gregale_plan_rollback", "gregale_wait_deployment", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_plan_environment_rollback"}
-                if not required <= names:
-                    raise RuntimeError("Gregale MCP tool inventory is incomplete")
                 write_tools = {"gregale_apply_deploy", "gregale_promote_deployment", "gregale_apply_rollback", "gregale_apply_environment_promotion", "gregale_apply_environment_rollback", "gregale_apply_workload_rollout", "gregale_apply_service_abort"}
-                if args.fixture and names & write_tools:
-                    raise RuntimeError("Fixture exposed write tools without opt-in")
+                if args.fixture:
+                    required.update({"gregale_get_routes", "gregale_get_operational_summary"})
+                deferred = check_tool_inventory(rpc, thread_id, names, required, write_tools if args.fixture else ())
                 for tool in ["gregale_context", "gregale_list_apps"]:
                     result = rpc.request("mcpServer/tool/call", {"threadId": thread_id, "server": "gregale", "tool": tool, "arguments": {}})
                     if result.get("isError"):
@@ -1731,6 +1760,8 @@ def main():
                 if args.fixture and (FixtureAPI.calls < 3 or FixtureAPI.mutations):
                     raise RuntimeError("Fixture observed missing reads or an unexpected mutation")
                 report = {"client": "codex", "fixture": args.fixture, "transport": "streamable-http" if args.remote_url else "stdio", "tools": len(names), "discovery": "passed", "read_calls": "passed", "model_requests": 0, "deployment_writes": 0}
+                # Codex status reports the initial inventory even after a successful search.
+                report["deferred_tools_checked"] = deferred
                 if args.fixture:
                     report["source_planning"] = "passed"
                     report["scoped_telemetry"] = "passed"
