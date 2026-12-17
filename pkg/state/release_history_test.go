@@ -2,11 +2,13 @@ package state_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -71,7 +73,90 @@ func TestReleaseRunReplacingPG(t *testing.T) {
 	}
 }
 
+func TestDatabaseSwitchRejectsNewMigrationAtAdmissionAndCutover(t *testing.T) {
+	store, pool, ctx := pgStoreWithPool(t)
+	fx := releaseRunsSuite(t, store)
+	if err := store.MarkDeploymentLive(ctx, fx.succeeded.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	planHash := func() string {
+		t.Helper()
+		runs, err := store.DatabaseSwitchReleaseRuns(ctx, fx.app.ID, fx.target.ID, api.DefaultEnvScope)
+		if err != nil || len(runs) == 0 {
+			t.Fatalf("read release review: %+v %v", runs, err)
+		}
+		return state.DatabaseSwitchReleaseReviewHash(runs)
+	}
+	sw := state.DatabaseSwitch{
+		ID: uuid.NewString(), AppID: fx.app.ID, AccountID: fx.app.AccountID, Scope: api.DefaultEnvScope,
+		FromDeploymentID: fx.succeeded.ID, TargetDeploymentID: fx.target.ID, UndoneDeploymentIDs: []string{fx.succeeded.ID, fx.failed.ID},
+		SourceDatabaseID: uuid.NewString(), TargetDatabaseID: uuid.NewString(), TargetName: "review-copy", RestorePoint: fx.succeededAt,
+	}
+	stale := planHash()
+	fx.release("", 40*time.Second, state.AppTaskFailed)
+	reserve := func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO release_database_switch_recoveries "+
+			"(switch_id,subject_id,source_id,source_provider_id,source_resource_id,target_id,target_resource_id,restore_point,plan_hash,capacity_mode,grace_seconds) "+
+			"VALUES ($1,$2,$3,'source','source',$4,'',$5,$6,'plan',0)", sw.ID, sw.AccountID, sw.SourceDatabaseID, sw.TargetDatabaseID, sw.RestorePoint, stale)
+		return err
+	}
+	if _, err := store.CreateReservedDatabaseSwitch(ctx, sw, stale, func(pgx.Tx) error {
+		t.Fatal("stale approval reserved a database")
+		return nil
+	}); !errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+		t.Fatalf("stale admission returned %v", err)
+	}
+
+	var err error
+	sw, err = store.CreateReservedDatabaseSwitch(ctx, sw, planHash(), reserve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A migration can start and fail during restore without promoting its code.
+	fx.release("", 50*time.Second, state.AppTaskFailed)
+	legacy, err := pool.Exec(ctx, "UPDATE release_database_switches SET lease_token='legacy-worker',lease_until=clock_timestamp()+interval '1 minute' WHERE id=$1", sw.ID)
+	if err != nil || legacy.RowsAffected() != 0 {
+		t.Fatalf("legacy claim was not skipped: %v %v", legacy, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE release_database_switches SET phase=$2 WHERE id=$1", sw.ID, state.DatabaseSwitchSwitching); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	due, err := store.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(time.Minute), 1)
+	if err != nil || len(due) != 1 || due[0].ID != sw.ID {
+		t.Fatalf("upgraded worker could not lease reserved switch: %+v %v", due, err)
+	}
+	sw = due[0]
+	if err := store.MarkDeploymentLive(state.WithDatabaseSwitchLease(ctx, sw), sw.TargetDeploymentID); !errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+		t.Fatalf("stale promotion returned %v", err)
+	}
+	live, err := store.LiveDeploymentForScope(ctx, sw.AppID, sw.Scope)
+	if err != nil || live.ID != sw.FromDeploymentID {
+		t.Fatalf("stale promotion changed live release to %s: %v", live.ID, err)
+	}
+
+	// Confirm a fresh review in this fixture, then exercise the real publication.
+	if _, err := pool.Exec(ctx, "UPDATE release_database_switch_recoveries SET release_review_hash=$2 WHERE switch_id=$1", sw.ID, planHash()); err != nil {
+		t.Fatal(err)
+	}
+	writeCtx := state.WithDatabaseSwitchLease(ctx, sw)
+	if err := store.MarkDeploymentLive(writeCtx, sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if owns, err := store.OwnsDatabaseSwitchPromotion(ctx, sw); err != nil || !owns {
+		t.Fatalf("switch-owned promotion is missing its receipt: %v %v", owns, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE deployments SET promoted_at=clock_timestamp()+interval '1 second' WHERE id=$1", sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	if owns, err := store.OwnsDatabaseSwitchPromotion(ctx, sw); err != nil || owns {
+		t.Fatalf("receipt accepted a different serving period of the same deployment: %v %v", owns, err)
+	}
+}
+
 type releaseRunFixture struct {
+	release                   func(string, time.Duration, state.AppTaskStatus) state.Deployment
 	app                       state.App
 	target, succeeded, failed state.Deployment
 	succeededAt, failedAt     time.Time
@@ -179,7 +264,7 @@ func releaseRunsSuite(t *testing.T, store releaseRunTestStore) releaseRunFixture
 	if runs, err := store.ReleaseRunsCrossedBy(ctx, uuid.NewString(), target.ID); err != nil || len(runs) != 0 {
 		t.Fatalf("runs for another app's target = %+v, %v; want none", runs, err)
 	}
-	return releaseRunFixture{app: app, target: target, succeeded: succeeded, failed: failed, succeededAt: admitted[succeeded.ID], failedAt: admitted[failed.ID]}
+	return releaseRunFixture{release: release, app: app, target: target, succeeded: succeeded, failed: failed, succeededAt: admitted[succeeded.ID], failedAt: admitted[failed.ID]}
 }
 
 // TestReleaseMigrationDatabasesPG lists only live migration bindings that

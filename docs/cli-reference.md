@@ -825,23 +825,40 @@ Open the account dashboard in your browser
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+`gregale rollback [<subcommand>] <slug> [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional) |  |
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
-| `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
+| `--last-healthy` | require the last verified production release and stop on any blocker |  |
+| `--expected-current <deployment_id|vN>` | exact completed serving deployment with --to or --last-healthy |  |
 | `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
 | `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
 | `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
 | `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
 | `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
 | `--yes` | confirm the reviewed rollback |  |
-| `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
-| `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
-| `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
+| `--acknowledge-releases` | confirm the listed release commands. A code-only rollback leaves their database changes in place |  |
+| `--restore-databases` | restore a copy from before the earliest affected migration and pause the app to switch to it |  |
+| `--verify` | verify the restored release over public HTTP after checked code rollback |  |
+| `--cutover-within <duration>` | limit time to routing, including partial stages through 100% for progressive rollback |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic before routing (requires --verify) |  |
+| `--undo-on-health-failure` | start one protected undo after a confirmed production 5xx (requires --verify) |  |
+| `--verify-live-traffic` | verify production route 5xx budgets after rollback (requires --verify) |  |
+| `--progressive` | shift a checked request-mode rollback through 10%, 50% and 100% with health, 5xx and p95 checks (adds 10m to the default wait) |  |
+| `--guard-regressions` | require healthy 5xx and p95 comparisons with the predecessor at each partial split (requires --progressive) |  |
+| `--traffic-window <duration>` | allow 3m fallback windows for sparse guarded rollback traffic |  |
+| `--verify-latency` | include production p95 latency budgets in live traffic verification (requires --verify) |  |
+| `--undo-on-live-traffic-failure` | start one protected undo after a confirmed 5xx budget breach (requires --verify-live-traffic) |  |
+| `--undo-on-latency-failure` | start one protected undo after a confirmed p95 breach (requires --progressive and --guard-regressions) |  |
+| `--health-timeout <duration>` | deadline for restored app health checks (default 2m) |  |
+| `--stabilize-for <duration>` | required healthy interval after rollback (default 30s) |  |
+| `--consecutive-successes <count>` | minimum consecutive successful health rounds (default 3) |  |
+| `--restore-plan-hash <SHA256>` | require the reviewed --restore-impact plan with --restore-databases and --acknowledge-releases |  |
+| `--wait` | wait for the rollback and any automatic undo decision |  |
+| `--wait-for-recovery` | follow automatic undo through live traffic verification (default timeout 20m) |  |
 | `--no-wait` | return once a plain rollback is requested instead of waiting for the previous release to serve |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
@@ -861,16 +878,168 @@ gregale release rollback --from-incident INCIDENT_ID
 gregale release rollback --app my-api --from-comparison COMPARISON_ID
 ```
 
+### rollback targets
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
+| `--before-revision <N>` | list targets older than this revision |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale rollback targets my-api
+```
+
+### rollback protect
+
+Retain a production revision and its signed layers for up to seven days
+
+`gregale rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | production release to protect | required |
+| `--ttl <duration>` | whole seconds from 1s through 168h (default 168h) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale rollback protect my-api --to v43 --ttl 168h
+```
+
+### rollback check
+
+Check code and database rollback readiness without changing the app
+
+`gregale rollback check [<slug>] [--app <SLUG>] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--restore-databases] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | release to check |  |
+| `--last-healthy` | check the last verified production release |  |
+| `--expected-current <deployment_id|vN>` | require this release to serve all traffic in the target scope |  |
+| `--restore-databases` | use database restore readiness for the exit code (default is code rollback) |  |
+| `--progressive` | estimate eligible samples at the 10% and 50% target splits for a code rollback |  |
+| `--guard-regressions` | include sample requirements for the predecessor (requires --progressive) |  |
+| `--traffic-window <duration>` | estimate samples for 3m fallback windows on a guarded rollback |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale rollback check my-api --to v41
+gregale rollback check my-api --to v41 --expected-current v43 --restore-databases --json
+gregale rollback check my-api --to v41 --progressive --guard-regressions --traffic-window 3m --json
+```
+
+Both checks are read-only. Exit zero means the selected preflight passed. A database switch still requires separate confirmation.
+
+The progressive traffic estimate is advisory and does not affect the exit code.
+
+### rollback diagnose
+
+Inspect a code rollback or database switch and its production checks
+
+`gregale rollback diagnose <slug> [<switch-id>] [--operation <UUID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale rollback diagnose my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+### rollback verify
+
+Recheck failed production health without repeating a rollback
+
+`gregale rollback verify <slug> [<switch-id>] [--operation <UUID>] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--timeout <duration>` | wait deadline (default 12m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale rollback verify my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+### rollback cancel
+
+Cancel a pending checked app rollback, including a partial traffic split
+
+`gregale rollback cancel <slug> --operation <UUID> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | pending checked rollback UUID | required |
+| `--json` | print the cancellation receipt |  |
+
+Examples:
+
+```sh
+gregale rollback cancel my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+### rollback undo
+
+Reverse one checked app rollback within its undo window
+
+`gregale rollback undo <slug> --operation <UUID> [--dry-run] [--cutover-within <duration>] [--verify] [--verify-before-cutover] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | original checked rollback operation UUID | required |
+| `--dry-run` | preview the exact reverse move without changing traffic |  |
+| `--cutover-within <duration>` | expire the undo if routing has not started within this duration |  |
+| `--verify` | verify production after the undo |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic (requires --verify) |  |
+| `--wait` | wait for routing and any requested health checks |  |
+| `--timeout <duration>` | request and wait deadline (default 10m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the preview or operation receipt |  |
+
+Examples:
+
+```sh
+gregale rollback undo my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --dry-run
+```
+
+Requires the original rollout to still serve all production traffic. Databases stay unchanged. Each rollback allows one accepted undo.
+
 ### rollback status
 
 Read an exact rollback operation
 
-`gregale rollback status [--operation <UUID>] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale rollback status [--operation <UUID>] [--wait] [--wait-for-recovery] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--operation <UUID>` | accepted rollback operation UUID |  |
 | `--wait` | wait for completion with a committed audit receipt |  |
+| `--wait-for-recovery` | follow automatic undo from the original operation (default timeout 20m) |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
 | `--json` | print the operation receipt |  |
@@ -1793,23 +1962,40 @@ gregale release runtime v42 --app my-function --target RELEASE_ID --json
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale release rollback [status|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--wait] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale release rollback [status|targets|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--app <SLUG>` | app slug (same as the &lt;slug&gt; positional) |  |
 | `--interactive` | choose and review a historical release, confirm, and follow rollback progress |  |
 | `--to <deployment_id|vN>` | target deployment id or vN revision (e.g. v41) |  |
-| `--expected-current <deployment_id|vN>` | exact completed serving deployment; requires --to |  |
+| `--last-healthy` | require the last verified production release and stop on any blocker |  |
+| `--expected-current <deployment_id|vN>` | exact completed serving deployment with --to or --last-healthy |  |
 | `--from-promotion <ATTEMPT_ID>` | restore the exact predecessor recorded by this promotion and verify production |  |
 | `--to-last-passing <DEPLOYMENT_ID>` | restore the exact last passing deployment from production diagnosis, with --from-promotion |  |
 | `--from-incident <INCIDENT_ID>` | restore the production regression baseline and verify the recorded GET route |  |
 | `--from-comparison <COMPARISON_ID>` | restore the exact predecessor of a failed comparison repair and verify its original GET |  |
 | `--reason <TEXT>` | one-line reason of at most 256 bytes for a checked rollback |  |
 | `--yes` | confirm the reviewed rollback |  |
-| `--acknowledge-releases` | roll back even though release commands ran after the target last served; rollback does not undo them |  |
-| `--restore-databases` | also restore the managed database the crossed releases migrated, and move the app to that copy; the app pauses while it switches |  |
-| `--wait` | wait until the rollback completes (default for a plain rollback; a checked rollback waits only with this flag) |  |
+| `--acknowledge-releases` | confirm the listed release commands. A code-only rollback leaves their database changes in place |  |
+| `--restore-databases` | restore a copy from before the earliest affected migration and pause the app to switch to it |  |
+| `--verify` | verify the restored release over public HTTP after checked code rollback |  |
+| `--cutover-within <duration>` | limit time to routing, including partial stages through 100% for progressive rollback |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic before routing (requires --verify) |  |
+| `--undo-on-health-failure` | start one protected undo after a confirmed production 5xx (requires --verify) |  |
+| `--verify-live-traffic` | verify production route 5xx budgets after rollback (requires --verify) |  |
+| `--progressive` | shift a checked request-mode rollback through 10%, 50% and 100% with health, 5xx and p95 checks (adds 10m to the default wait) |  |
+| `--guard-regressions` | require healthy 5xx and p95 comparisons with the predecessor at each partial split (requires --progressive) |  |
+| `--traffic-window <duration>` | allow 3m fallback windows for sparse guarded rollback traffic |  |
+| `--verify-latency` | include production p95 latency budgets in live traffic verification (requires --verify) |  |
+| `--undo-on-live-traffic-failure` | start one protected undo after a confirmed 5xx budget breach (requires --verify-live-traffic) |  |
+| `--undo-on-latency-failure` | start one protected undo after a confirmed p95 breach (requires --progressive and --guard-regressions) |  |
+| `--health-timeout <duration>` | deadline for restored app health checks (default 2m) |  |
+| `--stabilize-for <duration>` | required healthy interval after rollback (default 30s) |  |
+| `--consecutive-successes <count>` | minimum consecutive successful health rounds (default 3) |  |
+| `--restore-plan-hash <SHA256>` | require the reviewed --restore-impact plan with --restore-databases and --acknowledge-releases |  |
+| `--wait` | wait for the rollback and any automatic undo decision |  |
+| `--wait-for-recovery` | follow automatic undo through live traffic verification (default timeout 20m) |  |
 | `--no-wait` | return once a plain rollback is requested instead of waiting for the previous release to serve |  |
 | `--timeout <duration>` | wait deadline (default 10m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
@@ -1833,7 +2019,7 @@ gregale release rollback --app my-api --from-comparison COMPARISON_ID
 
 Show, follow or cancel a rollback that restores the database
 
-`gregale release rollback status [--cancel] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--operation <UUID>] [--json] <slug> <switch-id>`
+`gregale release rollback status [--cancel] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--operation <UUID>] [--wait-for-recovery] [--json] <slug> <switch-id>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -1842,6 +2028,7 @@ Show, follow or cancel a rollback that restores the database
 | `--timeout <duration>` | wait deadline (default 60m) |  |
 | `--poll-interval <duration>` | poll interval (default 2s) |  |
 | `--operation <UUID>` | read this rollback operation instead of a switch |  |
+| `--wait-for-recovery` | follow automatic undo with --operation (default timeout 20m) |  |
 | `--json` | machine-readable output |  |
 
 Examples:
@@ -1853,6 +2040,157 @@ gregale release rollback status my-api 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --wa
 A switch can be cancelled until it starts switching the release and the bindings.
 
 With --operation UUID in place of a switch ID, it reads a rollback operation, as `gregale rollback status` does.
+
+#### release rollback targets
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale release rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
+| `--before-revision <N>` | list targets older than this revision |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback targets my-api
+```
+
+#### release rollback protect
+
+Retain a production revision and its signed layers for up to seven days
+
+`gregale release rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | production release to protect | required |
+| `--ttl <duration>` | whole seconds from 1s through 168h (default 168h) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback protect my-api --to v43 --ttl 168h
+```
+
+#### release rollback check
+
+Check code and database rollback readiness without changing the app
+
+`gregale release rollback check [<slug>] [--app <SLUG>] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--restore-databases] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug (defaults to the linked app) |  |
+| `--to <deployment_id|vN>` | release to check |  |
+| `--last-healthy` | check the last verified production release |  |
+| `--expected-current <deployment_id|vN>` | require this release to serve all traffic in the target scope |  |
+| `--restore-databases` | use database restore readiness for the exit code (default is code rollback) |  |
+| `--progressive` | estimate eligible samples at the 10% and 50% target splits for a code rollback |  |
+| `--guard-regressions` | include sample requirements for the predecessor (requires --progressive) |  |
+| `--traffic-window <duration>` | estimate samples for 3m fallback windows on a guarded rollback |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+gregale release rollback check my-api --to v41
+gregale release rollback check my-api --to v41 --expected-current v43 --restore-databases --json
+gregale release rollback check my-api --to v41 --progressive --guard-regressions --traffic-window 3m --json
+```
+
+Both checks are read-only. Exit zero means the selected preflight passed. A database switch still requires separate confirmation.
+
+The progressive traffic estimate is advisory and does not affect the exit code.
+
+#### release rollback diagnose
+
+Inspect a code rollback or database switch and its production checks
+
+`gregale release rollback diagnose <slug> [<switch-id>] [--operation <UUID>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale release rollback diagnose my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+#### release rollback verify
+
+Recheck failed production health without repeating a rollback
+
+`gregale release rollback verify <slug> [<switch-id>] [--operation <UUID>] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | checked code rollback operation UUID |  |
+| `--timeout <duration>` | wait deadline (default 12m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the receipt and verification history |  |
+
+Examples:
+
+```sh
+gregale release rollback verify my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+For a code rollback, use --operation with the rollback UUID. For a database rollback, supply the switch ID instead.
+
+#### release rollback cancel
+
+Cancel a pending checked app rollback, including a partial traffic split
+
+`gregale release rollback cancel <slug> --operation <UUID> [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | pending checked rollback UUID | required |
+| `--json` | print the cancellation receipt |  |
+
+Examples:
+
+```sh
+gregale release rollback cancel my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41
+```
+
+#### release rollback undo
+
+Reverse one checked app rollback within its undo window
+
+`gregale release rollback undo <slug> --operation <UUID> [--dry-run] [--cutover-within <duration>] [--verify] [--verify-before-cutover] [--wait] [--timeout <duration>] [--poll-interval <duration>] [--json]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--operation <UUID>` | original checked rollback operation UUID | required |
+| `--dry-run` | preview the exact reverse move without changing traffic |  |
+| `--cutover-within <duration>` | expire the undo if routing has not started within this duration |  |
+| `--verify` | verify production after the undo |  |
+| `--verify-before-cutover` | probe the prepared revision at zero traffic (requires --verify) |  |
+| `--wait` | wait for routing and any requested health checks |  |
+| `--timeout <duration>` | request and wait deadline (default 10m) |  |
+| `--poll-interval <duration>` | poll interval (default 2s) |  |
+| `--json` | print the preview or operation receipt |  |
+
+Examples:
+
+```sh
+gregale release rollback undo my-api --operation 6f1c2b0e-7d2a-4f7e-9a51-3c8d2f0b9e41 --dry-run
+```
+
+Requires the original rollout to still serve all production traffic. Databases stay unchanged. Each rollback allows one accepted undo.
 
 #### release rollback switches
 

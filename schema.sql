@@ -9601,6 +9601,22 @@ $$;
 
 
 --
+-- Name: database_switch_owns_release(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.database_switch_owns_release(uuid) RETURNS boolean
+    LANGUAGE sql STABLE
+    AS $_$
+    SELECT EXISTS (
+        SELECT 1 FROM release_database_switches sw JOIN deployments d ON d.id = sw.target_deployment_id
+        WHERE sw.id = $1 AND d.app_id = sw.app_id AND d.deleted_at IS NULL
+          AND d.status = 'live' AND d.traffic_percent = 100
+          AND greatest(d.promoted_at, d.rollout_completed_at) = sw.release_promotion_epoch
+    )
+$_$;
+
+
+--
 -- Name: default_api_key_org_role(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -18088,6 +18104,97 @@ END $$;
 
 
 --
+-- Name: guard_database_switch_cutover_release(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_database_switch_cutover_release() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    owner_delete_pending boolean;
+BEGIN
+    IF NEW.state = OLD.state THEN
+        RETURN NEW;
+    END IF;
+
+    IF NEW.state = 'activated' AND EXISTS (
+        SELECT FROM release_database_switches sw
+        WHERE sw.app_id = NEW.app_id AND sw.cutover_id = NEW.id
+          AND cardinality(sw.undone_deployment_ids) > 0 AND NOT database_switch_owns_release(sw.id)
+    ) THEN
+        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_release_activation',
+            MESSAGE = 'database switch must own the published release before activating the database';
+    END IF;
+    IF NEW.state IN ('cancelling', 'cancelled') THEN
+        SELECT coalesce(o.deleted_pending OR
+            ((o.personal_org OR NOT coalesce(o.resource_ownership_enabled, false)) AND owner.status = 'deleted_pending'), false)
+          INTO owner_delete_pending
+        FROM release_database_switches sw
+        JOIN apps a ON a.id = sw.app_id
+        JOIN deployments d ON d.id = sw.target_deployment_id AND d.app_id = a.id
+        LEFT JOIN orgs o ON o.id = a.org_id
+        LEFT JOIN accounts owner ON owner.id = a.account_id
+        WHERE sw.app_id = NEW.app_id AND sw.cutover_id = NEW.id AND cardinality(sw.undone_deployment_ids) > 0
+          AND a.status <> 'deleted' AND a.managed_postgres_admission_cutover_id = NEW.id
+          AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+          AND (greatest(d.promoted_at, d.rollout_completed_at) < a.managed_postgres_admission_fenced_at) IS NOT TRUE;
+        IF FOUND THEN
+            -- Owner cleanup shares one UPDATE across apps, including on
+            -- older workers. Leave only the unsafe row in place.
+            IF owner_delete_pending THEN
+                RETURN NULL;
+            END IF;
+            RAISE check_violation USING CONSTRAINT = 'guard_database_switch_cancellation',
+                MESSAGE = 'the rollback target still serves and cancellation cannot lift the database fence';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_database_switch_release_publication(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_database_switch_release_publication() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    switch_lease text;
+    lease_expires timestamptz;
+    switch_phase text;
+    cutover_state text;
+BEGIN
+    IF NEW.status <> 'live' OR NEW.traffic_percent <= 0 OR NEW.deleted_at IS NOT NULL
+       OR (OLD.status = 'live' AND OLD.traffic_percent = NEW.traffic_percent
+           AND OLD.deleted_at IS NULL AND greatest(OLD.promoted_at, OLD.rollout_completed_at)
+               IS NOT DISTINCT FROM greatest(NEW.promoted_at, NEW.rollout_completed_at))
+    THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT sw.lease_token, sw.lease_until, sw.phase, c.state
+      INTO switch_lease, lease_expires, switch_phase, cutover_state
+    FROM apps a JOIN release_database_switches sw ON sw.app_id = a.id
+    JOIN managed_postgres_cutovers c ON c.id = sw.cutover_id
+    WHERE a.id = NEW.app_id AND a.managed_postgres_admission_cutover_id = c.id
+      AND sw.target_deployment_id = NEW.id AND cardinality(sw.undone_deployment_ids) > 0
+    FOR SHARE OF c;
+    IF FOUND AND cutover_state <> 'activated'
+       AND (cutover_state IN ('cancelling', 'cancelled') OR switch_phase <> 'switching'
+            OR switch_lease IS NULL OR lease_expires IS NULL OR lease_expires <= clock_timestamp()
+            OR switch_lease IS DISTINCT FROM current_setting('faas.database_switch_publisher', true))
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'guard_database_switch_release_publication',
+            MESSAGE = 'the fenced rollback target must be published by its database switch';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_deployment_layer_artifacts(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -21904,6 +22011,38 @@ END $$;
 
 
 --
+-- Name: guard_progressive_gateway_membership(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_progressive_gateway_membership() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    before_name text;
+    after_name text;
+BEGIN
+    IF TG_OP <> 'INSERT' AND OLD.active AND OLD.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(OLD.gateway_target_url), '') IS NOT NULL
+    THEN
+        before_name := OLD.name;
+    END IF;
+    IF TG_OP <> 'DELETE' AND NEW.lifecycle IN ('active', 'recovering') AND NEW.role IN ('compute-only', 'compute-node')
+       AND nullif(btrim(NEW.gateway_target_url), '') IS NOT NULL
+    THEN
+        after_name := NEW.name;
+    END IF;
+    IF before_name IS DISTINCT FROM after_name THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended('gregale.progressive-gateway-roster.v1:' || TG_RELID::text, 0));
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: guard_project_deactivation_receipt(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -22483,6 +22622,50 @@ BEGIN
  END IF;
  RETURN NEW;
 END $$;
+
+
+--
+-- Name: guard_reserved_database_switch_activation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_reserved_database_switch_activation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    recovery_activated_at timestamptz;
+BEGIN
+    IF NEW.state = 'activated' AND OLD.state IS DISTINCT FROM NEW.state THEN
+        SELECT activated_at INTO recovery_activated_at
+        FROM release_database_switch_recoveries WHERE switch_id = NEW.id;
+        IF FOUND AND (recovery_activated_at IS NULL OR NOT database_switch_owns_release(NEW.id)) THEN
+            RAISE check_violation USING CONSTRAINT = 'guard_reserved_database_switch_activation',
+                MESSAGE = 'the reserved database switch must own the live release and finalize its reservation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: guard_reserved_database_switch_lease(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.guard_reserved_database_switch_lease() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
+       AND current_setting('faas.database_switch_recovery_worker', true) IS DISTINCT FROM 'on'
+       AND (EXISTS (SELECT FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
+            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0)
+            OR OLD.health_status = 'checking')
+    THEN
+        RETURN NULL;
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -28314,6 +28497,25 @@ END $$;
 
 
 --
+-- Name: preserve_progressive_rollback(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_progressive_rollback() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->'progressive' = 'true'::jsonb
+       AND NEW.receipt->'progressive' IS DISTINCT FROM 'true'::jsonb
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_progressive_rollback',
+            MESSAGE = 'cannot remove the progressive rollback mode';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: preserve_project_rollback_health_policy(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -28442,6 +28644,138 @@ BEGIN
     END IF;
     RETURN NEW;
 END $$;
+
+
+--
+-- Name: preserve_rollback_latency_confirmation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_rollback_latency_confirmation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->'undo_on_latency_failure' = 'true'::jsonb
+        AND OLD.receipt->>'auto_undo_status' = 'pending'
+        AND OLD.receipt#>>'{verification,current,code}' = 'live_latency_violated'
+        AND NEW.receipt->>'auto_undo_status' = 'blocked'
+        AND NEW.receipt->>'auto_undo_code' IN ('auto_undo_latency_not_confirmed', 'auto_undo_failure_not_reproduced')
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_latency_confirmation',
+            MESSAGE = 'pending latency recovery requires a classified observation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: preserve_rollback_latency_undo(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_rollback_latency_undo() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->'undo_on_latency_failure' IS DISTINCT FROM 'true'::jsonb THEN
+        RETURN NEW;
+    END IF;
+    IF NEW.receipt->'undo_on_latency_failure' IS DISTINCT FROM 'true'::jsonb THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_latency_undo',
+            MESSAGE = 'cannot remove rollback latency undo consent';
+    END IF;
+    IF OLD.receipt#>>'{live_traffic,status}' = 'checking'
+        AND NEW.receipt#>>'{verification,current,id}' = NEW.id::text
+        AND NEW.receipt#>>'{verification,current,code}' = 'live_latency_violated'
+        AND NOT coalesce(
+            (NEW.receipt->>'auto_undo_status' = 'pending'
+                AND NEW.receipt->>'auto_undo_code' = 'awaiting_new_latency_window')
+            OR (NEW.receipt->>'auto_undo_status' = 'skipped' AND NEW.receipt->>'auto_undo_code' IN (
+                'manual_undo_started', 'no_confirmed_latency_breach', 'undo_unprotected', 'auto_undo_expired',
+                'auto_undo_latency_confirmation_expired', 'auto_undo_latency_predecessor_unavailable',
+                'auto_undo_latency_predecessor_slow')), false)
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_latency_undo',
+            MESSAGE = 'latency failure requires a recovery decision';
+    END IF;
+    IF OLD.receipt->>'auto_undo_code' = 'awaiting_new_latency_window'
+        AND NEW.receipt->>'auto_undo_code' = 'auto_undo_failure_not_reproduced'
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_latency_undo',
+            MESSAGE = 'pending latency recovery requires a latency confirmation';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: preserve_rollback_regression_guard(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_rollback_regression_guard() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt->'guard_regressions' = 'true'::jsonb AND (
+        NEW.receipt->'guard_regressions' IS DISTINCT FROM 'true'::jsonb
+        OR NEW.receipt->'progressive' IS DISTINCT FROM 'true'::jsonb
+    ) THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_regression_guard',
+            MESSAGE = 'cannot remove the rollback regression guard';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: preserve_rollback_request_protections(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_rollback_request_protections() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF (OLD.receipt ? 'verification'
+        AND jsonb_typeof(NEW.receipt->'verification') IS DISTINCT FROM 'object')
+       OR (OLD.receipt ? 'pre_cutover_health'
+           AND jsonb_typeof(NEW.receipt->'pre_cutover_health') IS DISTINCT FROM 'object')
+       OR (OLD.receipt ? 'live_traffic'
+           AND jsonb_typeof(NEW.receipt->'live_traffic') IS DISTINCT FROM 'object')
+       OR (OLD.receipt ? 'cutover_deadline'
+           AND jsonb_typeof(NEW.receipt->'cutover_deadline') IS DISTINCT FROM 'string')
+       OR (OLD.receipt->'undo_on_health_failure' = 'true'::jsonb
+           AND NEW.receipt->'undo_on_health_failure' IS DISTINCT FROM 'true'::jsonb)
+       OR (OLD.receipt->'undo_on_live_traffic_failure' = 'true'::jsonb
+           AND NEW.receipt->'undo_on_live_traffic_failure' IS DISTINCT FROM 'true'::jsonb)
+       OR (OLD.receipt ? 'undo_of'
+           AND NEW.receipt->'undo_of' IS DISTINCT FROM OLD.receipt->'undo_of')
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_request_protections',
+            MESSAGE = 'cannot remove checked rollback protections from the receipt';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: preserve_rollback_traffic_window(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.preserve_rollback_traffic_window() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.receipt ? 'traffic_window_seconds'
+        AND NEW.receipt->'traffic_window_seconds' IS DISTINCT FROM OLD.receipt->'traffic_window_seconds'
+    THEN
+        RAISE check_violation USING CONSTRAINT = 'preserve_rollback_traffic_window',
+            MESSAGE = 'cannot change the rollback traffic window';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 --
@@ -28852,6 +29186,10 @@ CREATE FUNCTION public.project_rollback_protects_artifact(key text) RETURNS bool
         SELECT 1 FROM project_rollback_undo_artifact_holds
         WHERE storage_keys @> ARRAY[key]
           AND (expires_at IS NULL OR expires_at > clock_timestamp())
+    ) OR EXISTS (
+        SELECT 1 FROM app_rollback_protections
+        WHERE storage_keys @> ARRAY[key]
+          AND greatest(automatic_until, manual_until, undo_until) > clock_timestamp()
     );
 $$;
 
@@ -30737,6 +31075,22 @@ $$;
 
 
 --
+-- Name: publish_product_cap_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_cap_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.cap_reached', jsonb_build_object(
+        'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'feature', NEW.feature, 'cap', NEW.kind,
+        'limit', NEW.limit_value, 'period', NEW.period, 'customer_key_id', NEW.customer_key_id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
 -- Name: publish_product_customer_platform_events(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -30745,36 +31099,122 @@ CREATE FUNCTION public.publish_product_customer_platform_events() RETURNS trigge
     AS $$
 DECLARE
     base jsonb := jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id);
-    producer text := 'app:' || NEW.app_id::text;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.created',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.created',
             base || jsonb_build_object('plan', NEW.plan, 'revision', NEW.revision,
-                                       'trial', NEW.trial_ends_at IS NOT NULL), NULL, producer);
+                                       'trial', NEW.trial_ends_at IS NOT NULL));
         RETURN NULL;
     END IF;
     IF OLD.trial_resolved_at IS NULL AND NEW.trial_resolved_at IS NOT NULL THEN
         IF NEW.plan IS DISTINCT FROM OLD.plan THEN
-            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_fell_back',
-                base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan), NULL, producer);
+            PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.trial_fell_back',
+                base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan));
         ELSE
-            PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.trial_converted',
-                base || jsonb_build_object('plan', NEW.plan), NULL, producer);
+            PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.trial_converted',
+                base || jsonb_build_object('plan', NEW.plan));
         END IF;
     ELSIF NEW.plan IS DISTINCT FROM OLD.plan OR NEW.revision IS DISTINCT FROM OLD.revision THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.plan_changed',
-            base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan, 'revision', NEW.revision),
-            NULL, producer);
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.plan_changed',
+            base || jsonb_build_object('plan', NEW.plan, 'previous_plan', OLD.plan, 'revision', NEW.revision));
     END IF;
     IF (OLD.payment_method_at IS NULL) <> (NEW.payment_method_at IS NULL) THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
             CASE WHEN NEW.payment_method_at IS NULL THEN 'product.customer.payment_method_removed'
-                 ELSE 'product.customer.payment_method_saved' END, base, NULL, producer);
+                 ELSE 'product.customer.payment_method_saved' END, base);
     END IF;
     IF NEW.suspended IS DISTINCT FROM OLD.suspended THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
             CASE WHEN NEW.suspended THEN 'product.customer.suspended' ELSE 'product.customer.unsuspended' END,
-            base, NULL, producer);
+            base);
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_document_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_document_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF NEW.kind = 'statement' THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.statement.issued', jsonb_build_object(
+            'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'statement_id', NEW.id,
+            'period', NEW.period, 'currency', NEW.currency, 'amount_millicents', NEW.amount_millicents));
+    ELSE
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.credit.issued', jsonb_build_object(
+            'app_id', NEW.app_id, 'tenant_id', NEW.tenant_id, 'credit_id', NEW.id,
+            'statement_id', NEW.statement_id, 'operation_id', NEW.operation_id, 'target', NEW.credit_target,
+            'period', NEW.period, 'currency', NEW.currency, 'amount_millicents', NEW.amount_millicents));
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_event(uuid, uuid, text, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_event(p_account uuid, p_app uuid, p_type text, p_data jsonb) RETURNS void
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    event_id uuid := gen_random_uuid();
+    payload jsonb := jsonb_strip_nulls(p_data);
+BEGIN
+    INSERT INTO events (actor, kind, subject, data, at)
+    VALUES ('platform', 'event.published', p_account,
+            jsonb_build_object(
+                'specversion', '1.0',
+                'id', event_id::text,
+                'source', 'gregale.product',
+                'type', p_type,
+                'time', now(),
+                'datacontenttype', 'application/json',
+                'accountid', p_account::text,
+                'producer', 'app:' || p_app::text)
+            || jsonb_build_object('data', payload),
+            now());
+    -- Only a webhook that names the event receives it: a webhook with no
+    -- filter does not (ADR-20261217075549).
+    INSERT INTO app_webhook_deliveries (webhook_id, app_id, account_id, event, payload, source_event_id)
+    SELECT w.id, w.app_id, w.account_id, p_type, payload, event_id
+      FROM app_webhooks w
+     WHERE w.account_id = p_account AND w.app_id = p_app AND w.scope = 'app' AND w.enabled
+       AND p_type = ANY(w.event_filter)
+    ON CONFLICT DO NOTHING;
+END;
+$$;
+
+
+--
+-- Name: publish_product_key_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_key_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    base jsonb := jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
+                                     'key_id', NEW.id, 'prefix', NEW.prefix);
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id,
+            CASE WHEN NEW.replaces_key_id IS NULL THEN 'product.key.created' ELSE 'product.key.rotated' END,
+            base || jsonb_build_object('permissions', to_jsonb(NEW.permissions),
+                                       'features', to_jsonb(NEW.features),
+                                       'expires_at', NEW.expires_at,
+                                       'replaces_key_id', NEW.replaces_key_id));
+        RETURN NULL;
+    END IF;
+    IF OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL THEN
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.key.revoked',
+            base || jsonb_build_object('revoked_by', NEW.revoked_by, 'revoked_at', NEW.revoked_at));
     END IF;
     RETURN NULL;
 END;
@@ -30790,10 +31230,9 @@ CREATE FUNCTION public.publish_product_overdue_platform_events() RETURNS trigger
     AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        PERFORM publish_platform_event(NEW.account_id, 'gregale.product', 'product.customer.overdue_blocked',
+        PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.customer.overdue_blocked',
             jsonb_build_object('app_id', NEW.app_id, 'tenant_id', NEW.tenant_id,
-                               'document_id', NEW.document_id, 'due_at', NEW.due_at),
-            NULL, 'app:' || NEW.app_id::text);
+                               'document_id', NEW.document_id, 'due_at', NEW.due_at));
         RETURN NULL;
     END IF;
     -- A hold removed because its app or account is going away (a cascade
@@ -30802,9 +31241,39 @@ BEGIN
                     WHERE a.id = OLD.app_id AND a.status <> 'deleted' AND ac.status <> 'deleted_pending') THEN
         RETURN NULL;
     END IF;
-    PERFORM publish_platform_event(OLD.account_id, 'gregale.product', 'product.customer.overdue_unblocked',
-        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id),
-        NULL, 'app:' || OLD.app_id::text);
+    PERFORM publish_product_event(OLD.account_id, OLD.app_id, 'product.customer.overdue_unblocked',
+        jsonb_build_object('app_id', OLD.app_id, 'tenant_id', OLD.tenant_id, 'document_id', OLD.document_id));
+    RETURN NULL;
+END;
+$$;
+
+
+--
+-- Name: publish_product_receipt_events(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.publish_product_receipt_events() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    IF OLD.resolved_state <> '' OR NEW.resolved_state = '' THEN
+        RETURN NULL;
+    END IF;
+    PERFORM publish_product_event(NEW.account_id, NEW.app_id, 'product.run.finished', jsonb_build_object(
+        'app_id', NEW.app_id,
+        'tenant_id', NEW.tenant_id,
+        'operation_id', NEW.operation_id,
+        'feature', NEW.feature,
+        'plan', NEW.plan,
+        'period', NEW.period,
+        'outcome', NEW.resolved_state,
+        'currency', NEW.currency,
+        'charge_millicents', CASE WHEN NEW.resolved_state = 'succeeded'
+                                  THEN NEW.unit_price_millicents + NEW.usage_amount_millicents ELSE 0 END,
+        'units', CASE WHEN NEW.max_units > 0 THEN NEW.units END,
+        'unit', NULLIF(NEW.usage_unit, ''),
+        'customer_key_id', NEW.customer_key_id,
+        'finished_at', NEW.resolved_at));
     RETURN NULL;
 END;
 $$;
@@ -43247,6 +43716,42 @@ CREATE TABLE public.app_release_gates (
 
 
 --
+-- Name: app_rollback_health_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_rollback_health_deliveries (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    source text NOT NULL,
+    healthy boolean NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_rollback_health_deliveries_source_check CHECK ((source = ANY (ARRAY['rollback'::text, 'database_switch'::text])))
+);
+
+
+--
+-- Name: app_rollback_protections; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_rollback_protections (
+    deployment_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    health text DEFAULT 'unknown'::text NOT NULL,
+    observed_at timestamp with time zone,
+    source text DEFAULT ''::text NOT NULL,
+    automatic_until timestamp with time zone,
+    manual_until timestamp with time zone,
+    storage_keys text[] DEFAULT '{}'::text[] NOT NULL,
+    layer_bytes bigint DEFAULT 0 NOT NULL,
+    undo_until timestamp with time zone,
+    CONSTRAINT app_rollback_protections_health_check CHECK ((health = ANY (ARRAY['unknown'::text, 'healthy'::text, 'failed'::text])))
+);
+
+
+--
 -- Name: app_route_priorities; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -49333,9 +49838,12 @@ CREATE TABLE public.deployment_rollback_operations (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     project_rollback_id uuid,
     production_verify_after timestamp with time zone,
+    rollback_health_after timestamp with time zone,
+    progressive_route_comparisons jsonb DEFAULT '{}'::jsonb NOT NULL,
     CONSTRAINT deployment_rollback_operations_check CHECK ((target_deployment_id <> current_deployment_id)),
     CONSTRAINT deployment_rollback_operations_check1 CHECK (((receipt ?& ARRAY['id'::text, 'app_id'::text, 'scope'::text, 'target_deployment_id'::text, 'current_deployment_id'::text, 'status'::text]) AND ((receipt ->> 'id'::text) = (id)::text) AND ((receipt ->> 'app_id'::text) = (app_id)::text) AND ((receipt ->> 'scope'::text) = scope) AND ((receipt ->> 'target_deployment_id'::text) = (target_deployment_id)::text) AND ((receipt ->> 'current_deployment_id'::text) = (current_deployment_id)::text) AND ((receipt ->> 'status'::text) = status))),
     CONSTRAINT deployment_rollback_operations_public_receipt_check CHECK (((jsonb_typeof(receipt) = 'object'::text) AND (octet_length(((receipt - '_release_review'::text))::text) <= 16384) AND ((NOT (receipt ? '_release_review'::text)) OR (jsonb_typeof((receipt -> '_release_review'::text)) = ANY (ARRAY['array'::text, 'null'::text]))))),
+    CONSTRAINT deployment_rollback_operations_route_comparisons_check CHECK (((jsonb_typeof(progressive_route_comparisons) = 'object'::text) AND (octet_length((progressive_route_comparisons)::text) <= 131072))),
     CONSTRAINT deployment_rollback_operations_scope_check CHECK ((scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)),
     CONSTRAINT deployment_rollback_operations_status_check CHECK ((status = ANY (ARRAY['preparing'::text, 'ready'::text, 'blocked'::text, 'routing'::text, 'complete'::text, 'failed'::text])))
 );
@@ -54088,6 +54596,7 @@ CREATE TABLE public.gateway_traffic_runtime_observations (
     response_cache_publication_boot uuid,
     response_cache_group_publication_boot uuid,
     response_cache_prepared_publication_boot uuid,
+    progressive_rollback_boot uuid,
     CONSTRAINT gateway_traffic_runtime_observations_check CHECK (((NOT managed_circuit) OR managed_http)),
     CONSTRAINT gateway_traffic_runtime_observations_check1 CHECK ((((retry_counter_mode = ANY (ARRAY['shared'::text, 'redis'::text])) AND (retry_backend_id <> ''::text)) OR ((retry_counter_mode = ANY (ARRAY['local'::text, 'unwired'::text])) AND (retry_backend_id = ''::text)))),
     CONSTRAINT gateway_traffic_runtime_observations_generation_check CHECK ((generation > 0)),
@@ -66616,6 +67125,31 @@ CREATE TABLE public.product_control_billing_documents (
 
 
 --
+-- Name: product_control_cap_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.product_control_cap_notices (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    tenant_id uuid NOT NULL,
+    feature text NOT NULL,
+    kind text NOT NULL,
+    period text NOT NULL,
+    customer_key_id uuid,
+    limit_value bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT product_control_cap_notices_check CHECK (((kind = ANY (ARRAY['product_key_monthly_starts'::text, 'product_key_monthly_units'::text])) = (customer_key_id IS NOT NULL))),
+    CONSTRAINT product_control_cap_notices_created_at_check CHECK (isfinite(created_at)),
+    CONSTRAINT product_control_cap_notices_feature_check CHECK ((feature ~ '^[a-z][a-z0-9-]{0,62}$'::text)),
+    CONSTRAINT product_control_cap_notices_id_check CHECK ((id <> '00000000-0000-0000-0000-000000000000'::uuid)),
+    CONSTRAINT product_control_cap_notices_kind_check CHECK ((kind = ANY (ARRAY['product_monthly_starts'::text, 'product_usage_limit'::text, 'product_key_monthly_starts'::text, 'product_key_monthly_units'::text]))),
+    CONSTRAINT product_control_cap_notices_limit_value_check CHECK ((limit_value >= 0)),
+    CONSTRAINT product_control_cap_notices_period_check CHECK ((period ~ '^[0-9]{4}-[0-9]{2}$'::text))
+);
+
+
+--
 -- Name: product_control_credit_note_exports; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70386,7 +70920,7 @@ CREATE TABLE public.project_rollback_deploy_protections (
 
 CREATE TABLE public.project_rollback_http_recovery (
     rollback_id uuid NOT NULL,
-    operation_id uuid NOT NULL,
+    operation_id uuid,
     app_id uuid NOT NULL,
     target_id uuid NOT NULL,
     service boolean NOT NULL,
@@ -70397,7 +70931,10 @@ CREATE TABLE public.project_rollback_http_recovery (
     gateways_applied_at timestamp with time zone,
     first_success_at timestamp with time zone,
     expires_at timestamp with time zone,
-    next_notify_at timestamp with time zone
+    next_notify_at timestamp with time zone,
+    predecessor_id uuid,
+    target_percent integer,
+    gateway_boot_acks jsonb
 );
 
 
@@ -70844,6 +71381,37 @@ CREATE TABLE public.release_bundles (
 
 
 --
+-- Name: release_database_switch_recoveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.release_database_switch_recoveries (
+    switch_id uuid NOT NULL,
+    subject_id uuid NOT NULL,
+    source_id uuid NOT NULL,
+    source_provider_id text NOT NULL,
+    source_resource_id text NOT NULL,
+    target_id uuid NOT NULL,
+    target_resource_id text NOT NULL,
+    restore_point timestamp with time zone NOT NULL,
+    plan_hash text NOT NULL,
+    capacity_mode text NOT NULL,
+    grace_seconds bigint NOT NULL,
+    activated_at timestamp with time zone,
+    released_at timestamp with time zone,
+    release_review_hash text,
+    CONSTRAINT release_database_switch_recoveries_capacity_mode_check CHECK ((capacity_mode = ANY (ARRAY['plan'::text, 'replacement'::text, 'reuse'::text]))),
+    CONSTRAINT release_database_switch_recoveries_check CHECK ((target_id <> source_id)),
+    CONSTRAINT release_database_switch_recoveries_check1 CHECK (((capacity_mode = 'reuse'::text) = (target_resource_id <> ''::text))),
+    CONSTRAINT release_database_switch_recoveries_check2 CHECK (((capacity_mode = 'replacement'::text) = (grace_seconds > 0))),
+    CONSTRAINT release_database_switch_recoveries_check3 CHECK (((activated_at IS NULL) OR (released_at IS NULL))),
+    CONSTRAINT release_database_switch_recoveries_grace_seconds_check CHECK (((grace_seconds >= 0) AND (grace_seconds <= 2592000))),
+    CONSTRAINT release_database_switch_recoveries_plan_hash_check CHECK ((plan_hash ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT release_database_switch_recoveries_source_provider_id_check CHECK ((source_provider_id <> ''::text)),
+    CONSTRAINT release_database_switch_recoveries_source_resource_id_check CHECK ((source_resource_id <> ''::text))
+);
+
+
+--
 -- Name: release_database_switches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -70885,6 +71453,9 @@ CREATE TABLE public.release_database_switches (
     migration_operation_id uuid,
     migration_lease_token text,
     migration_lease_until timestamp with time zone,
+    health_status text DEFAULT ''::text NOT NULL,
+    verification jsonb,
+    release_promotion_epoch timestamp with time zone,
     CONSTRAINT release_database_switches_attempt_count_check CHECK (((attempt_count >= 0) AND (attempt_count <= 1000000))),
     CONSTRAINT release_database_switches_check CHECK (((lease_token IS NULL) = (lease_until IS NULL))),
     CONSTRAINT release_database_switches_check1 CHECK (((phase = ANY (ARRAY['completed'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
@@ -81246,6 +81817,22 @@ ALTER TABLE ONLY public.app_release_gates
 
 ALTER TABLE ONLY public.app_release_gates
     ADD CONSTRAINT app_release_gates_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: app_rollback_health_deliveries app_rollback_health_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_rollback_health_deliveries
+    ADD CONSTRAINT app_rollback_health_deliveries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: app_rollback_protections app_rollback_protections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_rollback_protections
+    ADD CONSTRAINT app_rollback_protections_pkey PRIMARY KEY (deployment_id);
 
 
 --
@@ -91825,6 +92412,14 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 
 --
+-- Name: product_control_cap_notices product_control_cap_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: product_control_credit_note_exports product_control_credit_note_exports_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -93854,6 +94449,22 @@ ALTER TABLE ONLY public.release_automation
 
 ALTER TABLE ONLY public.release_bundles
     ADD CONSTRAINT release_bundles_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: release_database_switch_recoveries release_database_switch_recoveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_recoveries
+    ADD CONSTRAINT release_database_switch_recoveries_pkey PRIMARY KEY (switch_id);
+
+
+--
+-- Name: release_database_switches release_database_switches_health_check; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE public.release_database_switches
+    ADD CONSTRAINT release_database_switches_health_check CHECK (((health_status = ''::text) OR ((activated_at IS NOT NULL) AND (((health_status = 'checking'::text) AND (phase = 'resuming'::text)) OR ((health_status = ANY (ARRAY['passed'::text, 'skipped'::text])) AND (phase = 'completed'::text)) OR ((health_status = 'failed'::text) AND (phase = 'completed'::text) AND (failure_code <> ''::text)))))) NOT VALID;
 
 
 --
@@ -99130,6 +99741,27 @@ CREATE INDEX app_release_gates_synthetic_check ON public.app_release_gates USING
 
 
 --
+-- Name: app_rollback_health_deliveries_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_rollback_health_deliveries_due_idx ON public.app_rollback_health_deliveries USING btree (available_at, id);
+
+
+--
+-- Name: app_rollback_protections_keys; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_rollback_protections_keys ON public.app_rollback_protections USING gin (storage_keys);
+
+
+--
+-- Name: app_rollback_protections_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_rollback_protections_recent ON public.app_rollback_protections USING btree (app_id, observed_at DESC);
+
+
+--
 -- Name: app_route_priorities_account_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -101644,6 +102276,13 @@ CREATE INDEX deployment_revision_pins_expiry_idx ON public.deployment_revision_p
 --
 
 CREATE UNIQUE INDEX deployment_rollback_active_scope ON public.deployment_rollback_operations USING btree (app_id, scope) WHERE (status <> ALL (ARRAY['complete'::text, 'failed'::text]));
+
+
+--
+-- Name: deployment_rollback_operations_health_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployment_rollback_operations_health_due ON public.deployment_rollback_operations USING btree (rollback_health_after, id) WHERE ((status = 'complete'::text) AND (rollback_health_after IS NOT NULL));
 
 
 --
@@ -107975,6 +108614,13 @@ CREATE INDEX product_control_billing_period ON public.product_control_receipts U
 
 
 --
+-- Name: product_control_cap_notices_customer; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX product_control_cap_notices_customer ON public.product_control_cap_notices USING btree (account_id, app_id, tenant_id, period);
+
+
+--
 -- Name: product_control_credit_note_exports_account; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -109239,6 +109885,13 @@ CREATE INDEX release_database_switches_due ON public.release_database_switches U
 --
 
 CREATE INDEX release_database_switches_from_deployment ON public.release_database_switches USING btree (from_deployment_id) WHERE (from_deployment_id IS NOT NULL);
+
+
+--
+-- Name: release_database_switches_recheck_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX release_database_switches_recheck_due ON public.release_database_switches USING btree (retry_at, id) WHERE ((phase = 'completed'::text) AND (health_status = 'failed'::text) AND ((verification #>> '{current,status}'::text[]) = 'checking'::text));
 
 
 --
@@ -111532,6 +112185,20 @@ CREATE INDEX support_tickets_queue_idx ON public.support_tickets USING btree (te
 --
 
 CREATE INDEX support_tickets_scope_idx ON public.support_tickets USING btree (scope_key, created_at DESC, id DESC);
+
+
+--
+-- Name: switch_recovery_pending_target; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX switch_recovery_pending_target ON public.release_database_switch_recoveries USING btree (target_id) WHERE ((activated_at IS NULL) AND (released_at IS NULL));
+
+
+--
+-- Name: switch_recovery_replacement_owner; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX switch_recovery_replacement_owner ON public.release_database_switch_recoveries USING btree (subject_id) WHERE ((capacity_mode = 'replacement'::text) AND (released_at IS NULL));
 
 
 --
@@ -116774,6 +117441,20 @@ CREATE TRIGGER guard_cron_environment_scope BEFORE INSERT OR UPDATE OF deploymen
 
 
 --
+-- Name: managed_postgres_cutovers guard_database_switch_cutover_release; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_database_switch_cutover_release BEFORE UPDATE OF state ON public.managed_postgres_cutovers FOR EACH ROW EXECUTE FUNCTION public.guard_database_switch_cutover_release();
+
+
+--
+-- Name: deployments guard_database_switch_release_publication; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_database_switch_release_publication BEFORE UPDATE OF status, traffic_percent, promoted_at, rollout_completed_at ON public.deployments FOR EACH ROW EXECUTE FUNCTION public.guard_database_switch_release_publication();
+
+
+--
 -- Name: environment_workload_qualification_requests guard_environment_binding_context; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -116949,6 +117630,13 @@ CREATE TRIGGER guard_managed_postgres_accounting_intent BEFORE UPDATE OF account
 
 
 --
+-- Name: compute_nodes guard_progressive_gateway_membership; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_progressive_gateway_membership BEFORE INSERT OR DELETE OR UPDATE OF name, lifecycle, role, gateway_target_url ON public.compute_nodes FOR EACH ROW EXECUTE FUNCTION public.guard_progressive_gateway_membership();
+
+
+--
 -- Name: layer_artifact_retention guard_project_rollback_artifact_deletion; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -116967,6 +117655,20 @@ CREATE TRIGGER guard_project_rollback_preparation BEFORE UPDATE OF status, traff
 --
 
 CREATE TRIGGER guard_release_event_routing_recovery BEFORE UPDATE OF state ON public.event_replay_job_items FOR EACH ROW WHEN (((new.state = 'enqueued'::text) AND (old.state IS DISTINCT FROM new.state))) EXECUTE FUNCTION public.guard_release_event_routing_recovery();
+
+
+--
+-- Name: managed_postgres_cutovers guard_reserved_database_switch_activation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_reserved_database_switch_activation BEFORE UPDATE OF state ON public.managed_postgres_cutovers FOR EACH ROW EXECUTE FUNCTION public.guard_reserved_database_switch_activation();
+
+
+--
+-- Name: release_database_switches guard_reserved_database_switch_lease; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER guard_reserved_database_switch_lease BEFORE UPDATE OF lease_token ON public.release_database_switches FOR EACH ROW EXECUTE FUNCTION public.guard_reserved_database_switch_lease();
 
 
 --
@@ -119119,6 +119821,13 @@ CREATE TRIGGER pr_preview_set_account_trg BEFORE INSERT OR UPDATE OF root_app_id
 
 
 --
+-- Name: deployment_rollback_operations preserve_progressive_rollback; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_progressive_rollback BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_progressive_rollback();
+
+
+--
 -- Name: project_rollback_operations preserve_project_rollback_health_policy; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -119168,6 +119877,41 @@ CREATE TRIGGER preserve_project_rollback_undo_link BEFORE UPDATE OF status, rece
 
 
 --
+-- Name: deployment_rollback_operations preserve_rollback_latency_confirmation; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_rollback_latency_confirmation BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_rollback_latency_confirmation();
+
+
+--
+-- Name: deployment_rollback_operations preserve_rollback_latency_undo; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_rollback_latency_undo BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_rollback_latency_undo();
+
+
+--
+-- Name: deployment_rollback_operations preserve_rollback_regression_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_rollback_regression_guard BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_rollback_regression_guard();
+
+
+--
+-- Name: deployment_rollback_operations preserve_rollback_request_protections; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_rollback_request_protections BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_rollback_request_protections();
+
+
+--
+-- Name: deployment_rollback_operations preserve_rollback_traffic_window; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER preserve_rollback_traffic_window BEFORE UPDATE OF receipt ON public.deployment_rollback_operations FOR EACH ROW EXECUTE FUNCTION public.preserve_rollback_traffic_window();
+
+
+--
 -- Name: private_network_peerings private_network_peering_set_updated_at_trg; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -119182,6 +119926,27 @@ CREATE TRIGGER private_network_set_updated_at_trg BEFORE UPDATE ON public.privat
 
 
 --
+-- Name: product_control_billing_documents product_control_billing_documents_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_billing_documents_platform_events AFTER INSERT ON public.product_control_billing_documents FOR EACH ROW EXECUTE FUNCTION public.publish_product_document_events();
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_cap_notices_platform_events AFTER INSERT ON public.product_control_cap_notices FOR EACH ROW EXECUTE FUNCTION public.publish_product_cap_events();
+
+
+--
+-- Name: product_control_customer_keys product_control_customer_keys_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_customer_keys_platform_events AFTER INSERT OR UPDATE OF revoked_at ON public.product_control_customer_keys FOR EACH ROW EXECUTE FUNCTION public.publish_product_key_events();
+
+
+--
 -- Name: product_control_customers product_control_customers_platform_events; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -119193,6 +119958,13 @@ CREATE TRIGGER product_control_customers_platform_events AFTER INSERT OR UPDATE 
 --
 
 CREATE TRIGGER product_control_overdue_holds_platform_events AFTER INSERT OR DELETE ON public.product_control_overdue_holds FOR EACH ROW EXECUTE FUNCTION public.publish_product_overdue_platform_events();
+
+
+--
+-- Name: product_control_receipts product_control_receipts_platform_events; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER product_control_receipts_platform_events AFTER UPDATE OF resolved_state ON public.product_control_receipts FOR EACH ROW EXECUTE FUNCTION public.publish_product_receipt_events();
 
 
 --
@@ -124360,6 +125132,22 @@ ALTER TABLE ONLY public.app_release_gates
 
 ALTER TABLE ONLY public.app_release_gates
     ADD CONSTRAINT app_release_gates_synthetic_check_id_fkey FOREIGN KEY (synthetic_check_id) REFERENCES public.synthetic_checks(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_rollback_protections app_rollback_protections_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_rollback_protections
+    ADD CONSTRAINT app_rollback_protections_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: app_rollback_protections app_rollback_protections_deployment_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_rollback_protections
+    ADD CONSTRAINT app_rollback_protections_deployment_id_fkey FOREIGN KEY (deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
 
 
 --
@@ -136011,6 +136799,30 @@ ALTER TABLE ONLY public.product_control_billing_documents
 
 
 --
+-- Name: product_control_cap_notices product_control_cap_notices_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_control_cap_notices product_control_cap_notices_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.product_control_cap_notices
+    ADD CONSTRAINT product_control_cap_notices_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.platform_tenants(id) ON DELETE CASCADE;
+
+
+--
 -- Name: product_control_credit_note_exports product_control_credit_note_exports_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -138920,6 +139732,14 @@ ALTER TABLE ONLY public.release_approval_events
 
 ALTER TABLE ONLY public.release_automation
     ADD CONSTRAINT release_automation_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: release_database_switch_recoveries release_database_switch_recoveries_switch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.release_database_switch_recoveries
+    ADD CONSTRAINT release_database_switch_recoveries_switch_id_fkey FOREIGN KEY (switch_id) REFERENCES public.release_database_switches(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
 
 --

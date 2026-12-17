@@ -88,7 +88,11 @@ func releaseRunsCrossedByDBTX(ctx context.Context, db sqlc.DBTX, appID, targetID
 }
 
 func (s *PgStore) ReleaseRunReplacing(ctx context.Context, appID, targetID string) (ReleaseRun, bool, error) {
-	rows, err := sqlc.New().ReleaseRunReplacing(ctx, s.pool, sqlc.ReleaseRunReplacingParams{AppID: appID, TargetID: targetID})
+	return releaseRunReplacingDBTX(ctx, s.pool, appID, targetID)
+}
+
+func releaseRunReplacingDBTX(ctx context.Context, db sqlc.DBTX, appID, targetID string) (ReleaseRun, bool, error) {
+	rows, err := sqlc.New().ReleaseRunReplacing(ctx, db, sqlc.ReleaseRunReplacingParams{AppID: appID, TargetID: targetID})
 	if err != nil {
 		return ReleaseRun{}, false, mapErr(err)
 	}
@@ -124,6 +128,10 @@ func (m *MemStore) ReleaseRunsCrossedBy(_ context.Context, appID, targetID strin
 func (m *MemStore) ReleaseRunReplacing(_ context.Context, appID, targetID string) (ReleaseRun, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.releaseRunReplacingLocked(appID, targetID)
+}
+
+func (m *MemStore) releaseRunReplacingLocked(appID, targetID string) (ReleaseRun, bool, error) {
 	target, ok := m.deployments[targetID]
 	if !ok || target.AppID != appID {
 		return ReleaseRun{}, false, nil

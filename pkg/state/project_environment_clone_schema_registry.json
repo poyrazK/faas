@@ -2823,6 +2823,36 @@
     }
   },
   {
+    "table": "app_rollback_health_deliveries",
+    "columns": [
+      "account_id",
+      "app_id",
+      "available_at",
+      "deployment_id",
+      "healthy",
+      "id",
+      "observed_at",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "app_rollback_protections",
+    "columns": [
+      "app_id",
+      "automatic_until",
+      "deployment_id",
+      "health",
+      "layer_bytes",
+      "manual_until",
+      "observed_at",
+      "source",
+      "storage_keys",
+      "undo_until"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_route_priorities",
     "columns": [
       "account_id",
@@ -6692,8 +6722,10 @@
       "current_deployment_id",
       "id",
       "production_verify_after",
+      "progressive_route_comparisons",
       "project_rollback_id",
       "receipt",
+      "rollback_health_after",
       "scope",
       "status",
       "target_deployment_id",
@@ -9230,6 +9262,7 @@
       "managed_http",
       "node_name",
       "policy_snapshot",
+      "progressive_rollback_boot",
       "rate_counter_mode",
       "reported_at",
       "response_cache_group_publication_boot",
@@ -17624,6 +17657,26 @@
     "kind": "operational"
   },
   {
+    "table": "product_control_cap_notices",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "customer_key_id",
+      "feature",
+      "id",
+      "kind",
+      "limit_value",
+      "period",
+      "tenant_id"
+    ],
+    "kind": "customer_data",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "product_control_customer_changes",
     "columns": [
       "account_id",
@@ -20096,13 +20149,16 @@
       "expires_at",
       "first_success_at",
       "gateways_applied_at",
+      "gateway_boot_acks",
       "generation",
       "next_notify_at",
       "operation_id",
+      "predecessor_id",
       "rollback_id",
       "routing_committed_at",
       "service",
-      "target_id"
+      "target_id",
+      "target_percent"
     ]
   },
   {
@@ -24408,6 +24464,26 @@
     "kind": "operational"
   },
   {
+    "table": "release_database_switch_recoveries",
+    "columns": [
+      "activated_at",
+      "capacity_mode",
+      "grace_seconds",
+      "plan_hash",
+      "release_review_hash",
+      "released_at",
+      "restore_point",
+      "source_id",
+      "source_provider_id",
+      "source_resource_id",
+      "subject_id",
+      "switch_id",
+      "target_id",
+      "target_resource_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "release_database_switches",
     "columns": [
       "account_id",
@@ -24427,6 +24503,7 @@
       "fenced_at",
       "finished_at",
       "from_deployment_id",
+      "health_status",
       "id",
       "last_error_code",
       "lease_token",
@@ -24436,6 +24513,7 @@
       "migration_operation_id",
       "phase",
       "phase_started_at",
+      "release_promotion_epoch",
       "release_switched_at",
       "requested_by",
       "restore_point",
@@ -24446,7 +24524,8 @@
       "target_deployment_id",
       "target_name",
       "undone_deployment_ids",
-      "updated_at"
+      "updated_at",
+      "verification"
     ],
     "kind": "operational"
   },

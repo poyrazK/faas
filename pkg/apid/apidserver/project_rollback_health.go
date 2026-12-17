@@ -232,16 +232,9 @@ func (s *server) probeProjectRollbackService(ctx context.Context, probes []api.P
 	if len(probes) == 0 {
 		return routeprobe.Unattributed
 	}
-	token, err := deploystaging.PublishRouteProbeChallenge(ctx, step.Scope, step.AppID, step.TargetID, func(ctx context.Context, payload string) error {
-		return s.notif.Notify(ctx, db.NotifyRouteProbeChallenge, payload)
-	})
+	token, err := s.preparedRollbackChallenge(ctx, step.Scope, step.AppID, step.TargetID)
 	if err != nil {
 		return routeprobe.Unattributed
-	}
-	select {
-	case <-ctx.Done():
-		return routeprobe.Unattributed
-	case <-time.After(routeProbeChallengeDelay):
 	}
 	outcome := routeprobe.Success
 	for _, probe := range probes {
@@ -255,4 +248,19 @@ func (s *server) probeProjectRollbackService(ctx context.Context, probes []api.P
 		}
 	}
 	return outcome
+}
+
+func (s *server) preparedRollbackChallenge(ctx context.Context, scope, app, target string) (string, error) {
+	token, err := deploystaging.PublishRouteProbeChallenge(ctx, scope, app, target, func(ctx context.Context, payload string) error {
+		return s.notif.Notify(ctx, db.NotifyRouteProbeChallenge, payload)
+	})
+	if err != nil {
+		return "", err
+	}
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(routeProbeChallengeDelay):
+		return token, nil
+	}
 }
