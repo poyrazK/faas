@@ -829,6 +829,7 @@ type AgentQueueCall struct {
 	Receipt          []byte
 	LeaseFingerprint []byte
 	CreatedAt        pgtype.Timestamptz
+	AnsweredAt       pgtype.Timestamptz
 }
 
 type AgentReadyArtifact struct {
@@ -890,6 +891,7 @@ type AgentResultCall struct {
 	NextAttemptAt pgtype.Timestamptz
 	Receipt       []byte
 	CreatedAt     pgtype.Timestamptz
+	AnsweredAt    pgtype.Timestamptz
 }
 
 // ADR-20261027090010 agent runs; apid inserts queued runs and cancels queued ones, agentd (ADR-20261027090014) owns every other transition.
@@ -1214,6 +1216,7 @@ type AgentWorkerPoolCall struct {
 	RequestHash []byte
 	Receipt     []byte
 	CreatedAt   pgtype.Timestamptz
+	AnsweredAt  pgtype.Timestamptz
 }
 
 type AgentWorkerRoute struct {

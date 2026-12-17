@@ -233,7 +233,7 @@ func (h *Handler) publishInputReceipt(ctx context.Context, g CallbackToken, inv 
 	if _, problem = h.publish(ctx, g, post); problem != nil {
 		return problem
 	}
-	if !q.Registered {
+	if !q.Registered && !h.registersInboxReceipts() {
 		if err := h.inputStore().RegisterInput(ctx, q.Input.ID); err != nil {
 			return api.ErrCapacity("could not register input request")
 		}

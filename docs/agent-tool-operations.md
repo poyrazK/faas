@@ -62,7 +62,7 @@ Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
 
-Apply migrations through `20261216180924171_agent_inbox_dispatch_lease.sql`
+Apply migrations through `20261217102058002_agent_queue_reply_delivery.sql`
 before upgrading API replicas. Once all writers are upgraded, deferred
 calls and immediate changes such as memory writes reserve their result
 message ID before dispatch. Queue and worker pool writes check the same ID
@@ -70,17 +70,18 @@ before committing. A conflicting call returns HTTP 409. A conflicting
 batch fails as a whole.
 
 For a transport retry, reuse the original tool call ID, provider call ID,
-operation, arguments and issuer. New inbox reservations ignore JSON object
-key order and preserve array order. For calls made before this upgrade,
-resend the original argument encoding. An invalid ID returns HTTP 400
+operation, arguments and issuer. New inbox reservations and queue receipts
+ignore JSON object key order and preserve array order. For calls made on
+older hosts, resend the original argument encoding. During a rolling
+upgrade, route retries to upgraded hosts. An invalid ID returns HTTP 400
 before reservation, so you can correct it and retry.
 
 If the call has a pending callback or an answer, the API acknowledges
-the retry without starting work again. If another
-request is still dispatching the call, the API returns HTTP 503. Retry
-with backoff. Dispatch has a two-minute timeout. After a crash the lease
-expires within 135 seconds. The lease only covers dispatch, so a longer
-run can still complete normally.
+the retry without starting work again. If another request is still
+dispatching the call, the API returns HTTP 503. Retry with backoff.
+Dispatch has a two-minute timeout. After a crash the lease expires within
+135 seconds. The lease only covers dispatch, so a longer run can still
+complete normally.
 
 Reservations retain a request fingerprint and the original grant for at
 least 32 days. They contain neither callback URLs nor arguments. A pending
@@ -89,6 +90,15 @@ the answer in the same transaction as publication. A worker that loses
 its delivery acknowledgment can settle the call after history expires
 without publishing a second result. A delayed answer keeps its record for
 at least 48 hours after publication.
+
+Human questions and lock requests become eligible for follow-up events
+when their subscription receipt commits. Retry an interrupted registration
+from an older host with the same call to restore it without a second receipt.
+
+Queue and worker pool receipts record delivery with the inbox append.
+Upgrade every writer and delivery worker to enforce this check. An older
+host can leave a delivery unmarked. If its message has already expired
+from history, a retry can still publish it again.
 
 Delivery and private resolution check the original issuer's membership.
 Upgrade every schedule worker to enforce this check for one-shot sleeps.
@@ -188,9 +198,11 @@ An `answered` request published a reply or acknowledged an existing answer.
 A `deferred` request returned while the reply was pending. Neither outcome
 proves successful business execution.
 Queue outcomes include `invalid`, `blocked`, `stale`, `limited`, `waiting`,
-`timeout` and `completed`. A delivery can be `published`, `gone`,
-`conflict` or `error`. A conflict means the message ID already has a
-different reply. Inspect repeated errors before retrying external work.
+`timeout` and `completed`. A delivery can be `published`, `duplicate`, `gone`,
+`conflict` or `error`. A duplicate means a queue receipt confirmed an
+earlier delivery and the worker skipped the append. A conflict means the
+message ID already has a different reply. Inspect repeated errors before
+retrying external work.
 A scheduled sleep or subscription event uses a separate delivery path.
 Request counts and byte counts are operational signals. They do not
 measure tokens, compute time or charges.

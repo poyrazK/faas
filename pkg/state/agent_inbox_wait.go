@@ -15,6 +15,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
+// ErrAgentQueueAnswered acknowledges an identical, already verified queue
+// delivery without inserting another message after history was pruned.
+var ErrAgentQueueAnswered = errors.New("queue reply already published")
+
 type queueDeliveryKey struct{}
 type queueDelivery struct{ call, operation, resume string }
 
@@ -138,7 +142,7 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 			}
 			r = old
 			if r.Answered {
-				return nil
+				return registerAgentReceipt(ctx, tx, existing, r.ThreadID)
 			}
 		}
 
@@ -162,7 +166,7 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 				return nil
 			}
 			if r.Answered {
-				return q.AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: ep, ReplyKey: key})
+				return answerAgentReceipt(ctx, tx, existing, r.ThreadID)
 			}
 		} else {
 			if err := checkAgentQueueAndHistory(ctx, tx, r.EndpointID, key, true); err != nil {
@@ -278,6 +282,25 @@ func lockAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string) (
 	return row, err
 }
 
+// Make the subscription usable in the same commit as its first receipt.
+// Registration is idempotent so a retry can repair a pre-upgrade answer.
+func registerAgentReceipt(ctx context.Context, tx pgx.Tx, row sqlc.AgentInboxCall, thread string) error {
+	switch row.Operation {
+	case "gregale_ask_human", "gregale_acquire_lock":
+		return sqlc.New().RegisterAgentInboxReceipt(ctx, tx, sqlc.RegisterAgentInboxReceiptParams{
+			EndpointID: row.EndpointID, ReplyKey: row.ReplyKey, ThreadID: thread})
+	}
+	return nil
+}
+
+func answerAgentReceipt(ctx context.Context, tx pgx.Tx, row sqlc.AgentInboxCall, thread string) error {
+	if err := sqlc.New().AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{
+		EndpointID: row.EndpointID, ReplyKey: row.ReplyKey}); err != nil {
+		return err
+	}
+	return registerAgentReceipt(ctx, tx, row, thread)
+}
+
 // Both admission and publication hold this lock through commit. Whichever
 // arrives second sees the committed reply or the original wait reservation.
 func guardAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string, admitting bool) error {
@@ -314,7 +337,7 @@ func guardAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string, 
 			return ErrConflict
 		}
 		// The append transaction rolls this back on every failed publication.
-		return sqlc.New().AnswerAgentInboxCall(ctx, tx, sqlc.AnswerAgentInboxCallParams{EndpointID: row.EndpointID, ReplyKey: key})
+		return answerAgentReceipt(ctx, tx, row, thread)
 	}
 	var proof *AgentDeferredReply
 	if owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply); !admitting && ok && owner.EndpointID == endpoint && owner.ThreadID == thread {
@@ -348,6 +371,7 @@ func checkAgentQueueAndHistory(ctx context.Context, tx pgx.Tx, endpoint, key str
 		return err
 	}
 	delivery, verified := ctx.Value(queueDeliveryKey{}).(queueDelivery)
+	matched := false
 	for _, row := range rows {
 		if agentinbox.ReplyKey(thread, row.ToolCallID) != key {
 			continue
@@ -359,6 +383,19 @@ func checkAgentQueueAndHistory(ctx context.Context, tx pgx.Tx, endpoint, key str
 			(delivery.resume != "" && delivery.resume != row.ID.String()) {
 			return ErrConflict
 		}
+		matched = true
+		first, err := q.AnswerAgentQueueDelivery(ctx, tx, sqlc.AnswerAgentQueueDeliveryParams{
+			OwnerID: row.ID, Operation: row.Operation, EndpointID: ep, ThreadID: thread, ToolCallID: row.ToolCallID})
+		if err != nil {
+			return err
+		}
+		if !first {
+			return ErrAgentQueueAnswered
+		}
+	}
+	// Reads have no ledger entry. A leased worker must still own one.
+	if verified && delivery.resume != "" && !matched {
+		return ErrConflict
 	}
 	return nil
 }

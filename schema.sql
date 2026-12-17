@@ -38636,6 +38636,7 @@ CREATE TABLE public.agent_queue_calls (
     receipt bytea,
     lease_fingerprint bytea,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    answered_at timestamp with time zone,
     CONSTRAINT agent_queue_calls_check CHECK (((operation = 'claim_work'::text) OR ((wait_until IS NULL) AND (next_attempt_at IS NULL) AND (lease_fingerprint IS NULL)))),
     CONSTRAINT agent_queue_calls_lease_fingerprint_check CHECK ((octet_length(lease_fingerprint) = 32)),
     CONSTRAINT agent_queue_calls_operation_check CHECK ((operation = ANY (ARRAY['enqueue'::text, 'claim_work'::text, 'extend_work'::text, 'complete_work'::text, 'retry_work'::text, 'checkpoint_work'::text, 'clear_work_checkpoint'::text, 'publish_work_artifact'::text, 'validate_work_output'::text]))),
@@ -39775,6 +39776,7 @@ CREATE TABLE public.agent_result_calls (
     next_attempt_at timestamp with time zone,
     receipt bytea,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    answered_at timestamp with time zone,
     CONSTRAINT agent_result_calls_check CHECK (((operation = 'wait_for_results'::text) OR ((wait_until IS NULL) AND (next_attempt_at IS NULL)))),
     CONSTRAINT agent_result_calls_operation_check CHECK ((operation = ANY (ARRAY['wait_for_results'::text, 'cancel_batch'::text, 'replay_work'::text, 'replay_failed_batch'::text, 'cancel_work'::text]))),
     CONSTRAINT agent_result_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048))),
@@ -40297,6 +40299,7 @@ CREATE TABLE public.agent_worker_pool_calls (
     request_hash bytea NOT NULL,
     receipt bytea NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    answered_at timestamp with time zone,
     CONSTRAINT agent_worker_pool_calls_receipt_check CHECK (((octet_length(receipt) >= 1) AND (octet_length(receipt) <= 2048))),
     CONSTRAINT agent_worker_pool_calls_request_hash_check CHECK ((octet_length(request_hash) = 32)),
     CONSTRAINT agent_worker_pool_calls_tool_call_id_check CHECK (((octet_length(tool_call_id) >= 1) AND (octet_length(tool_call_id) <= 512)))

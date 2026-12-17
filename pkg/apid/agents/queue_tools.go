@@ -257,7 +257,7 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 	if err := h.appendToolReply(ctx, g, operation, in.CallID, post); err != nil {
 		// A prior append can outlive both its acknowledgement and the
 		// claim. The stale reply cannot replace the original inbox result.
-		if errors.Is(err, state.ErrConflict) {
+		if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrAgentQueueAnswered) {
 			return false, h.WorkQueues.AckAgentQueueWaiter(ctx, in.ResumeID)
 		}
 		return false, errors.New(h.callbackPublishProblem(g, err).Title)

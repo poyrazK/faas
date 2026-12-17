@@ -222,6 +222,11 @@ func (h *Handler) admitIssuer(ctx context.Context, grant CallbackToken, endpoint
 func (h *Handler) publish(ctx context.Context, grant CallbackToken, post api.AgentCallbackPost) (state.ManagedRealtimeChannelMessage, *api.Problem) {
 	message, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+	if errors.Is(err, state.ErrAgentQueueAnswered) {
+		// The queue already checked the request fingerprint and authority.
+		// There need not be a retained message to return on this retry.
+		err = nil
+	}
 	if err != nil {
 		return message, h.callbackPublishProblem(grant, err)
 	}

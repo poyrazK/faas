@@ -182,7 +182,10 @@ func (h *Handler) lockReply(ctx context.Context, g CallbackToken, inv rapInvocat
 	if _, problem = h.publish(ctx, g, post); problem != nil {
 		return problem
 	}
-	// The callback worker cannot publish a grant before the initial receipt.
+	if h.registersInboxReceipts() {
+		return nil
+	}
+	// Alternate inboxes must also publish the receipt before the grant.
 	if err = h.lockStore().RegisterLock(ctx, status.ID); err != nil {
 		return api.ErrCapacity("could not register lock notification")
 	}

@@ -695,6 +695,48 @@ SELECT w.pool_id,'worker_pool'::text,w.tool_call_id FROM agent_worker_pool_calls
  WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
  AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean);
 
+-- Record delivery in the same transaction as the inbox append. Only the
+-- owner selected under the reply lock can finish the delivery. The pool id
+-- alone is not unique across calls, so include its entire receipt key.
+-- name: AnswerAgentQueueDelivery :one
+WITH claims AS (
+ UPDATE agent_queue_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=sqlc.arg(owner_id)::uuid AND operation=sqlc.arg(operation)::text
+ AND answered_at IS NULL RETURNING id
+), results AS (
+ UPDATE agent_result_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=sqlc.arg(owner_id)::uuid AND operation=sqlc.arg(operation)::text
+ AND answered_at IS NULL RETURNING id
+), pools AS (
+ UPDATE agent_worker_pool_calls SET answered_at=clock_timestamp()
+ WHERE sqlc.arg(operation)::text='worker_pool' AND pool_id=sqlc.arg(owner_id)::uuid
+ AND endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(thread_id)::text
+ AND tool_call_id=sqlc.arg(tool_call_id)::text AND answered_at IS NULL RETURNING pool_id
+)
+SELECT EXISTS(SELECT id FROM claims UNION ALL SELECT id FROM results UNION ALL SELECT pool_id FROM pools) AS answered;
+
+-- Before publishing the receipt, make its subscription visible in the
+-- same transaction. Re-running this for a previous answer also repairs
+-- registrations interrupted on a host that used a second transaction.
+-- name: RegisterAgentInboxReceipt :exec
+WITH receipt AS (
+ SELECT * FROM agent_inbox_calls WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid
+ AND reply_key=sqlc.arg(reply_key)::text AND answered_at IS NOT NULL
+), inputs AS (
+ UPDATE agent_human_inputs i SET registered=true,
+ next_attempt_at=CASE WHEN i.state='expired' THEN i.closed_at ELSE i.next_attempt_at END
+ FROM receipt c WHERE c.operation='gregale_ask_human' AND i.endpoint_id=c.endpoint_id
+ AND i.thread_id=sqlc.arg(thread_id)::text AND i.tool_call_id=c.tool_call_id
+ AND i.account_id=c.account_id AND i.issuer_org=c.issuer_org AND i.issuer_account=c.issuer_account
+ AND i.issuer_revision=c.issuer_revision AND i.issued_at=c.issued_at
+ AND i.state IN ('pending','expired') AND NOT i.registered
+)
+UPDATE agent_resource_locks l SET registered=true FROM receipt c
+ WHERE c.operation='gregale_acquire_lock' AND l.endpoint_id=c.endpoint_id
+ AND l.thread_id=sqlc.arg(thread_id)::text AND l.tool_call_id=c.tool_call_id
+ AND l.account_id=c.account_id AND l.issuer_org=c.issuer_org AND l.issuer_account=c.issuer_account
+ AND l.issuer_revision=c.issuer_revision AND l.issued_at=c.issued_at AND NOT l.registered;
+
 -- name: AgentInboxCall :one
 SELECT * FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2;
 

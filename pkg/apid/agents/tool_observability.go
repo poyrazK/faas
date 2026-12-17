@@ -199,6 +199,8 @@ func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool, ca
 	}
 	outcome := "published"
 	switch {
+	case errors.Is(err, state.ErrAgentQueueAnswered):
+		outcome = "duplicate"
 	case errors.Is(err, state.ErrConflict):
 		outcome = "conflict"
 	case errors.Is(err, state.ErrNotFound):

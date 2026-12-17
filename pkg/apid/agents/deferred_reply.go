@@ -21,6 +21,13 @@ type deferredStore interface {
 	ReleaseAgentInboxDispatch(context.Context, state.AgentDeferredReply) error
 }
 
+// A transactional inbox registers human inputs and locks when it records
+// their answer. An alternate inbox may use a separate reservation store.
+func (h *Handler) registersInboxReceipts() bool {
+	_, ok := h.Inbox.(deferredStore)
+	return ok
+}
+
 func (h *Handler) deferredStore() deferredStore {
 	if store, ok := h.WorkQueues.(deferredStore); ok {
 		return store

@@ -326,7 +326,7 @@ func (q *Queries) AgentPendingReplies(ctx context.Context, db DBTX, arg AgentPen
 }
 
 const agentPoolCallByKey = `-- name: AgentPoolCallByKey :one
-SELECT endpoint_id, thread_id, tool_call_id, pool_id, request_hash, receipt, created_at FROM agent_worker_pool_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3
+SELECT endpoint_id, thread_id, tool_call_id, pool_id, request_hash, receipt, created_at, answered_at FROM agent_worker_pool_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3
 `
 
 type AgentPoolCallByKeyParams struct {
@@ -346,6 +346,7 @@ func (q *Queries) AgentPoolCallByKey(ctx context.Context, db DBTX, arg AgentPool
 		&i.RequestHash,
 		&i.Receipt,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
@@ -443,7 +444,7 @@ func (q *Queries) AgentPoolWorkerRoute(ctx context.Context, db DBTX, arg AgentPo
 }
 
 const agentQueueCallByKey = `-- name: AgentQueueCallByKey :one
-SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at FROM agent_queue_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
+SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at, answered_at FROM agent_queue_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
 `
 
 type AgentQueueCallByKeyParams struct {
@@ -474,6 +475,7 @@ func (q *Queries) AgentQueueCallByKey(ctx context.Context, db DBTX, arg AgentQue
 		&i.Receipt,
 		&i.LeaseFingerprint,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
@@ -500,7 +502,7 @@ func (q *Queries) AgentQueueCallUsage(ctx context.Context, db DBTX, accountID pg
 }
 
 const agentQueueClaimByID = `-- name: AgentQueueClaimByID :one
-SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at FROM agent_queue_calls WHERE id=$1 AND endpoint_id=$2 AND thread_id=$3 AND operation='claim_work' FOR UPDATE
+SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at, answered_at FROM agent_queue_calls WHERE id=$1 AND endpoint_id=$2 AND thread_id=$3 AND operation='claim_work' FOR UPDATE
 `
 
 type AgentQueueClaimByIDParams struct {
@@ -531,6 +533,7 @@ func (q *Queries) AgentQueueClaimByID(ctx context.Context, db DBTX, arg AgentQue
 		&i.Receipt,
 		&i.LeaseFingerprint,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
@@ -628,7 +631,7 @@ func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRo
 }
 
 const agentResultCallByKey = `-- name: AgentResultCallByKey :one
-SELECT id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at FROM agent_result_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
+SELECT id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at, answered_at FROM agent_result_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE
 `
 
 type AgentResultCallByKeyParams struct {
@@ -654,6 +657,7 @@ func (q *Queries) AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentRe
 		&i.NextAttemptAt,
 		&i.Receipt,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
@@ -1018,6 +1022,48 @@ type AnswerAgentInboxCallParams struct {
 func (q *Queries) AnswerAgentInboxCall(ctx context.Context, db DBTX, arg AnswerAgentInboxCallParams) error {
 	_, err := db.Exec(ctx, answerAgentInboxCall, arg.EndpointID, arg.ReplyKey)
 	return err
+}
+
+const answerAgentQueueDelivery = `-- name: AnswerAgentQueueDelivery :one
+WITH claims AS (
+ UPDATE agent_queue_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=$1::uuid AND operation=$2::text
+ AND answered_at IS NULL RETURNING id
+), results AS (
+ UPDATE agent_result_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=$1::uuid AND operation=$2::text
+ AND answered_at IS NULL RETURNING id
+), pools AS (
+ UPDATE agent_worker_pool_calls SET answered_at=clock_timestamp()
+ WHERE $2::text='worker_pool' AND pool_id=$1::uuid
+ AND endpoint_id=$3::uuid AND thread_id=$4::text
+ AND tool_call_id=$5::text AND answered_at IS NULL RETURNING pool_id
+)
+SELECT EXISTS(SELECT id FROM claims UNION ALL SELECT id FROM results UNION ALL SELECT pool_id FROM pools) AS answered
+`
+
+type AnswerAgentQueueDeliveryParams struct {
+	OwnerID    pgtype.UUID
+	Operation  string
+	EndpointID pgtype.UUID
+	ThreadID   string
+	ToolCallID string
+}
+
+// Record delivery in the same transaction as the inbox append. Only the
+// owner selected under the reply lock can finish the delivery. The pool id
+// alone is not unique across calls, so include its entire receipt key.
+func (q *Queries) AnswerAgentQueueDelivery(ctx context.Context, db DBTX, arg AnswerAgentQueueDeliveryParams) (bool, error) {
+	row := db.QueryRow(ctx, answerAgentQueueDelivery,
+		arg.OwnerID,
+		arg.Operation,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.ToolCallID,
+	)
+	var answered bool
+	err := row.Scan(&answered)
+	return answered, err
 }
 
 const bindAgentWorkInputs = `-- name: BindAgentWorkInputs :many
@@ -1658,7 +1704,7 @@ func (q *Queries) InsertAgentPoolWorker(ctx context.Context, db DBTX, arg Insert
 const insertAgentQueueCall = `-- name: InsertAgentQueueCall :one
 INSERT INTO agent_queue_calls(account_id,app_id,org_id,endpoint_id,thread_id,tool_call_id,binding_id,queue_name,
  operation,issued_at,request_hash,routing,wait_until)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at, answered_at
 `
 
 type InsertAgentQueueCallParams struct {
@@ -1713,13 +1759,14 @@ func (q *Queries) InsertAgentQueueCall(ctx context.Context, db DBTX, arg InsertA
 		&i.Receipt,
 		&i.LeaseFingerprint,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
 
 const insertAgentResultCall = `-- name: InsertAgentResultCall :one
 INSERT INTO agent_result_calls(account_id,endpoint_id,thread_id,tool_call_id,operation,issued_at,request_hash,routing,wait_until)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, account_id, endpoint_id, thread_id, tool_call_id, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, created_at, answered_at
 `
 
 type InsertAgentResultCallParams struct {
@@ -1761,6 +1808,7 @@ func (q *Queries) InsertAgentResultCall(ctx context.Context, db DBTX, arg Insert
 		&i.NextAttemptAt,
 		&i.Receipt,
 		&i.CreatedAt,
+		&i.AnsweredAt,
 	)
 	return i, err
 }
@@ -2739,6 +2787,40 @@ func (q *Queries) RecordAgentWorkValidation(ctx context.Context, db DBTX, arg Re
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const registerAgentInboxReceipt = `-- name: RegisterAgentInboxReceipt :exec
+WITH receipt AS (
+ SELECT endpoint_id, reply_key, account_id, operation, tool_call_id, request_digest, issued_at, issuer_org, issuer_account, issuer_revision, created_at, answered_at, dispatch_until FROM agent_inbox_calls WHERE endpoint_id=$2::uuid
+ AND reply_key=$3::text AND answered_at IS NOT NULL
+), inputs AS (
+ UPDATE agent_human_inputs i SET registered=true,
+ next_attempt_at=CASE WHEN i.state='expired' THEN i.closed_at ELSE i.next_attempt_at END
+ FROM receipt c WHERE c.operation='gregale_ask_human' AND i.endpoint_id=c.endpoint_id
+ AND i.thread_id=$1::text AND i.tool_call_id=c.tool_call_id
+ AND i.account_id=c.account_id AND i.issuer_org=c.issuer_org AND i.issuer_account=c.issuer_account
+ AND i.issuer_revision=c.issuer_revision AND i.issued_at=c.issued_at
+ AND i.state IN ('pending','expired') AND NOT i.registered
+)
+UPDATE agent_resource_locks l SET registered=true FROM receipt c
+ WHERE c.operation='gregale_acquire_lock' AND l.endpoint_id=c.endpoint_id
+ AND l.thread_id=$1::text AND l.tool_call_id=c.tool_call_id
+ AND l.account_id=c.account_id AND l.issuer_org=c.issuer_org AND l.issuer_account=c.issuer_account
+ AND l.issuer_revision=c.issuer_revision AND l.issued_at=c.issued_at AND NOT l.registered
+`
+
+type RegisterAgentInboxReceiptParams struct {
+	ThreadID   string
+	EndpointID pgtype.UUID
+	ReplyKey   string
+}
+
+// Before publishing the receipt, make its subscription visible in the
+// same transaction. Re-running this for a previous answer also repairs
+// registrations interrupted on a host that used a second transaction.
+func (q *Queries) RegisterAgentInboxReceipt(ctx context.Context, db DBTX, arg RegisterAgentInboxReceiptParams) error {
+	_, err := db.Exec(ctx, registerAgentInboxReceipt, arg.ThreadID, arg.EndpointID, arg.ReplyKey)
+	return err
 }
 
 const releaseAgentInboxDispatch = `-- name: ReleaseAgentInboxDispatch :exec

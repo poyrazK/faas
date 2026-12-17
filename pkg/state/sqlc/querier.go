@@ -273,6 +273,10 @@ type Querier interface {
 	// A publication and its terminal receipt commit together. Acknowledging a
 	// transport retry must still work after the realtime history has been pruned.
 	AnswerAgentInboxCall(ctx context.Context, db DBTX, arg AnswerAgentInboxCallParams) error
+	// Record delivery in the same transaction as the inbox append. Only the
+	// owner selected under the reply lock can finish the delivery. The pool id
+	// alone is not unique across calls, so include its entire receipt key.
+	AnswerAgentQueueDelivery(ctx context.Context, db DBTX, arg AnswerAgentQueueDeliveryParams) (bool, error)
 	AppBasicAuthVerifier(ctx context.Context, db DBTX, sealedSha256 []byte) (string, error)
 	AppBindingRefreshInventory(ctx context.Context, db DBTX, arg AppBindingRefreshInventoryParams) ([]AppBindingRefreshInventoryRow, error)
 	AppBindingRuntimeInventory(ctx context.Context, db DBTX, arg AppBindingRuntimeInventoryParams) ([]AppBindingRuntimeInventoryRow, error)
@@ -9197,6 +9201,10 @@ type Querier interface {
 	// waited older_than restart their retention wait. due_at moves to now: the
 	// row stays due, and its state does not change, so no notification fires.
 	RefreshHeldQueueMessages(ctx context.Context, db DBTX, arg RefreshHeldQueueMessagesParams) (int64, error)
+	// Before publishing the receipt, make its subscription visible in the
+	// same transaction. Re-running this for a previous answer also repairs
+	// registrations interrupted on a host that used a second transaction.
+	RegisterAgentInboxReceipt(ctx context.Context, db DBTX, arg RegisterAgentInboxReceiptParams) error
 	RegisterApplicationStandardLogConsumer(ctx context.Context, db DBTX, arg RegisterApplicationStandardLogConsumerParams) ([]byte, error)
 	RegisterComputeNodeRuntimeIdentity(ctx context.Context, db DBTX, arg RegisterComputeNodeRuntimeIdentityParams) (int64, error)
 	// ADR-20261018030613: schedd fences rollback before vmmd can reopen a function source.
