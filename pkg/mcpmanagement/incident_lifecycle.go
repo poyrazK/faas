@@ -76,6 +76,8 @@ type incidentTrack struct {
 type incidentFrame struct {
 	scope             incidentScope
 	end, previousEnd  time.Time
+	seq, previousSeq  uint64
+	samples           []incidentSignal // direct measurements without capture actions or derived history
 	releases          []string
 	previous, current map[string]incidentTrack
 	followUp          []incidentSignal
@@ -85,13 +87,22 @@ type incidentFrame struct {
 
 type incidentHistory struct {
 	mu     sync.Mutex
+	seq    uint64
 	frames map[incidentScope]*incidentFrame
 }
 
-func (h *incidentHistory) load(key incidentScope) *incidentFrame {
+// Order observations when they read history, before the asynchronous
+// authorization check. Two reads of a closed minute may have different counts.
+func (h *incidentHistory) begin(f *incidentFrame) *incidentFrame {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.frames[key]
+	h.seq++
+	f.seq = h.seq
+	return h.frames[f.scope]
+}
+
+func (f *incidentFrame) newerThanBaseline(gap *incidentFrame) bool {
+	return f.end.After(gap.previousEnd) || f.end.Equal(gap.previousEnd) && f.seq > gap.previousSeq
 }
 
 func (h *incidentHistory) commit(frame *incidentFrame) {
@@ -105,17 +116,24 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 	}
 	if prior := h.frames[frame.scope]; prior != nil {
 		sameRelease := slices.Equal(prior.releases, frame.releases)
-		if prior.end.After(frame.end) {
-			// The partial scan finished first. Only fill the gap with an
-			// observation newer than its baseline. Never rewind a published
-			// frame, cross a release change or mutate another reader's frame.
-			if !prior.coverageGap || !sameRelease || !frame.end.After(prior.previousEnd) {
+		if prior.end.After(frame.end) || prior.end.Equal(frame.end) && prior.seq > frame.seq {
+			// A late read may fill a gap or establish an intervening release
+			// change. Never rewind the latest minute or edit a published frame.
+			if !frame.newerThanBaseline(prior) || sameRelease && !prior.coverageGap {
 				return
 			}
 			newer := *prior
 			prior, frame = frame, &newer
 		}
-		if frame.coverageGap && sameRelease && (prior.end.Equal(frame.end) || prior.end.After(frame.previousEnd)) {
+		switch {
+		case !sameRelease:
+			// A pending A scan may still carry A's old measurements after
+			// another reader confirmed B. Keep only what this scan observed.
+			frame.previous, frame.previousEnd, frame.previousSeq = nil, prior.end, prior.seq
+			frame.current = make(map[string]incidentTrack)
+			frame.followUp = nil
+			frame.replaySamples()
+		case frame.coverageGap && (prior.end.Equal(frame.end) || prior.newerThanBaseline(frame)):
 			frame.mergeGap(prior)
 		}
 	}
@@ -131,17 +149,27 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 	h.frames[frame.scope] = frame
 }
 
+// Recompute anchors from direct samples only. The original response belongs
+// to its reader, and any follow-up depended on the old comparison.
+func (f *incidentFrame) replaySamples() {
+	for _, sample := range f.samples {
+		if _, known := f.current[sample.IncidentID]; known || len(f.current) < incidentTrackLimit {
+			f.observe(&sample, true)
+		}
+	}
+}
+
 // A scan can finish after another scan has committed a newer baseline.
 // Reconcile only retained history under the lock. A coverage gap never
 // publishes an old measurement as a current finding.
 func (f *incidentFrame) mergeGap(prior *incidentFrame) {
 	if prior.end.Equal(f.end) {
-		f.previous, f.previousEnd = prior.previous, prior.previousEnd
+		f.previous, f.previousEnd, f.previousSeq = prior.previous, prior.previousEnd, prior.previousSeq
 		if len(f.followUp) == 0 {
 			f.followUp = prior.followUp
 		}
 	} else {
-		f.previous, f.previousEnd = prior.current, prior.end
+		f.previous, f.previousEnd, f.previousSeq = prior.current, prior.end, prior.seq
 	}
 	current := maps.Clone(prior.current)
 	maps.DeleteFunc(current, func(_ string, t incidentTrack) bool {
@@ -164,6 +192,7 @@ func (f *incidentFrame) mergeGap(prior *incidentFrame) {
 		}
 	}
 	f.current = current
+	f.replaySamples()
 }
 
 func (f *incidentFrame) id(s incidentSignal) string {
@@ -254,11 +283,11 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSignals, args appArgs) (*incidentFrame, error) {
 	key := incidentScope{out.AppID, out.ProjectID, out.EnvironmentID, out.Scope}
 	f := &incidentFrame{scope: key, end: out.WindowEnd, releases: slices.Clone(out.ServingDeploymentIDs), current: make(map[string]incidentTrack)}
-	last := m.incidentHistory.load(key)
+	last := m.incidentHistory.begin(f)
 	stale := last != nil && last.end.After(f.end)
 	same := false
 	if last != nil && !stale {
-		f.previousEnd = last.end
+		f.previousEnd, f.previousSeq = last.end, last.seq
 	}
 	if last != nil && !stale && slices.Equal(last.releases, f.releases) {
 		f.previous = last.current
@@ -266,14 +295,20 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 		if same {
 			// A poll, per-recipient authorization recheck and resource reread
 			// can all see this minute. Use the same preceding window for each.
-			f.previous, f.previousEnd = last.previous, last.previousEnd
+			f.previous, f.previousEnd, f.previousSeq = last.previous, last.previousEnd, last.previousSeq
 		}
 	}
 	for i := range out.Findings {
 		f.observe(&out.Findings[i], !stale)
 		if out.Findings[i].Trend == "inconclusive" {
 			out.Partial = true
+			continue
 		}
+		s := out.Findings[i]
+		f.samples = append(f.samples, incidentSignal{
+			IncidentID: s.IncidentID, Kind: s.Kind, Route: s.Route, DeploymentID: s.DeploymentID,
+			RequestCount: s.RequestCount, ServerErrors: s.ServerErrors, P95MS: s.P95MS, BeforeP95MS: s.BeforeP95MS,
+		})
 	}
 	// An expired or unverifiable health result cannot establish a
 	// release change. Keep the last confirmed frame and its original TTL.
@@ -325,7 +360,9 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 			break
 		}
 		t := a.track
-		if out.Partial && t.kind != out.partialRecheck {
+		covered := t.kind == "route_5xx" && out.recheckErrors && !out.sparseErrors[t.route] ||
+			t.kind == "route_latency" && out.recheckLatency
+		if out.Partial && !covered {
 			// Keep unverified history silent on gaps, backoff and denials.
 			f.current[a.id] = t
 			continue

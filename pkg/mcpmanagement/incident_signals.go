@@ -31,7 +31,9 @@ type incidentSignals struct {
 	Checks               []signalCheck      `json:"checks"`
 	Findings             []incidentSignal   `json:"findings"`
 	FollowUp             []incidentSignal   `json:"follow_up,omitempty"`
-	partialRecheck       string             // Only this signal has independent coverage during a partial scan.
+	recheckErrors        bool
+	recheckLatency       bool
+	sparseErrors         map[api.DebugRouteSelector]bool
 }
 
 type signalCheck struct {
@@ -157,12 +159,22 @@ func (m *management) checkIncidentRoutes(ctx context.Context, out *incidentSigna
 	errors := m.discoverDebugRoutesAt(ctx, args, health, out.WindowEnd)
 	out.Checks = append(out.Checks, signalCheck{Signal: "errors", Status: errors.Status, Reason: errors.Reason})
 	out.Partial = out.Partial || errors.Truncated || errors.AttributionIncomplete || errors.Status == "insufficient_evidence"
+	samplesOnly := errors.Status != "insufficient_evidence" || errors.Reason == "route_samples_insufficient"
 	for _, row := range errors.Findings {
 		if row.Status == "failing" && row.Capture != nil {
 			out.Findings = append(out.Findings, incidentSignal{Kind: "route_5xx", Route: &row.Route,
 				RequestCount: row.RequestCount, ServerErrors: row.ServerErrors, Capture: row.Capture})
 		} else {
 			out.Partial = true
+			switch row.Reason {
+			case "insufficient_traffic", "insufficient_error_samples":
+				if out.sparseErrors == nil {
+					out.sparseErrors = make(map[api.DebugRouteSelector]bool)
+				}
+				out.sparseErrors[row.Route] = true
+			default:
+				samplesOnly = false
+			}
 		}
 	}
 	// Check latency even when another route has recurring 5xx. Do not continue
@@ -178,13 +190,11 @@ func (m *management) checkIncidentRoutes(ctx context.Context, out *incidentSigna
 	selection := bundle.RouteSelection
 	// Only sample shortages are independent. Unverified scope, denied reads
 	// and backend backoff still stop all follow-up requests.
-	if confirmed && healthComplete && !errors.Truncated && !errors.AttributionIncomplete {
-		switch {
-		case !out.Partial && selection.Reason == "latency_samples_insufficient":
-			out.partialRecheck = "route_5xx"
-		case errors.Reason == "route_samples_insufficient" && (selection.Status == "selected" || selection.Status == "no_latency_regression"):
-			out.partialRecheck = "route_latency"
-		}
+	if confirmed && healthComplete && samplesOnly && !errors.Truncated && !errors.AttributionIncomplete {
+		// Sparse 5xx evidence applies to the exact method and path. Other
+		// routes still need their own full-window measurement to resolve.
+		out.recheckLatency = selection.Status == "selected" || selection.Status == "no_latency_regression"
+		out.recheckErrors = out.recheckLatency || selection.Reason == "latency_samples_insufficient"
 	}
 	out.Checks = append(out.Checks, signalCheck{Signal: "latency", Status: selection.Status, Reason: selection.Reason})
 	if selection.Status != "selected" {

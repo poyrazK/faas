@@ -27,6 +27,12 @@ func lifecycleScan(at time.Time, failures int64, p95 int) *incidentSignals {
 	return out
 }
 
+func (h *incidentHistory) load(key incidentScope) *incidentFrame {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.frames[key]
+}
+
 func recordSignals(t *testing.T, m *management, s *incidentSignals) [32]byte {
 	t.Helper()
 	frame, err := m.trackIncidentSignals(t.Context(), s, appArgs{App: s.App})
@@ -312,6 +318,61 @@ func TestIncidentLifecycleOverlappingMinutes(t *testing.T) {
 				}
 			} else if got.Trend != "worsening" || got.NextAction != "capture_now" || got.Previous == nil || got.Previous.ServerErrors != 10 {
 				t.Fatalf("lost escalation: %+v", got)
+			}
+		})
+	}
+}
+
+func TestIncidentLifecycleOverlappingBaselineChanges(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-3 * time.Minute)
+	for _, tc := range []struct {
+		name                    string
+		switchRelease, gapFirst bool
+	}{
+		{name: "corrected minute"},
+		{name: "late correction", gapFirst: true},
+		{name: "intervening release", switchRelease: true},
+		{name: "late intervening release", switchRelease: true, gapFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			original := lifecycleScan(at, 6, 0)
+			recordSignals(t, m, original)
+			correction := lifecycleScan(at, 18, 0)
+			if tc.switchRelease {
+				correction = lifecycleScan(at.Add(time.Minute), 0, 0)
+				correction.ServingDeploymentIDs = []string{"other-release"}
+			}
+			gap := lifecycleScan(at.Add(2*time.Minute), 0, 0)
+			gap.Partial = true
+			pending := func(scan *incidentSignals) *incidentFrame {
+				t.Helper()
+				f, err := m.trackIncidentSignals(t.Context(), scan, appArgs{})
+				if err != nil || f == nil {
+					t.Fatalf("tracking scan: %v", err)
+				}
+				return f
+			}
+			// Both scans read the same 6% baseline before either commits.
+			first, second := pending(correction), pending(gap)
+			if tc.gapFirst {
+				first, second = second, first
+			}
+			m.incidentHistory.commit(first)
+			published := m.incidentHistory.load(first.scope)
+			m.incidentHistory.commit(second)
+			if tc.gapFirst && published.current[original.Findings[0].IncidentID].last.ServerErrors != 6 {
+				t.Fatal("late commit mutated a published gap")
+			}
+			next := lifecycleScan(at.Add(3*time.Minute), 12, 0)
+			recordSignals(t, m, next)
+			got := next.Findings[0]
+			if tc.switchRelease {
+				if got.Trend != "new" || got.Previous != nil {
+					t.Fatalf("compared across a release change: %+v", got)
+				}
+			} else if got.Trend != "improving" || got.Previous == nil || got.Previous.ServerErrors != 18 || got.NextAction != "capture" {
+				t.Fatalf("lost corrected observation: %+v", got)
 			}
 		})
 	}

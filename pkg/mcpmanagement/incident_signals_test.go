@@ -110,7 +110,9 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 				e := api.DebugRouteRecoveryEvidence{AppID: health.AppID, Scope: health.Scope, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
 					Route: selector, WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end, ServingDeploymentIDs: health.ServingDeploymentIDs,
 					RequestCount: 75, Coverage: "observed_only"}
-				if mode == "sparse_errors" {
+				if mode == "sparse_errors" && q.Get("path") == "/orders" {
+					e.Route = api.DebugRouteSelector{Method: "GET", Path: "/orders"}
+				} else if mode == "sparse_errors" {
 					e.Route = api.DebugRouteSelector{Method: "GET", Path: "/catalog"}
 					e.RequestCount = 150
 					e.Latency = &api.DebugRouteLatencyWindow{WindowStart: e.WindowStart, WindowEnd: end, DeploymentID: "current-release", RequestCount: e.RequestCount, P95MS: 100}
@@ -139,6 +141,36 @@ func newIncidentSignalsFixtureWithRollout(t *testing.T, named bool, adjust func(
 	}))
 	t.Cleanup(server.Close)
 	return f, server
+}
+
+func TestIncidentSignalsSparseNeighbour(t *testing.T) {
+	f, server := newIncidentSignalsFixture(t, false)
+	f.mode.Store("sparse_errors") // POST /checkout has only ten requests.
+	m := &management{client: api.NewClient(server.URL, testToken)}
+	end := api.DebugRouteClientWindowEnd(time.Now())
+	previous := lifecycleScan(end.Add(-api.AppHealthMetricsWindow), 18, 0)
+	previous.ProjectID = ""
+	orders := previous.Findings[0]
+	orders.Route = &api.DebugRouteSelector{Method: "GET", Path: "/orders"}
+	previous.Findings = append(previous.Findings, orders)
+	recordSignals(t, m, previous)
+	read, err := m.readIncidentSignals(t.Context(), appArgs{App: "alpha"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := read.check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	out := read.value.(*incidentSignals)
+	if !out.Partial || f.captures.Load() != 1 || len(out.FollowUp) != 1 ||
+		out.FollowUp[0].IncidentID != previous.Findings[1].IncidentID ||
+		out.FollowUp[0].Trend != "resolved" || out.FollowUp[0].RequestCount != 75 {
+		t.Fatalf("expected one exact /orders recovery read, got %d reads and %+v", f.captures.Load(), out.FollowUp)
+	}
+	frame := m.incidentHistory.load(incidentScope{AppID: previous.AppID, Scope: previous.Scope})
+	if frame == nil || len(frame.current) != 1 || frame.current[previous.Findings[0].IncidentID].last.ServerErrors != 18 {
+		t.Fatal("lost the unresolved sparse /checkout incident")
+	}
 }
 
 func TestIncidentSignalsIndependentRecovery(t *testing.T) {
