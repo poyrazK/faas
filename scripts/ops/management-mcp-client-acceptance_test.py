@@ -16,12 +16,14 @@ class DeferredDiscoveryTest(unittest.TestCase):
         self.forbidden = {"gregale_apply_deploy"}
         self.calls = []
         self.match = {"name": "gregale_preflight", "listed": True, "read_only": True}
+        self.matches = {}
 
     def request(self, method, params):
         self.assertEqual(method, "mcpServer/tool/call")
         self.assertEqual(params["tool"], "gregale_find_tools")
         self.calls.append(params["arguments"])
-        return {"structuredContent": {"tools": [self.match]}}
+        match = self.matches.get(params["arguments"]["query"], self.match)
+        return {"structuredContent": {"tools": [match]}}
 
     def check(self):
         return client.check_tool_inventory(self, "thread", self.names, self.required, self.forbidden)
@@ -41,6 +43,36 @@ class DeferredDiscoveryTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.check()
             self.match = old
+
+    def test_fixture_checks_every_visible_annotation(self):
+        tool = {"name": "gregale_context", "annotations": {"readOnlyHint": True}}
+        for inventory in ([tool], {tool["name"]: tool}):
+            for hint in ({}, {"readOnlyHint": False}):
+                tool["annotations"] = hint
+                with self.assertRaises(RuntimeError):
+                    client.fixture_write_tools(inventory)
+
+    def test_reference_catalog_rejects_listed_and_deferred_writes(self):
+        inventory = [{"name": name, "annotations": {"readOnlyHint": True}} for name in self.names]
+        self.forbidden = client.fixture_write_tools(inventory)
+        self.assertTrue({"gregale_apply_operation", "gregale_apply_env_change", "gregale_apply_route_budgets",
+                         "gregale_start_job", "gregale_kill_flag"} <= self.forbidden)
+        self.names.add("gregale_apply_operation")
+        with self.assertRaises(RuntimeError):
+            self.check()
+        self.assertEqual(self.calls, [])
+        self.names.remove("gregale_apply_operation")
+        # A write registration must fail the probe even if it advertises a read hint.
+        self.matches["gregale_apply_operation"] = {"name": "gregale_apply_operation", "read_only": True, "listed": False}
+        with self.assertRaises(RuntimeError):
+            self.check()
+        self.assertEqual(self.calls[-1]["query"], "gregale_apply_operation")
+        self.assertTrue(all(call["preview"] for call in self.calls))
+
+    def test_full_fixture_previews_the_entire_write_catalog(self):
+        self.forbidden = client.fixture_write_tools([])
+        self.assertEqual(self.check(), 1)
+        self.assertEqual([c["query"] for c in self.calls if c["preview"]], sorted(self.forbidden))
 
     def test_static_catalog_still_requires_all_tools(self):
         self.names.remove("gregale_find_tools")

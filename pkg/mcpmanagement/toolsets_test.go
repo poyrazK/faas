@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -47,6 +49,31 @@ const coreCatalogBudget = 56 << 10
 // Clients that pass just names, descriptions and input schemas to a model
 // benefit from a separate limit, independent of result schema size.
 const coreFunctionBudget = 28 << 10
+
+// The client fixture must know about deferred writes even when the
+// read-only server correctly omits them from its initial listing.
+func TestManagementWriteToolInventory(t *testing.T) {
+	var writes []string
+	for _, tool := range toolsetCatalog(t, nil) {
+		if tool.Annotations == nil {
+			t.Fatalf("missing annotations: %s", tool.Name)
+		}
+		if !tool.Annotations.ReadOnlyHint {
+			writes = append(writes, tool.Name)
+		}
+	}
+	sort.Strings(writes)
+	path := filepath.Join("testdata", "write_tools.txt")
+	want := strings.Join(writes, "\n") + "\n"
+	if os.Getenv("UPDATE_GREGALE_WRITE_TOOLS") == "1" {
+		if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatalf("write inventory changed (%v). Run UPDATE_GREGALE_WRITE_TOOLS=1 go test ./pkg/mcpmanagement -run '^TestManagementWriteToolInventory$' -count=1", err)
+	}
+}
 
 func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
