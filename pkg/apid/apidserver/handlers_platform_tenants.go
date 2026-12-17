@@ -18,6 +18,19 @@ func (s *server) platformTenantStore(w http.ResponseWriter, acct state.Account) 
 	if !s.consumerFeatureAllowed(w, acct) {
 		return nil, false
 	}
+	return s.platformTenants(w)
+}
+
+// flagCustomerTenantStore is platformTenantStore for the flag-customer
+// basics, which Free has within its consumer key quota.
+func (s *server) flagCustomerTenantStore(w http.ResponseWriter, acct state.Account) (state.PlatformTenantStore, bool) {
+	if !s.flagCustomerAllowed(w, acct) {
+		return nil, false
+	}
+	return s.platformTenants(w)
+}
+
+func (s *server) platformTenants(w http.ResponseWriter) (state.PlatformTenantStore, bool) {
 	store, ok := s.store.(state.PlatformTenantStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrInternal("platform tenants are unavailable"))
@@ -49,7 +62,7 @@ func (s *server) platformTenantByPath(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (s *server) createPlatformTenant(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -91,7 +104,7 @@ func (s *server) createPlatformTenant(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (s *server) listPlatformTenants(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -142,7 +155,7 @@ func (s *server) listPlatformTenants(w http.ResponseWriter, r *http.Request, acc
 }
 
 func (s *server) getPlatformTenant(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -176,7 +189,7 @@ func (s *server) getPlatformTenant(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) setPlatformTenantStatus(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -208,7 +221,7 @@ func (s *server) setPlatformTenantStatus(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *server) linkPlatformTenantConsumer(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}

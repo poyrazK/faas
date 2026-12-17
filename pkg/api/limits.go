@@ -7218,11 +7218,10 @@ type Limits struct {
 	// (ADR-120 / issue #975 item #5) one app may own. The cap
 	// defends against a customer pinning one consumer key per
 	// customer-of-customer and inflating the gateway-side
-	// (app_id, prefix) hot-path lookup. Per-plan: Free 0, Hobby 100, Pro 100, Scale 1000. Free is 0 because the
-	// abuse-floor tier cannot host multi-tenant consumer surfaces (the
-	// apid CreateConsumerKey handler returns 402 CodeConsumerKeysNotAllowed
-	// before the store is touched). Free switch to 0 mirrors the
-	// CronLimitPerApp/OrgMembersMax 0/0 posture. Same 100-per-app floor
+	// (app_id, prefix) hot-path lookup. Per-plan: Free 10, Hobby 100, Pro 100, Scale 1000. Free's
+	// 10 is for registering flag customers (ADR-20261210122852 am. 3);
+	// the API products on top of consumers stay closed on Free
+	// (APIProductsAllowed). Same 100-per-app floor
 	// across the lower three tiers because the cardinality
 	// budget per app is a tenant-stability concern, not a
 	// tier-upgrade lever — the per-account cap scales with
@@ -7234,12 +7233,29 @@ type Limits struct {
 	// one account may own in total across all its apps.
 	// Independent of ConsumerKeysPerApp so a customer with N
 	// apps under one account can split the per-account cap.
-	// Per-plan: Free 0, Hobby 250, Pro 2500, Scale 25000. Free is 0 — same
-	// abuse-floor gating as ConsumerKeysPerApp; the per-account ceiling is
-	// reached before the per-app ceiling on a typical multi-app Free
-	// customer, but Free is gated off entirely so neither trips.
+	// Per-plan: Free 10, Hobby 250, Pro 2500, Scale 25000. The per-account
+	// ceiling is reached before the per-app ceiling on a typical multi-app
+	// customer. Free's 10/10 covers registering the customers flag
+	// rules target (ADR-20261210122852 am. 3).
 	// Same per-app floor + 25× scale ceiling.
 	ConsumerKeysPerAccount int
+	// APIProductsAllowed says whether the plan includes the API
+	// products built on consumers and platform tenants: monetization
+	// (plans, rate cards, usage, statements, billing runs), API
+	// sandboxes and partners, tenant credentials and policies,
+	// consumer signup and controls, customer auth events and product
+	// onboarding. False on Free, which still gets the flag-customer
+	// basics (consumer and key CRUD, tenant create/list/get/status/
+	// link, the consumer_auth_mode and platform_tenant_required
+	// settings) within its consumer key quota (ADR-20261210122852
+	// am. 3). Those refusals keep CodeConsumerKeysNotAllowed.
+	APIProductsAllowed bool
+	// APIConsumersPerAccount caps the api_consumers rows (revoked ones
+	// included) an account without API products may ever create; 0 means
+	// no cap. Consumers are never hard-deleted, so on Free this is a
+	// lifetime cap, like the tenant cap (ADR-20261210122852 am. 3).
+	// Free 50; Hobby, Pro and Scale are not capped.
+	APIConsumersPerAccount int
 
 	// OpenAPIDocsPerDeployment caps how many captured OpenAPI
 	// docs (ADR-122 / issue #975 item #1) one deployment may own.
@@ -8316,9 +8332,14 @@ var planLimits = map[Plan]Limits{
 		// customer can't pin one consumer key per customer-of-
 		// customer indefinitely. PR-A ships the limits; PR-B
 		// wires the writer.
-		// Free is gated to 0 consumer keys — mirrors CronLimitPerApp/OrgMembersMax 0/0 posture.
-		ConsumerKeysPerApp:     0,
-		ConsumerKeysPerAccount: 0,
+		// Free gets 10/10 so a flags customer can register the
+		// customers its rules target (ADR-20261210122852 am. 3). The
+		// rest of the API-products surface stays closed on Free
+		// through APIProductsAllowed.
+		ConsumerKeysPerApp:     10,
+		ConsumerKeysPerAccount: 10,
+		APIProductsAllowed:     false,
+		APIConsumersPerAccount: 50,
 		// Open API docs (ADR-122 / issue #975 item #1). Free is
 		// gated to 0 — the apid GET / PATCH handlers return 402
 		// CodePlanOpenAPIDocsNotAllowed. The microVM still
@@ -8774,6 +8795,7 @@ var planLimits = map[Plan]Limits{
 		// big-leap on this primitive).
 		ConsumerKeysPerApp:     100,
 		ConsumerKeysPerAccount: 250,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Hobby
 		// is the entry paid tier — 1 doc per deployment (the
 		// schema's natural shape), 100 docs per account, 128
@@ -9222,6 +9244,7 @@ var planLimits = map[Plan]Limits{
 		// keys each fits comfortably with headroom.
 		ConsumerKeysPerApp:     100,
 		ConsumerKeysPerAccount: 2500,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Pro keeps
 		// the 1/deployment shape; 1000 per account (10× Hobby to
 		// match the consumer_keys 2500-vs-250 ratio).
@@ -9661,6 +9684,7 @@ var planLimits = map[Plan]Limits{
 		// cardinality, so the upgrade ladder is one number.
 		ConsumerKeysPerApp:     1000,
 		ConsumerKeysPerAccount: 25000,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Scale keeps
 		// the 1/deployment shape; 10000 per account (10× Pro, same
 		// 10× ratio as Hobby→Pro). The byte cap stays at 128 KiB —
@@ -15876,8 +15900,8 @@ func (p Plan) CorsPresetMaxNameLength() int {
 // per-app cap on consumer_keys rows. The cap defends against a
 // customer pinning one consumer key per customer-of-customer
 // and inflating the gateway-side (app_id, prefix) hot-path
-// lookup. Per-plan: Free 0, Hobby 100, Pro 100, Scale 1000. Free is gated off
-// entirely (CodeConsumerKeysNotAllowed).
+// lookup. Per-plan: Free 10, Hobby 100, Pro 100, Scale 1000 (Free
+// since ADR-20261210122852 am. 3).
 // Same 100-per-app floor across the lower three tiers — the
 // cardinality budget per app is a tenant-stability concern,
 // not a tier-upgrade lever. Unknown plans fail closed (return
@@ -15891,11 +15915,26 @@ func (p Plan) ConsumerKeysPerApp() int {
 	return l.ConsumerKeysPerApp
 }
 
+// APIProductsAllowed reports whether the plan includes the API
+// products built on consumers and platform tenants (see
+// Limits.APIProductsAllowed). Unknown plans fail closed.
+func (p Plan) APIProductsAllowed() bool {
+	l, ok := LimitsFor(p)
+	return ok && l.APIProductsAllowed
+}
+
+// APIConsumersPerAccount returns the lifetime cap on an account's
+// api_consumers rows (see Limits.APIConsumersPerAccount); 0 means no cap.
+func (p Plan) APIConsumersPerAccount() int {
+	l, _ := LimitsFor(p)
+	return l.APIConsumersPerAccount
+}
+
 // ConsumerKeysPerAccount (ADR-120 / issue #975 item #5) returns
 // the per-account cap on consumer_keys rows across all of the
 // account's apps. Independent of ConsumerKeysPerApp so a
 // customer with N apps under one account can split the
-// per-account budget. Per-plan: Free 0, Hobby 250, Pro 2500,
+// per-account budget. Per-plan: Free 10, Hobby 250, Pro 2500,
 // Scale 25000. Same fail-closed contract as ConsumerKeysPerApp.
 func (p Plan) ConsumerKeysPerAccount() int {
 	l, ok := LimitsFor(p)
