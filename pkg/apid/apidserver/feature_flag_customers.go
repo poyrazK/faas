@@ -28,6 +28,9 @@ func (s *server) prepareFlagCustomers(ctx context.Context, accountID string, cfg
 		if out, done := resolved[ref]; done {
 			return out, nil
 		}
+		if len(resolved) >= api.FlagsMaxCustomerRefsPerUpdate {
+			return "", api.ErrValidation(fmt.Sprintf("a flags update may name at most %d distinct ref: customers", api.FlagsMaxCustomerRefsPerUpdate))
+		}
 		resolver, ok := s.store.(state.PlatformTenantExternalRefResolver)
 		if !ok {
 			return "", api.ErrInternal("platform tenants are unavailable")
@@ -121,7 +124,9 @@ func (s *server) flagRulesNamingTenantPlan(ctx context.Context, accountID, plan 
 	var out []string
 	for _, c := range configs {
 		for _, f := range c.Version.Flags {
-			if !f.Enabled || !flagNamesTenantPlan(f, plan) {
+			// Disabled flags count too: saving any of the environment's flags
+			// checks every rule, and enabling one does not re-check.
+			if !flagNamesTenantPlan(f, plan) {
 				continue
 			}
 			out = append(out, fmt.Sprintf("%s/%s: %s", c.ProjectSlug, c.EnvironmentSlug, f.Key))

@@ -45,11 +45,14 @@ type inspectFeatureFlagRequest struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
+// flagGatewayAttributes is how many gregale.* attributes a request carries.
+const flagGatewayAttributes = 4
+
 // validInspectAttributes bounds simulated attributes like the SDKs bound
 // real ones: known names, valid values, at most the app attribute limit
-// plus the two gateway attributes.
+// plus the gateway attributes (country, ua_family, cohort, tenant_plan).
 func validInspectAttributes(attrs map[string]string) bool {
-	if len(attrs) > api.FlagsMaxAppAttributes+2 {
+	if len(attrs) > api.FlagsMaxAppAttributes+flagGatewayAttributes {
 		return false
 	}
 	for name, value := range attrs {
@@ -259,9 +262,17 @@ func (s *server) rollbackFeatureFlags(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	// Restoring a version republishes its edge routes: the same gate applies.
-	if restored, err := store.GetFeatureFlags(r.Context(), scope, req.Version); err == nil && !s.edgeRoutesAllowed(r, acct, store, scope, restored.Config) {
-		writeEdgeFlagsUnavailable(w)
-		return
+	if restored, err := store.GetFeatureFlags(r.Context(), scope, req.Version); err == nil {
+		if !s.edgeRoutesAllowed(r, acct, store, scope, restored.Config) {
+			writeEdgeFlagsUnavailable(w)
+			return
+		}
+		// A restored rule must still name existing tenant plans
+		// (ADR-20261217171317 §1).
+		if p := s.checkFlagTenantPlans(r.Context(), scope.AccountID, restored.Config); p != nil {
+			api.WriteProblem(w, p)
+			return
+		}
 	}
 	s.publishFeatureFlags(w, r, store, state.FeatureFlagUpdate{Scope: scope, ExpectedVersion: *req.ExpectedVersion, RestoreVersion: req.Version, Actor: acct.ID})
 }

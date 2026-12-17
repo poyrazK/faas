@@ -204,12 +204,18 @@ func (s *Service) UpdatePlan(w http.ResponseWriter, r *http.Request, acct state.
 	httpkit.WriteJSON(w, http.StatusOK, planResponse(updated))
 }
 
-// renameAllowed refuses renaming a plan while an enabled flag rule targets
+// renameAllowed refuses renaming a plan while a flag rule targets
 // it by name: the rule would silently stop matching (ADR-20261217171317 §1).
 func (s *Service) renameAllowed(ctx context.Context, store state.PlatformTenantPlanStore, accountID string, plan state.PlatformTenantPlan) *api.Problem {
 	prior, err := store.GetPlatformTenantPlan(ctx, accountID, plan.ID)
-	if err != nil || prior.Name == plan.Name {
+	if errors.Is(err, state.ErrNotFound) {
 		return nil // the update reports a missing plan itself
+	}
+	if err != nil {
+		return api.ErrInternal("could not read the plan")
+	}
+	if prior.Name == plan.Name {
+		return nil
 	}
 	named, ok := s.Host.FlagsNamingTenantPlan(ctx, accountID, prior.Name)
 	if !ok {

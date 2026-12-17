@@ -63,8 +63,12 @@ stamped as `X-Faas-Flag-Tenant-Plan`, cleared on ingress like the other
   enabled flag uses `gregale.tenant_plan`, and the owner sees which update
   is needed.
 - Renaming a plan changes what rules match. The plan API refuses a rename
-  while an enabled flag rule of the account names the plan, and says
-  which flag.
+  while a flag rule of the account names the plan, enabled or not (saving
+  an environment checks every rule, and enabling a flag does not
+  re-check), and says which flag. Restoring an older version is refused
+  while it names a plan that no longer exists.
+- Edge-routed flags (ADR-20261124212701) see the attribute too: the gateway
+  adds it for a verified customer when it evaluates the route.
 - The CLI's bare attribute name `tenant_plan` means `gregale.tenant_plan`,
   like `country`, `ua_family` and `cohort`.
 

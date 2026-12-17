@@ -271,8 +271,9 @@ constraints:
   up to 128 bytes, and an invalid value is dropped.
 - `gregale.tenant_plan` is the name of the verified customer's
   [tenant plan](platform-tenants.md) in effect, or `-` for a customer on
-  none. Rules may only name plans that exist; a plan an enabled rule names
-  cannot be renamed until the rule changes. A new assignment reaches rules
+  none. Rules may only name plans that exist (a rollback to a version that
+  names a removed plan is refused too); a plan any rule names, enabled or
+  not, cannot be renamed until the rule changes. A new assignment reaches rules
   within about a minute; if the lookup fails the attribute is missing.
   Runtime SDKs need capability `tenant-plan-targeting-v1`.
 - Operators are `in`, `not_in` and, for `app.*` only, `ends_with`. A condition

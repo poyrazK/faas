@@ -78,11 +78,23 @@ func TestFeatureFlagCustomerRefsAndTenantPlans(t *testing.T) {
 	if !strings.Contains(problem.Detail, "plan-tools") {
 		t.Fatalf("rename refusal names no flag: %+v", problem)
 	}
+	// A disabled rule still holds the name: saving checks every rule.
 	saved.Flags[1].Enabled = false
 	if code, body := put(1, saved.Config); code != http.StatusOK {
 		t.Fatalf("disable: %d %s", code, body)
 	}
+	tenantJSON[api.Problem](t, e, http.MethodPut, "/v1/account/platform-tenant-plans/"+plan.ID, rename, http.StatusConflict)
+	saved.Flags[1].Rules = nil
+	if code, body := put(2, saved.Config); code != http.StatusOK {
+		t.Fatalf("drop the plan rule: %d %s", code, body)
+	}
 	tenantJSON[api.PlatformTenantPlanResponse](t, e, http.MethodPut, "/v1/account/platform-tenant-plans/"+plan.ID, rename, http.StatusOK)
+	// Version 1 names the old plan name: restoring it is refused.
+	three := int64(3)
+	res = e.Do(t, http.MethodPost, path+"/rollback", map[string]any{"expected_version": three, "version": 1}, nil)
+	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "pro") {
+		t.Fatalf("rollback to a removed plan: %d %s", res.Code, res.Body.String())
+	}
 }
 
 func TestFeatureFlagCapabilityRequiredForTenantPlanRules(t *testing.T) {
