@@ -89,6 +89,7 @@ func deliverConsumerUsage(ctx context.Context, q *usageoutbox.Outbox, target str
 					DiscoveredDeploymentId: event.DiscoveredDeploymentID,
 					BillingRoute:           event.BillingRoute,
 					ComputeMs:              event.ComputeMS,
+					UnbilledComputeMs:      event.UnbilledComputeMS,
 					MeterUnits:             event.MeterUnits,
 					ResponseBytes:          event.ResponseBytes,
 					StatusOutcome:          event.StatusOutcome,
