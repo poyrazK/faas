@@ -1,4 +1,4 @@
--- filename: 20261217075715100_sandbox_running_billing_notices.sql
+-- filename: 20261217090001100_sandbox_running_billing_notices.sql
 -- migration-compat: expand
 --
 -- ADR-20261214155209 amendment 1 rollout: the email that tells an account
