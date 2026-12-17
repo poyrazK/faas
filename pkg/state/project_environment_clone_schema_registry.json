@@ -9664,7 +9664,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23806,6 +23807,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
+      "strategy": "production_only",
       "via": [
         [
           "endpoint_id",
@@ -24006,7 +24008,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -24218,6 +24221,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
+      "strategy": "production_only",
       "via": [
         [
           "endpoint_id",

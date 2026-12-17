@@ -21,9 +21,11 @@ func manualWorkflowDraft(name, path string) json.RawMessage {
 // With stage workflow name reuse on, a full clone of a source holding a
 // published stored workflow is admitted, copies the workflow into the stage
 // disabled under its name with its own revision, and leaves production's
-// workflow, its failure and publish policies and the project's GitHub deploy
+// workflow, its failure and publish policies, its inbound webhooks with their
+// workflow bindings, its recovery policy and the project's GitHub deploy
 // settings with production. The stage's copy publishes without production's
-// publish checks (ADR-20261104120000 amendments 2026-11-29 and 2026-12-09).
+// publish checks (ADR-20261104120000 amendments 2026-11-29, 2026-12-09 and
+// 2026-12-17).
 func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 	d := newFullCloneFixture(t, false)
 	ctx := t.Context()
@@ -65,6 +67,22 @@ func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Inbound webhooks, their workflow bindings and the recovery policy stay
+	// with production (ADR-20261104120000 amendment 2026-12-17).
+	endpoint, err := store.CreateInboundWebhookEndpointIfUnderQuota(ctx, state.InboundWebhookEndpoint{AppID: app.ID, AccountID: d.acct.ID, Name: "payments",
+		Provider: state.InboundWebhookProvider("stripe"), TokenHash: make([]byte, 32), SigningSecretSealed: []byte("sealed"), DeliveryPath: "/", Enabled: true}, api.MustLimitsFor(d.acct.Plan))
+	if err != nil {
+		t.Fatal("inbound webhook: ", err)
+	}
+	if _, err := store.SaveWebhookWorkflowBinding(ctx, state.WebhookWorkflowBindingOptions{EndpointID: endpoint.ID, AppID: app.ID, AccountID: d.acct.ID,
+		WorkflowName: "nightly", EventType: "invoice.paid"}); err != nil {
+		t.Fatal("webhook binding: ", err)
+	}
+	if _, err := store.SetWorkflowRecoveryPolicy(ctx, d.acct.ID, app.ID, api.SetWorkflowRecoveryPolicyRequest{Policy: api.WorkflowRecoveryPolicy{Enabled: true, Mode: "preview",
+		WorkflowNames: []string{"nightly"}, Triggers: []string{"initial_failure"}, FailureStatuses: []string{"failed", "dead"}, MaxResumeCount: 3, CooldownSeconds: 60,
+		HourlyActionBudget: 10, RatePerSecond: 1, Reason: "clone test"}}); err != nil {
+		t.Fatal("recovery policy: ", err)
+	}
 
 	op := d.admitted("stage", "workflows")
 	current := d.step(op.OperationID)
@@ -102,10 +120,13 @@ func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 		t.Fatalf("stage revisions = %d, want 1", n)
 	}
 	for query, want := range map[string]int{
-		`SELECT count(*) FROM stored_workflow_failure_policies WHERE app_id = $1`:                                    1,
-		`SELECT count(*) FROM stored_workflow_publish_policies WHERE app_id = $1`:                                    1,
-		`SELECT count(*) FROM github_deploy_policies WHERE project_id = (SELECT project_id FROM apps WHERE id = $1)`: 1,
-		`SELECT count(*) FROM github_deploy_branches WHERE project_id = (SELECT project_id FROM apps WHERE id = $1)`: 1,
+		`SELECT count(*) FROM stored_workflow_failure_policies WHERE app_id = $1`:                                                       1,
+		`SELECT count(*) FROM stored_workflow_publish_policies WHERE app_id = $1`:                                                       1,
+		`SELECT count(*) FROM github_deploy_policies WHERE project_id = (SELECT project_id FROM apps WHERE id = $1)`:                    1,
+		`SELECT count(*) FROM github_deploy_branches WHERE project_id = (SELECT project_id FROM apps WHERE id = $1)`:                    1,
+		`SELECT count(*) FROM inbound_webhook_endpoints WHERE app_id = $1`:                                                              1,
+		`SELECT count(*) FROM workflow_webhook_bindings b JOIN inbound_webhook_endpoints e ON e.id = b.endpoint_id WHERE e.app_id = $1`: 1,
+		`SELECT count(*) FROM workflow_recovery_policies WHERE app_id = $1`:                                                             1,
 	} {
 		if n := count(query, app.ID); n != want {
 			t.Fatalf("%s = %d, want %d: production-only settings stay with production", query, n, want)
