@@ -45,6 +45,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
@@ -79,7 +80,7 @@ type JailerVMM struct {
 	fcName                          string                       // chroot dir name jailer derives from the exec-file basename
 	readyTimeout                    time.Duration                // WAKING/cold-boot readiness budget (spec §6)
 	// tcpReadinessDial substitutes a deterministic probe in pure-Go tests.
-	// nil uses net.DialTimeout; configure only before the VMM is used.
+	// nil uses net.Dialer.DialContext; configure only before the VMM is used.
 	tcpReadinessDial func(string, string, time.Duration) (net.Conn, error)
 	destroyWait      time.Duration // cap for DestroyWithExport's wait-for-exit; 0 => 10m
 	exportMaxBytes   int64         // cap for build-artifact copy-out; 0 => api.MaxExportedLayerBytes
@@ -1681,6 +1682,13 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return fmt.Errorf("vmm: readiness: %w", err)
 		}
 		readyAt = time.Now()
+		// The full breakdown is normally debug-only. Include the deployment
+		// even for guests that skip the scheduler's HTTP priming burst.
+		fields, _ := wire.FromContext(ctx)
+		slog.InfoContext(ctx, "vmm: cold boot readiness", "instance", l.Instance,
+			"deployment", fields.DeploymentID, "wake_id", fields.WakeID,
+			"pre_ready_ms", readinessStartedAt.Sub(bootStartedAt).Milliseconds(),
+			"wait_ready_ms", readyAt.Sub(readinessStartedAt).Milliseconds())
 		if trackColdBootCPU {
 			if coldBootCPU.StartupMillicores > coldBootCPU.ConfiguredMillicores {
 				v.emitColdBootCPU(ctx, l, readyAt, events.ColdBootCPU{
@@ -7172,11 +7180,23 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	// so the wake.readiness_200 emit can carry the elapsed_ms
 	// field. Keep it local: one JailerVMM serves many concurrent instances.
 	readinessStartedAt := time.Now()
+	// Bound in-flight probes and retry sleeps too. A health RPC or HTTP
+	// request can otherwise spend another two seconds past the answer margin.
+	ctx, cancelReadiness := context.WithDeadline(ctx, deadline)
+	defer cancelReadiness()
+	deadline, _ = ctx.Deadline() // includes a shorter caller deadline
 	// A guest that stops during startup (crash-looped workload, guest-init
 	// exit) can never become ready: stop probing at once and report what the
 	// workload printed instead of waiting out the whole startup deadline.
 	ctx, stopGuestWatch := v.cancelOnGuestStop(ctx, l.Instance)
 	defer stopGuestWatch()
+	active := func() bool { return ctx.Err() == nil && time.Now().Before(deadline) }
+	wait := func(delay time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
 	defer func() {
 		if err != nil && errors.Is(context.Cause(ctx), errGuestStopped) && !v.guestStopRequested(l.Instance) {
 			err = v.guestStoppedDuringStartup(l)
@@ -7184,49 +7204,42 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	}()
 
 	if healthcheckGRPC {
-		conn, connErr := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, connErr := newReadinessGRPCClient(addr)
 		if connErr != nil {
 			return fmt.Errorf("vmm: create gRPC readiness client: %w", connErr)
 		}
 		defer func() { _ = conn.Close() }()
-		responseCount := 0
-		for {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				if errors.Is(ctxErr, context.DeadlineExceeded) {
-					return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-				}
-				return ctxErr
-			}
-			if time.Now().After(deadline) {
-				return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-			}
+		var seen readinessObservation
+		for active() {
 			probeCount++
 			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			serving, probeErr := grpcHealthcheckProbe(probeCtx, conn, healthcheckGRPCService)
 			cancel()
+			if !active() {
+				break
+			}
 			if probeErr == nil {
-				responseCount++
+				seen.responses++
 				if serving {
 					v.emitReadiness200(ctx, l, "", probeCount, readinessStartedAt)
 					return nil
 				}
 			}
-			select {
-			case <-ctx.Done():
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-				}
-				return ctx.Err()
-			case <-time.After(10 * time.Millisecond):
-			}
+			wait(seen.nextProbeDelay())
 		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, seen.responses, readyTimeout)
 	}
 
 	// Legacy TCP-accept readiness contract.
 	if healthcheckPath == "" {
 		dial := v.tcpReadinessDial
 		if dial == nil {
-			dial = net.DialTimeout
+			dial = func(network, addr string, timeout time.Duration) (net.Conn, error) {
+				return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, addr)
+			}
 		}
 		// Track ECONNREFUSED specifically across the loop — a
 		// sustained ECONNREFUSED is the kernel's "no listener"
@@ -7235,17 +7248,14 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 		// "not ready" message so we don't misclassify a slow
 		// boot as a misconfigured listener.
 		connRefusedCount := 0
-		for {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				if errors.Is(ctxErr, context.DeadlineExceeded) {
-					return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
-				}
-				return ctxErr
-			}
+		for active() {
 			probeCount++
 			conn, err := dial("tcp", addr, 200*time.Millisecond)
 			if err == nil {
 				_ = conn.Close()
+				if !active() {
+					break
+				}
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
 			}
@@ -7257,11 +7267,12 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 			if isConnRefusedErr(err) {
 				connRefusedCount++
 			}
-			if time.Now().After(deadline) {
-				return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
-			}
-			time.Sleep(10 * time.Millisecond)
+			wait(readinessProbeMinDelay)
 		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
 	}
 
 	// PR-D HTTP GET probe. Reuse the cached client across probes —
@@ -7270,19 +7281,17 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	// the deadline.
 	client := v.healthcheckClient()
 	var seen readinessObservation
-	for {
-		if ctx.Err() != nil {
-			return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
-		}
-		if time.Now().After(deadline) {
-			return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
-		}
+	for active() {
 		probeCount++
 		if status, initialStatus, transportErr, probeErr := healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath); probeErr == nil {
-			switch {
-			case status/100 == 2:
+			if status/100 == 2 {
+				if !active() {
+					break
+				}
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
+			}
+			switch {
 			case initialStatus > 0:
 				seen.responses++
 				seen.lastStatus = status
@@ -7293,12 +7302,12 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 				seen.nonHTTP++
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
-		case <-time.After(seen.nextProbeDelay()):
-		}
+		wait(seen.nextProbeDelay())
 	}
+	if ctx.Err() != nil {
+		return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
+	}
+	return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
 }
 
 // Readiness probe cadence. While nothing listens a probe costs the guest a
@@ -7313,7 +7322,7 @@ const (
 	readinessProbeMaxDelay = 100 * time.Millisecond
 )
 
-// nextProbeDelay is the wait before the next HTTP readiness probe.
+// nextProbeDelay is the wait before the next HTTP or gRPC readiness probe.
 func (o *readinessObservation) nextProbeDelay() time.Duration {
 	if o.responses+o.nonHTTP == 0 {
 		o.delay = readinessProbeMinDelay
@@ -7341,6 +7350,23 @@ func (v *JailerVMM) readinessCutShort(ctx context.Context, l Lease, healthcheckP
 		return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, time.Since(startedAt).Round(time.Second))
 	}
 	return ctx.Err()
+}
+
+// A guest is normally still binding its port on the first dial. The default
+// gRPC reconnect delay leaves a healthy guest waiting about a second. Keep
+// one bounded Check pending while the transport retries on the startup cadence.
+func newReadinessGRPCClient(addr string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	return grpc.NewClient("passthrough:///"+addr, append(opts,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{
+				BaseDelay: readinessProbeMinDelay, Multiplier: 2,
+				Jitter: 0.2, MaxDelay: readinessProbeMaxDelay,
+			},
+			MinConnectTimeout: 200 * time.Millisecond,
+		}),
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
+	)...)
 }
 
 func grpcHealthcheckProbe(ctx context.Context, conn *grpc.ClientConn, service string) (bool, error) {
@@ -7911,8 +7937,8 @@ func (v *JailerVMM) notReadyProblem(l Lease, healthcheckPath string, connRefused
 		fmt.Sprintf("guest %s not ready after %s: startup_phase=guest_startup; no readiness connection was accepted", l.Instance, readyTimeout))
 }
 
-// readinessObservation summarizes the HTTP readiness probes of one wake.
-// responses counts real HTTP answers; connRefused counts probes nothing
+// readinessObservation summarizes the application readiness probes of one wake.
+// responses counts real HTTP or gRPC answers; connRefused counts probes nothing
 // accepted; nonHTTP counts connections the app accepted and answered with
 // bytes that are not HTTP. A transport failure is never an answer (H4-21: a
 // crashed app was reported as "answered 348 readiness probes without a 2xx").

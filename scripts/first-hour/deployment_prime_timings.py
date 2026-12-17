@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Measure image deployments from pending to live in saved Gregale daemon logs."""
+import argparse
+from collections import defaultdict
+from datetime import datetime, timedelta
+import json
+import math
+from pathlib import Path
+import statistics
+
+
+def records(paths):
+    for path in paths:
+        with Path(path).open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue  # native test output also includes plain text
+                if isinstance(event, dict):
+                    yield event
+
+
+def identifier(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def collect(events):
+    deployments = defaultdict(dict)
+    instances = defaultdict(dict)
+    owners = defaultdict(set)
+    for event in events:
+        msg = event.get("msg")
+        key = event.get("deployment")
+        index = deployments
+        if msg == "deployment_changed":
+            try:
+                payload = json.loads(event.get("payload", ""))
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            key = payload.get("deployment_id")
+            stage = payload.get("status")
+            if stage not in ("pending", "live") or (stage == "pending" and payload.get("kind") != "image"):
+                continue
+            event = {"time": event.get("time"), "app": payload.get("app_id")}
+        elif msg == "imaged: image preparation timing":
+            stage = "image"
+        elif msg == "sched: primed init snapshot":
+            stage = "prime"
+        elif msg in ("wake ok", "park: capture timing", "vmm: cold boot readiness"):
+            index = instances
+            key = event.get("instance")
+            stage = {"wake ok": "wake", "park: capture timing": "capture",
+                     "vmm: cold boot readiness": "readiness"}[msg]
+        else:
+            continue
+        if identifier(key):
+            # The harness dumps the same logs twice. Collapse exact duplicates
+            # and reject conflicting records instead of guessing which won.
+            group = index[key]
+            if group.setdefault(stage, event) != event:
+                group[stage] = None
+            if (stage in ("prime", "readiness") and identifier(event.get("deployment"))
+                    and identifier(event.get("instance"))):
+                owners[event["instance"]].add(event["deployment"])
+    # gRPC guests can skip the scheduler's HTTP priming burst. The new
+    # readiness record can identify their VM without relying on log order.
+    for instance, keys in owners.items():
+        if len(keys) == 1:
+            key = next(iter(keys))
+            if key in deployments:
+                deployments[key].setdefault("instances", []).append(instances[instance])
+    return deployments
+
+
+def timestamp(event):
+    if not event or not isinstance(event.get("time"), str):
+        return None
+    try:
+        value = datetime.fromisoformat(event["time"].replace("Z", "+00:00"))
+    except (ValueError, OverflowError):
+        return None
+    return value if value.tzinfo else None
+
+
+def duration(value):
+    return type(value) is int and value >= 0
+
+
+def measurements(deployment):
+    pending, live = deployment.get("pending"), deployment.get("live")
+    start, end = timestamp(pending), timestamp(live)
+    if (not start or not end or start > end or not identifier(pending["app"])
+            or pending["app"] != live["app"]):
+        return
+    ms = timedelta(milliseconds=1)
+    row = {"pending_to_live_ms": (end - start) // ms}
+    image = deployment.get("image")
+    prepared = timestamp(image)
+    if prepared and start <= prepared <= end and duration(image.get("total_ms")):
+        row["image_preparation_ms"] = image["total_ms"]
+
+    # Select only a single observed cold boot inside this deployment.
+    boots = []
+    for instance in deployment.get("instances", []):
+        wake = instance.get("wake")
+        at = timestamp(wake)
+        if at and start <= at <= end and wake.get("method") == "cold_boot":
+            boots.append((instance, wake, at))
+    if len(boots) != 1 or ("prime" in deployment and not deployment["prime"]):
+        return row
+    instance, wake, at = boots[0]
+    prime = deployment.get("prime")
+    primed = timestamp(prime)
+    if prime and (prime.get("instance") != wake["instance"] or not primed or not at <= primed <= end):
+        return row
+    ready = instance.get("readiness")
+    ready_at = timestamp(ready)
+    linked = ready_at and start <= ready_at <= at and ready.get("wake_id") == wake.get("wake_id")
+    if not prime and not linked:
+        return row
+    if (not duration(wake.get("cold_boot_ms")) or not duration(wake.get("total_ms"))
+            or wake["cold_boot_ms"] > wake["total_ms"]):
+        return row
+    row["initial_wake_ms"] = wake["total_ms"]
+    row["cold_boot_ms"] = wake["cold_boot_ms"]
+
+    if linked:
+        for field in ("pre_ready_ms", "wait_ready_ms"):
+            if duration(ready.get(field)) and ready[field] <= row["cold_boot_ms"]:
+                row[field] = ready[field]
+
+    # vmmd only logs failed or slow parks. Missing capture times must not
+    # select the slowest deployments into the overall latency distribution.
+    capture = instance.get("capture")
+    captured = timestamp(capture)
+    if (captured and (primed or at) <= captured <= end and capture.get("last_phase") == "publish"
+            and "err" in capture and capture["err"] is None and duration(capture.get("total_ms"))):
+        row["snapshot_capture_ms"] = capture["total_ms"]
+        row["after_capture_to_live_ms"] = (end - captured) // ms
+    return row
+
+
+def report(events):
+    deployments = collect(events)
+    rows = [row for group in deployments.values() if (row := measurements(group))]
+    intervals = {}
+    for key in sorted({k for row in rows for k in row}):
+        samples = sorted(row[key] for row in rows if key in row)
+        intervals[key] = {"n": len(samples), "p50": statistics.median(samples),
+                          "p95": samples[math.ceil(0.95 * len(samples)) - 1]}
+    return {"complete": len(rows), "excluded": len(deployments) - len(rows), "intervals_ms": intervals}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("paths", nargs="+", help="native qualification logs or daemon JSON lines")
+    args = parser.parse_args()
+    try:
+        summary = report(records(args.paths))
+    except OSError:
+        parser.error("cannot read input logs")
+    if not summary["complete"]:
+        parser.error("no complete image deployment traces")
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == "__main__":
+    main()

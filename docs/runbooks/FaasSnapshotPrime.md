@@ -94,3 +94,43 @@ For fresh parked captures or recorded snapshots that still await activation, see
 For release_blocked work, use [app-task runner diagnostics](FaasAppTasks.md) to
 distinguish queued commands, restore/execution, cancellation and lease recovery.
 A missing or incompatible release task remains a deployment gate finding.
+
+## Measure the path from pending to live
+
+Use the JSON lines from schedd, imaged and vmmd for the same run, with
+synchronized clocks. The saved [native qualification logs](../ops/evidence/20261210-operations-native-qualification/README.md)
+provide a reproducible example from a nested-KVM test node.
+
+```sh
+logs=docs/ops/evidence/20261210-operations-native-qualification
+python3 -I scripts/first-hour/deployment_prime_timings.py \
+  "$logs/customer-http-operations.log" "$logs/customer-workflow-operations.log"
+```
+
+The report counts unique image deployments with matching pending and live
+scheduler notifications. Source upload and build occur before this interval.
+The report joins the VM by deployment and instance using the scheduler's
+priming record or vmmd's successful cold boot readiness record. It ignores
+duplicate log dumps and omits ambiguous or missing timings. Check the sample
+count for each field. Fast successful parks below 10 seconds omit their timing
+log, so use the init capture histogram for fleet-wide capture percentiles.
+
+`initial_wake_ms` includes `cold_boot_ms`. During cold boot, `pre_ready_ms`
+measures VM setup after image resolution and `wait_ready_ms` measures the
+application gate, including any required image health check. These intervals
+overlap the parent timings. The later interval from capture to live includes
+publication and routing work. Older logs lack per-instance readiness times.
+
+For a local check of gRPC reconnect behavior, run the same in-memory health
+service with the default client and the startup client. The listener refuses
+connections for the first 50 ms. The result measures time to SERVING and the
+number of client Check calls, including calls rejected by the transport.
+
+```sh
+go test ./pkg/fcvm -run '^$' -bench '^BenchmarkGRPCReadinessDelayedListener$' -benchtime=5x
+```
+
+For release measurements, compare first deployment, unchanged redeployment
+and a one-line edit on an isolated app with the same resources and probe.
+Keep the node type, cache state and source revision with each result. Use
+dedicated KVM hardware for latency acceptance.
