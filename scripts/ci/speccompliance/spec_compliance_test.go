@@ -2086,6 +2086,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "deployment_rebuild.go"),
 		filepath.Join(root, "pkg", "api", "github_ci_gate.go"),
 		filepath.Join(root, "pkg", "api", "github_push_release.go"),
+		filepath.Join(root, "pkg", "api", "first_git_preview.go"),
+		filepath.Join(root, "pkg", "api", "first_git_production_tracking.go"),
 		filepath.Join(root, "pkg", "api", "github_release_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_check.go"),
 		filepath.Join(root, "pkg", "api", "preview_browser_fix.go"),

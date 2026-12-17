@@ -24,9 +24,17 @@ func ErrInvalidConsumerAuthMode(mode string) *Problem {
 
 func ErrConsumerKeysNotAllowed(p Plan) *Problem {
 	return NewProblem(http.StatusPaymentRequired, CodeConsumerKeysNotAllowed,
-		"Consumer keys unavailable on this plan",
-		fmt.Sprintf("the %s plan does not include consumer keys; upgrade to Hobby or above to authenticate your API customers.", p)).
+		"API products unavailable on this plan",
+		fmt.Sprintf("the %s plan does not include API products (monetization, API sandboxes, partner credentials, consumer signup); upgrade to Hobby or above. Registering flag customers and their keys is included.", p)).
 		WithLimit(0, 0).WithDocs(docsBase + "/plans")
+}
+
+func ErrAPIConsumerQuota(p Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusForbidden, CodePlanAPIConsumerQuotaReached,
+		"API consumer limit reached",
+		fmt.Sprintf("%s plan caps API consumers at %d per account, revoked ones included; you have %d. Upgrade to register more.",
+			p, limit, observed)).
+		WithLimit(int64(limit), int64(observed)).WithDocs(docsBase + "/plans")
 }
 
 func ErrConsumerKeyQuota(p Plan, scope string, limit, observed int) *Problem {

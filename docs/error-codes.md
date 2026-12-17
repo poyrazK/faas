@@ -246,13 +246,13 @@ See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a 
 
 HTTP 409 Conflict · App not purgeable
 
-See [Apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
+See [Manage apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
 
 ### `app_not_restorable`
 
 HTTP 409 Conflict · App not restorable
 
-See [Apps](apps.md#retained-deleted-apps).
+See [Manage apps](apps.md#retained-deleted-apps).
 
 ### `app_protocol_invalid`
 
@@ -262,7 +262,7 @@ HTTP 400 Bad Request · Invalid app_protocol; Invalid app protocol
 
 HTTP 409 Conflict · Slug taken
 
-See [Apps](apps.md).
+See [Manage apps](apps.md).
 
 ### `app_runtime_oom`
 
@@ -1337,6 +1337,30 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 ### `financial_compute_unavailable`
 
 HTTP 503 Service Unavailable · Compute admission unavailable
+
+### `first_preview_configuration_changed`
+
+HTTP 409 Conflict · Preview configuration changed
+
+### `first_preview_expired`
+
+HTTP 410 Gone · First preview expired
+
+### `first_preview_quota_blocked`
+
+HTTP 409 Conflict · Repository preview quota reached
+
+### `first_preview_review_expired`
+
+HTTP 410 Gone · First preview review expired
+
+### `first_preview_scope_required`
+
+HTTP 403 Forbidden · Account deploy consent required; Personal workspace required
+
+### `first_preview_verification_required`
+
+HTTP 409 Conflict · Verified private preview required
 
 ### `first_run_webhook_unavailable`
 
@@ -2944,6 +2968,12 @@ HTTP 402 Payment Required · Alert rules unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_api_consumer_quota_reached`
+
+HTTP 403 Forbidden · API consumer limit reached
+
+See [Plans and pricing](plans.md).
+
 ### `plan_app_errors_not_allowed`
 
 HTTP 402 Payment Required · App error grouping unavailable on this plan
@@ -3112,7 +3142,7 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 429 Too Many Requests · App task limit reached
 
-See [Apps](apps.md#task-history).
+See [Manage apps](apps.md#task-history).
 
 ### `plan_limit_apps`
 
@@ -4558,6 +4588,18 @@ HTTP 404 Not Found · No retained runtime logs
 
 HTTP 503 Service Unavailable · Safe release unavailable
 
+### `sandbox_docker_unavailable`
+
+HTTP 409 Conflict · Docker unavailable
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_previews_off`
+
+HTTP 503 Service Unavailable · Sandbox previews are off
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
 ### `saved_insight_limit`
 
 HTTP 409 Conflict · Saved insight limit reached
@@ -5120,7 +5162,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
+See [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
 
 ### `undo_plan_changed`
 

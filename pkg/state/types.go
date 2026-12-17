@@ -1953,6 +1953,8 @@ type App struct {
 	// an ad-hoc developer preview (and is also the Go zero value on
 	// production apps, where PreviewOfSlug is empty).
 	PreviewPrNumber int
+	// PreviewPrivate keeps a first Git preview internal when its parent is published.
+	PreviewPrivate bool
 	// PreviewPrState is the closed-set lifecycle label on a
 	// preview row. NULL on production apps. The
 	// closed → stale → torn_down transitions are driven by the
@@ -1969,6 +1971,9 @@ type App struct {
 	//                  tombstoned (deleted_at set). The slug is
 	//                  free for reuse.
 	PreviewPrState string
+	// PreviewCloseRevision advances on every processed PR close, including
+	// when the preview is already closed and its grace deadline is preserved.
+	PreviewCloseRevision int64
 	// PreviewExpiresAt is the wall-clock time the teardown
 	// janitor should reap the preview, regardless of GitHub state.
 	// Computed at provision time as created_at + 7 days; the
@@ -2385,7 +2390,7 @@ func (m AppManifest) EffectivePreviewServiceCallsPolicy() api.PreviewServiceCall
 // It keeps the legacy empty-manifest JSON shape while allowing lifecycle-only
 // app rows to persist a non-empty contract.
 func (m AppManifest) IsZero() bool {
-	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
+	return m.APISandboxSourceDeploymentID == "" && !m.APISandboxPartner && !m.APISandboxRun && m.APISandboxReplay == nil && m.DeclaredAccess == "" && len(m.PublicBuildURLs) == 0 && m.Entrypoint == nil && m.Env == nil && m.ProjectSourceSHA256 == "" &&
 		m.BuildDockerfile == "" && m.DockerfileBuild == nil && !m.BuildComposeContext && m.BuildGoCommand == "" && m.ProjectImage == "" && m.ProjectImageCommand == nil && m.ProjectImagePort == 0 && m.ProjectImageHealthcheck == nil && m.ProjectReadinessCheck == nil && m.ProjectImageProcess == nil && len(m.ProjectDependencyConditions) == 0 && len(m.ProjectSecretFiles) == 0 && len(m.ProjectConfigFiles) == 0 && m.ProjectHostname == "" && len(m.ProjectExtraHosts) == 0 && len(m.ProjectUlimits) == 0 && m.ProjectContainerOptions.IsZero() && len(m.ServiceBindings) == 0 && len(m.ServiceReliability) == 0 && m.ServiceBindingPolicy == "" && m.ServiceBindingTransport == "" && m.PreviewServiceCallsPolicy == "" && m.AllowedServiceCallers == nil && m.AllowedServiceCallScopes == nil && (m.Uses == nil || m.Uses.IsZero()) && m.WorkingDir == "" &&
 		m.Port == 0 && len(m.Ports) == 0 && m.Healthz == "" && m.User == "" &&
 		m.ExecutionMode == "" && m.RestartPolicy == "" && m.AfterRestore == nil && m.BeforeCheckpoint == nil && m.Warmup == nil && m.Pause == "" && m.Profiling == nil && m.Tracing == nil &&
@@ -3505,6 +3510,11 @@ func (d Deployment) DeploymentAliasActive() bool {
 // the shape so unit tests can exercise the read path without
 // spinning Postgres.
 type StageState struct {
+	FirstGitProductionTracking   *api.FirstGitProductionTracking     `json:"first_git_production_tracking,omitempty"`
+	FirstGitProductionActivation *FirstGitActivation                 `json:"first_git_production_activation,omitempty"`
+	FirstGitProductionPreviewID  string                              `json:"first_git_production_preview_id,omitempty"`
+	FirstGitStageResumeUntil     *time.Time                          `json:"first_git_production_resume_until,omitempty"`
+	FirstGitProductionProof      *api.PreviewVerificationResponse    `json:"first_git_production_proof,omitempty"`
 	Rebuild                      *api.DeploymentRebuildSource        `json:"rebuild,omitempty"`
 	PreviewResponseContractSHA   string                              `json:"preview_response_contract_sha256,omitempty"`
 	PreviewVerification          *api.PreviewVerificationResponse    `json:"preview_verification,omitempty"`

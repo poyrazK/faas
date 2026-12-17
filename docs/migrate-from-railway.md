@@ -6,7 +6,9 @@ environment variables. Gregale also reads a `railpack.json`:
 its `deploy.startCommand` becomes the app's start command, and its
 `packages` pin the Node and Python versions. Railway's service settings
 (`railway.json`, `railway.toml` or `.railway/railway.ts`) do not carry over;
-this page maps them to Gregale's and walks through a move.
+this page maps them to Gregale's and walks through a move. Railway itself has
+[deprecated railway.json and railway.toml](https://gregale.dev/articles/railway-json-config-as-code-deprecated)
+in favor of `.railway/railway.ts`.
 
 ## How Railway maps to Gregale
 
@@ -25,7 +27,7 @@ this page maps them to Gregale's and walks through a move.
 | Variables and shared variables | [Secrets](secrets.md) (`gregale env set`) and [environment variables](env.md) |
 | Railway Postgres | [Managed PostgreSQL](postgres.md), bound to the app as `DATABASE_URL` |
 | Redis, MySQL, MongoDB | No managed equivalent: keep them on Railway or another provider |
-| Volume | No persistent disk: keep state in [managed PostgreSQL](postgres.md) or [object storage](object-storage.md) |
+| Volume | No persistent disk: keep state in [managed PostgreSQL](postgres.md) or [move existing uploads to object storage](https://gregale.dev/docs/migrate-docker-volume-uploads-to-s3) |
 | WebSockets / SSE | `--websocket-enabled` on your app or [managed realtime](realtime.md) (beta) so connections stay open at $0 app idle compute |
 | PR environments | [Preview environments](preview-environments.md) |
 | Custom domains | [Custom domains](domains.md) |
