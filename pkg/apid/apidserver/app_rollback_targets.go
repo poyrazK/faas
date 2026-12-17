@@ -238,36 +238,7 @@ func (s *server) recordRollbackSwitchProof(ctx context.Context, sw state.Databas
 		return
 	}
 	run := sw.Verification.Current
-	if at := rollbackProbeEvidenceTime(run, sw.TargetDeploymentID); !at.IsZero() {
+	if at := state.RollbackProbeEvidenceTime(run, sw.TargetDeploymentID); !at.IsZero() {
 		s.recordAppRollbackHealth(ctx, sw.AccountID, sw.AppID, sw.TargetDeploymentID, "database_switch", run.Status == "passed", at)
 	}
-}
-
-// A successful round depends on every path. Use its oldest observation so
-// a delayed success cannot displace a newer failure on an earlier path.
-func rollbackProbeEvidenceTime(run *api.DatabaseSwitchVerificationRun, target string) time.Time {
-	if run.FinishedAt == nil {
-		return time.Time{}
-	}
-	var observed time.Time
-	for _, p := range run.Probes {
-		attributed := sameReleaseEvidenceID(p.ObservedDeploymentID, target) && !p.CheckedAt.IsZero() &&
-			!p.CheckedAt.Before(run.StartedAt) && !p.CheckedAt.After(*run.FinishedAt)
-		ok := p.HTTPStatus >= 200 && p.HTTPStatus < 300
-		switch {
-		case run.Status == "passed":
-			if !attributed || !ok || p.Status != api.PromotionServingVerified {
-				return time.Time{}
-			}
-			if observed.IsZero() || p.CheckedAt.Before(observed) {
-				observed = p.CheckedAt
-			}
-		case run.Status == "failed" && run.Code == "health_http_error":
-			if attributed && !ok && p.HTTPStatus >= 100 && p.HTTPStatus <= 599 &&
-				p.Status == api.PromotionServingFailed && p.CheckedAt.After(observed) {
-				observed = p.CheckedAt
-			}
-		}
-	}
-	return observed
 }

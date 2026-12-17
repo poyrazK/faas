@@ -65,14 +65,23 @@ func TestCheckedRollbackHealthLedger(t *testing.T) {
 		fail := *first.Operation.Verification.Current
 		now := time.Now().UTC()
 		fail.Status, fail.FinishedAt, fail.Code = "failed", &now, "health_http_error"
+		fail.Probes = []api.DatabaseSwitchProbe{{
+			Path: "/ready", Status: api.PromotionServingFailed, HTTPStatus: 503, ObservedDeploymentID: target.ID, CheckedAt: now,
+		}}
 		stale := first
 		until, err := health.RenewRollbackHealthProbe(ctx, first)
 		if err != nil || !until.After(first.LeaseUntil) {
 			t.Fatalf("renewed lease: %v %v", until, err)
 		}
-		first.LeaseUntil = until
-		if _, err := health.RenewRollbackHealthProbe(ctx, stale); !errors.Is(err, state.ErrConflict) {
-			t.Fatalf("stale renewal %v", err)
+		recovered, err := health.RenewRollbackHealthProbe(ctx, stale)
+		if err != nil || recovered.Before(until) {
+			t.Fatalf("retry after lost renewal reply: %v %v", recovered, err)
+		}
+		first.LeaseUntil = recovered
+		other := first
+		other.ProbeLeaseToken = uuid.NewString()
+		if _, err := health.RenewRollbackHealthProbe(ctx, other); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("non-owner renewal %v", err)
 		}
 		if _, err := health.FinishRollbackHealth(ctx, stale, fail); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("stale lease %v", err)
@@ -80,6 +89,16 @@ func TestCheckedRollbackHealthLedger(t *testing.T) {
 		failed, err := health.FinishRollbackHealth(ctx, first, fail)
 		if err != nil || failed.Status != "complete" || failed.Verification.Current.Status != "failed" {
 			t.Fatalf("record failure %+v %v", failed, err)
+		}
+		deliveries := s.(state.AppRollbackHealthDeliveryStore)
+		observation, err := deliveries.ClaimAppRollbackHealth(ctx, time.Now().Add(time.Second))
+		if err != nil || observation.Healthy || observation.Source != "rollback" ||
+			uuid.MustParse(observation.DeploymentID) != uuid.MustParse(target.ID) ||
+			!observation.ObservedAt.Truncate(time.Microsecond).Equal(now.Truncate(time.Microsecond)) {
+			t.Fatalf("persisted failure evidence: %+v %v", observation, err)
+		}
+		if err := deliveries.AcknowledgeAppRollbackHealth(ctx, observation); err != nil {
+			t.Fatal(err)
 		}
 		if _, err := health.RecheckRollbackHealth(ctx, a.ID, app.ID, op.ID, uuid.NewString()); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("stale attempt %v", err)

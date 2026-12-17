@@ -108,7 +108,7 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		}
 		run := retry.Verification.Current
 		run.Rounds = 1
-		run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", HTTPStatus: 503, Status: "failed", CheckedAt: now}}
+		run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", HTTPStatus: 503, Status: "failed", CheckedAt: now, ObservedDeploymentID: target.ID}}
 		run.LastFailure = &run.Probes[0]
 		retry.RetryAt = now
 		if _, err := switches.SaveDatabaseSwitch(ctx, retry, now); err != nil {
@@ -125,6 +125,29 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		saved, err := switches.SaveDatabaseSwitch(ctx, retry, now)
 		if err != nil || saved.FailureCode != "health_timeout" || saved.WorkPending() {
 			t.Fatalf("save retry: %+v %v", saved, err)
+		}
+		deliveries := store.(state.AppRollbackHealthDeliveryStore)
+		delivery, err := deliveries.ClaimAppRollbackHealth(ctx, now)
+		if err != nil || delivery.Healthy || delivery.Source != "database_switch" ||
+			uuid.MustParse(delivery.DeploymentID) != uuid.MustParse(target.ID) || !delivery.ObservedAt.Equal(now) {
+			t.Fatalf("persisted recheck evidence: %+v %v", delivery, err)
+		}
+		if _, err := deliveries.ClaimAppRollbackHealth(ctx, now); !errors.Is(err, state.ErrNotFound) {
+			t.Fatalf("delivery was claimed twice: %v", err)
+		}
+		reclaimed, err := deliveries.ClaimAppRollbackHealth(ctx, delivery.LeaseUntil)
+		if err != nil || reclaimed.ID != delivery.ID {
+			t.Fatalf("delivery did not survive an unacknowledged lease: %+v %v", reclaimed, err)
+		}
+		if err := deliveries.AcknowledgeAppRollbackHealth(ctx, delivery); err != nil {
+			t.Fatal(err)
+		}
+		reclaimed, err = deliveries.ClaimAppRollbackHealth(ctx, reclaimed.LeaseUntil)
+		if err != nil || reclaimed.ID != delivery.ID {
+			t.Fatalf("stale acknowledgment removed the new claim: %+v %v", reclaimed, err)
+		}
+		if err := deliveries.AcknowledgeAppRollbackHealth(ctx, reclaimed); err != nil {
+			t.Fatal(err)
 		}
 		again, err := verifier.QueueDatabaseSwitchVerification(ctx, saved, now)
 		if err != nil || !again.RecheckingHealth() || len(again.Verification.History) != 2 {

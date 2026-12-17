@@ -385,6 +385,7 @@ func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now 
 		current.Verification, current.RetryAt = sw.Verification, sw.RetryAt
 		current.LeaseToken, current.LeaseUntil, current.UpdatedAt = "", nil, now.UTC()
 		m.databaseSwitches[sw.ID] = copyDatabaseSwitch(current)
+		m.enqueueAppRollbackHealthLocked(databaseSwitchHealthDelivery(current))
 		return copyDatabaseSwitch(current), nil
 	}
 	if current.CancelRequestedAt != nil && DatabaseSwitchCancellable(current.Phase) && sw.Phase == DatabaseSwitchSwitching {
@@ -396,6 +397,7 @@ func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now 
 	applyDatabaseSwitchProgress(&saved, sw)
 	saved.LeaseToken, saved.LeaseUntil, saved.UpdatedAt = "", nil, now.UTC()
 	m.databaseSwitches[sw.ID] = saved
+	m.enqueueAppRollbackHealthLocked(databaseSwitchHealthDelivery(saved))
 	return copyDatabaseSwitch(saved), nil
 }
 

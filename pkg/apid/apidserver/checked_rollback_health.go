@@ -206,9 +206,7 @@ func (s *server) observeCodeRollbackHealth(ctx context.Context, store state.Roll
 				return
 			case <-ticker.C:
 			}
-			renewCtx, stop := context.WithDeadline(ctx, c.LeaseUntil)
-			until, err := store.RenewRollbackHealthProbe(renewCtx, c)
-			stop()
+			until, err := renewCodeRollbackProbe(ctx, store, c)
 			if err != nil {
 				if ctx.Err() == nil && !errors.Is(err, state.ErrConflict) {
 					logCustomerFailure(s.log, "renew production rollback health check", err)
@@ -235,6 +233,22 @@ func (s *server) observeCodeRollbackHealth(ctx context.Context, store state.Roll
 	return report, <-lease
 }
 
+func renewCodeRollbackProbe(ctx context.Context, store state.RollbackHealthStore, claim state.RollbackHealthClaim) (time.Time, error) {
+	ctx, cancel := context.WithDeadline(ctx, claim.LeaseUntil)
+	defer cancel()
+	var until time.Time
+	var err error
+	for range 2 {
+		request, stop := context.WithTimeout(ctx, 2*time.Second)
+		until, err = store.RenewRollbackHealthProbe(request, claim)
+		stop()
+		if err == nil || errors.Is(err, state.ErrConflict) || ctx.Err() != nil {
+			break
+		}
+	}
+	return until, err
+}
+
 func (s *server) recordRollbackHealthResult(ctx context.Context, claim state.RollbackHealthClaim, saved api.RollbackOperation, err error) {
 	op := claim.Operation
 	if err != nil {
@@ -247,21 +261,7 @@ func (s *server) recordRollbackHealthResult(ctx context.Context, claim state.Rol
 	if result.Status == "checking" || saved.LiveTraffic != nil && saved.LiveTraffic.Status == "checking" {
 		return
 	}
-	healthy := saved.VerifiedProduction()
-	observed := rollbackProbeEvidenceTime(result, op.TargetDeploymentID)
-	switch {
-	case healthy:
-		if g := saved.LiveTraffic; g != nil && g.CheckedAt != nil && g.CheckedAt.Before(observed) {
-			observed = *g.CheckedAt
-		}
-	case result.Code == "live_traffic_violated" || result.Code == "live_latency_violated":
-		// These signals have their own route-attributed observations.
-		if g := saved.LiveTraffic; g != nil && g.CheckedAt != nil {
-			observed = *g.CheckedAt
-		}
-	case result.Status == "passed":
-		observed = time.Time{}
-	}
+	healthy, observed := state.CheckedRollbackRetentionEvidence(saved)
 	if !observed.IsZero() {
 		s.recordAppRollbackHealth(ctx, claim.AccountID, op.AppID, op.TargetDeploymentID, "rollback", healthy, observed)
 	}

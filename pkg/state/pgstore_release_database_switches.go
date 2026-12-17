@@ -284,6 +284,29 @@ func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now
 	if sw.LeaseToken == "" {
 		return DatabaseSwitch{}, ErrConflict
 	}
+	delivery := databaseSwitchHealthDelivery(sw)
+	if delivery.ObservedAt.IsZero() {
+		return saveDatabaseSwitch(ctx, s.pool, sw, now)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	saved, err := saveDatabaseSwitch(ctx, tx, sw, now)
+	if err != nil {
+		return DatabaseSwitch{}, err
+	}
+	if err := enqueueAppRollbackHealth(ctx, tx, delivery); err != nil {
+		return DatabaseSwitch{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return DatabaseSwitch{}, err
+	}
+	return saved, nil
+}
+
+func saveDatabaseSwitch(ctx context.Context, conn sqlc.DBTX, sw DatabaseSwitch, now time.Time) (DatabaseSwitch, error) {
 	verification, err := marshalVerification(sw.Verification)
 	if err != nil {
 		return DatabaseSwitch{}, err
@@ -292,7 +315,7 @@ func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now
 		if sw.Verification.Current == nil {
 			return DatabaseSwitch{}, ErrInvalidArgument
 		}
-		row, err := sqlc.New().SaveReleaseDatabaseSwitchVerification(ctx, s.pool, sqlc.SaveReleaseDatabaseSwitchVerificationParams{
+		row, err := sqlc.New().SaveReleaseDatabaseSwitchVerification(ctx, conn, sqlc.SaveReleaseDatabaseSwitchVerificationParams{
 			ID: mustPgUUID(sw.ID), Token: sw.LeaseToken, RunID: sw.Verification.Current.ID, Verification: verification,
 			Now: pgTimestamptzUTC(now), RetryAt: pgTimestamptzUTC(sw.RetryAt),
 		})
@@ -304,7 +327,7 @@ func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now
 		}
 		return databaseSwitchFromRow(row)
 	}
-	row, err := sqlc.New().SaveReleaseDatabaseSwitch(ctx, s.pool, sqlc.SaveReleaseDatabaseSwitchParams{
+	row, err := sqlc.New().SaveReleaseDatabaseSwitch(ctx, conn, sqlc.SaveReleaseDatabaseSwitchParams{
 		Verification:     verification,
 		TargetDatabaseID: dbSwitchNullUUID(sw.TargetDatabaseID), CutoverID: dbSwitchNullUUID(sw.CutoverID), Phase: sw.Phase,
 		FailureCode: sw.FailureCode, FailureDetail: sw.FailureDetail, LastErrorCode: sw.LastErrorCode, HealthStatus: sw.HealthStatus,

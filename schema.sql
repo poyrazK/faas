@@ -42032,6 +42032,23 @@ CREATE TABLE public.app_release_gates (
 
 
 --
+-- Name: app_rollback_health_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.app_rollback_health_deliveries (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    source text NOT NULL,
+    healthy boolean NOT NULL,
+    observed_at timestamp with time zone NOT NULL,
+    available_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT app_rollback_health_deliveries_source_check CHECK ((source = ANY (ARRAY['rollback'::text, 'database_switch'::text])))
+);
+
+
+--
 -- Name: app_rollback_protections; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80040,6 +80057,14 @@ ALTER TABLE ONLY public.app_release_gates
 
 
 --
+-- Name: app_rollback_health_deliveries app_rollback_health_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.app_rollback_health_deliveries
+    ADD CONSTRAINT app_rollback_health_deliveries_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: app_rollback_protections app_rollback_protections_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -97485,6 +97510,13 @@ CREATE INDEX app_release_gates_slo ON public.app_release_gates USING btree (slo_
 --
 
 CREATE INDEX app_release_gates_synthetic_check ON public.app_release_gates USING btree (synthetic_check_id) WHERE (synthetic_check_id IS NOT NULL);
+
+
+--
+-- Name: app_rollback_health_deliveries_due_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX app_rollback_health_deliveries_due_idx ON public.app_rollback_health_deliveries USING btree (available_at, id);
 
 
 --

@@ -2411,6 +2411,17 @@ type AppResourceAccount struct {
 	StripeSubscriptionItem pgtype.Text
 }
 
+type AppRollbackHealthDelivery struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Source       string
+	Healthy      bool
+	ObservedAt   pgtype.Timestamptz
+	AvailableAt  pgtype.Timestamptz
+}
+
 type AppRollbackProtection struct {
 	DeploymentID   pgtype.UUID
 	AppID          pgtype.UUID

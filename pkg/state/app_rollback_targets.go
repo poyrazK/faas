@@ -325,11 +325,12 @@ func AppRollbackLayerBytes(artifacts []ProjectRollbackProtectionArtifact) (int64
 }
 
 type appRollbackUpdate struct {
-	seconds  int
-	verified []ProjectRollbackProtectionArtifact
-	source   string
-	healthy  bool
-	at       time.Time
+	seconds         int
+	verified        []ProjectRollbackProtectionArtifact
+	source          string
+	healthy         bool
+	at              time.Time
+	allowSuperseded bool
 }
 
 func (u appRollbackUpdate) validate() error {
@@ -408,17 +409,18 @@ func (s *PgStore) updateAppRollback(ctx context.Context, account, app, dep strin
 	}
 	// Lock the deployment before reading its sidecars. This also fences writes
 	// to the serving lane while attributing a production observation.
-	var live bool
+	var eligible bool
 	var started *time.Time
-	err = tx.QueryRow(ctx, `select d.status='live' and d.traffic_percent=100 and d.rollout_state='complete'
+	err = tx.QueryRow(ctx, `select (d.status='live' and d.traffic_percent=100 and d.rollout_state='complete'
  and (d.canary_total_steps=0 or d.canary_step>=d.canary_total_steps)
- and not exists (select 1 from deployments x where x.app_id=d.app_id and x.scope=d.scope and x.id<>d.id and x.status='live' and x.traffic_percent>0 and x.deleted_at is null),
+ and not exists (select 1 from deployments x where x.app_id=d.app_id and x.scope=d.scope and x.id<>d.id and x.status='live' and x.traffic_percent>0 and x.deleted_at is null))
+ or ($3::boolean and d.status='superseded' and d.traffic_percent=0 and d.serving_ended_at>=$4 and (`+projectRollbackRestorableSQL+`)),
  greatest(d.promoted_at,d.rollout_completed_at) from deployments d
- where d.app_id=$1 and d.id=$2 and d.deleted_at is null and d.scope='default' for update`, app, dep).Scan(&live, &started)
+ where d.app_id=$1 and d.id=$2 and d.deleted_at is null and d.scope='default' for update`, app, dep, u.allowSuperseded, pgTimestamptzUTC(u.at)).Scan(&eligible, &started)
 	if err != nil {
 		return p.AppRollbackProtection, mapErr(err)
 	}
-	if u.source != "" && (!live || started != nil && u.at.Before(*started)) {
+	if u.source != "" && (!eligible || started != nil && u.at.Before(*started)) {
 		return p.AppRollbackProtection, ErrCheckedRollbackChanged
 	}
 	err = tx.QueryRow(ctx, `select coalesce(p.health,'unknown'),p.observed_at,coalesce(p.source,''),p.automatic_until,p.manual_until,p.undo_until,coalesce(p.storage_keys,'{}'),coalesce(p.layer_bytes,0)
@@ -484,12 +486,19 @@ func (m *MemStore) updateAppRollback(ctx context.Context, account, app, dep stri
 		return zero, ErrNotFound
 	}
 	if u.source != "" {
-		if d.Status != DeployLive || d.TrafficPercent != 100 || !m.projectRollbackRestorableLocked(d) || d.PromotedAt != nil && u.at.Before(*d.PromotedAt) || d.RolloutCompletedAt != nil && u.at.Before(*d.RolloutCompletedAt) {
+		if !m.projectRollbackRestorableLocked(d) || d.PromotedAt != nil && u.at.Before(*d.PromotedAt) || d.RolloutCompletedAt != nil && u.at.Before(*d.RolloutCompletedAt) {
 			return zero, ErrCheckedRollbackChanged
 		}
-		for _, x := range m.deployments {
-			if x.ID != dep && x.AppID == app && normalizedDeploymentScope(x.Scope) == DefaultEnvScope && x.Status == DeployLive && x.TrafficPercent > 0 && x.DeletedAt == nil {
+		superseded := u.allowSuperseded && d.Status == DeploySuperseded && d.TrafficPercent == 0 &&
+			d.ServingEndedAt != nil && !u.at.After(*d.ServingEndedAt)
+		if !superseded {
+			if d.Status != DeployLive || d.TrafficPercent != 100 {
 				return zero, ErrCheckedRollbackChanged
+			}
+			for _, x := range m.deployments {
+				if x.ID != dep && x.AppID == app && normalizedDeploymentScope(x.Scope) == DefaultEnvScope && x.Status == DeployLive && x.TrafficPercent > 0 && x.DeletedAt == nil {
+					return zero, ErrCheckedRollbackChanged
+				}
 			}
 		}
 	}

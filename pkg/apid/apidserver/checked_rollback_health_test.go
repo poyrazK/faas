@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
 	"testing"
@@ -88,7 +89,8 @@ func TestRollbackHealthPoolClaimsNewRoundsAroundSlowWork(t *testing.T) {
 type slowCodeRollbackProbe struct {
 	state.Store
 	state.RollbackHealthStore
-	until time.Time
+	until     time.Time
+	loseReply bool
 }
 
 func (s *slowCodeRollbackProbe) AppByID(ctx context.Context, _ string) (state.App, error) {
@@ -97,10 +99,14 @@ func (s *slowCodeRollbackProbe) AppByID(ctx context.Context, _ string) (state.Ap
 }
 
 func (s *slowCodeRollbackProbe) RenewRollbackHealthProbe(_ context.Context, c state.RollbackHealthClaim) (time.Time, error) {
-	if !s.until.Equal(c.LeaseUntil) {
+	if c.ProbeLeaseToken != "probe-owner" {
 		return time.Time{}, state.ErrConflict
 	}
 	s.until = time.Now().Add(3 * api.DatabaseSwitchCheckInterval)
+	if s.loseReply {
+		s.loseReply = false
+		return time.Time{}, io.ErrUnexpectedEOF
+	}
 	return s.until, nil
 }
 
@@ -108,9 +114,9 @@ func TestCodeRollbackProbeReturnsRenewedLease(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		until := start.Add(3 * api.DatabaseSwitchCheckInterval)
-		store := &slowCodeRollbackProbe{until: until}
+		store := &slowCodeRollbackProbe{until: until, loseReply: true}
 		s := &server{store: store}
-		claim := state.RollbackHealthClaim{LeaseUntil: until}
+		claim := state.RollbackHealthClaim{LeaseUntil: until, ProbeLeaseToken: "probe-owner"}
 		_, renewed := s.observeCodeRollbackHealth(t.Context(), store, claim, start.Add(30*time.Second))
 		if !renewed.Equal(store.until) || !renewed.After(time.Now()) || !time.Now().After(until) {
 			t.Fatalf("probe did not return a live renewed lease: original %v, renewed %v, stored %v", until, renewed, store.until)

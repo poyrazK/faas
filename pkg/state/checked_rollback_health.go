@@ -148,6 +148,7 @@ type RollbackHealthClaim struct {
 	Operation        api.RollbackOperation
 	AccountID        string
 	LeaseUntil       time.Time
+	ProbeLeaseToken  string
 	GatewayTimeout   bool
 	GatewayAppliedAt *time.Time
 }
@@ -176,6 +177,7 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
 	rows, err := s.pool.Query(ctx, `
   with due as (
    select op.id, gate.waiting and route.gateways_applied_at is null as gateway_timeout,
+          op.receipt#>>'{verification,current,status}'='checking' as probing,
           case when gate.waiting and route.gateways_applied_at is not null then
             jsonb_build_object('generation',route.generation,'status','applied','applied_at',route.gateways_applied_at,
               'expected_gateways',route.gateway_count,'acknowledged_gateways',route.gateway_count)
@@ -202,13 +204,17 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
   )
   update deployment_rollback_operations r
   set rollback_health_after=clock_timestamp() +
-        case when not due.gateway_timeout and r.receipt#>>'{verification,current,status}'='checking'
+        case when not due.gateway_timeout and due.probing
              then $2::integer * interval '1 second' else interval '45 seconds' end,
-      receipt=case when due.routing is null then r.receipt else
+      receipt=(case when due.routing is null then r.receipt else
         jsonb_set(r.receipt,'{verification,current,started_at}',to_jsonb(due.verification_started_at))
-        || jsonb_build_object('routing',due.routing) end
+        || jsonb_build_object('routing',due.routing) end - 'rollback_health_probe_lease')
+        || case when not due.gateway_timeout and due.probing
+               then jsonb_build_object('rollback_health_probe_lease',$3::text) else '{}'::jsonb end
   from due, apps a where r.id=due.id and a.id=r.app_id
-  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout,due.gateways_applied_at`, limit, int(rollbackHealthProbeLease/time.Second))
+  returning r.receipt,a.account_id::text,r.rollback_health_after,
+            coalesce(r.receipt->>'rollback_health_probe_lease',''),due.gateway_timeout,due.gateways_applied_at`,
+		limit, int(rollbackHealthProbeLease/time.Second), uuid.NewString())
 	if err != nil {
 		return nil, err
 	}
@@ -216,7 +222,7 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
 	var out []RollbackHealthClaim
 	for rows.Next() {
 		var c RollbackHealthClaim
-		if err := rows.Scan(&c.Operation, &c.AccountID, &c.LeaseUntil, &c.GatewayTimeout, &c.GatewayAppliedAt); err != nil {
+		if err := rows.Scan(&c.Operation, &c.AccountID, &c.LeaseUntil, &c.ProbeLeaseToken, &c.GatewayTimeout, &c.GatewayAppliedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -241,6 +247,13 @@ func (m *MemStore) ClaimRollbackHealth(_ context.Context, limit int) ([]Rollback
 		lease := 45 * time.Second
 		if claim.CheckingProbes() {
 			lease = rollbackHealthProbeLease
+			claim.ProbeLeaseToken = uuid.NewString()
+			if m.rollbackHealthProbeLeases == nil {
+				m.rollbackHealthProbeLeases = make(map[string]string)
+			}
+			m.rollbackHealthProbeLeases[id] = claim.ProbeLeaseToken
+		} else {
+			delete(m.rollbackHealthProbeLeases, id)
 		}
 		claim.LeaseUntil = now.Add(lease)
 		m.rollbackHealthDue[id] = claim.LeaseUntil
@@ -249,19 +262,20 @@ func (m *MemStore) ClaimRollbackHealth(_ context.Context, limit int) ([]Rollback
 	return out, nil
 }
 
-// A renewal must match the lease timestamp. A stale probe cannot revive an
-// expired claim or write over a replacement worker's observation.
+// The claim token stays stable across renewals. If a renewal commits but its
+// reply is lost, the same worker can renew again and recover the new expiry.
 func (s *PgStore) RenewRollbackHealthProbe(ctx context.Context, c RollbackHealthClaim) (time.Time, error) {
 	var until time.Time
-	if !c.CheckingProbes() {
+	if !c.CheckingProbes() || c.ProbeLeaseToken == "" {
 		return until, ErrConflict
 	}
 	err := s.pool.QueryRow(ctx, `
 	  update deployment_rollback_operations
 	     set rollback_health_after=greatest(rollback_health_after, clock_timestamp()+$3::integer * interval '1 second')
-	   where id=$1 and status='complete' and rollback_health_after=$2
-	     and rollback_health_after>clock_timestamp() and receipt#>>'{verification,current,status}'='checking'
-	   returning rollback_health_after`, c.Operation.ID, c.LeaseUntil, int(rollbackHealthProbeLease/time.Second)).Scan(&until)
+	   where id=$1 and status='complete' and receipt->>'rollback_health_probe_lease'=$2
+	     and $4::timestamptz>clock_timestamp() and rollback_health_after>=$4
+	     and receipt#>>'{verification,current,status}'='checking'
+	   returning rollback_health_after`, c.Operation.ID, c.ProbeLeaseToken, int(rollbackHealthProbeLease/time.Second), c.LeaseUntil).Scan(&until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return until, ErrConflict
 	}
@@ -278,7 +292,9 @@ func (m *MemStore) RenewRollbackHealthProbe(ctx context.Context, c RollbackHealt
 	current := RollbackHealthClaim{Operation: m.checkedRollbacks[id]}
 	until := m.rollbackHealthDue[id]
 	now := time.Now().UTC()
-	if !c.CheckingProbes() || current.Operation.Status != "complete" || !current.CheckingProbes() || !until.Equal(c.LeaseUntil) || !until.After(now) {
+	if !c.CheckingProbes() || current.Operation.Status != "complete" || !current.CheckingProbes() ||
+		c.ProbeLeaseToken == "" || m.rollbackHealthProbeLeases[id] != c.ProbeLeaseToken ||
+		!c.LeaseUntil.After(now) || until.Before(c.LeaseUntil) {
 		return time.Time{}, ErrConflict
 	}
 	if next := now.Add(rollbackHealthProbeLease); next.After(until) {
@@ -505,9 +521,14 @@ func (s *PgStore) writeRollbackHealth(ctx context.Context, account, app, id stri
 		return r, err
 	}
 	_, err = tx.Exec(ctx, `update deployment_rollback_operations set rollback_health_after=$2,updated_at=$3,
-  receipt=(receipt - 'auto_undo_next_check_at') || $4::jsonb where id=$1`, id, next, r.UpdatedAt, raw)
+  receipt=(receipt - 'auto_undo_next_check_at' - 'rollback_health_probe_lease') || $4::jsonb where id=$1`, id, next, r.UpdatedAt, raw)
 	if err != nil {
 		return r, err
+	}
+	if w.run.ID != "" || w.traffic != nil {
+		if err := enqueueAppRollbackHealth(ctx, tx, checkedRollbackHealthDelivery(account, r)); err != nil {
+			return r, err
+		}
 	}
 	return r, tx.Commit(ctx)
 }
@@ -563,6 +584,10 @@ func (m *MemStore) writeRollbackHealth(ctx context.Context, account, app, id str
 		}
 	}
 	m.checkedRollbacks[id] = cloneRollback(r)
+	if w.run.ID != "" || w.traffic != nil {
+		m.enqueueAppRollbackHealthLocked(checkedRollbackHealthDelivery(account, r))
+	}
+	delete(m.rollbackHealthProbeLeases, id)
 	if next == nil {
 		delete(m.rollbackHealthDue, id)
 	} else {

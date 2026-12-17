@@ -159,3 +159,48 @@ func TestAppRollbackTargets(t *testing.T) {
 		}
 	})
 }
+
+func TestQueuedRollbackFailureAppliesAfterTargetIsSuperseded(t *testing.T) {
+	rollbackRegressionStores(t, func(t *testing.T, s state.Store) {
+		ctx := t.Context()
+		a, app, _, target := checkedRollbackFixture(t, s, false)
+		targets := s.(state.AppRollbackTargetStore)
+		delivery := s.(state.AppRollbackHealthDeliveryStore)
+		healthyAt := time.Now().UTC()
+		if err := targets.RecordAppRollbackHealth(ctx, a.ID, app.ID, target.ID, "promotion", true, healthyAt); err != nil {
+			t.Fatal(err)
+		}
+		successor, err := s.CreateDeployment(ctx, state.Deployment{
+			AppID: app.ID, Kind: state.DeploymentKindImage, ImageDigest: "sha256:" + strings.Repeat("3", 64),
+			Scope: api.DefaultEnvScope, Status: state.DeployPending, TrafficPercent: 100,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetDeploymentRootfs(ctx, successor.ID, "/test/"+successor.ID, "test/"+successor.ID, 4096); err != nil {
+			t.Fatal(err)
+		}
+		observed := time.Now().UTC()
+		if err := s.MarkDeploymentLive(ctx, successor.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := delivery.ApplyAppRollbackHealthDelivery(ctx, state.AppRollbackHealthDelivery{
+			AccountID: a.ID, AppID: app.ID, DeploymentID: target.ID, Source: "database_switch", ObservedAt: observed,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		list, err := targets.AppRollbackTargets(ctx, a.ID, app.ID, successor.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, result := range list.Targets {
+			if result.DeploymentID == target.ID {
+				if result.Health != "failed" || result.AutomaticUntil != nil {
+					t.Fatalf("queued failure did not clear superseded target's hold: %+v", result)
+				}
+				return
+			}
+		}
+		t.Fatalf("superseded target not found: %+v", list)
+	})
+}

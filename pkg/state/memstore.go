@@ -309,6 +309,8 @@ type MemStore struct {
 	nextInvocationAttemptID              int64
 	checkedRollbacks                     map[string]api.RollbackOperation
 	rollbackHealthDue                    map[string]time.Time
+	rollbackHealthProbeLeases            map[string]string
+	appRollbackHealthDeliveries          map[string]AppRollbackHealthDelivery
 	projectRollbackOperations            map[string]ProjectRollbackRecord
 	projectRollbackProtections           map[projectRollbackProtectionKey]projectRollbackProtectionRecord
 	appRollbackProtections               map[string]appRollbackRecord
