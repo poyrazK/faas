@@ -3602,9 +3602,8 @@ type Build struct {
 	// transitioned to BuildCancelled. Set by MarkBuildCancelled
 	// (ADR-124). Nil for every other row.
 	CancelledAt *time.Time
-	// CacheStatus records the builderd cache decision. It is empty for
-	// builds created before cache observability was added and otherwise
-	// belongs to the closed set hit|miss|invalidated.
+	// CacheStatus is the current attempt's decision (hit, miss,
+	// invalidated or bypassed). Empty means no recorded decision.
 	CacheStatus string
 	// CacheKeySHA256 is the digest of the versioned BuildCacheRecipe used
 	// for the lookup. It is safe to expose because the recipe excludes

@@ -13612,6 +13612,9 @@ func (m *MemStore) UpdateBuildStatus(_ context.Context, id string, status BuildS
 		return ErrNotFound
 	}
 	b.Status = status
+	if status == BuildQueued || (status == BuildRunning && started) {
+		b.CacheStatus, b.CacheKeySHA256 = "", ""
+	}
 	if fc != "" {
 		b.FailureClass = fc
 	}
@@ -13929,8 +13932,7 @@ func (m *MemStore) ClaimQueuedBuild(_ context.Context, id string) (Build, error)
 	if !ok || b.Status != BuildQueued || !m.buildDependencyEligibleLocked(b, time.Now()) || !m.buildDueLocked(id, time.Now()) || m.previewBuildWaitsLocked(b) {
 		return Build{}, ErrNotFound
 	}
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(id, b)
 	return b, nil
 }
@@ -13957,8 +13959,7 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 		!m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, time.Now()) {
 		return Build{}, ErrNotFound
 	}
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(id, b)
 	return b, nil
 }
@@ -14044,8 +14045,7 @@ func (m *MemStore) ClaimNextQueuedBuild(_ context.Context) (Build, error) {
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14158,8 +14158,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithFairness(_ context.Context, fairnessW
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14237,8 +14236,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14270,8 +14268,7 @@ func (m *MemStore) RequeueBuild(_ context.Context, id string) error {
 	if b.Status != BuildRunning {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(id, b)
 	return nil
 }
@@ -14286,8 +14283,7 @@ func (m *MemStore) RequeueBuildIfClaim(_ context.Context, claim Build) error {
 	if !ok || b.Status != BuildRunning || b.DeploymentID != claim.DeploymentID || !b.StartedAt.Equal(claim.StartedAt) {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(claim.ID, b)
 	return nil
 }

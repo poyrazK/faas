@@ -14844,7 +14844,9 @@ func (s *PgStore) UpdateBuildStatus(ctx context.Context, id string, status Build
 		   status        = $2,
 		   failure_class = case when $3 = '' then failure_class else $3 end,
 		   started_at    = case when $4 then now() else started_at end,
-		   finished_at   = case when $5 then now() else finished_at end
+		   finished_at   = case when $5 then now() else finished_at end,
+		   cache_status = case when $2 = 'queued' or ($2 = 'running' and $4) then null else cache_status end,
+		   cache_key_sha256 = case when $2 = 'queued' or ($2 = 'running' and $4) then null else cache_key_sha256 end
 		 where id = $1`
 	}
 	tag, err := s.pool.Exec(ctx, query, id, string(status), string(fc), started, finished)
@@ -15117,7 +15119,7 @@ func (s *PgStore) QueuedBuildsCount(ctx context.Context) (int, error) {
 func (s *PgStore) ClaimQueuedBuild(ctx context.Context, id string) (Build, error) {
 	row := s.pool.QueryRow(ctx,
 		`update builds
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
 		   and (not_before is null or not_before <= now())
 		   and not (kind = 'preview' and exists (
@@ -15152,7 +15154,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 	}
 	row := s.pool.QueryRow(ctx,
 		`update builds b
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		  from deployments d
 		 where b.id = $1
 		   and b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
@@ -15212,7 +15214,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 func (s *PgStore) ClaimNextQueuedBuild(ctx context.Context) (Build, error) {
 	row := s.pool.QueryRow(ctx,
 		`update builds
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where id = (
 		   select id from builds
 		    where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
@@ -15244,7 +15246,7 @@ func (s *PgStore) ClaimNextQueuedBuild(ctx context.Context) (Build, error) {
 // account's build and use another available row.
 func (s *PgStore) ClaimNextQueuedBuildWithFairness(ctx context.Context, fairnessWindow time.Duration) (Build, error) {
 	row := s.pool.QueryRow(ctx,
-		`update builds set status='running', started_at = now()
+		`update builds set status='running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
     where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes'))) and id = (
       select b.id
         from builds b
@@ -15288,7 +15290,7 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		return s.ClaimNextQueuedBuild(ctx)
 	}
 	row := s.pool.QueryRow(ctx,
-		`update builds set status = 'running', started_at = now()
+		`update builds set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes'))) and id = (
 		   select b.id
 		     from builds b
@@ -15379,7 +15381,7 @@ func (s *PgStore) RecordRecentBuildClaim(ctx context.Context, accountID, buildID
 func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL
+		   set status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and status = 'running'`,
 		id)
 	if err != nil {
@@ -15397,7 +15399,7 @@ func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 func (s *PgStore) RequeueBuildIfClaim(ctx context.Context, claim Build) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL
+		   set status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and deployment_id = $2 and status = 'running' and started_at = $3`,
 		claim.ID, claim.DeploymentID, claim.StartedAt)
 	if err != nil {

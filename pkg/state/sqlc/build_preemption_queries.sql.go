@@ -27,7 +27,8 @@ func (q *Queries) BuildPreemptions(ctx context.Context, db DBTX, buildID pgtype.
 
 const requeuePreemptedBuild = `-- name: RequeuePreemptedBuild :execrows
 UPDATE builds
-   SET status = 'queued', started_at = NULL, preemptions = preemptions + 1
+   SET status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL,
+       preemptions = preemptions + 1
  WHERE id = $1::uuid
    AND deployment_id = $2::uuid
    AND status = 'running'

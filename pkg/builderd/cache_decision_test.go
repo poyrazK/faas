@@ -74,10 +74,10 @@ func TestCacheComparisonRequiresMatchingLiveScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ClaimQueuedBuild(ctx, build.ID); err != nil {
+	if build, err = store.ClaimQueuedBuild(ctx, build.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "miss", key); err != nil {
+	if err := store.SetBuildCacheOutcome(ctx, build, "miss", key); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateBuildStatus(ctx, build.ID, state.BuildSucceeded, "", false, true); err != nil {

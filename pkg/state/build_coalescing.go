@@ -103,8 +103,7 @@ func (m *MemStore) DeferBuildBehind(_ context.Context, claim Build, producerID s
 	if !ok || producerID == claim.ID || b.Status != BuildRunning || b.DeploymentID != claim.DeploymentID || !b.StartedAt.Equal(claim.StartedAt) {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(claim.ID, b)
 	m.buildCoalescedWith[claim.ID] = producerID
 	return nil

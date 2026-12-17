@@ -28,14 +28,14 @@ func TestPgBuildCacheOutcomeAndStats(t *testing.T) {
 			t.Fatalf("CreateBuild[%d]: %v", i, err)
 		}
 		if i == 0 {
-			if err := s.SetBuildCacheOutcome(ctx, build.ID, want.status, want.key); !errors.Is(err, state.ErrNotFound) {
+			if err := s.SetBuildCacheOutcome(ctx, build, want.status, want.key); !errors.Is(err, state.ErrNotFound) {
 				t.Fatalf("SetBuildCacheOutcome before claim = %v, want ErrNotFound", err)
 			}
 		}
-		if _, err := s.ClaimQueuedBuild(ctx, build.ID); err != nil {
+		if build, err = s.ClaimQueuedBuild(ctx, build.ID); err != nil {
 			t.Fatalf("ClaimQueuedBuild[%d]: %v", i, err)
 		}
-		if err := s.SetBuildCacheOutcome(ctx, build.ID, want.status, want.key); err != nil {
+		if err := s.SetBuildCacheOutcome(ctx, build, want.status, want.key); err != nil {
 			t.Fatalf("SetBuildCacheOutcome[%d]: %v", i, err)
 		}
 		if err := s.UpdateBuildStatus(ctx, build.ID, state.BuildSucceeded, "", false, true); err != nil {
@@ -51,7 +51,7 @@ func TestPgBuildCacheOutcomeAndStats(t *testing.T) {
 		t.Fatalf("stats = %+v, want one hit out of three eligible builds", stats)
 	}
 
-	if err := s.SetBuildCacheOutcome(ctx, "00000000-0000-0000-0000-000000000000", "hit", ""); !errors.Is(err, state.ErrNotFound) {
+	if err := s.SetBuildCacheOutcome(ctx, state.Build{ID: "00000000-0000-0000-0000-000000000000", DeploymentID: depID, StartedAt: time.Now()}, "hit", ""); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("SetBuildCacheOutcome for unknown build = %v, want ErrNotFound", err)
 	}
 	future, err := s.BuildCacheStatsForApp(ctx, appID, time.Now().Add(time.Hour))

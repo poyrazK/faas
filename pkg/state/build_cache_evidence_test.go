@@ -3,6 +3,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,10 +46,39 @@ func TestBuildCacheEvidenceClaim(t *testing.T) {
 				t.Fatal(err)
 			}
 			writer := store.(interface {
-				SetBuildCacheOutcome(context.Context, string, string, string) error
+				state.BuildInterruptionRecoveryStore
+				SetBuildCacheOutcome(context.Context, state.Build, string, string) error
 				RecordBuildCacheEvidence(context.Context, state.Build, api.DeploymentBuildCache) error
 			})
-			if err := writer.SetBuildCacheOutcome(ctx, claim.ID, "miss", ""); err != nil {
+			// A hit belongs only to the worker that found it. Interrupt the
+			// worker before it can complete and reclaim the same build.
+			first := claim
+			key := strings.Repeat("a", 64)
+			if err := writer.SetBuildCacheOutcome(ctx, first, "hit", key); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.RequeueInterruptedBuild(ctx, first, "interrupted"); err != nil {
+				t.Fatal(err)
+			}
+			queued, err := store.BuildByID(ctx, first.ID)
+			if err != nil || queued.CacheStatus != "" || queued.CacheKeySHA256 != "" {
+				t.Fatalf("queued build retained outcome: %+v, %v", queued, err)
+			}
+			claim, err = store.ClaimQueuedBuild(ctx, first.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			current, err := store.DeploymentByID(ctx, dep.ID)
+			if err != nil || current.BuildID != claim.ID {
+				t.Fatalf("claim deployment: %+v, %v", current, err)
+			}
+			if claim.CacheStatus != "" || claim.CacheKeySHA256 != "" || state.DeploymentCacheDecision(current, claim) != nil {
+				t.Fatalf("new attempt inherited hit: %+v", claim)
+			}
+			if err := writer.SetBuildCacheOutcome(ctx, first, api.BuildCacheBypassed, ""); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("stale claim recorded a bypass: %v", err)
+			}
+			if err := writer.SetBuildCacheOutcome(ctx, claim, "miss", ""); err != nil {
 				t.Fatal(err)
 			}
 			c := api.DeploymentBuildCache{Status: "miss", Reason: api.CacheReasonEntryMissing, DependenciesRestored: new(false)}
@@ -68,7 +98,13 @@ func TestBuildCacheEvidenceClaim(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			claim.CacheStatus = "miss"
+			if err := writer.SetBuildCacheOutcome(ctx, first, "hit", key); !errors.Is(err, state.ErrNotFound) {
+				t.Fatalf("stale claim overwrote miss: %v", err)
+			}
+			claim, err = store.BuildByID(ctx, claim.ID)
+			if err != nil || claim.CacheStatus != "miss" || claim.CacheKeySHA256 != "" {
+				t.Fatalf("current outcome: %+v, %v", claim, err)
+			}
 			decision := state.DeploymentCacheDecision(got, claim)
 			if decision == nil || decision.Reason != c.Reason || decision.DependenciesRestored == nil || *decision.DependenciesRestored {
 				t.Fatalf("lost evidence on stage transition: %+v", decision)

@@ -6,6 +6,7 @@ package state_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 // MemStore and PgStore both implement it.
 type preemptionStore interface {
 	state.BuildPreemptionStore
+	SetBuildCacheOutcome(context.Context, state.Build, string, string) error
 	CreateBuild(context.Context, string, state.DeploymentKind, int64, string) (state.Build, error)
 	ClaimQueuedBuild(context.Context, string) (state.Build, error)
 	BuildByID(context.Context, string) (state.Build, error)
@@ -57,6 +59,9 @@ func testBuildPreemption(t *testing.T, store preemptionStore, ctx context.Contex
 		if err != nil {
 			t.Fatalf("claim %d: %v", want, err)
 		}
+		if err := store.SetBuildCacheOutcome(ctx, claim, "miss", strings.Repeat("a", 64)); err != nil {
+			t.Fatal(err)
+		}
 		if err := store.RequeuePreemptedBuild(ctx, claim); err != nil {
 			t.Fatalf("requeue %d: %v", want, err)
 		}
@@ -66,6 +71,9 @@ func testBuildPreemption(t *testing.T, store preemptionStore, ctx context.Contex
 		}
 		if got.Status != state.BuildQueued || !got.StartedAt.IsZero() {
 			t.Fatalf("after give-back %d: status %s started_at %v; want queued with no start", want, got.Status, got.StartedAt)
+		}
+		if got.CacheStatus != "" || got.CacheKeySHA256 != "" {
+			t.Fatalf("preempted attempt retained cache outcome: %+v", got)
 		}
 		if !got.EnqueuedAt.Equal(queued.EnqueuedAt) {
 			t.Fatalf("after give-back %d: enqueued_at %v, want %v (the build keeps its place)", want, got.EnqueuedAt, queued.EnqueuedAt)

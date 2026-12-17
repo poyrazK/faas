@@ -1213,7 +1213,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		}
 		decision = api.DeploymentBuildCache{Status: api.BuildCacheBypassed, Reason: api.CacheReasonCleanRebuild}
 	} else {
-		b.observeCacheOutcome(ctx, build.ID, decision.Status, cacheKeySHA256)
+		b.observeCacheOutcome(ctx, build, decision.Status, cacheKeySHA256)
 	}
 	if cacheHit {
 		if b.stopIfBuildCancelled(ctx, build) {
@@ -1884,7 +1884,7 @@ func (b *Builderd) lookupCurrentCacheEntry(recipe BuildCacheRecipe, environment 
 }
 
 type buildCacheOutcomeWriter interface {
-	SetBuildCacheOutcome(context.Context, string, string, string) error
+	SetBuildCacheOutcome(context.Context, state.Build, string, string) error
 }
 
 // deferBehindIdenticalBuild requeues build to wait for an identical build (the
@@ -1926,20 +1926,20 @@ func (b *Builderd) recordBuildCacheBypass(ctx context.Context, build state.Build
 	if !ok {
 		return errors.New("builderd: clean rebuild requires cache outcome storage")
 	}
-	return writer.SetBuildCacheOutcome(ctx, build.ID, api.BuildCacheBypassed, "")
+	return writer.SetBuildCacheOutcome(ctx, build, api.BuildCacheBypassed, "")
 }
 
 // observeCacheOutcome persists the decision before the terminal build write
 // and increments the closed-set metric. Both are best-effort so a telemetry
 // failure cannot turn a valid build into a failed deployment.
-func (b *Builderd) observeCacheOutcome(ctx context.Context, buildID, outcome, keySHA256 string) {
+func (b *Builderd) observeCacheOutcome(ctx context.Context, claim state.Build, outcome, keySHA256 string) {
 	if outcome != cacheOutcomeHit && outcome != cacheOutcomeMiss && outcome != cacheOutcomeInvalidated {
 		outcome = cacheOutcomeMiss
 	}
 	b.ops.ObserveBuildCacheOutcome(outcome)
 	if writer, ok := b.store.(buildCacheOutcomeWriter); ok {
-		if err := writer.SetBuildCacheOutcome(ctx, buildID, outcome, keySHA256); err != nil && !errors.Is(err, state.ErrNotFound) {
-			b.log.Warn("builderd: persist cache outcome", "build", buildID, "outcome", outcome, "err", err)
+		if err := writer.SetBuildCacheOutcome(ctx, claim, outcome, keySHA256); err != nil && !errors.Is(err, state.ErrNotFound) {
+			b.log.Warn("builderd: persist cache outcome", "build", claim.ID, "outcome", outcome, "err", err)
 		}
 	}
 }

@@ -31,11 +31,11 @@ func TestDeploymentResponseWithBuildSurfacesCacheDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ClaimQueuedBuild(ctx, build.ID); err != nil {
+	if build, err = store.ClaimQueuedBuild(ctx, build.ID); err != nil {
 		t.Fatal(err)
 	}
 	key := "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "hit", key); err != nil {
+	if err := store.SetBuildCacheOutcome(ctx, build, "hit", key); err != nil {
 		t.Fatal(err)
 	}
 	srv := apidserver.NewServer(store, apidserver.TestLogger(), "gregale.dev", apidserver.NoopNotifier{})
@@ -65,7 +65,7 @@ func TestDeploymentCacheDetailAndSummary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBuildCacheOutcome(ctx, b.ID, "miss", ""); err != nil {
+	if err := store.SetBuildCacheOutcome(ctx, claim, "miss", ""); err != nil {
 		t.Fatal(err)
 	}
 	decision := api.DeploymentBuildCache{Status: "miss", Reason: api.CacheReasonEntryMissing, DependenciesRestored: new(false)}
@@ -102,10 +102,11 @@ func TestDeploymentCacheDetailAndSummary(t *testing.T) {
 func TestGetAppSurfacesBuildCacheHitRate(t *testing.T) {
 	h, key, store, acct := buildTestServer(t)
 	buildID := seedBuildForStatus(t, store, acct)
-	if _, err := store.ClaimQueuedBuild(context.Background(), buildID); err != nil {
+	claim, err := store.ClaimQueuedBuild(t.Context(), buildID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBuildCacheOutcome(context.Background(), buildID, "hit", ""); err != nil {
+	if err := store.SetBuildCacheOutcome(t.Context(), claim, "hit", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateBuildStatus(context.Background(), buildID, state.BuildSucceeded, "", false, true); err != nil {
