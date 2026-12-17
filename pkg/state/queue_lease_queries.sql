@@ -50,6 +50,10 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
          AND w.queue_binding_id=sqlc.arg(binding_id)::uuid
          AND (sqlc.arg(hosted)::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         -- A hosted agent never takes a payload larger than one inbox
+         -- result, so it must not let one hold back the messages behind it.
+         -- The bound is loose; the claim makes the exact check.
+         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
          AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
              WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
@@ -61,6 +65,7 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
          AND w.queue_binding_id IS NULL AND w.queue_name=sqlc.arg(queue_name)::text
          AND (sqlc.arg(hosted)::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
 ) c
 ORDER BY c.due_at, c.created_at, c.id LIMIT sqlc.arg(candidate_limit)::integer;

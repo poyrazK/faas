@@ -2466,28 +2466,34 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
          AND w.queue_binding_id=$2::uuid
          AND ($3::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         -- A hosted agent never takes a payload larger than one inbox
+         -- result, so it must not let one hold back the messages behind it.
+         -- The bound is loose; the claim makes the exact check.
+         AND (NOT $3::bool OR octet_length(w.payload::text)<=$4::integer)
          AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
              WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $4::integer)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $5::integer)
     UNION ALL
     (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit FROM production_invocation_work w
      WHERE w.app_id=$1::uuid AND w.source='queue' AND w.state='pending'
          AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
          AND w.work_policy_name IS NULL AND NOT w.quota_reserved
-         AND w.queue_binding_id IS NULL AND w.queue_name=$5::text
+         AND w.queue_binding_id IS NULL AND w.queue_name=$6::text
          AND ($3::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $4::integer)
+         AND (NOT $3::bool OR octet_length(w.payload::text)<=$4::integer)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $5::integer)
 ) c
-ORDER BY c.due_at, c.created_at, c.id LIMIT $4::integer
+ORDER BY c.due_at, c.created_at, c.id LIMIT $5::integer
 `
 
 type QueueLeaseCandidatesParams struct {
-	AppID          pgtype.UUID
-	BindingID      pgtype.UUID
-	Hosted         bool
-	CandidateLimit int32
-	QueueName      string
+	AppID                  pgtype.UUID
+	BindingID              pgtype.UUID
+	Hosted                 bool
+	HostedPayloadTextBytes int32
+	CandidateLimit         int32
+	QueueName              string
 }
 
 type QueueLeaseCandidatesRow struct {
@@ -2510,6 +2516,7 @@ func (q *Queries) QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLe
 		arg.AppID,
 		arg.BindingID,
 		arg.Hosted,
+		arg.HostedPayloadTextBytes,
 		arg.CandidateLimit,
 		arg.QueueName,
 	)

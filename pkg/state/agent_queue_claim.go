@@ -48,8 +48,8 @@ func claimAgentMessage(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, in
 	}
 	inv := leases[0].Invocation
 	payload, err := agentQueuePayload(inv)
-	// Roll back the claim, including the attempt, if a native producer
-	// submitted a payload too large for a single inbox result.
+	// The hosted lease skips oversized payloads. Keep the check so a
+	// payload that changed shape can never reach an inbox.
 	if err != nil {
 		return out, nil, err
 	}

@@ -340,12 +340,17 @@ func TestAgentQueueNativePayloadLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg := f.call(t, "a", "claim_work", "too-large", map[string]string{"queue": "jobs"}); !strings.Contains(msg, "native queue consumer") {
-		t.Fatal(msg)
+	q := map[string]string{"queue": "jobs"}
+	queueResult(t, f.call(t, "a", "claim_work", "too-large", q), "empty")
+	// The oversized head must not hold back the messages behind it.
+	small := queueResult(t, f.call(t, "sender", "enqueue", "small", map[string]any{"queue": "jobs", "payload": 1}), "queued")
+	if got := queueResult(t, f.call(t, "a", "claim_work", "behind", q), "claimed"); got.MessageID != small.MessageID {
+		t.Fatalf("claimed %s want %s", got.MessageID, small.MessageID)
 	}
+	f.sql(t, `UPDATE queue_bindings SET max_concurrency=2 WHERE app_id=$1 AND queue_name='jobs'`, eventApp)
 	leases, err := s.LeaseQueueMessages(ctx, state.QueueLeaseRequest{QueueName: "jobs", AccountID: callbackAccount, AppID: eventApp, MaxMessages: 1})
-	if err != nil || len(leases) != 1 || leases[0].Invocation.Attempts != 1 {
-		t.Fatalf("agent consumed an attempt %d %v", len(leases), err)
+	if err != nil || len(leases) != 1 || leases[0].Invocation.Attempts != 1 || leases[0].Invocation.ID == small.MessageID {
+		t.Fatalf("agent consumed the native message %d %v", len(leases), err)
 	}
 }
 
