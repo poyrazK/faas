@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -82,6 +83,39 @@ func TestRollbackHealthPoolClaimsNewRoundsAroundSlowWork(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("next fast round was blocked by the slow check")
 	}
+}
+
+type slowCodeRollbackProbe struct {
+	state.Store
+	state.RollbackHealthStore
+	until time.Time
+}
+
+func (s *slowCodeRollbackProbe) AppByID(ctx context.Context, _ string) (state.App, error) {
+	time.Sleep(4 * api.DatabaseSwitchCheckInterval)
+	return state.App{}, ctx.Err()
+}
+
+func (s *slowCodeRollbackProbe) RenewRollbackHealthProbe(_ context.Context, c state.RollbackHealthClaim) (time.Time, error) {
+	if !s.until.Equal(c.LeaseUntil) {
+		return time.Time{}, state.ErrConflict
+	}
+	s.until = time.Now().Add(3 * api.DatabaseSwitchCheckInterval)
+	return s.until, nil
+}
+
+func TestCodeRollbackProbeReturnsRenewedLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		until := start.Add(3 * api.DatabaseSwitchCheckInterval)
+		store := &slowCodeRollbackProbe{until: until}
+		s := &server{store: store}
+		claim := state.RollbackHealthClaim{LeaseUntil: until}
+		_, renewed := s.observeCodeRollbackHealth(t.Context(), store, claim, start.Add(30*time.Second))
+		if !renewed.Equal(store.until) || !renewed.After(time.Now()) || !time.Now().After(until) {
+			t.Fatalf("probe did not return a live renewed lease: original %v, renewed %v, stored %v", until, renewed, store.until)
+		}
+	})
 }
 
 func TestCodeRollbackHealthAPI(t *testing.T) {

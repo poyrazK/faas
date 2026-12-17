@@ -92,8 +92,13 @@ func (w *Worker) checkHealth(ctx context.Context, sw state.DatabaseSwitch) state
 		report = w.CheckHealth(probeCtx, sw)
 	}
 	now := w.now()
-	if probeCtx.Err() != nil || !now.Before(deadline) {
-		report.Result = HealthUnavailable
+	if !now.Before(deadline) {
+		// An interrupted final attempt must leave the last completed
+		// observation authoritative, just as when a worker arrives late.
+		return w.healthFailure(sw, run.Code)
+	}
+	if probeCtx.Err() != nil {
+		report = HealthReport{Result: HealthUnavailable}
 	}
 	status, code := advanceHealthRound(run, policy, report, now, !sw.RecheckingHealth())
 	switch status {

@@ -275,10 +275,17 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 		w.report(false, w.now())
 	}
 	saved, err := w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
-	if checking && err != nil && !errors.Is(err, state.ErrConflict) && saveCtx.Err() == nil {
-		// Retry the same observation while the lease is valid. The token
-		// fences this retry if the first write committed or ownership changed.
-		saved, err = w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+	if checking && err != nil && !errors.Is(err, state.ErrConflict) {
+		if saveCtx.Err() == nil {
+			// The token fences a retry if the first write committed or
+			// another worker has already taken the lease.
+			saved, err = w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+		}
+		if err != nil {
+			if committed, ok := w.committedVerification(ctx, next); ok {
+				saved, err = committed, nil
+			}
+		}
 	}
 	if err != nil {
 		w.log().Warn("database switch: save progress", "switch", sw.ID, "phase", next.Phase, "err", err)
@@ -294,6 +301,29 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 		}
 	}
 	return saved
+}
+
+// A terminal write releases the lease. If its reply was lost, confirm the
+// exact result by reading the receipt before delivering its completion event.
+func (w *Worker) committedVerification(ctx context.Context, next state.DatabaseSwitch) (state.DatabaseSwitch, bool) {
+	if next.Verification == nil || next.Verification.Current == nil || next.Verification.Current.FinishedAt == nil {
+		return state.DatabaseSwitch{}, false
+	}
+	run := next.Verification.Current
+	if ctx.Err() != nil {
+		return state.DatabaseSwitch{}, false
+	}
+	readCtx, cancel := context.WithTimeout(ctx, api.DatabaseSwitchCheckInterval)
+	defer cancel()
+	current, err := w.Store.DatabaseSwitch(readCtx, next.AccountID, next.ID)
+	if err != nil || current.Phase != next.Phase || current.HealthStatus != next.HealthStatus ||
+		current.LeaseToken != "" || current.Verification == nil || current.Verification.Current == nil {
+		return state.DatabaseSwitch{}, false
+	}
+	saved := current.Verification.Current
+	return current, saved.ID == run.ID && saved.Status == run.Status && saved.Code == run.Code &&
+		saved.Rounds == run.Rounds && saved.StartedAt.Equal(run.StartedAt) &&
+		saved.FinishedAt != nil && saved.FinishedAt.Equal(*run.FinishedAt)
 }
 
 // transitionEvents lists the steps a save recorded, in order.

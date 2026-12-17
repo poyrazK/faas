@@ -124,6 +124,9 @@ func TestDatabaseSwitchProofRequiresAttributedFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			run.Code, run.Probes = tc.code, tc.probes
 			e.s.recordRollbackSwitchProof(ctx, sw)
+			// Checked code rollbacks share HTTP evidence attribution.
+			op := api.RollbackOperation{AppID: app.ID, TargetDeploymentID: target.ID, Verification: sw.Verification}
+			e.s.recordRollbackHealthResult(ctx, state.RollbackHealthClaim{Operation: op, AccountID: app.AccountID}, op, nil)
 			got := list()
 			p := got.Targets[0]
 			if got.LastHealthyDeploymentID != target.ID || p.Health != "healthy" || p.Source != "promotion" ||
@@ -139,5 +142,25 @@ func TestDatabaseSwitchProofRequiresAttributedFailure(t *testing.T) {
 	if got.LastHealthyDeploymentID != "" || p.Health != "failed" || p.Source != "database_switch" || p.AutomaticUntil != nil ||
 		p.ObservedAt == nil || !p.ObservedAt.Equal(failure.CheckedAt) {
 		t.Fatalf("attributed failure did not replace prior health: %+v", got)
+	}
+
+	// The first path passed before the attributed 503 and the second
+	// passed later. The whole round cannot displace the newer failure.
+	ready, orders := failure, failure
+	ready.Status, ready.HTTPStatus, ready.CheckedAt = api.PromotionServingVerified, 204, failure.CheckedAt.Add(-time.Microsecond)
+	orders.Path, orders.Status, orders.HTTPStatus, orders.CheckedAt = "/orders", api.PromotionServingVerified, 204, finished
+	completedLater := time.Now().UTC()
+	run.FinishedAt = &completedLater
+	run.Status, run.Code, run.Probes = "passed", "", []api.DatabaseSwitchProbe{ready, orders}
+	e.s.recordRollbackSwitchProof(ctx, sw)
+	if got := list(); got.Targets[0].Health != "failed" || got.Targets[0].AutomaticUntil != nil {
+		t.Fatalf("stale success displaced a newer failure: %+v", got)
+	}
+	ready.CheckedAt = orders.CheckedAt
+	run.Probes[0] = ready
+	e.s.recordRollbackSwitchProof(ctx, sw)
+	if got := list(); got.Targets[0].Health != "healthy" || got.Targets[0].ObservedAt == nil ||
+		!got.Targets[0].ObservedAt.Equal(ready.CheckedAt) {
+		t.Fatalf("fresh successful round did not become the health evidence: %+v", got)
 	}
 }

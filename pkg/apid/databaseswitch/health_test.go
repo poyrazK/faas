@@ -143,12 +143,18 @@ func TestDatabaseSwitchVerifierRenewsLeaseDuringSlowRound(t *testing.T) {
 
 type checkSaveFailure struct {
 	state.DatabaseSwitchStore
-	attempts int
+	attempts          int
+	commitBeforeError bool
 }
 
 func (s *checkSaveFailure) SaveDatabaseSwitch(ctx context.Context, sw state.DatabaseSwitch, now time.Time) (state.DatabaseSwitch, error) {
 	s.attempts++
 	if s.attempts == 1 {
+		if s.commitBeforeError {
+			if _, err := s.DatabaseSwitchStore.SaveDatabaseSwitch(ctx, sw, now); err != nil {
+				return state.DatabaseSwitch{}, err
+			}
+		}
 		return state.DatabaseSwitch{}, errors.New("temporary save failure")
 	}
 	return s.DatabaseSwitchStore.SaveDatabaseSwitch(ctx, sw, now)
@@ -165,6 +171,29 @@ func TestDatabaseSwitchVerifierRetriesSaveWithoutReprobing(t *testing.T) {
 	}
 	if run := h.tick().Verification.Current; store.attempts != 2 || probes != 1 || run.Successes != 1 {
 		t.Fatalf("observation not retried: %d saves, %d probes, %+v", store.attempts, probes, run)
+	}
+}
+
+func TestDatabaseSwitchVerifierObservesCommittedSaveAfterLostReply(t *testing.T) {
+	h := checkingSwitch(t)
+	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
+	}
+	for range 3 {
+		h.tick()
+	}
+	store := &checkSaveFailure{DatabaseSwitchStore: h.store, commitBeforeError: true}
+	h.worker.Store = store
+	before := len(h.events)
+	if sw := h.tick(); sw.HealthStatus != "passed" || store.attempts != 2 {
+		t.Fatalf("expected terminal save and fenced retry: %+v, %d attempts", sw, store.attempts)
+	}
+	if events := h.events[before:]; !slices.Equal(events, []databaseswitch.Event{databaseswitch.EventCompleted}) {
+		t.Fatalf("committed verification did not emit exactly one completion: %v", events)
+	}
+	h.tick()
+	if len(h.events) != before+1 {
+		t.Fatalf("completion repeated: %v", h.events)
 	}
 }
 
@@ -313,6 +342,27 @@ func TestDatabaseSwitchHealthLateProofCannotPass(t *testing.T) {
 	}
 	if sw := h.tick(); sw.HealthStatus != "failed" || sw.FailureCode != "health_timeout" {
 		t.Fatalf("accepted expired response: %+v", sw)
+	}
+}
+
+func TestDatabaseSwitchHealthDeadlineKeepsCompletedFailure(t *testing.T) {
+	h := checkingSwitch(t)
+	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthHTTPError, Probes: []api.DatabaseSwitchProbe{{
+			Path: "/ready", Status: api.PromotionServingFailed, HTTPStatus: 503, ObservedDeploymentID: h.sw.TargetDeploymentID, CheckedAt: h.clock,
+		}}}
+	}
+	previous := h.tick().Verification.Current
+	deadline := previous.StartedAt.Add(2 * time.Minute)
+	h.clock = deadline.Add(-15 * time.Second)
+	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		h.clock = deadline
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
+	}
+	sw := h.tick()
+	run := sw.Verification.Current
+	if sw.FailureCode != "health_http_error" || run.Rounds != previous.Rounds || !slices.Equal(run.Probes, previous.Probes) {
+		t.Fatalf("deadline discarded the last completed failure: %+v", run)
 	}
 }
 

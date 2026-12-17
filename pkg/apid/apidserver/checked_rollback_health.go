@@ -123,9 +123,11 @@ func (p *rollbackHealthPool) fill(ctx context.Context, claimWork func(context.Co
 		p.workers.Go(func() {
 			defer func() { <-p.active }()
 			deadline := time.Now().Add(40 * time.Second)
-			// Leave the same margin as the worker's 40-second budget on a 45-second lease.
-			if lease := claim.LeaseUntil.Add(-5 * time.Second); lease.Before(deadline) {
-				deadline = lease
+			if !claim.CheckingProbes() {
+				// Preserve the save margin for jobs that do not renew.
+				if lease := claim.LeaseUntil.Add(-5 * time.Second); lease.Before(deadline) {
+					deadline = lease
+				}
 			}
 			work, cancel := context.WithDeadline(ctx, deadline)
 			defer cancel()
@@ -173,23 +175,64 @@ func (s *server) runRollbackHealthRound(ctx context.Context, store state.Rollbac
 	deadline := state.RollbackHealthProbeDeadline(op)
 	report := databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
 	if time.Now().Before(deadline) && (!op.Progressive || op.Routing == nil || claim.GatewayAppliedAt != nil) {
-		probeCtx, cancel := context.WithDeadline(ctx, deadline)
-		app, err := s.store.AppByID(probeCtx, op.AppID)
-		if err == nil && app.ID == op.AppID && app.AccountID == claim.AccountID {
-			if len(op.VerificationPaths) == 0 || !slices.Equal(state.RollbackHealthPaths(app), op.VerificationPaths) {
-				report.Result = databaseswitch.HealthSkipped
-			} else {
-				report = s.observeRollbackPaths(probeCtx, app, op.TargetDeploymentID, op.VerificationPaths, nil)
-			}
-		}
-		cancel()
+		report, claim.LeaseUntil = s.observeCodeRollbackHealth(ctx, store, claim, deadline)
 	}
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !claim.LeaseUntil.After(time.Now()) {
 		return
 	}
 	run := databaseswitch.AdvanceRollbackHealth(*v.Current, v.Policy, report, time.Now().UTC(), deadline)
-	saved, err := store.FinishRollbackHealth(ctx, claim, run)
+	saveCtx, cancel := context.WithDeadline(ctx, claim.LeaseUntil)
+	defer cancel()
+	saved, err := store.FinishRollbackHealth(saveCtx, claim, run)
 	s.recordRollbackHealthResult(ctx, claim, saved, err)
+}
+
+// Only the GET round renews its lease. Join the renewer before saving since
+// it can change the lease timestamp used to authorize the save.
+func (s *server) observeCodeRollbackHealth(ctx context.Context, store state.RollbackHealthStore, claim state.RollbackHealthClaim, deadline time.Time) (databaseswitch.HealthReport, time.Time) {
+	probeCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	done := make(chan struct{})
+	lease := make(chan time.Time, 1)
+	go func(c state.RollbackHealthClaim) {
+		defer func() { lease <- c.LeaseUntil }()
+		ticker := time.NewTicker(api.DatabaseSwitchCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case <-ticker.C:
+			}
+			renewCtx, stop := context.WithDeadline(ctx, c.LeaseUntil)
+			until, err := store.RenewRollbackHealthProbe(renewCtx, c)
+			stop()
+			if err != nil {
+				if ctx.Err() == nil && !errors.Is(err, state.ErrConflict) {
+					logCustomerFailure(s.log, "renew production rollback health check", err)
+				}
+				c.LeaseUntil = time.Time{}
+				cancel()
+				return
+			}
+			c.LeaseUntil = until
+		}
+	}(claim)
+
+	op := claim.Operation
+	var report databaseswitch.HealthReport
+	app, err := s.store.AppByID(probeCtx, op.AppID)
+	if err == nil && app.ID == op.AppID && app.AccountID == claim.AccountID {
+		if len(op.VerificationPaths) == 0 || !slices.Equal(state.RollbackHealthPaths(app), op.VerificationPaths) {
+			report.Result = databaseswitch.HealthSkipped
+		} else {
+			report = s.observeRollbackPaths(probeCtx, app, op.TargetDeploymentID, op.VerificationPaths, nil)
+		}
+	}
+	close(done)
+	return report, <-lease
 }
 
 func (s *server) recordRollbackHealthResult(ctx context.Context, claim state.RollbackHealthClaim, saved api.RollbackOperation, err error) {
@@ -204,12 +247,23 @@ func (s *server) recordRollbackHealthResult(ctx context.Context, claim state.Rol
 	if result.Status == "checking" || saved.LiveTraffic != nil && saved.LiveTraffic.Status == "checking" {
 		return
 	}
-	if result.Status == "passed" || result.Code == "health_http_error" || result.Code == "health_wrong_revision" || result.Code == "health_unstable" || result.Code == "health_timeout" || result.Code == "live_traffic_violated" || result.Code == "live_latency_violated" {
-		observed := *result.FinishedAt
-		if g := saved.LiveTraffic; g != nil && g.Status == "passed" {
+	healthy := saved.VerifiedProduction()
+	observed := rollbackProbeEvidenceTime(result, op.TargetDeploymentID)
+	switch {
+	case healthy:
+		if g := saved.LiveTraffic; g != nil && g.CheckedAt != nil && g.CheckedAt.Before(observed) {
 			observed = *g.CheckedAt
 		}
-		s.recordAppRollbackHealth(ctx, claim.AccountID, op.AppID, op.TargetDeploymentID, "rollback", saved.VerifiedProduction(), observed)
+	case result.Code == "live_traffic_violated" || result.Code == "live_latency_violated":
+		// These signals have their own route-attributed observations.
+		if g := saved.LiveTraffic; g != nil && g.CheckedAt != nil {
+			observed = *g.CheckedAt
+		}
+	case result.Status == "passed":
+		observed = time.Time{}
+	}
+	if !observed.IsZero() {
+		s.recordAppRollbackHealth(ctx, claim.AccountID, op.AppID, op.TargetDeploymentID, "rollback", healthy, observed)
 	}
 	if s.audit != nil {
 		s.audit.Emit(ctx, "app.rollback.health_"+result.Status, &claim.AccountID, map[string]any{

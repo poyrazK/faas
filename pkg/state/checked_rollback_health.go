@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -141,6 +142,8 @@ func (m *MemStore) startRollbackHealthLocked(r *api.RollbackOperation) {
 	m.rollbackHealthDue[r.ID] = time.Now().UTC()
 }
 
+const rollbackHealthProbeLease = 3 * api.DatabaseSwitchCheckInterval
+
 type RollbackHealthClaim struct {
 	Operation        api.RollbackOperation
 	AccountID        string
@@ -149,8 +152,16 @@ type RollbackHealthClaim struct {
 	GatewayAppliedAt *time.Time
 }
 
+// CheckingProbes identifies the renewable GET lease. Traffic and undo jobs
+// retain their longer, single-claim lease.
+func (c RollbackHealthClaim) CheckingProbes() bool {
+	v := c.Operation.Verification
+	return !c.GatewayTimeout && v != nil && v.Current != nil && v.Current.Status == "checking"
+}
+
 type RollbackHealthStore interface {
 	ClaimRollbackHealth(context.Context, int) ([]RollbackHealthClaim, error)
+	RenewRollbackHealthProbe(context.Context, RollbackHealthClaim) (time.Time, error)
 	FinishRollbackHealth(context.Context, RollbackHealthClaim, api.DatabaseSwitchVerificationRun) (api.RollbackOperation, error)
 	FinishRollbackTraffic(context.Context, RollbackHealthClaim, RollbackTrafficObservation) (api.RollbackOperation, error)
 	FinishRollbackLatencyConfirmation(context.Context, RollbackHealthClaim, RollbackTrafficObservation, error) (api.RollbackOperation, bool, error)
@@ -190,12 +201,14 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
    order by op.rollback_health_after,op.id limit $1 for update of op skip locked
   )
   update deployment_rollback_operations r
-  set rollback_health_after=clock_timestamp()+interval '45 seconds',
+  set rollback_health_after=clock_timestamp() +
+        case when not due.gateway_timeout and r.receipt#>>'{verification,current,status}'='checking'
+             then $2::integer * interval '1 second' else interval '45 seconds' end,
       receipt=case when due.routing is null then r.receipt else
         jsonb_set(r.receipt,'{verification,current,started_at}',to_jsonb(due.verification_started_at))
         || jsonb_build_object('routing',due.routing) end
   from due, apps a where r.id=due.id and a.id=r.app_id
-  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout,due.gateways_applied_at`, limit)
+  returning r.receipt,a.account_id::text,r.rollback_health_after,due.gateway_timeout,due.gateways_applied_at`, limit, int(rollbackHealthProbeLease/time.Second))
 	if err != nil {
 		return nil, err
 	}
@@ -224,11 +237,55 @@ func (m *MemStore) ClaimRollbackHealth(_ context.Context, limit int) ([]Rollback
 			continue
 		}
 		r := m.checkedRollbacks[id]
-		until := now.Add(45 * time.Second)
-		m.rollbackHealthDue[id] = until
-		out = append(out, RollbackHealthClaim{Operation: cloneRollback(r), AccountID: m.apps[r.AppID].AccountID, LeaseUntil: until})
+		claim := RollbackHealthClaim{Operation: cloneRollback(r), AccountID: m.apps[r.AppID].AccountID}
+		lease := 45 * time.Second
+		if claim.CheckingProbes() {
+			lease = rollbackHealthProbeLease
+		}
+		claim.LeaseUntil = now.Add(lease)
+		m.rollbackHealthDue[id] = claim.LeaseUntil
+		out = append(out, claim)
 	}
 	return out, nil
+}
+
+// A renewal must match the lease timestamp. A stale probe cannot revive an
+// expired claim or write over a replacement worker's observation.
+func (s *PgStore) RenewRollbackHealthProbe(ctx context.Context, c RollbackHealthClaim) (time.Time, error) {
+	var until time.Time
+	if !c.CheckingProbes() {
+		return until, ErrConflict
+	}
+	err := s.pool.QueryRow(ctx, `
+	  update deployment_rollback_operations
+	     set rollback_health_after=greatest(rollback_health_after, clock_timestamp()+$3::integer * interval '1 second')
+	   where id=$1 and status='complete' and rollback_health_after=$2
+	     and rollback_health_after>clock_timestamp() and receipt#>>'{verification,current,status}'='checking'
+	   returning rollback_health_after`, c.Operation.ID, c.LeaseUntil, int(rollbackHealthProbeLease/time.Second)).Scan(&until)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return until, ErrConflict
+	}
+	return until, err
+}
+
+func (m *MemStore) RenewRollbackHealthProbe(ctx context.Context, c RollbackHealthClaim) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return time.Time{}, err
+	}
+	id := c.Operation.ID
+	current := RollbackHealthClaim{Operation: m.checkedRollbacks[id]}
+	until := m.rollbackHealthDue[id]
+	now := time.Now().UTC()
+	if !c.CheckingProbes() || current.Operation.Status != "complete" || !current.CheckingProbes() || !until.Equal(c.LeaseUntil) || !until.After(now) {
+		return time.Time{}, ErrConflict
+	}
+	if next := now.Add(rollbackHealthProbeLease); next.After(until) {
+		until = next
+		m.rollbackHealthDue[id] = until
+	}
+	return until, nil
 }
 
 // RollbackHealthProbeDeadline caps fresh GET checks by any open traffic deadline.

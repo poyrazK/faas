@@ -17,7 +17,7 @@ func TestCheckedRollbackHealthLedger(t *testing.T) {
 		a, app, target, current := checkedRollbackFixture(t, s, false)
 		checked := s.(state.CheckedRollbackStore)
 		health := s.(state.RollbackHealthStore)
-		policy := api.DatabaseSwitchHealthPolicy{TimeoutSeconds: 120, StabilizeSeconds: 5, ConsecutiveSuccesses: 2}
+		policy := api.DatabaseSwitchHealthPolicy{TimeoutSeconds: 30, StabilizeSeconds: 5, ConsecutiveSuccesses: 2}
 		paths := []string{"/ready"}
 		attempt := state.ContextWithCheckedRollbackAttempt(ctx, strings.ReplaceAll(uuid.NewString(), "-", ""))
 		verified := state.WithRollbackHealth(attempt, policy, paths)
@@ -54,7 +54,11 @@ func TestCheckedRollbackHealthLedger(t *testing.T) {
 			}
 			return claims[0]
 		}
+		claimStarted := time.Now()
 		first := claim()
+		if !first.CheckingProbes() || first.LeaseUntil.Sub(claimStarted) >= 30*time.Second {
+			t.Fatalf("initial probe lease can outlive the verification budget: %+v", first)
+		}
 		if claims, err := health.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) > 0 {
 			t.Fatalf("claimed twice: %v %v", claims, err)
 		}
@@ -62,7 +66,14 @@ func TestCheckedRollbackHealthLedger(t *testing.T) {
 		now := time.Now().UTC()
 		fail.Status, fail.FinishedAt, fail.Code = "failed", &now, "health_http_error"
 		stale := first
-		stale.LeaseUntil = stale.LeaseUntil.Add(time.Second)
+		until, err := health.RenewRollbackHealthProbe(ctx, first)
+		if err != nil || !until.After(first.LeaseUntil) {
+			t.Fatalf("renewed lease: %v %v", until, err)
+		}
+		first.LeaseUntil = until
+		if _, err := health.RenewRollbackHealthProbe(ctx, stale); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("stale renewal %v", err)
+		}
 		if _, err := health.FinishRollbackHealth(ctx, stale, fail); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("stale lease %v", err)
 		}
