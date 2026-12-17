@@ -4484,6 +4484,423 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getAppDataAPIMCP
+      summary: Read whether MCP data tools are on
+      description: Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: MCP data tool settings without the key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: App lookup or settings storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: enableAppDataAPIMCP
+      summary: Turn MCP data tools on
+      description: |
+        Hands Gregale the Data API server key stored in the app's slot m, which
+        Gregale seals and sends MCP data tool requests with. `gregale data-api
+        configure NAME --mcp on` makes the key, stores its hash in the app's
+        settings and calls this route. An agent key needs a person's approval
+        (credentials).
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPSettingsRequest'}
+      responses:
+        '200':
+          description: MCP data tools are on
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: Validation, app lookup, sealing or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableAppDataAPIMCP
+      summary: Turn MCP data tools off
+      description: Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: MCP data tools are off
+        default:
+          description: App lookup or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/read:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: readAppDataAPIMCP
+      summary: Read data through MCP data tools
+      description: Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/write:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: writeAppDataAPIMCP
+      summary: Write data through MCP data tools
+      description: Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer to the write
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/delete:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: deleteAppDataAPIMCP
+      summary: Delete rows through MCP data tools
+      description: Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer to the delete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listAppDataAPIMCPAgents
+      summary: List per-agent MCP data scopes
+      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: The agents mode and scopes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: App lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        description: The agent's name on this Data API.
+    put:
+      operationId: putAppDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope
+      description: |
+        Adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentScopeRequest'}
+      responses:
+        '200':
+          description: The stored scope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentScope'}
+        default:
+          description: Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: deleteAppDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope
+      description: The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: The scope is gone
+        default:
+          description: Unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: setAppDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them
+      description: all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentsModeRequest'}
+      responses:
+        '200':
+          description: The new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: Validation, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/connection-budget:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: App whose managed Data API bindings select the shared database reports.
+        schema: {type: string}
+    get:
+      operationId: getAppDataAPIConnectionBudgets
+      summary: Inspect shared database budgets for Data API bindings
+      description: Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Per-database estimates and unknown coverage for this app's managed Data API bindings
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching the app's independently sampled database reports.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIConnectionBudgets'}
+        default:
+          description: Data API app lookup, permission or budget inventory failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/runtime:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getDataAPIRuntime
+      summary: Download the current Data API runtime
+      description: |
+        Returns the Data API runtime this control plane serves: its version,
+        and a gzipped tar of the runtime under one `data-api/` directory with
+        its SHA-256. `gregale data-api create` and `gregale data-api deploy`
+        deploy this archive, so an older CLI release does not redeploy an older
+        runtime. A running Data API reports the version it was built from as
+        `runtime_version` on `/healthz`; a different version is not the
+        platform's current runtime.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The current runtime
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching across control-plane releases.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIRuntime'}
+        default:
+          description: App lookup, permission or runtime failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getDataAPIStatus
+      summary: Read a Data API's platform status
+      description: |
+        Returns what the platform knows about the app's Data API without
+        waking it: the runtime version this control plane serves, whether
+        this installation accepts runtime reports, and the change hook
+        delivery the app's runtime last reported. Without runtime reports,
+        usage reports, monthly caps, keyless live reads and change hooks do
+        not reach the platform. `change_hooks` is absent until a runtime with
+        change hooks on has reported.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The Data API's status
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching; runtimes report while awake.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIStatus'}
+        default:
+          description: App lookup, permission or status read failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/contract-tasks:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: createDataAPIContractTask
+      summary: Inspect a Data API app's database contract
+      description: |
+        Runs one fixed schema inspection inside a fresh task VM from the app's
+        live deployment: `types` renders the TypeScript contract, `validators`
+        the table and RPC input validators, and `schema` the JSON contract
+        snapshot. By default the output arrives in `stdout_tail`. With
+        `output=artifact`, the receipt omits the generated output and the
+        owner can download up to 8 MiB while the task's deployment is live.
+        Belongs to the Data API, so it works without the general app-task API.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: output
+          in: query
+          description: Request a downloadable result and the larger export limit.
+          schema: {type: string, enum: [artifact]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateDataAPIContractTaskRequest'}
+      responses:
+        '202':
+          description: Contract inspection admitted and queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTaskResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/apps/{slug}/data-api/contract-tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AppTaskID'
+    get:
+      operationId: getDataAPIContractTask
+      summary: Get one Data API contract inspection
+      description: Reads the task receipt or downloads a completed artifact for the current serving deployment.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: output
+          in: query
+          description: Download the artifact from a task created with the same option.
+          schema: {type: string, enum: [artifact]}
+      responses:
+        '200':
+          description: Current or terminal contract inspection receipt, or an artifact download.
+          headers:
+            X-Gregale-Artifact-Sha256:
+              description: Hex SHA-256 of the artifact bytes, present only for downloads.
+              schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+            X-Gregale-Deployment-ID:
+              description: The serving deployment that produced the artifact, present only for downloads.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTaskResponse'}
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/apps/{slug}/data-api/usage:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Data API app whose reported usage to read.
+        schema: {type: string}
+    get:
+      operationId: getAppDataAPIUsage
+      summary: Read Data API usage
+      description: Usage that the app's Data API runtime reported, per hour or UTC day, with month-to-date totals that owner caps compare against. Counts come from the app's own runtime and are owner telemetry, not billing records. Apps created before usage reporting, or with it off, have no rows.
+      tags: [managed_postgres]
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: Lookback in whole hours or days, such as 24h, 7d or 30d (default 7d, at most 90d).
+          schema: {type: string, pattern: '^[1-9][0-9]*[hd]$'}
+        - name: granularity
+          in: query
+          required: false
+          description: Bucket size; hour covers at most 48h. Defaults to hour up to 48h, else day.
+          schema: {type: string, enum: [hour, day]}
+      responses:
+        '200':
+          description: Zero-filled usage buckets, window totals and month-to-date totals
+          headers:
+            Cache-Control: {schema: {type: string}, description: 'Always no-store: runtime reports keep arriving.'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIUsage'}
+        default:
+          description: App lookup, window validation or usage storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/postgres-bindings:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -7628,6 +8045,161 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/data-api/connection-observations:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIRuntimeConnections
+      summary: Report resident Data API pool configuration
+      description: Private runtime surface. Requires a short-lived gregale:data-api:connections workload assertion for the live instance. Owner API keys and application JWTs are not accepted. Reports are reconciled against current catalog identity and expire within 30 seconds. This does not reserve connections or establish complete demand coverage.
+      x-internal: true
+      security:
+        - dataAPIConnectionsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIRuntimeConnectionReport'}
+      responses:
+        '204': {description: Observation accepted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422':
+          description: Observation reporting is unsupported by this catalog adapter.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/usage:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIUsage
+      summary: Report Data API usage deltas
+      description: Private runtime surface. Requires a short-lived gregale:data-api:usage workload assertion from a live instance of an active app; account, app and instance come from it, never from the body. Only a production deployment reports; a stage, preview or cloned environment is refused for good with 403 workload_not_production, so its usage never counts against production's caps and its access settings never govern production's live reads. Each report id is applied once, so retried or snapshot-duplicated reports add nothing. Hours must be aligned and at most 48 hours old. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIUsageWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIUsageReport'}
+      responses:
+        '200':
+          description: Report applied, or already applied; month-to-date totals for owner caps.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIUsageReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/budget:
+    post:
+      tags: [managed_postgres]
+      operationId: admitDataAPISharedBudget
+      summary: Spend shared Data API request credit
+      description: Private runtime surface. Requires a dedicated gregale:data-api:budget workload assertion. Account and app come from the assertion. The body contains a digest of a verified subject or tenant and owner deployment policy. Admission spends one credit atomically across replicas; a lost reply may spend credit without customer SQL. No automatic replay is permitted.
+      x-internal: true
+      security:
+        - dataAPIBudgetWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, key, requests, window_seconds]
+              properties:
+                version: {type: integer, enum: [1]}
+                key: {type: string, pattern: '^[a-f0-9]{64}$'}
+                requests: {type: integer, minimum: 1, maximum: 1000000}
+                window_seconds: {type: integer, minimum: 1, maximum: 3600}
+      responses:
+        '200':
+          description: Admission decision; a refusal does not dispatch customer SQL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, retry_after_seconds]
+                properties:
+                  allowed: {type: boolean}
+                  retry_after_seconds: {type: integer, minimum: 1, maximum: 3600}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/events:
+    post:
+      tags: [managed_postgres]
+      operationId: publishDataAPIChangeEvents
+      summary: Publish recorded Data API row changes
+      description: Private runtime surface for change hooks. Requires a short-lived gregale:data-api:events workload assertion from a live instance of an active app; account and app come from it, never from the body. Only a production deployment publishes; a stage, preview or cloned environment is refused for good with 403 workload_not_production. Each event publishes as an app-scoped producer-key event under the app's own source with key data-api.change.ID, so a republished change deduplicates while its receipt is retained. Events publish in order; publication stops at the first event that may succeed later, and later events are reported as retryable without being attempted. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIEventsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIChangeEventBatch'}
+      responses:
+        '200':
+          description: Per-event outcomes in input order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIChangeEventBatchResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413':
+          description: The publication exceeds 1 MiB.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/change-status:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIChangeStatus
+      summary: Report Data API change hook delivery
+      description: Private runtime surface for change hook delivery. Requires the same gregale:data-api:events workload assertion from a live instance of an active app as publication; account and app come from it, never from the body. The report carries counts the runtime read from its change event table (waiting and rejected changes, when the oldest waiting change was recorded, the latest rejection code, whether publications keep failing) and when it last published; it never carries change data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIEventsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIChangeHookReport'}
+      responses:
+        '204': {description: The report is stored.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/embedding-status:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIEmbeddingStatus
+      summary: Report Data API embedding progress
+      description: Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIUsageWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIEmbeddingReport'}
+      responses:
+        '204': {description: The embedding report is stored.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/workflow-outcomes:
     get:
       tags: [operations]
@@ -45953,6 +46525,93 @@ components:
         last_error_code: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    DataAPIRuntime:
+      description: The Data API runtime the control plane serves.
+      type: object
+      additionalProperties: false
+      required: [version, archive_sha256, archive]
+      properties:
+        version: {type: string, pattern: '^[0-9a-f]{16}$', description: Digest of the runtime's image files; running Data APIs report it as runtime_version on /healthz.}
+        archive_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: Lowercase hex SHA-256 of the decoded archive.}
+        archive: {type: string, format: byte, maxLength: 2796204, description: 'Base64 gzipped tar of the runtime under one data-api/ directory, at most 2 MiB decoded.'}
+    DataAPIStatus:
+      description: What the platform knows about a Data API without waking it.
+      type: object
+      additionalProperties: false
+      required: [runtime_version, runtime_reports]
+      properties:
+        runtime_version: {type: string, pattern: '^[0-9a-f]{16}$', description: The runtime version this control plane serves; running Data APIs report theirs as runtime_version on /healthz.}
+        runtime_reports: {type: string, enum: [available, unavailable], description: 'unavailable when this installation accepts no runtime reports: usage reports, monthly caps, keyless live reads and change hooks then do not reach the platform.'}
+        change_hooks: {$ref: '#/components/schemas/DataAPIChangeHookStatus'}
+        embeddings: {$ref: '#/components/schemas/DataAPIEmbeddingStatus'}
+    DataAPIEmbeddingStatus:
+      description: The embedding progress the app's runtime last reported.
+      type: object
+      additionalProperties: false
+      required: [reported_at, tables]
+      properties:
+        reported_at: {type: string, format: date-time, description: When the platform received the embedding report.}
+        tables: {type: array, maxItems: 64, items: {$ref: '#/components/schemas/DataAPIEmbeddingTableReport'}}
+        last_embedded_at: {type: string, format: date-time, description: When the runtime last stored an embedding.}
+    DataAPIEmbeddingReport:
+      description: A runtime's embedding progress report, read from its embedding queue.
+      type: object
+      additionalProperties: false
+      required: [version, tables]
+      properties:
+        version: {type: integer, enum: [1]}
+        tables: {type: array, maxItems: 64, items: {$ref: '#/components/schemas/DataAPIEmbeddingTableReport'}}
+        last_embedded_at: {type: string, format: date-time}
+    DataAPIEmbeddingTableReport:
+      description: One embedded table's progress. oldest_pending_at is present exactly when rows are pending.
+      type: object
+      additionalProperties: false
+      required: [table, model, pending, failed]
+      properties:
+        table: {type: string, pattern: '^[a-z_][a-z0-9_]{0,62}$'}
+        model: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$', description: The embedding model the table uses.}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Rows waiting to be embedded.}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Rows that failed every attempt, kept until queued again in SQL.'}
+        oldest_pending_at: {type: string, format: date-time, description: When the oldest waiting row was queued.}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$', description: The code of the latest failure.}
+    DataAPIChangeHookStatus:
+      description: The change hook delivery the app's runtime last reported.
+      type: object
+      additionalProperties: false
+      required: [reported_at, pending, failed, publishing]
+      properties:
+        reported_at: {type: string, format: date-time, description: When the platform received the report.}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Recorded changes waiting to publish.}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Changes the platform rejected, kept until retried or discarded in SQL.'}
+        oldest_pending_at: {type: string, format: date-time, description: When the oldest waiting change was recorded.}
+        last_published_at: {type: string, format: date-time, description: When a runtime last published changes.}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$', description: The code of the latest rejected change.}
+        publishing: {type: string, enum: [ok, retrying], description: retrying when waiting changes are held back by publications that keep failing.}
+        last_dropped_at: {type: string, format: date-time, description: 'When capture last left a change out because the backlog was full; those changes were not recorded.'}
+    DataAPIChangeHookReport:
+      description: A runtime's change hook delivery report, read from its change event table. oldest_pending_at is present exactly when changes are pending.
+      type: object
+      additionalProperties: false
+      required: [version, pending, failed, publishing]
+      properties:
+        version: {type: integer, enum: [1]}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000}
+        oldest_pending_at: {type: string, format: date-time}
+        last_published_at: {type: string, format: date-time}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$'}
+        publishing: {type: string, enum: [ok, retrying]}
+        last_dropped_at: {type: string, format: date-time}
+    DataAPIConnectionBudgets:
+      description: Read-only planning snapshots. Not applicable means the app has no visible Data API binding.
+      type: object
+      required: [version, app, state, truncated, databases]
+      properties:
+        version: {type: integer, enum: [1]}
+        app: {type: string}
+        state: {type: string, enum: [not_applicable, unknown, within_budget, over_budget]}
+        truncated: {type: boolean}
+        databases: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ManagedPostgresConnectionBudget'}}
     ManagedPostgresConnectionBudget:
       description: Canonical pool planning, not live SQL usage or reservation. A comparison requires complete verified capacity and consumer evidence; current adapters report unknown.
       type: object
@@ -46001,6 +46660,224 @@ components:
         migration_headroom: {type: integer, format: int64, minimum: 0}
         modeled_peak_connections: {type: integer, format: int64, minimum: 0}
         runtime_observations: {$ref: '#/components/schemas/ConnectionBudgetRuntimeObservations'}
+    DataAPIRuntimeConnectionReport:
+      description: Private versioned runtime configuration report. Instance, deployment, node and database placement authority are resolved from workload identity and the catalog, never accepted from this body. observed_at bounds replay; unknown invalidates the previous observation.
+      type: object
+      additionalProperties: false
+      required: [version, binding_id, database_identity, database_generation, credential_generation, role, state, runtime_model, engine_connections, refresh_connections, observed_at]
+      properties:
+        version: {type: integer, enum: [1]}
+        binding_id: {type: string, format: uuid}
+        database_identity: {type: string, pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of backend_fingerprint, a colon and the frozen data_resource_id, from operator configuration.'}
+        database_generation: {type: integer, format: int64, minimum: 1}
+        credential_generation: {type: integer, format: int64, minimum: 1}
+        role: {type: string, minLength: 1, maxLength: 63}
+        state: {type: string, enum: [observed, unknown]}
+        runtime_model: {type: string, enum: [postgrest-14.3-pools-v1]}
+        engine_connections: {type: integer, minimum: 1, maximum: 2}
+        refresh_connections: {type: integer, minimum: 0, maximum: 1}
+        observed_at: {type: string, format: date-time}
+    DataAPIUsageCounts:
+      description: Data API usage counts. Admitted requests by access kind, gateway and engine rejections (4xx), errors (5xx), requests refused by owner caps, rows the engine reported and response bytes. Owner telemetry from the app's runtime, not billing records.
+      type: object
+      additionalProperties: false
+      required: [user_requests, anonymous_requests, server_requests, rejected_requests, error_requests, capped_requests, rows_returned, response_bytes]
+      properties:
+        user_requests: {type: integer, format: int64, minimum: 0}
+        anonymous_requests: {type: integer, format: int64, minimum: 0}
+        server_requests: {type: integer, format: int64, minimum: 0}
+        rejected_requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        capped_requests: {type: integer, format: int64, minimum: 0}
+        rows_returned: {type: integer, format: int64, minimum: 0}
+        response_bytes: {type: integer, format: int64, minimum: 0}
+    DataAPIUsageHour:
+      description: One UTC hour's usage delta in a runtime report.
+      allOf:
+        - $ref: '#/components/schemas/DataAPIUsageCounts'
+        - type: object
+          required: [hour]
+          properties:
+            hour: {type: string, format: date-time, description: UTC hour the delta belongs to; aligned to the hour.}
+    DataAPIUsageReport:
+      description: Private versioned runtime usage report. A report id names the reporting instance and process and is applied once; hours are unique.
+      type: object
+      additionalProperties: false
+      required: [version, report_id, hours]
+      properties:
+        version: {type: integer, enum: [1]}
+        report_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+        hours: {type: array, maxItems: 48, items: {$ref: '#/components/schemas/DataAPIUsageHour'}}
+        access: {$ref: '#/components/schemas/DataAPIAccessConfig'}
+    DataAPIAccessConfig:
+      description: Access settings the runtime reports for live reads, sent after start and hourly. It replaces the stored settings unless the stored ones come from a runtime process that started later; turning usage reporting off forgets them. Holds key hashes, never keys.
+      type: object
+      additionalProperties: false
+      required: [version, schemas]
+      properties:
+        version: {type: integer, enum: [1]}
+        schemas: {type: array, minItems: 1, maxItems: 8, items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}}
+        auth: {$ref: '#/components/schemas/DataAPIUserAuth'}
+        public_read: {type: array, maxItems: 64, items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$'}}
+        server_keys: {type: array, maxItems: 2, items: {$ref: '#/components/schemas/DataAPIServerKey'}}
+        allow_without_rls: {type: array, maxItems: 64, description: 'Relations signed-in users may read without row-level security; live reads apply the same exemptions.', items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$'}}
+        started_at: {type: string, format: date-time, description: 'When the reporting runtime process started. A report never replaces settings from a process that started later.'}
+    DataAPIUserAuth:
+      description: The issuer, JWKS URL and audience the Data API verifies user tokens against. Live reads verify user tokens with the same settings.
+      type: object
+      additionalProperties: false
+      required: [issuer, jwks_url, audience]
+      properties:
+        issuer: {type: string, format: uri, maxLength: 2048}
+        jwks_url: {type: string, format: uri, maxLength: 2048}
+        audience: {type: string, minLength: 1, maxLength: 256}
+    DataAPIServerKey:
+      description: One server-key rotation slot as the runtime reports it, the SHA-256 of the key and any permissions.
+      type: object
+      additionalProperties: false
+      required: [slot, sha256]
+      properties:
+        slot: {type: string, enum: [a, b]}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        permissions: {$ref: '#/components/schemas/DataAPIServerKeyPermissionSet'}
+    DataAPIServerKeyPermissionSet:
+      description: Narrows a server key. Absent fields keep full access; live reads use relations and subjects.
+      type: object
+      additionalProperties: false
+      properties:
+        access: {type: string, enum: [read, write]}
+        relations: {type: array, maxItems: 64, items: {type: string}}
+        rpcs: {type: array, maxItems: 64, items: {type: string}}
+        subjects: {type: boolean}
+    DataAPIUsageMonthToDate:
+      description: Admitted requests in the current UTC calendar month, all and anonymous, which owner caps compare against.
+      type: object
+      required: [month, requests, anonymous_requests]
+      properties:
+        month: {type: string, pattern: '^[0-9]{4}-[0-9]{2}$', description: UTC calendar month as YYYY-MM.}
+        requests: {type: integer, format: int64, minimum: 0}
+        anonymous_requests: {type: integer, format: int64, minimum: 0}
+    DataAPIUsageReportResponse:
+      description: Answer to a runtime usage report.
+      type: object
+      required: [month_to_date]
+      properties:
+        month_to_date: {$ref: '#/components/schemas/DataAPIUsageMonthToDate'}
+    DataAPIChangeEvent:
+      description: One recorded row change. The id is the change's UUID in the database; the platform derives the producer key data-api.change.ID from it.
+      type: object
+      additionalProperties: false
+      required: [id, type, data]
+      properties:
+        schema_version: {type: string, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', description: Version captured with this row change; unchanged on retry.}
+        id: {type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, maxLength: 256, pattern: '^[!-~]+\.(inserted|updated|deleted)$', description: "SCHEMA.TABLE.inserted, .updated or .deleted."}
+        time: {type: string, format: date-time, description: When the change was recorded.}
+        data: {description: "The change, at most 64 KiB of JSON."}
+    DataAPIChangeEventBatch:
+      description: A runtime's private publication of recorded changes, in recorded order.
+      type: object
+      additionalProperties: false
+      required: [version, events]
+      properties:
+        version: {type: integer, enum: [1]}
+        events: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DataAPIChangeEvent'}}
+    DataAPIChangeEventBatchResponse:
+      description: Per-event outcomes in input order, with the app source the events published under.
+      type: object
+      additionalProperties: false
+      required: [source, results]
+      properties:
+        source: {type: string, description: "The app's producer source, app.APP_UUID."}
+        results: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/PublishEventBatchResult'}}
+    DataAPIUsageBucket:
+      description: One hour or UTC day of an owner usage view.
+      allOf:
+        - $ref: '#/components/schemas/DataAPIUsageCounts'
+        - type: object
+          required: [start]
+          properties:
+            start: {type: string, format: date-time, description: Start of the bucket.}
+    CreateDataAPIContractTaskRequest:
+      description: The contract inspection to run.
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [types, validators, schema]
+          description: '`types` (TypeScript contract), `validators` (input validators) or `schema` (JSON contract snapshot).'
+    DataAPIMCPSettingsResponse:
+      description: MCP data tools settings of a Data API app.
+      type: object
+      required: [app, enabled]
+      properties:
+        app: {type: string}
+        enabled: {type: boolean}
+        subject: {type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none.}
+        read_only: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    DataAPIMCPSettingsRequest:
+      description: Turns MCP data tools on with a Data API server key, an optional JWT subject and read-only mode.
+      type: object
+      required: [key]
+      properties:
+        key: {type: string, pattern: '^gdsk_[A-Za-z0-9_-]{43}$', description: The Data API server key whose SHA-256 is in the app's slot m.}
+        subject: {type: string, maxLength: 255}
+        read_only: {type: boolean}
+    DataAPIMCPAgentScopeRequest:
+      description: One agent connection's scope on a Data API's MCP data tools. A bare name is in the API's first exposed schema and matches requests naming no schema; schema.name matches requests naming that schema.
+      type: object
+      required: [connection_id]
+      properties:
+        connection_id: {type: string, format: uuid, description: The agent's connection id from gregale mcp connection list.}
+        tables: {type: array, maxItems: 50, items: {type: string}, description: Tables and views the agent may use.}
+        functions: {type: array, maxItems: 50, items: {type: string}, description: Functions the agent may call.}
+        subject: {type: string, maxLength: 255, description: JWT subject the agent acts as; absent for the API-wide one.}
+        read_only: {type: boolean}
+    DataAPIMCPAgentScope:
+      description: A stored agent scope.
+      type: object
+      required: [name, connection_id, connection_live, tables, functions, created_at, updated_at]
+      properties:
+        name: {type: string}
+        connection_id: {type: string, format: uuid}
+        connection_live: {type: boolean, description: Whether a live connection has this id.}
+        tables: {type: array, items: {type: string}}
+        functions: {type: array, items: {type: string}}
+        subject: {type: string}
+        read_only: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DataAPIMCPAgentsResponse:
+      description: A Data API's agents mode and agent scopes.
+      type: object
+      required: [app, mode, agents]
+      properties:
+        app: {type: string}
+        mode: {type: string, enum: [all, only-listed]}
+        agents: {type: array, items: {$ref: '#/components/schemas/DataAPIMCPAgentScope'}}
+    DataAPIMCPAgentsModeRequest:
+      description: Whether unlisted agents may use the MCP data tools.
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [all, only-listed]}
+    DataAPIMCPRequest:
+      description: One MCP data tool operation forwarded to the Data API.
+      type: object
+      required: [operation]
+      properties:
+        operation: {type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes, sign_file]}
+        schema: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first.}
+        relation: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$'}
+        function: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}
+        query: {type: string, maxLength: 4096, description: 'PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000).'}
+        body: {description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. For sign_file, the optional sign options {expires_in, download}, at most 4 KiB."}
+        upsert: {type: boolean}
+        bucket: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: 'sign_file: the storage bucket name, as in storage_objects.bucket.'}
+        file: {type: string, minLength: 1, maxLength: 1024, description: 'sign_file: the stored file name, as in storage_objects.name.'}
     DataAPISignedLink:
       description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
       type: object
@@ -46008,6 +46885,28 @@ components:
       properties:
         url: {type: string, format: uri}
         expires_at: {type: string, format: date-time}
+    DataAPIMCPResponse:
+      description: The Data API's status and body for an MCP data tool operation.
+      type: object
+      required: [app, status, duration_ms]
+      properties:
+        app: {type: string}
+        status: {type: integer, description: The Data API's HTTP status.}
+        body: {description: The Data API's JSON answer; a non-JSON answer as a string.}
+        content_range: {type: string}
+        duration_ms: {type: integer, format: int64}
+    DataAPIUsage:
+      description: An app's reported Data API usage over a window, zero-filled per bucket.
+      type: object
+      required: [app, from, to, granularity, totals, month_to_date, buckets]
+      properties:
+        app: {type: string}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        granularity: {type: string, enum: [hour, day]}
+        totals: {$ref: '#/components/schemas/DataAPIUsageCounts'}
+        month_to_date: {$ref: '#/components/schemas/DataAPIUsageMonthToDate'}
+        buckets: {type: array, items: {$ref: '#/components/schemas/DataAPIUsageBucket'}}
     ConnectionBudgetRuntimeObservations:
       description: Authenticated workload reports of configured resident Data API pools, including the refresh reader. Not live SQL sessions or independent guest attestation. Parked runtimes and future wakes remain estimates; this does not verify Auth or external consumers.
       type: object
@@ -56807,6 +57706,28 @@ components:
             $ref: '#/components/schemas/WorkflowStepSpec'
         code:
           $ref: '#/components/schemas/WorkflowCodeSpec'
+    PublishEventResponse:
+      description: Durable acceptance receipt for a published internal event.
+      type: object
+      additionalProperties: false
+      required: [id, accepted_at, account_id, receipt_url]
+      properties:
+        id: {type: string}
+        client_event_id: {type: string, description: Original caller-chosen event identifier when tenant-scoped publication is used.}
+        accepted_at: {type: string, format: date-time}
+        account_id: {type: string, format: uuid}
+        receipt_url: {type: string, format: uri-reference, description: Account-authenticated relative URL for this event receipt.}
+    PublishEventBatchResult:
+      description: Durable acceptance or failure observation for one batch input position.
+      type: object
+      additionalProperties: false
+      required: [index, status, retryable]
+      properties:
+        index: {type: integer, minimum: 0, description: Zero-based input position.}
+        status: {type: string, enum: [accepted, duplicate, rejected, unknown]}
+        retryable: {type: boolean, description: Retry using exactly the original event identity and content.}
+        receipt: {$ref: '#/components/schemas/PublishEventResponse'}
+        problem: {$ref: '#/components/schemas/Problem'}
     EventExecutionLineageRetryJobControlFilters:
       description: "Exact action and original actor filters applied before control-receipt pagination."
       type: object
@@ -64060,6 +64981,7 @@ components:
             - route_monitor_incidents
             - route_health_holds
             - ai_budget_alerts
+            - negative_margin_customers
             - oom_kills
             - boot_failures
             - job_failures
@@ -64184,7 +65106,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -64295,7 +65217,7 @@ components:
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: {type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline]}
         threshold: {type: number, format: double}
         window_spec: {type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d']}

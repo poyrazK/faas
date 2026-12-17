@@ -81,3 +81,31 @@ func TestCatalogPreviewUsesFixedOperationAndSharesQueryLimit(t *testing.T) {
 		})
 	}
 }
+
+type migrationSchemaProvider struct {
+	*fakeProvider
+	resource string
+}
+
+func (p *migrationSchemaProvider) ReadMigrationSchema(_ context.Context, resource string) (ReadOnlyQueryResult, error) {
+	p.resource = resource
+	return ReadOnlyQueryResult{}, nil
+}
+
+func TestReadMigrationSchemaUsesFixedProviderAndActiveResource(t *testing.T) {
+	fixed := &migrationSchemaProvider{fakeProvider: &fakeProvider{capabilities: testCapabilities()}}
+	registry := testRegistry(t, fixed, nil)
+	backend, err := registry.Default("us-east-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := testService(t, registry, NewMemoryStore())
+	database := Database{ID: "database", State: StateReady, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
+		ProviderResourceID: "provider-database", DataResourceID: "provider-database/active-branch"}
+	if _, err := service.ReadMigrationSchema(t.Context(), database); err != nil {
+		t.Fatal(err)
+	}
+	if fixed.resource != database.DataResourceID {
+		t.Fatalf("migration schema resource = %q, want %q", fixed.resource, database.DataResourceID)
+	}
+}

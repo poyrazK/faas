@@ -10,6 +10,7 @@ import (
 
 var _ managedpostgres.DataAPICatalogPreviewer = (*Provider)(nil)
 var _ managedpostgres.SchemaReader = (*Provider)(nil)
+var _ managedpostgres.MigrationSchemaReader = (*Provider)(nil)
 
 // PreviewDataAPICatalog exposes only the fixed metadata query. It deliberately
 // does not implement ReadOnlyQuerier or enable arbitrary SQL on this backend.
@@ -19,6 +20,10 @@ func (p *Provider) PreviewDataAPICatalog(ctx context.Context, databaseID string)
 
 func (p *Provider) ReadSchema(ctx context.Context, databaseID string) (managedpostgres.ReadOnlyQueryResult, error) {
 	return p.readFixedCatalog(ctx, databaseID, api.ManagedPostgresSchemaSQL)
+}
+
+func (p *Provider) ReadMigrationSchema(ctx context.Context, databaseID string) (managedpostgres.ReadOnlyQueryResult, error) {
+	return p.readFixedCatalog(ctx, databaseID, api.ManagedPostgresMigrationSchemaSQL)
 }
 
 func (p *Provider) readFixedCatalog(ctx context.Context, databaseID, sql string) (managedpostgres.ReadOnlyQueryResult, error) {

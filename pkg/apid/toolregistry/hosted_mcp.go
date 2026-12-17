@@ -76,14 +76,10 @@ func (h *HostedMCP) Bind(w http.ResponseWriter, r *http.Request, acct state.Acco
 	if !connectionOwnerAccess(w, r, acct, h.e.store) {
 		return
 	}
-	var body struct {
-		Endpoint string   `json:"endpoint_id"`
-		Digest   string   `json:"binding_sha256"`
-		Tools    []string `json:"tools"`
-	}
+	var body api.AgentMCPOAuthBinding
 	id := r.PathValue("id")
 	if !toolgrant.ValidID(id) || !toolgrant.ValidID(acct.ID) || httpkit.DecodeJSONSized(r, &body, api.ToolOAuthConnectionIntentMaxBytes) != nil ||
-		!toolgrant.ValidID(body.Endpoint) || !toolpublication.ValidID(body.Digest) || len(body.Tools) == 0 || len(body.Tools) > api.AgentMCPToolsMax {
+		!toolgrant.ValidID(body.EndpointID) || !toolpublication.ValidID(body.BindingSHA256) || len(body.Tools) == 0 || len(body.Tools) > api.AgentMCPToolsMax {
 		api.WriteProblem(w, api.ErrValidation("Provide the connection and endpoint UUIDs, binding_sha256 and between 1 and 32 exact tool names."))
 		return
 	}
@@ -94,18 +90,18 @@ func (h *HostedMCP) Bind(w http.ResponseWriter, r *http.Request, acct state.Acco
 			return
 		}
 	}
-	ref := mcpdb.BindingParams{AccountID: uuid.MustParse(acct.ID), ConnectionID: uuid.MustParse(id), EndpointID: uuid.MustParse(body.Endpoint)}
-	if _, err := h.connection(r.Context(), ref, body.Digest); err != nil {
+	ref := mcpdb.BindingParams{AccountID: uuid.MustParse(acct.ID), ConnectionID: uuid.MustParse(id), EndpointID: uuid.MustParse(body.EndpointID)}
+	if _, err := h.connection(r.Context(), ref, body.BindingSHA256); err != nil {
 		connectionRespond(w, nil, err)
 		return
 	}
-	_, err := h.q.Bind(r.Context(), h.pool, mcpdb.BindParams{AccountID: ref.AccountID, ConnectionID: ref.ConnectionID, EndpointID: ref.EndpointID, BindingSha256: body.Digest, Tools: body.Tools})
+	_, err := h.q.Bind(r.Context(), h.pool, mcpdb.BindParams{AccountID: ref.AccountID, ConnectionID: ref.ConnectionID, EndpointID: ref.EndpointID, BindingSha256: body.BindingSHA256, Tools: body.Tools})
 	if errors.Is(err, pgx.ErrNoRows) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeValidation, "Connection already bound", "Changing the inbox or tools requires a new OAuth connection."))
 		return
 	}
 	if err == nil && h.e.opts.Audit != nil {
-		h.e.opts.Audit(r.Context(), "agent_mcp.bound", acct.ID, map[string]any{"connection_id": id, "endpoint_id": body.Endpoint})
+		h.e.opts.Audit(r.Context(), "agent_mcp.bound", acct.ID, map[string]any{"connection_id": id, "endpoint_id": body.EndpointID})
 	}
 	connectionRespond(w, body, err)
 }

@@ -229,27 +229,32 @@ func isMCPTaskOperation(operation string) bool {
 
 func (h *Handler) isMCPTaskReceipt(ctx context.Context, link state.ExecutionTaskInvocation) (bool, error) {
 	c := link.Callback
-	if c.Operation != "" {
-		return isMCPTaskOperation(c.Operation), nil
+	if isMCPTaskOperation(c.Operation) {
+		return true, nil
 	}
 	if !strings.HasPrefix(link.Ref.Name, agentmcp.Prefix) {
 		return false, nil
 	}
-	// Older invocations lack an operation. The inbox saved it when possible;
-	// otherwise use the immutable adapter definition to recognize legacy MCP.
-	if store := h.deferredStore(); store != nil {
-		r, err := store.AgentDeferredReply(ctx, c.EndpointID, c.ThreadID, c.ToolCallID)
-		if err == nil {
-			if r.CallID != c.ToolCallID || r.Grant.AccountID != link.AccountID ||
-				!r.Grant.IssuedAt.Truncate(time.Microsecond).Equal(c.IssuedAt.Truncate(time.Microsecond)) {
-				return false, state.ErrConflict
+	// Older invocations may have recorded the operation only in the inbox.
+	if c.Operation == "" {
+		if store := h.deferredStore(); store != nil {
+			r, err := store.AgentDeferredReply(ctx, c.EndpointID, c.ThreadID, c.ToolCallID)
+			switch {
+			case err == nil:
+				if r.CallID != c.ToolCallID || r.Grant.AccountID != link.AccountID ||
+					!r.Grant.IssuedAt.Truncate(time.Microsecond).Equal(c.IssuedAt.Truncate(time.Microsecond)) {
+					return false, state.ErrConflict
+				}
+				if isMCPTaskOperation(r.Operation) {
+					return true, nil
+				}
+			case !errors.Is(err, state.ErrNotFound):
+				return false, err
 			}
-			return isMCPTaskOperation(r.Operation), nil
-		}
-		if !errors.Is(err, state.ErrNotFound) {
-			return false, err
 		}
 	}
+	// Generic Run admissions can reference an MCP adapter. Check the
+	// immutable definition before granting endpoint-scoped receipt access.
 	if h.MCPConnections == nil {
 		return false, state.ErrNotFound
 	}

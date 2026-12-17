@@ -43,6 +43,12 @@ func setupArtifactStorage(t *testing.T, f *eventFixture, endpoint, thread string
 		st.app.Slug = "other-app"
 	}
 	configureStorageApproval(t, c, st)
+	if _, err := st.MemStore.CreateApp(t.Context(), st.app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.MemStore.CreateManagedRealtimeEndpointIfUnderQuota(t.Context(), ep, 10, 10); err != nil {
+		t.Fatal(err)
+	}
 	o.StorageWrites = true
 	f.h.Observations = o
 	token, code := f.issueAs(t, *c, api.CreateAgentCallbackRequest{EndpointID: endpoint, ThreadID: thread})

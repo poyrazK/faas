@@ -90,6 +90,11 @@ type SchemaReader interface {
 	ReadSchema(context.Context, string) (ReadOnlyQueryResult, error)
 }
 
+// MigrationSchemaReader reads the fixed schema and table identity catalog.
+type MigrationSchemaReader interface {
+	ReadMigrationSchema(context.Context, string) (ReadOnlyQueryResult, error)
+}
+
 func (s *Service) PreviewDataAPICatalog(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
 	return s.readFixedCatalog(ctx, database, api.DataAPICatalogPreviewSQL, func(provider Provider) fixedCatalogRead {
 		if p, ok := provider.(DataAPICatalogPreviewer); ok {
@@ -111,7 +116,12 @@ func (s *Service) ReadSchema(ctx context.Context, database Database) (ReadOnlyQu
 // ReadMigrationSchema uses the active data resource and captures the table
 // identities needed to review and subsequently guard a migration.
 func (s *Service) ReadMigrationSchema(ctx context.Context, database Database) (ReadOnlyQueryResult, error) {
-	return s.readFixedCatalog(ctx, database, api.ManagedPostgresMigrationSchemaSQL, func(Provider) fixedCatalogRead { return nil })
+	return s.readFixedCatalog(ctx, database, api.ManagedPostgresMigrationSchemaSQL, func(provider Provider) fixedCatalogRead {
+		if p, ok := provider.(MigrationSchemaReader); ok {
+			return p.ReadMigrationSchema
+		}
+		return nil
+	})
 }
 
 type fixedCatalogRead func(context.Context, string) (ReadOnlyQueryResult, error)

@@ -238,6 +238,7 @@ func exercisePostgresApproval(t *testing.T, migrationSchema func(context.Context
 		t.Fatal(got)
 	}
 	delete(args, "approval_id")
+	delete(args, "review_id")
 	args["column"] = "denied_note"
 	preview = invoke(plan, args)
 	if preview["status"] != "planned" {

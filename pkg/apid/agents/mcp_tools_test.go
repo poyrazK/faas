@@ -203,14 +203,14 @@ func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
 			}
 			if tc.changeRevision {
 				access.revision++
-				// Older invocations must recover the actual operation and
-				// issuer from the original reservation.
-				feed.link.Callback.Operation = ""
-				for _, read := range []func(context.Context, agents.CallbackCaller, string) (state.Execution, *api.Problem){
-					f.h.TaskReceipt, f.h.TaskDeliveryReceipt,
-				} {
-					if _, p := read(ctx, caller, runID); p == nil || p.Status != 404 {
-						t.Fatalf("changed issuer revision retained Run access: %v", p)
+				for _, operation := range []string{tc.operation, "gregale_task", ""} {
+					feed.link.Callback.Operation = operation
+					for _, read := range []func(context.Context, agents.CallbackCaller, string) (state.Execution, *api.Problem){
+						f.h.TaskReceipt, f.h.TaskDeliveryReceipt,
+					} {
+						if _, p := read(ctx, caller, runID); p == nil || p.Status != 404 {
+							t.Fatalf("receipt with operation %q retained access after the issuer changed: %v", operation, p)
+						}
 					}
 				}
 			}

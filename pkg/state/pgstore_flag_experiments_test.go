@@ -7,11 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/flags"
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -22,7 +26,9 @@ import (
 // "checkout" flag's "weighted" rule decision.
 type flagExperimentPgFixture struct {
 	s        *state.PgStore
+	pool     *pgxpool.Pool
 	ctx      context.Context
+	app      string
 	acct     string
 	project  string
 	env      string
@@ -52,7 +58,7 @@ func newFlagExperimentPgFixture(t *testing.T, slug string) flagExperimentPgFixtu
 	if err != nil {
 		t.Fatalf("environment: %v", err)
 	}
-	f := flagExperimentPgFixture{s: s, ctx: ctx, acct: acct, project: project.ID, env: env.ID, dep: depID}
+	f := flagExperimentPgFixture{s: s, pool: pool, ctx: ctx, app: appID, acct: acct, project: project.ID, env: env.ID, dep: depID}
 	f.tenant = func(name string) string {
 		tn, _, err := s.CreatePlatformTenant(ctx, acct, name, name, 100)
 		if err != nil {
@@ -307,5 +313,80 @@ func TestPg_FlagExperimentGuardrailCountsAndMeanValues(t *testing.T) {
 	}
 	if arms, _, err = s.FlagExperimentArms(ctx, got, 100); err != nil || !slices.Equal(arms, want) {
 		t.Fatalf("mean arms after folding = %+v, %v; want %+v", arms, err, want)
+	}
+}
+
+// ADR-20261215190241 amendment 1: issue events are folded only once their
+// customer attribution has settled, so an occurrence attributed after
+// ingestion still counts for its customer's variant, exactly once.
+func TestPg_FlagExperimentFoldsIssuesAfterAttributionSettles(t *testing.T) {
+	f := newFlagExperimentPgFixture(t, "flags-exp-issues")
+	s, ctx, acct := f.s, f.ctx, f.acct
+	a := f.tenant("a")
+	start := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Minute)
+	if _, err := s.CreateFlagExperiment(ctx, state.FlagExperiment{AccountID: acct, ProjectID: f.project, EnvironmentID: f.env,
+		Key: "checkout-issues", FlagKey: "checkout", RuleID: "weighted", Control: "legacy", MetricEvent: "order_completed",
+		MixingLift: 0.02, Weights: map[string]int{"legacy": 50, "new": 50}, CreatedBy: acct}, 2); err != nil {
+		t.Fatalf("CreateFlagExperiment: %v", err)
+	}
+	if _, err := s.StartFlagExperiment(ctx, f.env, "checkout-issues", map[string]int{"legacy": 50, "new": 50}, [2]int{}, start, 1); err != nil {
+		t.Fatalf("StartFlagExperiment: %v", err)
+	}
+	f.exposure(a, "new", start.Add(time.Minute), 200, 10)
+	running := func() state.FlagExperiment {
+		t.Helper()
+		xs, err := s.ListRunningFlagExperiments(ctx, "", 10)
+		if err != nil || len(xs) != 1 {
+			t.Fatalf("running = %+v, %v", xs, err)
+		}
+		return xs[0]
+	}
+	x := running()
+	if _, err := s.AdvanceFlagExperimentUnits(ctx, x, x.TelemetryCursor, start.Add(5*time.Minute), 1000); err != nil {
+		t.Fatalf("AdvanceFlagExperimentUnits: %v", err)
+	}
+	// An exception reported ten minutes in, with no verified customer yet.
+	at := start.Add(10 * time.Minute)
+	now := time.Now().UTC()
+	if _, err := s.RecordIssue(ctx, state.RecordIssueParams{
+		Credential:  state.IssueCredential{AccountID: acct, AppID: f.app, DeploymentID: f.dep, Environment: "application"},
+		Event:       api.IssueEvent{EventID: uuid.NewString(), OccurredAt: now, ExceptionType: "Error", SourceKind: "exception"},
+		Fingerprint: strings.Repeat("a", 64), Title: "Error", PayloadHash: strings.Repeat("b", 64), GroupingVersion: 1,
+		Limits: api.PlanPro.IssueLimits(), Now: now}); err != nil {
+		t.Fatalf("RecordIssue: %v", err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE issue_events SET received_at = $1, occurred_at = $1 WHERE app_id = $2`, at, f.app); err != nil {
+		t.Fatalf("backdate issue event: %v", err)
+	}
+	issues := func() (events, customers int64) {
+		t.Helper()
+		arms, err := s.FlagExperimentSpendArms(ctx, x.ID)
+		if err != nil {
+			t.Fatalf("FlagExperimentSpendArms: %v", err)
+		}
+		for _, arm := range arms {
+			events += arm.IssueEvents
+			customers += arm.CustomersWithIssues
+		}
+		return events, customers
+	}
+	// The AI fold passes the event's minute while its attribution is open.
+	if err := s.FoldFlagExperimentSpend(ctx, running(), at.Add(api.FlagExperimentSpendFoldLag+time.Minute)); err != nil {
+		t.Fatalf("first fold: %v", err)
+	}
+	// Issue maintenance attributes it to customer a afterwards.
+	if _, err := f.pool.Exec(ctx, `UPDATE issue_events SET verified_platform_tenant_id = $1 WHERE app_id = $2`, a, f.app); err != nil {
+		t.Fatalf("attribute issue event: %v", err)
+	}
+	if events, _ := issues(); events != 0 {
+		t.Fatalf("an issue event was folded before its attribution settled: %d events", events)
+	}
+	for _, until := range []time.Time{at.Add(api.FlagExperimentIssueFoldLag + time.Minute), at.Add(api.FlagExperimentIssueFoldLag + 10*time.Minute)} {
+		if err := s.FoldFlagExperimentSpend(ctx, running(), until); err != nil {
+			t.Fatalf("fold until %v: %v", until, err)
+		}
+	}
+	if events, customers := issues(); events != 1 || customers != 1 {
+		t.Fatalf("issues after attribution settled = %d events from %d customers, want 1 from 1", events, customers)
 	}
 }

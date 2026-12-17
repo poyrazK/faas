@@ -29,6 +29,7 @@ func TestOrdinaryMCPNamedTaskKeepsEndpointScopedReceipt(t *testing.T) {
 	f, _ := newToolFixture(t)
 	f.h.TaskToolEnabled = true
 	const name, id, thread = "mcp-ordinary", "run", "thread"
+	f.h.MCPConnections = mcpCatalog{{AccountID: callbackAccount, Name: name, Version: 1, Status: "active"}}
 	caller := keyCaller(callbackAccount)
 	caller.AppID = "app-1"
 	token, _ := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: "ep-1", ThreadID: thread})
@@ -56,7 +57,6 @@ func TestOrdinaryMCPNamedTaskKeepsEndpointScopedReceipt(t *testing.T) {
 
 	// An older ordinary task is also distinguishable by its immutable metadata.
 	feed.link.Callback.Operation = ""
-	f.h.MCPConnections = mcpCatalog{{AccountID: callbackAccount, Name: name, Version: 1, Status: "active"}}
 	if row, p := f.h.TaskReceipt(t.Context(), caller, id); p != nil || row.ID != id {
 		t.Fatalf("legacy ordinary receipt was treated as MCP: %s, %v", row.ID, p)
 	}
