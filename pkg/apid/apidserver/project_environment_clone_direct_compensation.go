@@ -48,9 +48,10 @@ func directCloneFailure(op state.ProjectEnvironmentCloneOperation, stepErr error
 	case errors.Is(stepErr, errCloneTargetDeploymentFailed):
 		return state.CloneFailureTargetDeployment
 	case errors.Is(stepErr, errCloneTargetDatabaseFailed):
-		if code := cloneDatabaseRefusalCode(stepErr); code != "" {
-			return code
-		}
+		// A refused restore keeps recording target_database_failed until
+		// every apid recognises the named refusal codes as direct failures
+		// (release N runs beside N-1; ADR-20261024224230 amendment
+		// 2026-12-16). The copy step logs the refusal's name meanwhile.
 		return state.CloneFailureTargetDatabase
 	case errors.Is(stepErr, state.ErrProjectEnvironmentCloneSourceChanged):
 		return state.CloneFailureSourceChanged

@@ -263,6 +263,9 @@ func (s *server) processProjectEnvironmentCloneLease(ctx context.Context, store 
 		}
 		lease, err = s.copyProjectEnvironmentClone(ctx, store, lease)
 		if code := directCloneFailure(lease.Operation, err, time.Now()); err != nil && code != "" {
+			if refusal := cloneDatabaseRefusalCode(err); refusal != "" {
+				s.log.Warn("project environment clone target database refused", "operation", lease.Operation.ID, "reason", refusal)
+			}
 			return failDirectProjectEnvironmentClone(ctx, store, lease, code)
 		}
 		if err != nil || lease.Operation.Status != state.CloneOperationPublishing {
