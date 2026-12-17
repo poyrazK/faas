@@ -309,13 +309,14 @@ func (r *requestTelemetryReceiver) IncrementRequestTelemetry(stream apidpb.Reque
 	// A drain ends only the wait for the next record (RecvUntilDone below);
 	// records already read are handed over, written and answered on the
 	// work context, which ends only when the gateway goes away.
-	ctx := wire.StreamWorkContext(stream.Context())
+	drained := stream.Context()
+	ctx := wire.StreamWorkContext(drained)
 	recv := make(chan *apidpb.IncrementRequestTelemetryRequest, api.RequestTelemetryReceiveGroupMax)
 	go func() {
 		defer close(recv)
 		for {
 			// io.EOF (the client half-closed) or a cancelled stream ends it.
-			req, err := wire.RecvUntilDone(stream.Context(), stream.Recv)
+			req, err := wire.RecvUntilDone(drained, stream.Recv)
 			if err != nil {
 				return
 			}
