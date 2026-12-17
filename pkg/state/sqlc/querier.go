@@ -204,6 +204,9 @@ type Querier interface {
 	AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error)
 	// ADR-20261214193800. Validate the live production endpoint and callback
 	// cutoff for both synchronous calls and resumed waiters.
+	// An accepted enqueue replays against its original binding even if the
+	// request name has since been reused. The full request hash is checked
+	// before returning the receipt. New calls and waiters still use the name.
 	AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
@@ -1725,6 +1728,9 @@ type Querier interface {
 	DeleteDeploymentAlias(ctx context.Context, db DBTX, arg DeleteDeploymentAliasParams) (int64, error)
 	DeleteDeploymentHTTPcrons(ctx context.Context, db DBTX, arg DeleteDeploymentHTTPcronsParams) error
 	DeleteDevWatchSetting(ctx context.Context, db DBTX, appID pgtype.UUID) error
+	// Remove only the provisional receipt. The poll may also have exhausted
+	// earlier messages or expired a work lane. Those changes must commit.
+	DeleteEmptyAgentPoolClaim(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error)
 	DeleteEnvBatchVariable(ctx context.Context, db DBTX, arg DeleteEnvBatchVariableParams) error
 	DeleteEnvironmentExternalFieldOwner(ctx context.Context, db DBTX, arg DeleteEnvironmentExternalFieldOwnerParams) (int64, error)
 	DeleteEnvironmentGitOpsOverride(ctx context.Context, db DBTX, arg DeleteEnvironmentGitOpsOverrideParams) (int64, error)

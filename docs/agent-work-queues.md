@@ -457,10 +457,13 @@ consumes a worker-pool attempt.
   seconds. No model polling is needed. A claim handles one job. Make a new
   claim to get the next one.
 - After a queue rename, use the new name to settle existing claims, read
-  results and start new dependency file imports. Retry an accepted import
-  with its original arguments. The binding ID stays the same. If the old
-  name disappears or points to another binding, parked claims and result
-  waits receive an unavailable response. Start a new call with the new name.
+  results and start new dependency file imports. A live hosted lease still
+  counts against the original queue’s concurrency limit, even for an older
+  message addressed only by name. To recover an accepted enqueue or import,
+  retry with the original call ID and arguments, including the old name.
+  The original binding must still be enabled. If the old name disappears
+  or points to another binding, parked claims and result waits receive an
+  unavailable response. Start a new call with the new name.
 - Visibility defaults to 30 seconds. Only the claiming thread can extend,
   complete or retry its live claim. If the worker stops, native queue
   recovery can redeliver the job under a new claim ID. Delivery is at least

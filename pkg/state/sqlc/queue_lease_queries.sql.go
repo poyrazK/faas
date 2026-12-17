@@ -546,7 +546,9 @@ SELECT count(*) FILTER (WHERE i.state='pending')::bigint AS pending,
 FROM production_invocation_work i
 WHERE i.app_id=$1::uuid AND i.account_id=$2::uuid AND i.source='queue'
  AND i.state IN ('pending','dispatching','dead_letter')
- AND (i.queue_binding_id=$3::uuid OR (i.queue_binding_id IS NULL AND i.queue_name=$4::text))
+ AND (i.queue_binding_id=$3::uuid OR (i.queue_binding_id IS NULL AND coalesce(
+     CASE WHEN i.state='dispatching' THEN agent_legacy_lease_binding(i.id,i.attempts,i.replay_generation) END
+       =$3::uuid, i.queue_name=$4::text)))
 `
 
 type AgentQueueDepthParams struct {
@@ -581,41 +583,53 @@ func (q *Queries) AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDe
 }
 
 const agentQueueRoute = `-- name: AgentQueueRoute :one
-SELECT r.app_id,r.org_id,b.id AS binding_id,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy
+SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
+       (prior.id IS NOT NULL)::boolean AS enqueue_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
+ LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=$1
+   AND prior.tool_call_id=$2::text AND prior.operation='enqueue' AND prior.receipt IS NOT NULL
+   AND prior.account_id=r.account_id AND prior.app_id=r.app_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
-WHERE r.account_id=$1 AND r.endpoint_id=$2
- AND b.queue_name=$3 AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
+WHERE r.account_id=$3 AND r.endpoint_id=$4
+ AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=$5))
+ AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
-   AND c.thread_id=$4 AND c.revoked_at>=$5::timestamptz)
+   AND c.thread_id=$1 AND c.revoked_at>=$6::timestamptz)
 ORDER BY b.created_at,b.id LIMIT 1
 `
 
 type AgentQueueRouteParams struct {
-	AccountID  pgtype.UUID
-	EndpointID pgtype.UUID
-	QueueName  string
-	ThreadID   string
-	IssuedAt   pgtype.Timestamptz
+	ThreadID      string
+	EnqueueCallID pgtype.Text
+	AccountID     pgtype.UUID
+	EndpointID    pgtype.UUID
+	QueueName     string
+	IssuedAt      pgtype.Timestamptz
 }
 
 type AgentQueueRouteRow struct {
 	AppID          pgtype.UUID
 	OrgID          pgtype.UUID
 	BindingID      pgtype.UUID
+	QueueName      string
 	MaxConcurrency int32
 	RetryPolicy    []byte
 	AppRetryPolicy []byte
+	EnqueueReplay  bool
 }
 
 // ADR-20261214193800. Validate the live production endpoint and callback
 // cutoff for both synchronous calls and resumed waiters.
+// An accepted enqueue replays against its original binding even if the
+// request name has since been reused. The full request hash is checked
+// before returning the receipt. New calls and waiters still use the name.
 func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error) {
 	row := db.QueryRow(ctx, agentQueueRoute,
+		arg.ThreadID,
+		arg.EnqueueCallID,
 		arg.AccountID,
 		arg.EndpointID,
 		arg.QueueName,
-		arg.ThreadID,
 		arg.IssuedAt,
 	)
 	var i AgentQueueRouteRow
@@ -623,9 +637,11 @@ func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRo
 		&i.AppID,
 		&i.OrgID,
 		&i.BindingID,
+		&i.QueueName,
 		&i.MaxConcurrency,
 		&i.RetryPolicy,
 		&i.AppRetryPolicy,
+		&i.EnqueueReplay,
 	)
 	return i, err
 }
@@ -1394,6 +1410,21 @@ func (q *Queries) ClaimDueAgentPools(ctx context.Context, db DBTX, batchSize int
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteEmptyAgentPoolClaim = `-- name: DeleteEmptyAgentPoolClaim :execrows
+DELETE FROM agent_queue_calls WHERE id=$1 AND operation='claim_work'
+ AND receipt IS NULL AND lease_fingerprint IS NULL AND wait_until IS NULL
+`
+
+// Remove only the provisional receipt. The poll may also have exhausted
+// earlier messages or expired a work lane. Those changes must commit.
+func (q *Queries) DeleteEmptyAgentPoolClaim(ctx context.Context, db DBTX, id pgtype.UUID) (int64, error) {
+	result, err := db.Exec(ctx, deleteEmptyAgentPoolClaim, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteQueueLeaseReceipt = `-- name: DeleteQueueLeaseReceipt :exec
@@ -2407,7 +2438,9 @@ SELECT count(*)::bigint FROM invocations i
 WHERE i.app_id=$1::uuid AND i.source='queue' AND i.environment_id IS NULL
     AND i.state='dispatching' AND i.lease_expires_at>clock_timestamp()
     AND (i.queue_binding_id=$2::uuid
-        OR (i.queue_binding_id IS NULL AND i.queue_name=$3::text))
+        OR (i.queue_binding_id IS NULL AND coalesce(
+            agent_legacy_lease_binding(i.id,i.attempts,i.replay_generation)=$2::uuid,
+            i.queue_name=$3::text)))
 `
 
 type QueueLeaseActiveCountParams struct {
@@ -2459,6 +2492,18 @@ WITH due AS NOT MATERIALIZED (
     SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM due w WHERE w.queue_binding_id=$4::uuid
       AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
           WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+      -- Skip saturated groups before LIMIT so a page of different keys
+      -- in one group cannot hide unrelated work. Mirror lockFairnessClaimTx
+      -- across both sources. The locked check still decides admission.
+      AND (coalesce(w.work_fairness_limit,0)=0 OR
+          (SELECT count(*) FROM invocations f
+           WHERE f.app_id=w.app_id AND f.work_policy_name=w.work_policy_name
+             AND f.work_fairness_digest=w.work_fairness_digest AND f.state='dispatching'
+             AND f.lease_expires_at>statement_timestamp()) +
+          (SELECT count(*) FROM trigger_records tr JOIN triggers t ON t.id=tr.trigger_id
+           WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
+             AND tr.work_fairness_digest=w.work_fairness_digest AND tr.state='claimed'
+             AND tr.claim_expires_at>statement_timestamp()) < w.work_fairness_limit)
       -- Only the lane head can be claimed, even when an older row is
       -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
       AND (w.work_policy_name IS NULL OR NOT EXISTS (

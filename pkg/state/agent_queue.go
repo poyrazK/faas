@@ -144,8 +144,14 @@ func agentQueueTime(t time.Time) pgtype.Timestamptz {
 }
 
 func agentQueueRoute(ctx context.Context, db sqlc.DBTX, in AgentQueueRequest) (sqlc.AgentQueueRouteRow, error) {
+	var enqueueCall pgtype.Text
+	switch in.Operation {
+	case AgentEnqueue, AgentEnqueueBatch, AgentEnqueueAfter:
+		enqueueCall = pgtype.Text{String: in.CallID, Valid: true}
+	}
 	row, err := sqlc.New().AgentQueueRoute(ctx, db, sqlc.AgentQueueRouteParams{
-		AccountID: mustPgUUID(in.AccountID), EndpointID: mustPgUUID(in.EndpointID), QueueName: in.Queue,
+		EnqueueCallID: enqueueCall,
+		AccountID:     mustPgUUID(in.AccountID), EndpointID: mustPgUUID(in.EndpointID), QueueName: in.Queue,
 		ThreadID: in.ThreadID, IssuedAt: agentQueueTime(in.IssuedAt)})
 	return row, mapErr(err)
 }
@@ -226,7 +232,7 @@ func (s *PgStore) AgentQueue(ctx context.Context, in AgentQueueRequest) (AgentQu
 			return err
 		}
 		binding, err := q.QueueLeaseLockBinding(ctx, tx, sqlc.QueueLeaseLockBindingParams{
-			AccountID: mustPgUUID(in.AccountID), AppID: route.AppID, QueueName: in.Queue})
+			AccountID: mustPgUUID(in.AccountID), AppID: route.AppID, QueueName: route.QueueName})
 		if err != nil {
 			return mapErr(err)
 		}
@@ -282,6 +288,12 @@ func (s *PgStore) prepareAgentEnqueue(ctx context.Context, in AgentQueueRequest)
 	r, err := agentQueueRoute(ctx, s.pool, in)
 	if err != nil {
 		return Invocation{}, err
+	}
+	// A committed submission needs no new release resolution. Keep the
+	// original request untouched for the receipt hash. Under the account
+	// lock, only a matching receipt can succeed without a prepared job.
+	if r.EnqueueReplay {
+		return Invocation{}, nil
 	}
 	headers, err := api.WithAsyncHop(nil, api.NextAsyncHop(""))
 	if err != nil {
@@ -403,7 +415,7 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return out, err
-	case in.ResumeID != "":
+	case in.ResumeID != "" || r.EnqueueReplay:
 		return out, ErrNotFound
 	default:
 		if canonicalErr != nil {
@@ -529,6 +541,18 @@ func agentQueueDeadline(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, no
 }
 
 func (s *PgStore) saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc.AgentQueueCall, out AgentQueueResult, fingerprint []byte, now time.Time) error {
+	// Internal pool polls have no caller waiting for an empty receipt.
+	// Keep the queue maintenance that ran while looking for work.
+	if out.Status == "empty" && call.ToolCallID == poolAssignmentCall && strings.HasPrefix(call.ThreadID, poolThreadPrefix) {
+		n, err := sqlc.New().DeleteEmptyAgentPoolClaim(ctx, tx, call.ID)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return ErrConflict
+		}
+		return nil
+	}
 	p := sqlc.SaveAgentQueueResultParams{ID: call.ID, LeaseFingerprint: fingerprint}
 	if out.Status == "waiting" {
 		p.NextAttemptAt = agentQueueTime(minQueueTime(now.Add(3*time.Second), call.WaitUntil.Time))

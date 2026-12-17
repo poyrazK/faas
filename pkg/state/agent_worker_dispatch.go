@@ -83,8 +83,6 @@ func (s *PgStore) FillAgentPool(ctx context.Context, t AgentPoolTicket, limit in
 	return n, nil
 }
 
-var errPoolIdle = errors.New("no due job or available lease")
-
 func (s *PgStore) assignAgentWorkers(ctx context.Context, tx pgx.Tx, p sqlc.AgentWorkerPool, want int32) (int32, error) {
 	q := sqlc.New()
 	acct, err := queuePolicyAccountDB(ctx, tx, p.AccountID.String(), p.AppID.String(), true)
@@ -113,24 +111,32 @@ func (s *PgStore) assignAgentWorkers(ctx context.Context, tx pgx.Tx, p sqlc.Agen
 		worker := AgentQueueRequest{AccountID: p.AccountID.String(), EndpointID: p.WorkerEndpoint.String(),
 			ThreadID: poolThreadPrefix + uuid.NewString(), IssuedAt: clock.Time.UTC(), CallID: poolAssignmentCall,
 			Operation: AgentClaimWork, Queue: p.QueueName, Visibility: p.VisibilitySeconds}
-		// A savepoint discards empty poll receipts and rolls back an oversized
-		// native payload without losing earlier admissions in the same batch.
+		// Commit empty polls so dead letters and lane expiries persist.
+		// A failed admission still rolls back only this worker's savepoint.
+		idle := false
 		err = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 			job, err := s.agentQueueWrite(ctx, sp, worker, r, acct, Invocation{})
 			if err != nil {
 				return err
 			}
+			if job.Status == "empty" {
+				idle = true
+				return nil
+			}
 			if job.Status != "claimed" {
-				return errPoolIdle
+				return ErrConflict
 			}
 			return q.InsertAgentPoolWorker(ctx, sp, sqlc.InsertAgentPoolWorkerParams{
 				PoolID: p.ID, ClaimID: mustPgUUID(job.ClaimID), MessageID: mustPgUUID(job.MessageID)})
 		})
-		if errors.Is(err, errPoolIdle) || errors.Is(err, ErrQuotaExceeded) || errors.Is(err, ErrAgentQueuePayload) {
+		if errors.Is(err, ErrQuotaExceeded) || errors.Is(err, ErrAgentQueuePayload) {
 			return n, nil
 		}
 		if err != nil {
 			return 0, err
+		}
+		if idle {
+			return n, nil
 		}
 	}
 	return want, nil
