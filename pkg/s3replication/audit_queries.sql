@@ -523,6 +523,12 @@ CROSS JOIN LATERAL (
 ) q
 WHERE p.id=sqlc.arg(policy_id)::text::uuid;
 
+-- name: ListReplicaReadinessOpenChecksums :many
+SELECT DISTINCT object_key
+FROM object_replication_integrity_findings
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=ANY(sqlc.arg(object_keys)::text[])
+  AND state IN ('awaiting_repair','queued','blocked');
+
 -- name: ReadCompletedReplicationSourceAudit :one
 SELECT * FROM object_replication_source_audits
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND completed_at IS NOT NULL

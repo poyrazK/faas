@@ -296,6 +296,12 @@ SET scrub_id=due.scrub_id,
 FROM due WHERE s.policy_id=due.policy_id
 RETURNING s.*;
 
+-- name: RenewReplicationRepairPreviewSchedule :execrows
+UPDATE object_replication_repair_preview_schedules
+SET lease_until=clock_timestamp()+make_interval(secs=>sqlc.arg(lease_seconds)::int)
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND lease_token=sqlc.arg(token)::text::uuid
+  AND lease_until>clock_timestamp();
+
 -- name: FinishReplicationRepairPreviewSchedule :one
 UPDATE object_replication_repair_preview_schedules
 SET cursor=sqlc.arg(cursor)::text,outcomes=sqlc.arg(outcomes)::jsonb,
@@ -350,6 +356,12 @@ SET scrub_id=due.scrub_id,
     lease_token=sqlc.arg(token)::text::uuid,lease_until=now()+make_interval(secs=>sqlc.arg(lease_seconds)::int)
 FROM due WHERE s.policy_id=due.policy_id
 RETURNING s.*;
+
+-- name: RenewReplicationAutoRepairSchedule :execrows
+UPDATE object_replication_auto_repair_schedules
+SET lease_until=clock_timestamp()+make_interval(secs=>sqlc.arg(lease_seconds)::int)
+WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND lease_token=sqlc.arg(token)::text::uuid
+  AND lease_until>clock_timestamp();
 
 -- name: FinishReplicationAutoRepairSchedule :one
 UPDATE object_replication_auto_repair_schedules s

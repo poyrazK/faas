@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -147,4 +148,31 @@ func TestCorruptionRepairBatchBudgetAndReplay(t *testing.T) {
 			t.Errorf("accepted cursor outside this scrub: %+v", bad)
 		}
 	}
+}
+
+func TestScheduledCorruptionRepairLeaseRenewsUntilOwnershipLost(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		finished := make(chan error, 1)
+		renewed := 0
+		go func() {
+			finished <- renewScheduledCorruptionRepairLease(ctx, func(context.Context) (int64, error) {
+				renewed++
+				if renewed > 1 {
+					return 0, nil
+				}
+				return 1, nil
+			})
+		}()
+		synctest.Wait()
+		time.Sleep(multipartLeaseDuration / 2)
+		synctest.Wait()
+		if renewed != 1 {
+			t.Fatalf("expected a renewal before the initial lease expired, got %d", renewed)
+		}
+		if err := <-finished; !errors.Is(err, ErrLeaseLost) {
+			t.Fatalf("heartbeat must stop when ownership is lost: %v", err)
+		}
+	})
 }

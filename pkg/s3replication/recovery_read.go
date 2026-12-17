@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
-	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
 )
 
 const MaxReplicaRecoveryReceiptAge = 15 * time.Minute
@@ -77,6 +76,9 @@ func (r ReplicaReadinessRunner) IssueRecoveryReads(ctx context.Context, req Repl
 		snapshot.Prefix != req.Receipt.Prefix || !snapshot.TargetConfigured {
 		return ReplicaRecoveryReadReport{}, errors.New("drill receipt does not match the current replica placement")
 	}
+	if snapshot.Integrity == nil {
+		return ReplicaRecoveryReadReport{}, errors.New("recovery requires SELECT access to object_replication_integrity_findings")
+	}
 	if err := validateRecoverySelection(req, snapshot.Prefix, heads); err != nil {
 		return ReplicaRecoveryReadReport{}, err
 	}
@@ -89,7 +91,7 @@ func (r ReplicaReadinessRunner) IssueRecoveryReads(ctx context.Context, req Repl
 	}
 	remaining := req.MaxReadBytes
 	for _, key := range req.Keys {
-		sample := r.verifyReplicaRead(ctx, target, heads[key], true, &remaining)
+		sample := r.verifyReplicaRead(ctx, target, heads[key].ListReplicationScrubHeadsRow, true, &remaining)
 		if sample.Outcome != "verified" {
 			return ReplicaRecoveryReadReport{}, fmt.Errorf("recovery verification for %q failed: %s", key, sample.Outcome)
 		}
@@ -127,7 +129,7 @@ func (r ReplicaReadinessRunner) IssueRecoveryReads(ctx context.Context, req Repl
 	return report, nil
 }
 
-func validateRecoverySelection(req ReplicaRecoveryReadRequest, prefix string, heads map[string]workdb.ListReplicationScrubHeadsRow) error {
+func validateRecoverySelection(req ReplicaRecoveryReadRequest, prefix string, heads map[string]replicaReadinessHead) error {
 	samples := make(map[string]ReplicaReadinessSample, len(req.Receipt.Samples))
 	for _, sample := range req.Receipt.Samples {
 		if _, present := samples[sample.Key]; present || !validKey(sample.Key) {
@@ -138,8 +140,11 @@ func validateRecoverySelection(req ReplicaRecoveryReadRequest, prefix string, he
 	reserved := int64(0)
 	for _, key := range req.Keys {
 		head, found := heads[key]
+		if head.openChecksumFinding {
+			return fmt.Errorf("recovery for %q is blocked by an open checksum finding", key)
+		}
 		sample := samples[key]
-		if !found || !strings.HasPrefix(key, prefix) || !hasScrubProof(head) ||
+		if !found || !strings.HasPrefix(key, prefix) || !hasScrubProof(head.ListReplicationScrubHeadsRow) ||
 			sample.Outcome != "verified" || sample.SourceVersionID != head.SourceVersionID ||
 			sample.TargetVersionID != head.TargetVersionID || sample.CurrentTargetVersion != head.TargetVersionID ||
 			sample.SizeBytes != head.SizeBytes || sample.BytesRead != head.SizeBytes ||

@@ -586,6 +586,38 @@ func (q *Queries) ListRepairedReplicationIntegrityFindings(ctx context.Context, 
 	return items, nil
 }
 
+const listReplicaReadinessOpenChecksums = `-- name: ListReplicaReadinessOpenChecksums :many
+SELECT DISTINCT object_key
+FROM object_replication_integrity_findings
+WHERE policy_id=$1::text::uuid AND object_key=ANY($2::text[])
+  AND state IN ('awaiting_repair','queued','blocked')
+`
+
+type ListReplicaReadinessOpenChecksumsParams struct {
+	PolicyID   string
+	ObjectKeys []string
+}
+
+func (q *Queries) ListReplicaReadinessOpenChecksums(ctx context.Context, db DBTX, arg ListReplicaReadinessOpenChecksumsParams) ([]string, error) {
+	rows, err := db.Query(ctx, listReplicaReadinessOpenChecksums, arg.PolicyID, arg.ObjectKeys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listReplicationAuditFindings = `-- name: ListReplicationAuditFindings :many
 SELECT object_key,code,expected_version_id::text AS expected_version_id,
        expected_delete_marker,observed_version_id,observed_delete_marker

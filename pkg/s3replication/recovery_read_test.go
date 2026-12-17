@@ -103,3 +103,40 @@ func TestRecoveryReadRechecksReceiptSelectionsOnTargetOnly(t *testing.T) {
 		t.Fatalf("competing same-ETag version escaped the check: %v, %d signed requests", err, len(client.requests))
 	}
 }
+
+func TestRecoveryReadRejectsOpenChecksumFindingBeforeReading(t *testing.T) {
+	store, f, placement, finding, damaged := prepareCorruptionRepair(t)
+	ctx := t.Context()
+	f.mu.Lock()
+	f.buckets[f.policy.TargetBucket][finding.Key][0].data = []byte(corruptionRepairPayload)
+	f.mu.Unlock()
+	client := &recoveryReadTestClient{readinessTargetClient: &readinessTargetClient{objectClient: f, target: f.policy.TargetBucket}}
+	placement.Client = client
+	runner := ReplicaReadinessRunner{Store: store, Placement: placement}
+	readiness := ReplicaReadinessRequest{
+		PolicyID: finding.PolicyID, Keys: []string{finding.Key},
+		MaxBytes: DefaultScrubReadBudget, MaxAuditAge: DefaultReplicaAuditMaxAge,
+	}
+	// Model a passing receipt generated before the mismatch was recorded.
+	mustExec(t, store.Pool, "UPDATE object_replication_scrub_findings SET code='unverified' WHERE scrub_id=$1", finding.ScrubID)
+	earlier, err := runner.Run(ctx, readiness)
+	if err != nil || earlier.DrillState != "passed" || len(client.readKeys) != 1 {
+		t.Fatalf("expected a passing drill before the checksum finding: %+v, %v", earlier, err)
+	}
+	mustExec(t, store.Pool, "UPDATE object_replication_scrub_findings SET code='checksum_mismatch' WHERE scrub_id=$1", finding.ScrubID)
+
+	blocked, err := runner.Run(ctx, readiness)
+	if err != nil || blocked.DrillState != "failed" || len(blocked.Samples) != 1 ||
+		blocked.Samples[0].Outcome != replicaOpenChecksumFinding || blocked.Samples[0].TargetVersionID != damaged.ID ||
+		blocked.Samples[0].BytesRead != 0 || len(client.readKeys) != 1 {
+		t.Fatalf("readiness should identify the blocked version without reading it: %+v, %v", blocked, err)
+	}
+	_, err = runner.IssueRecoveryReads(ctx, ReplicaRecoveryReadRequest{
+		PolicyID: finding.PolicyID, Keys: readiness.Keys, MaxReadBytes: readiness.MaxBytes,
+		ExpiresIn: DefaultReplicaRecoveryExpirySeconds, Receipt: earlier,
+	})
+	if err == nil || !strings.Contains(err.Error(), "open checksum finding") ||
+		len(client.readKeys) != 1 || len(client.requests) != 0 {
+		t.Fatalf("the prior passing receipt should fail before another read or any signing: %v", err)
+	}
+}

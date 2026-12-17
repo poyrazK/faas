@@ -1128,6 +1128,48 @@ func (q *Queries) RecordAutomaticReplicationRepairAdmission(ctx context.Context,
 	return result.RowsAffected(), nil
 }
 
+const renewReplicationAutoRepairSchedule = `-- name: RenewReplicationAutoRepairSchedule :execrows
+UPDATE object_replication_auto_repair_schedules
+SET lease_until=clock_timestamp()+make_interval(secs=>$1::int)
+WHERE policy_id=$2::text::uuid AND lease_token=$3::text::uuid
+  AND lease_until>clock_timestamp()
+`
+
+type RenewReplicationAutoRepairScheduleParams struct {
+	LeaseSeconds int32
+	PolicyID     string
+	Token        string
+}
+
+func (q *Queries) RenewReplicationAutoRepairSchedule(ctx context.Context, db DBTX, arg RenewReplicationAutoRepairScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, renewReplicationAutoRepairSchedule, arg.LeaseSeconds, arg.PolicyID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewReplicationRepairPreviewSchedule = `-- name: RenewReplicationRepairPreviewSchedule :execrows
+UPDATE object_replication_repair_preview_schedules
+SET lease_until=clock_timestamp()+make_interval(secs=>$1::int)
+WHERE policy_id=$2::text::uuid AND lease_token=$3::text::uuid
+  AND lease_until>clock_timestamp()
+`
+
+type RenewReplicationRepairPreviewScheduleParams struct {
+	LeaseSeconds int32
+	PolicyID     string
+	Token        string
+}
+
+func (q *Queries) RenewReplicationRepairPreviewSchedule(ctx context.Context, db DBTX, arg RenewReplicationRepairPreviewScheduleParams) (int64, error) {
+	result, err := db.Exec(ctx, renewReplicationRepairPreviewSchedule, arg.LeaseSeconds, arg.PolicyID, arg.Token)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const replaceRepairedReplicationHead = `-- name: ReplaceRepairedReplicationHead :execrows
 UPDATE object_replication_heads h SET target_version_id=$1::text::uuid,target_etag=$2::text
 FROM object_replication_repairs r

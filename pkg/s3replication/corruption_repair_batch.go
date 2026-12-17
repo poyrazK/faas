@@ -78,15 +78,51 @@ func scheduledCorruptionRepairTimeout() time.Duration {
 	return multipartDeadline + replicaReadTimeout(MaxPilotObjectBytes) + 2*corruptionRepairControlTimeout
 }
 
-func scheduledCorruptionRepairLeaseSeconds() int32 {
-	return int32((scheduledCorruptionRepairTimeout() + multipartLeaseDuration - multipartDeadline) / time.Second)
-}
+const scheduledCorruptionRepairLeaseSeconds = int32(multipartLeaseDuration / time.Second)
 
-func (r RepairRunner) planScheduledCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string) (CorruptionRepairBatchResult, error) {
+func (r RepairRunner) planScheduledCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string,
+	renew func(context.Context) (int64, error),
+) (CorruptionRepairBatchResult, error) {
 	startUntil := time.Now().Add(multipartDeadline)
 	batchCtx, cancel := context.WithTimeout(ctx, scheduledCorruptionRepairTimeout())
 	defer cancel()
-	return r.planCorruptionBatch(batchCtx, req, apply, autoToken, startUntil)
+	renewal := make(chan error, 1)
+	go func() {
+		err := renewScheduledCorruptionRepairLease(batchCtx, renew)
+		if err != nil {
+			cancel()
+		}
+		renewal <- err
+	}()
+	result, err := r.planCorruptionBatch(batchCtx, req, apply, autoToken, startUntil)
+	cancel()
+	return result, errors.Join(err, <-renewal)
+}
+
+// The schedule lease is renewed during long reads. After a worker exits,
+// takeover still waits at most one lease period after its last renewal.
+func renewScheduledCorruptionRepairLease(ctx context.Context, renew func(context.Context) (int64, error)) error {
+	ticker := time.NewTicker(multipartLeaseDuration / 2)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			renewCtx, stop := context.WithTimeout(ctx, transferPreflightTimeout)
+			rows, err := renew(renewCtx)
+			stop()
+			if ctx.Err() != nil {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("renew scheduled corruption repair lease: %w", err)
+			}
+			if rows == 0 {
+				return ErrLeaseLost
+			}
+		}
+	}
 }
 
 func (r RepairRunner) planCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string, startUntil time.Time) (CorruptionRepairBatchResult, error) {

@@ -236,9 +236,10 @@ func TestCorruptionRepairAdmissionAllowsPacedSourceRead(t *testing.T) {
 			return
 		}
 		var leaseSeconds float64
-		if err := store.Pool.QueryRow(readCtx, leaseQuery, req.PolicyID).Scan(&leaseSeconds); err != nil ||
-			time.Duration(leaseSeconds)*time.Second <= time.Until(deadline) {
-			t.Fatalf("scheduled lease must cover the source read and checkpoint: %fs, %v", leaseSeconds, err)
+		err := store.Pool.QueryRow(readCtx, leaseQuery, req.PolicyID).Scan(&leaseSeconds)
+		lease := time.Duration(leaseSeconds * float64(time.Second))
+		if err != nil || lease <= multipartLeaseDuration-time.Minute || lease > multipartLeaseDuration {
+			t.Fatalf("scheduled reads must start with a short renewable lease: %s, %v", lease, err)
 		}
 	}}}
 	if result, err := runner.PlanCorruption(ctx, req, false); err != nil || result.State != "eligible" {

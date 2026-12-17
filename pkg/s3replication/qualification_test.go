@@ -27,6 +27,7 @@ type qualificationFixture struct {
 	delayTargetReceiptFor string
 	rejectTargetWrites    bool
 	targetMultipartOnly   bool
+	sourceWithoutChecksum bool
 }
 
 type qualificationPut struct {
@@ -408,12 +409,14 @@ func (f *qualificationFixture) ListObjectBuckets(ctx context.Context, app string
 			catalog.Items[i].SignedPutChecksumSHA256 = !f.targetMultipartOnly
 		}
 	}
+	source := api.ObjectBucket{
+		ID: f.policy.SourceBucket, State: "ready", SignedPutChecksumSHA256: !f.sourceWithoutChecksum,
+	}
 	if f.sourceMultipart != nil {
 		catalog.MaxSinglePutBytes = api.MaxObjectProxiedRequestBytes
-		catalog.Items = append(catalog.Items, api.ObjectBucket{
-			ID: f.policy.SourceBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true,
-		})
+		source.ConditionalMultipart, source.MultipartChecksumSHA256 = true, true
 	}
+	catalog.Items = append(catalog.Items, source)
 	return catalog, err
 }
 
@@ -586,9 +589,6 @@ func (f shortMultipartPartsCatalog) ListObjectBuckets(ctx context.Context, app s
 	catalog, err := f.qualificationFixture.ListObjectBuckets(ctx, app)
 	catalog.MaxSinglePutBytes = api.MaxObjectProxiedRequestBytes
 	catalog.MaxPartBytes = api.MinMultipartPartBytes - (1 << 20)
-	catalog.Items = append(catalog.Items, api.ObjectBucket{
-		ID: f.policy.SourceBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true,
-	})
 	return catalog, err
 }
 
@@ -607,5 +607,22 @@ func TestQualificationRejectsImpossiblePartLayout(t *testing.T) {
 	}
 	if _, err := runner.Store.readBackfill(t.Context(), policy.ID); !errors.Is(err, ErrPolicyUnavailable) {
 		t.Fatalf("an impossible layout enrolled the qualification policy: %v", err)
+	}
+}
+
+func TestQualificationRejectsSourceWithoutChecksummedSignedPUT(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	policy.Prefix = "replication-qualification/" + policy.ID + "/"
+	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.SourceBucket, strings.Repeat("a", 64))
+	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.TargetBucket, strings.Repeat("b", 64))
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	fixture.sourceWithoutChecksum = true
+	runner := QualificationRunner{Store: Store{Pool: pool}, Placement: APIPlacement{Client: fixture, ScratchDir: t.TempDir()}}
+	_, err := runner.Run(t.Context(), policy, strings.Repeat("c", 40))
+	if err == nil || !strings.Contains(err.Error(), "qualification preflight: qualification source does not advertise signed PUTs with SHA-256 checksums") {
+		t.Fatalf("expected the missing source capability to be reported by preflight: %v", err)
+	}
+	if len(fixture.writes) != 0 || fixture.creates != 0 {
+		t.Fatal("qualification attempted to write before checking the source capability")
 	}
 }

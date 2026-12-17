@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -73,6 +74,11 @@ func (r *qualificationRun) preflight(ctx context.Context, e *QualificationEviden
 	}
 	if !hasGuardedMultipart(catalog, r.policy.TargetBucket) {
 		return errors.New("qualification target does not advertise conditional SHA-256 multipart uploads")
+	}
+	if !slices.ContainsFunc(catalog.Items, func(bucket api.ObjectBucket) bool {
+		return bucket.ID == r.policy.SourceBucket && bucket.State == "ready" && bucket.SignedPutChecksumSHA256
+	}) {
+		return errors.New("qualification source does not advertise signed PUTs with SHA-256 checksums for the small fixtures")
 	}
 	if catalog.MaxSinglePutBytes < qualificationMultipartSize && !hasGuardedMultipart(catalog, r.policy.SourceBucket) {
 		return errors.New("qualification source needs conditional SHA-256 multipart uploads when its signed PUT limit is below 65 MiB")

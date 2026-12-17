@@ -14,6 +14,7 @@ import (
 
 const DefaultReplicaAuditMaxAge = 24 * time.Hour
 const MaxReplicaReadinessKeys = 25
+const replicaOpenChecksumFinding = "open_checksum_finding"
 
 type ReplicaReadinessRequest struct {
 	PolicyID    string
@@ -88,6 +89,11 @@ type ReplicaReadinessRunner struct {
 	Placement APIPlacement
 }
 
+type replicaReadinessHead struct {
+	workdb.ListReplicationScrubHeadsRow
+	openChecksumFinding bool
+}
+
 // Run gathers a read-only database snapshot and tests selected versions using
 // only the destination placement. Coverage and sample results are independent.
 func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessRequest) (ReplicaReadinessReceipt, error) {
@@ -124,8 +130,14 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 			sample = ReplicaReadinessSample{Key: key, Outcome: "outside_policy"}
 		case !found:
 			sample = ReplicaReadinessSample{Key: key, Outcome: "no_recorded_replica"}
+		case head.openChecksumFinding:
+			sample = replicaSampleForHead(head.ListReplicationScrubHeadsRow)
+			sample.Outcome = replicaOpenChecksumFinding
+		case report.Integrity == nil:
+			sample = replicaSampleForHead(head.ListReplicationScrubHeadsRow)
+			sample.Outcome = "integrity_evidence_unavailable"
 		default:
-			sample = r.verifyReplicaRead(ctx, target, head, targetReady, &remaining)
+			sample = r.verifyReplicaRead(ctx, target, head.ListReplicationScrubHeadsRow, targetReady, &remaining)
 		}
 		if sample.Outcome != "verified" {
 			report.DrillState = "failed"
@@ -137,7 +149,7 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 	return report, ctx.Err()
 }
 
-func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadinessRequest) (ReplicaReadinessReceipt, Policy, map[string]workdb.ListReplicationScrubHeadsRow, error) {
+func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadinessRequest) (ReplicaReadinessReceipt, Policy, map[string]replicaReadinessHead, error) {
 	tx, err := s.Pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return ReplicaReadinessReceipt{}, Policy{}, nil, err
@@ -194,7 +206,7 @@ func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadines
 	}
 	report.TargetConfigured = err == nil
 
-	heads := make(map[string]workdb.ListReplicationScrubHeadsRow, len(req.Keys))
+	heads := make(map[string]replicaReadinessHead, len(req.Keys))
 	for _, key := range req.Keys {
 		if !strings.HasPrefix(key, row.Prefix) {
 			continue
@@ -206,7 +218,21 @@ func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadines
 			return report, Policy{}, nil, err
 		}
 		if len(rows) != 0 {
-			heads[key] = rows[0]
+			heads[key] = replicaReadinessHead{ListReplicationScrubHeadsRow: rows[0]}
+		}
+	}
+	if report.Integrity != nil && len(heads) != 0 && report.Integrity.OpenFindings != 0 {
+		blocked, err := q.ListReplicaReadinessOpenChecksums(ctx, tx, workdb.ListReplicaReadinessOpenChecksumsParams{
+			PolicyID: req.PolicyID, ObjectKeys: req.Keys,
+		})
+		if err != nil {
+			return report, Policy{}, nil, fmt.Errorf("read selected replica checksum findings: %w", err)
+		}
+		for _, key := range blocked {
+			if head, found := heads[key]; found {
+				head.openChecksumFinding = true
+				heads[key] = head
+			}
 		}
 	}
 	return report, target, heads, tx.Commit(ctx)
@@ -264,15 +290,19 @@ func (r *ReplicaReadinessReceipt) evaluateCoverage(maxAge time.Duration) {
 	}
 }
 
+func replicaSampleForHead(head workdb.ListReplicationScrubHeadsRow) ReplicaReadinessSample {
+	return ReplicaReadinessSample{
+		Key: head.ObjectKey, SourceVersionID: head.SourceVersionID, TargetVersionID: head.TargetVersionID,
+		SizeBytes: head.SizeBytes, ExpectedSHA256: head.Sha256,
+	}
+}
+
 func (r ReplicaReadinessRunner) verifyReplicaRead(ctx context.Context, target Policy, head workdb.ListReplicationScrubHeadsRow,
 	targetReady bool, remaining *int64,
 ) (sample ReplicaReadinessSample) {
 	started := time.Now()
 	defer func() { sample.ElapsedSeconds = time.Since(started).Seconds() }()
-	sample = ReplicaReadinessSample{
-		Key: head.ObjectKey, SourceVersionID: head.SourceVersionID, TargetVersionID: head.TargetVersionID,
-		SizeBytes: head.SizeBytes, ExpectedSHA256: head.Sha256,
-	}
+	sample = replicaSampleForHead(head)
 	if !targetReady {
 		sample.Outcome = "replica_unavailable"
 		return sample

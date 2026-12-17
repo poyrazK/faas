@@ -86,7 +86,7 @@ func (r RepairRunner) RunScheduledAutoRepair(ctx context.Context, policyID strin
 	q := workdb.New()
 	token := uuid.NewString()
 	claim, err := q.ClaimReplicationAutoRepairSchedule(ctx, r.Store.Pool, workdb.ClaimReplicationAutoRepairScheduleParams{
-		PolicyID: policyID, Token: token, LeaseSeconds: scheduledCorruptionRepairLeaseSeconds(),
+		PolicyID: policyID, Token: token, LeaseSeconds: scheduledCorruptionRepairLeaseSeconds,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -102,7 +102,11 @@ func (r RepairRunner) RunScheduledAutoRepair(ctx context.Context, policyID strin
 	batch, batchErr := r.planScheduledCorruptionBatch(ctx, CorruptionRepairBatchRequest{
 		PolicyID: policyID, ScrubID: claim.ScrubID.String(), Cursor: claim.Cursor,
 		Limit: int(claim.BatchLimit), MaxBytes: claim.BatchBytes,
-	}, true, token)
+	}, true, token, func(ctx context.Context) (int64, error) {
+		return q.RenewReplicationAutoRepairSchedule(ctx, r.Store.Pool, workdb.RenewReplicationAutoRepairScheduleParams{
+			PolicyID: policyID, Token: token, LeaseSeconds: scheduledCorruptionRepairLeaseSeconds,
+		})
+	})
 	for i := range batch.Items {
 		item := &batch.Items[i]
 		// An earlier worker may have committed the job before its page checkpoint.

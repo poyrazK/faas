@@ -713,8 +713,10 @@ different times.
 Repeat `--key` for up to 25 exact keys. The drill reads the recorded immutable
 destination versions using a target read credential and checks their SHA-256
 proofs. It reports current delete markers, missing replicas, changed heads,
-and checksum mismatches. Each attempt reserves the object's size plus one
-byte from `--max-bytes`, which defaults to 64 MiB plus one byte. Use a larger
+and checksum mismatches. A known open checksum finding reports
+`open_checksum_finding` for the affected version and skips its read.
+Each attempted read reserves the object's size plus one byte from
+`--max-bytes`, which defaults to 64 MiB plus one byte. Use a larger
 budget for multipart objects. An unsuccessful selected read makes the
 command exit with an error after it prints the result and saves the optional
 receipt. A passing drill applies only to the keys and versions in the receipt.
@@ -722,8 +724,10 @@ receipt. A passing drill applies only to the keys and versions in the receipt.
 The optional receipt is a private JSON file created at a new path. It records
 the evidence snapshot, policy and bucket IDs, sampled versions, outcomes,
 bytes read, and elapsed time. The readiness command uses read-only database
-access and needs the same read grants as replication status. When selecting
-keys, also set the replication management URL and a target read token.
+access and needs the same read grants as replication status. For selected
+keys and recovery reads, grant SELECT on `object_replication_integrity_findings`
+so the command can check open checksum findings. Also set the replication
+management URL and a target read token.
 
 ## Retrieve selected replicas during recovery
 
@@ -735,10 +739,10 @@ the exact keys you need. Each selected key must have passed that drill.
   --key reports/critical.json --expires-in 60 --output recovery-links.json
 ```
 
-The command rechecks the policy and recorded destination version, then
-reads and hashes all selected objects from the target again within the
-`--max-bytes` budget. Each verification read has a deadline based on the
-object size. Run a new drill if the recorded version changes.
+The command rechecks the policy, recorded destination versions, and open
+checksum findings. It reads and hashes the selected objects from the target
+again within the `--max-bytes` budget. Each verification read has a deadline
+based on the object size. Run a new drill if the recorded version changes.
 The control plane checks the saved proof against the current recorded
 head, rejects open checksum findings for that version, and records the
 authenticated API key or dashboard account, policy, key, version, and
