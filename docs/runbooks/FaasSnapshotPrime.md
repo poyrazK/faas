@@ -115,6 +115,24 @@ duplicate log dumps and omits ambiguous or missing timings. Check the sample
 count for each field. Fast successful parks below 10 seconds omit their timing
 log, so use the init capture histogram for fleet-wide capture percentiles.
 
+The analyzer also reads vmmd's `vmm: snapshot capture timing` lines in
+JSON or Go's default text format. For the same instance and init capture
+namespace, compare `snapshot_create_ms` (Firecracker writing memory and
+device state), `snapshot_freeze_drive_ms` (freezing the private drive), and
+`snapshot_publish_drive_ms` (storing that frozen drive). Concurrent remote
+publication reports one `snapshot_publish_mem_drive_ms` interval instead.
+Keep the local and remote cohorts separate.
+
+On a test node with a writable reflink-enabled XFS directory, check the
+local drive's shared extents and benchmark publication with the same input
+file presented as a stream and as a file. Check that the shared-block test
+passes. A skip means this filesystem could not prove sharing.
+
+```sh
+TMPDIR=/srv/fc go test ./pkg/storage -run '^TestLocalSnapshotDrive' -v \
+  -bench '^BenchmarkLocalSnapshotDrivePublication$' -benchtime=4x -count=2
+```
+
 `initial_wake_ms` includes `cold_boot_ms`. During cold boot, `pre_ready_ms`
 measures VM setup after image resolution and `wait_ready_ms` measures the
 application gate, including any required image health check. These intervals

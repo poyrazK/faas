@@ -6,7 +6,33 @@ from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
+import re
 import statistics
+
+
+VM_TIMING = re.compile(
+    r"^\s*\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} INFO "
+    r"(vmm: snapshot capture timing|vmm: cold boot readiness) (.+)$"
+)
+CAPTURE_PHASES = ("create_ms", "freeze_drive_ms", "export_mem_ms", "publish_vmstate_ms",
+                  "publish_mem_ms", "publish_drive_ms", "publish_mem_drive_ms")
+
+
+def vm_text_record(line):
+    # The native harness mixes JSON daemon logs with Go's default slog text.
+    # Text timestamps lack a timezone. Join by explicit IDs only.
+    match = VM_TIMING.match(line)
+    if not match:
+        return None
+    event = {"msg": match[1]}
+    for token in match[2].split():
+        key, sep, value = token.partition("=")
+        if not sep or key in event:
+            return None
+        if key.endswith("_ms") and re.fullmatch(r"[0-9]{1,15}", value):
+            value = int(value)
+        event[key] = value
+    return event
 
 
 def records(paths):
@@ -16,7 +42,7 @@ def records(paths):
                 try:
                     event = json.loads(line)
                 except ValueError:
-                    continue  # native test output also includes plain text
+                    event = vm_text_record(line)
                 if isinstance(event, dict):
                     yield event
 
@@ -49,11 +75,11 @@ def collect(events):
             stage = "image"
         elif msg == "sched: primed init snapshot":
             stage = "prime"
-        elif msg in ("wake ok", "park: capture timing", "vmm: cold boot readiness"):
+        elif msg in ("wake ok", "park: capture timing", "vmm: cold boot readiness", "vmm: snapshot capture timing"):
             index = instances
             key = event.get("instance")
             stage = {"wake ok": "wake", "park: capture timing": "capture",
-                     "vmm: cold boot readiness": "readiness"}[msg]
+                     "vmm: cold boot readiness": "readiness", "vmm: snapshot capture timing": "phases"}[msg]
         else:
             continue
         if identifier(key):
@@ -89,7 +115,21 @@ def duration(value):
     return type(value) is int and value >= 0
 
 
-def measurements(deployment):
+def capture_phases(event, deployment_id):
+    if not event or not isinstance(event.get("key"), str):
+        return {}
+    parts = event["key"].split("/")
+    if (len(parts) != 6 or parts[:3] != ["snap", deployment_id, "captures"]
+            or not parts[3] or parts[4:] != ["v2", "mem"]):
+        return {}
+    total = event.get("total_ms")
+    if not duration(total):
+        return {}
+    return {"snapshot_" + field: event[field] for field in CAPTURE_PHASES
+            if duration(event.get(field)) and event[field] <= total}
+
+
+def measurements(deployment_id, deployment):
     pending, live = deployment.get("pending"), deployment.get("live")
     start, end = timestamp(pending), timestamp(live)
     if (not start or not end or start > end or not identifier(pending["app"])
@@ -118,7 +158,9 @@ def measurements(deployment):
         return row
     ready = instance.get("readiness")
     ready_at = timestamp(ready)
-    linked = ready_at and start <= ready_at <= at and ready.get("wake_id") == wake.get("wake_id")
+    linked = (ready and ready.get("wake_id") == wake.get("wake_id") and
+              ((ready_at and start <= ready_at <= at) or
+               ("time" not in ready and identifier(wake.get("wake_id")) and ready.get("deployment") == deployment_id)))
     if not prime and not linked:
         return row
     if (not duration(wake.get("cold_boot_ms")) or not duration(wake.get("total_ms"))
@@ -131,6 +173,8 @@ def measurements(deployment):
         for field in ("pre_ready_ms", "wait_ready_ms"):
             if duration(ready.get(field)) and ready[field] <= row["cold_boot_ms"]:
                 row[field] = ready[field]
+
+    row.update(capture_phases(instance.get("phases"), deployment_id))
 
     # vmmd only logs failed or slow parks. Missing capture times must not
     # select the slowest deployments into the overall latency distribution.
@@ -145,7 +189,7 @@ def measurements(deployment):
 
 def report(events):
     deployments = collect(events)
-    rows = [row for group in deployments.values() if (row := measurements(group))]
+    rows = [row for key, group in deployments.items() if (row := measurements(key, group))]
     intervals = {}
     for key in sorted({k for row in rows for k in row}):
         samples = sorted(row[key] for row in rows if key in row)
