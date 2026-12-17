@@ -90,7 +90,7 @@ func (r RepairRunner) RunScheduledPreview(ctx context.Context, policyID string) 
 	q := workdb.New()
 	token := uuid.NewString()
 	claim, err := q.ClaimReplicationRepairPreviewSchedule(ctx, r.Store.Pool, workdb.ClaimReplicationRepairPreviewScheduleParams{
-		PolicyID: policyID, Token: token, LeaseSeconds: scrubLeaseSeconds,
+		PolicyID: policyID, Token: token, LeaseSeconds: scheduledCorruptionRepairLeaseSeconds(),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
@@ -103,12 +103,10 @@ func (r RepairRunner) RunScheduledPreview(ctx context.Context, policyID string) 
 		return nil, fmt.Errorf("read repair preview outcomes: %w", err)
 	}
 
-	batchCtx, cancel := context.WithTimeout(ctx, multipartDeadline)
-	batch, batchErr := r.PlanCorruptionBatch(batchCtx, CorruptionRepairBatchRequest{
+	batch, batchErr := r.planScheduledCorruptionBatch(ctx, CorruptionRepairBatchRequest{
 		PolicyID: policyID, ScrubID: claim.ScrubID.String(), Cursor: claim.Cursor,
 		Limit: int(claim.BatchLimit), MaxBytes: claim.BatchBytes,
-	}, false)
-	cancel()
+	}, false, "")
 	outcomes.add(batch.Items)
 	raw, err := json.Marshal(outcomes)
 	if err != nil {

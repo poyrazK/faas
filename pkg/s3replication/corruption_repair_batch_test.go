@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -91,6 +92,11 @@ func TestCorruptionRepairBatchBudgetAndReplay(t *testing.T) {
 	if err := pool.QueryRow(ctx, "SELECT count(*) FROM object_replication_repairs WHERE policy_id=$1", policy.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("preview queued %d jobs, %v", count, err)
 	}
+	windowed, err := runner.planCorruptionBatch(ctx, req, false, "", time.Now().Add(-time.Second))
+	if err != nil || len(windowed.Items) != 1 || windowed.NextCursor != preview.NextCursor {
+		t.Fatalf("scheduled page did not checkpoint its first item at the time boundary: %+v, %v", windowed, err)
+	}
+	recording.keys = recording.keys[:1]
 	bounded.Cursor, bounded.MaxBytes = preview.NextCursor, nextRead
 	resumedPreview, err := runner.PlanCorruptionBatch(ctx, bounded, false)
 	if err != nil || len(resumedPreview.Items) != 1 || resumedPreview.Items[0].Key != keys[2] ||

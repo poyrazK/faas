@@ -69,10 +69,27 @@ func (e *corruptionRepairReadBudgetExceeded) Error() string {
 // PlanCorruptionBatch checks one page of a completed scrub. Each apply commits
 // independently and the cursor advances only after a finding has an outcome.
 func (r RepairRunner) PlanCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool) (CorruptionRepairBatchResult, error) {
-	return r.planCorruptionBatch(ctx, req, apply, "")
+	return r.planCorruptionBatch(ctx, req, apply, "", time.Time{})
 }
 
-func (r RepairRunner) planCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string) (CorruptionRepairBatchResult, error) {
+// A scheduled page stops starting new items after ten minutes. An item already
+// started can finish one maximum-size source read plus its control requests.
+func scheduledCorruptionRepairTimeout() time.Duration {
+	return multipartDeadline + replicaReadTimeout(MaxPilotObjectBytes) + 2*corruptionRepairControlTimeout
+}
+
+func scheduledCorruptionRepairLeaseSeconds() int32 {
+	return int32((scheduledCorruptionRepairTimeout() + multipartLeaseDuration - multipartDeadline) / time.Second)
+}
+
+func (r RepairRunner) planScheduledCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string) (CorruptionRepairBatchResult, error) {
+	startUntil := time.Now().Add(multipartDeadline)
+	batchCtx, cancel := context.WithTimeout(ctx, scheduledCorruptionRepairTimeout())
+	defer cancel()
+	return r.planCorruptionBatch(batchCtx, req, apply, autoToken, startUntil)
+}
+
+func (r RepairRunner) planCorruptionBatch(ctx context.Context, req CorruptionRepairBatchRequest, apply bool, autoToken string, startUntil time.Time) (CorruptionRepairBatchResult, error) {
 	after, err := req.afterKey()
 	if err != nil {
 		return CorruptionRepairBatchResult{}, err
@@ -87,6 +104,10 @@ func (r RepairRunner) planCorruptionBatch(ctx context.Context, req CorruptionRep
 	}
 	remaining := req.MaxBytes
 	for _, finding := range findings[:min(req.Limit, len(findings))] {
+		if len(report.Items) > 0 && !startUntil.IsZero() && !time.Now().Before(startUntil) {
+			report.NextCursor = req.cursorAfter(after)
+			return report, nil
+		}
 		item, err := r.planCorruptionBatchItem(ctx, req, finding, apply, &remaining, autoToken)
 		report.ReservedReadBytes = req.MaxBytes - remaining
 		if err != nil {
@@ -123,9 +144,7 @@ func (r RepairRunner) planCorruptionBatchItem(ctx context.Context, req Corruptio
 		item.Disposition, item.Code, item.Detail = "skipped", "invalid_key", "repair does not support this object key"
 		return item, nil
 	}
-	keyCtx, cancel := context.WithTimeout(ctx, multipartDeadline)
-	defer cancel()
-	repair, err := r.planCorruption(keyCtx, CorruptionRepairRequest{
+	repair, err := r.planCorruption(ctx, CorruptionRepairRequest{
 		PolicyID: req.PolicyID, ScrubID: req.ScrubID, Key: finding.ObjectKey,
 	}, apply, remaining, autoToken)
 	if err != nil {

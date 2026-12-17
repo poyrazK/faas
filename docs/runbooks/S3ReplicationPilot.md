@@ -727,8 +727,8 @@ keys, also set the replication management URL and a target read token.
 
 ## Retrieve selected replicas during recovery
 
-Use a readiness receipt started within the last 15 minutes and select the
-exact keys you need. Each selected key must have passed that drill.
+Start recovery within 15 minutes of completing the readiness drill. Select
+the exact keys you need. Each selected key must have passed that drill.
 
 ```sh
 ./s3-bucket-replicator recovery-read --policy POLICY_UUID --receipt drill.json \
@@ -737,7 +737,8 @@ exact keys you need. Each selected key must have passed that drill.
 
 The command rechecks the policy and recorded destination version, then
 reads and hashes all selected objects from the target again within the
-`--max-bytes` budget. Run a new drill if the recorded version changes.
+`--max-bytes` budget. Each verification read has a deadline based on the
+object size. Run a new drill if the recorded version changes.
 The control plane checks the saved proof against the current recorded
 head, rejects open checksum findings for that version, and records the
 authenticated API key or dashboard account, policy, key, version, and

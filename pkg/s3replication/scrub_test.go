@@ -251,10 +251,18 @@ func TestReplicaVerificationSupportsGatewayMinimumPace(t *testing.T) {
 	})
 	t.Run("readiness", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
+			started := time.Now()
 			remaining := int64(MaxPilotObjectBytes + 1)
 			got := (ReplicaReadinessRunner{Placement: placement}).verifyReplicaRead(t.Context(), policy, head, true, &remaining)
 			if got.Outcome != "verified" || remaining != 0 {
 				t.Fatalf("readiness did not verify the paced read: %+v, %d remaining", got, remaining)
+			}
+			receipt := ReplicaReadinessReceipt{
+				ReceiptVersion: 1, PolicyID: pacedReplicaVersion, SnapshotAt: started,
+				FinishedAt: time.Now(), Samples: []ReplicaReadinessSample{got},
+			}
+			if err := validateRecoveryReceipt(receipt, receipt.PolicyID, time.Now()); err != nil {
+				t.Fatalf("just-completed paced drill was rejected for recovery: %v", err)
 			}
 		})
 	})

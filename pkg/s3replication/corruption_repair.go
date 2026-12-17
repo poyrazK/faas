@@ -11,6 +11,8 @@ import (
 	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
 )
 
+const corruptionRepairControlTimeout = 30 * time.Second
+
 var errCorruptionRepairUnavailable = errors.New("corruption repair requires a completed scrub mismatch and proof for the recorded replica")
 var errCorruptionRepairSize = errors.New("corruption repair supports pilot objects up to 1 GiB")
 
@@ -40,27 +42,30 @@ func (r RepairRunner) PlanCorruption(ctx context.Context, req CorruptionRepairRe
 }
 
 func (r RepairRunner) planCorruption(ctx context.Context, req CorruptionRepairRequest, apply bool, remaining *int64, autoToken string) (RepairResult, error) {
-	existing, err := findCorruptionRepair(ctx, r.Store.Pool, req)
+	preflight, stopPreflight := context.WithTimeout(ctx, corruptionRepairControlTimeout)
+	defer stopPreflight()
+	existing, err := findCorruptionRepair(preflight, r.Store.Pool, req)
 	if err == nil {
 		return summarizeRepair(existing), nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return RepairResult{}, err
 	}
-	candidate, err := readCorruptionRepairCandidate(ctx, r.Store.Pool, req)
+	candidate, err := readCorruptionRepairCandidate(preflight, r.Store.Pool, req)
 	if err != nil {
 		return RepairResult{}, err
 	}
-	if err := r.Placement.CheckVersioning(ctx, candidate.Policy); err != nil {
+	if err := r.Placement.CheckVersioning(preflight, candidate.Policy); err != nil {
 		return RepairResult{}, fmt.Errorf("check corruption repair placements: %w", err)
 	}
-	source, err := r.Placement.Current(ctx, candidate.App, candidate.SourceBucket, candidate.Key)
+	source, err := r.Placement.Current(preflight, candidate.App, candidate.SourceBucket, candidate.Key)
 	if err != nil {
 		return RepairResult{}, fmt.Errorf("read corruption repair source: %w", err)
 	}
 	if source.ID != candidate.SourceVersion || source.Deleted || source.ETag != candidate.SourceETag {
 		return RepairResult{}, fmt.Errorf("%w: the source version has changed", ErrRepairConflict)
 	}
+	stopPreflight()
 	if remaining != nil {
 		// Stage can read one extra byte to detect an oversized response.
 		reserved := candidate.Size + 1
@@ -69,10 +74,12 @@ func (r RepairRunner) planCorruption(ctx context.Context, req CorruptionRepairRe
 		}
 		*remaining -= reserved
 	}
-	staged, err := r.Placement.Stage(ctx, Work{
+	readCtx, stopRead := context.WithTimeout(ctx, replicaReadTimeout(candidate.Size))
+	staged, err := r.Placement.Stage(readCtx, Work{
 		Policy: candidate.Policy, Key: candidate.Key, SourceVersion: candidate.SourceVersion,
 		ETag: candidate.SourceETag, Size: candidate.Size,
 	})
+	stopRead()
 	if err != nil {
 		return RepairResult{}, fmt.Errorf("verify corruption repair source: %w", err)
 	}
@@ -81,7 +88,9 @@ func (r RepairRunner) planCorruption(ctx context.Context, req CorruptionRepairRe
 		return RepairResult{}, fmt.Errorf("%w: source SHA-256 differs from the saved replica proof", ErrRepairConflict)
 	}
 
-	target, err := r.Placement.Current(ctx, candidate.App, candidate.TargetBucket, candidate.Key)
+	admission, stopAdmission := context.WithTimeout(ctx, corruptionRepairControlTimeout)
+	defer stopAdmission()
+	target, err := r.Placement.Current(admission, candidate.App, candidate.TargetBucket, candidate.Key)
 	if err != nil {
 		return RepairResult{}, fmt.Errorf("read damaged replica head: %w", err)
 	}
@@ -89,7 +98,7 @@ func (r RepairRunner) planCorruption(ctx context.Context, req CorruptionRepairRe
 		return RepairResult{}, fmt.Errorf("%w: the damaged replica must still be current", ErrRepairConflict)
 	}
 	if apply {
-		return r.Store.enqueueCorruptionRepair(ctx, req, candidate, autoToken)
+		return r.Store.enqueueCorruptionRepair(admission, req, candidate, autoToken)
 	}
 	return RepairResult{
 		PolicyID: req.PolicyID, ScrubID: req.ScrubID, Key: candidate.Key, SourceVersion: candidate.SourceVersion,

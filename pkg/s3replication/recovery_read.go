@@ -99,10 +99,9 @@ func (r ReplicaReadinessRunner) IssueRecoveryReads(ctx context.Context, req Repl
 		PolicyID: req.PolicyID, TargetBucket: target.TargetBucket,
 		Downloads: make([]ReplicaRecoveryDownload, 0, len(req.Keys)),
 	}
+	// Freshness is checked at admission. The full reads above and the
+	// current-version checks below can outlast the original receipt.
 	for _, key := range req.Keys {
-		if err := validateRecoveryReceipt(req.Receipt, req.PolicyID, time.Now()); err != nil {
-			return report, err
-		}
 		head := heads[key]
 		current, err := r.Placement.Current(ctx, target.App, target.TargetBucket, key)
 		if err != nil || current.Deleted || current.ID != head.TargetVersionID || current.ETag != head.TargetEtag {
@@ -158,8 +157,8 @@ func validateRecoverySelection(req ReplicaRecoveryReadRequest, prefix string, he
 func validateRecoveryReceipt(receipt ReplicaReadinessReceipt, policyID string, now time.Time) error {
 	if receipt.ReceiptVersion != 1 || receipt.PolicyID != policyID || receipt.SnapshotAt.IsZero() ||
 		receipt.FinishedAt.Before(receipt.SnapshotAt) || receipt.FinishedAt.After(now.Add(time.Minute)) ||
-		now.Sub(receipt.SnapshotAt) > MaxReplicaRecoveryReceiptAge || len(receipt.Samples) > MaxReplicaReadinessKeys {
-		return errors.New("use a matching version 1 drill receipt started within the last 15 minutes")
+		now.Sub(receipt.FinishedAt) > MaxReplicaRecoveryReceiptAge || len(receipt.Samples) > MaxReplicaReadinessKeys {
+		return errors.New("use a matching version 1 drill receipt completed within the last 15 minutes")
 	}
 	return nil
 }

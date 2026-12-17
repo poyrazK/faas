@@ -56,6 +56,9 @@ func TestRecoveryReadRechecksReceiptSelectionsOnTargetOnly(t *testing.T) {
 		PolicyID: policy.ID, Keys: []string{key}, ExpiresIn: DefaultReplicaRecoveryExpirySeconds,
 		MaxReadBytes: int64(len(payload)) + 1, Receipt: receipt,
 	}
+	// A drill can take longer than the freshness window at the gateway's
+	// supported transfer rate. Its completion is still recent.
+	req.Receipt.SnapshotAt = req.Receipt.FinishedAt.Add(-18 * time.Minute)
 	report, err := runner.IssueRecoveryReads(ctx, req)
 	if err != nil || len(report.Downloads) != 1 || len(client.requests) != 1 || len(client.readKeys) != 2 {
 		t.Fatalf("recovery command did not re-read and sign the selected replica: %+v, %v", report, err)
@@ -67,7 +70,10 @@ func TestRecoveryReadRechecksReceiptSelectionsOnTargetOnly(t *testing.T) {
 	}
 
 	stale := req
-	stale.Receipt.SnapshotAt = time.Now().Add(-16 * time.Minute)
+	stale.Receipt.FinishedAt = time.Now().Add(-16 * time.Minute)
+	if !stale.Receipt.FinishedAt.After(stale.Receipt.SnapshotAt) {
+		t.Fatal("test receipt timestamps must be in order")
+	}
 	if _, err := runner.IssueRecoveryReads(ctx, stale); err == nil {
 		t.Fatal("accepted an old readiness receipt")
 	}

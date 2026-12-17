@@ -26,6 +26,7 @@ type qualificationFixture struct {
 	deletions             map[string]api.ObjectDeletion
 	delayTargetReceiptFor string
 	rejectTargetWrites    bool
+	targetMultipartOnly   bool
 }
 
 type qualificationPut struct {
@@ -49,6 +50,16 @@ func newQualificationFixture(t *testing.T, placement *fixturePlacement) *qualifi
 }
 
 func TestReplicationQualificationRunsAndBindsEvidenceToPair(t *testing.T) {
+	t.Run("signed PUT and multipart", func(t *testing.T) {
+		checkReplicationQualification(t, false)
+	})
+	t.Run("multipart-only target", func(t *testing.T) {
+		checkReplicationQualification(t, true)
+	})
+}
+
+func checkReplicationQualification(t *testing.T, multipartOnly bool) {
+	t.Helper()
 	pool, account, app, policy := replicationTestDB(t)
 	policy.Prefix = "replication-qualification/" + policy.ID + "/"
 	source := QualificationBackend{ID: "source-s3", Fingerprint: strings.Repeat("a", 64)}
@@ -56,6 +67,7 @@ func TestReplicationQualificationRunsAndBindsEvidenceToPair(t *testing.T) {
 	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.SourceBucket, source.Fingerprint)
 	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.TargetBucket, target.Fingerprint)
 	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	f.targetMultipartOnly = multipartOnly
 	runner := QualificationRunner{Store: Store{Pool: pool}, Placement: APIPlacement{Client: f, ScratchDir: t.TempDir()}}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
@@ -95,12 +107,20 @@ func TestReplicationQualificationRunsAndBindsEvidenceToPair(t *testing.T) {
 	if f.sourceMultipart.creates != 1 || f.sourceMultipart.completions != 1 {
 		t.Errorf("qualification should seed the large source fixture once via multipart")
 	}
-	if f.creates != 2 || f.completions != 2 {
-		t.Errorf("qualification used %d multipart sessions and %d completions, want one copy and one repair", f.creates, f.completions)
+	expectedSessions := 2
+	if multipartOnly {
+		expectedSessions = 7 // Two large transfers and five small destination writes.
+	}
+	if f.creates != expectedSessions || f.completions != expectedSessions {
+		t.Errorf("qualification used %d multipart sessions and %d completions, expected %d", f.creates, f.completions, expectedSessions)
 	}
 	for n, count := range f.partPuts {
-		if count != 2 {
-			t.Errorf("part %d was written %d times across two sessions", n, count)
+		expected := 2
+		if n == 1 {
+			expected = expectedSessions
+		}
+		if count != expected {
+			t.Errorf("part %d was written %d times, expected %d", n, count, expected)
 		}
 	}
 	repaired := f.buckets[policy.TargetBucket][policy.Prefix+"multipart"]
@@ -199,6 +219,11 @@ func (f *qualificationFixture) SignBucketObject(ctx context.Context, _, bucket s
 	if req.Method == http.MethodGet {
 		signed.URL = f.capabilities.URL + "/?" + url.Values{"bucket": {bucket}, "key": {req.Key}, "version": {req.VersionID}}.Encode()
 		return signed, nil
+	}
+	if f.targetMultipartOnly && bucket == f.policy.TargetBucket && req.ChecksumSHA256 != "" {
+		return api.ObjectSignedRequest{}, &api.APIError{Problem: api.Problem{
+			Status: http.StatusNotImplemented, Code: "object_storage_unsupported",
+		}}
 	}
 	if f.sourceMultipart != nil && req.SizeBytes != nil && *req.SizeBytes > api.MaxObjectProxiedRequestBytes {
 		return api.ObjectSignedRequest{}, errors.New("signed PUT exceeds the proxied profile")
@@ -378,6 +403,11 @@ func (f *qualificationFixture) BatchBucketObjectSyncHeadWithTags(_ context.Conte
 
 func (f *qualificationFixture) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
 	catalog, err := f.multipartFixture.ListObjectBuckets(ctx, app)
+	for i := range catalog.Items {
+		if catalog.Items[i].ID == f.policy.TargetBucket {
+			catalog.Items[i].SignedPutChecksumSHA256 = !f.targetMultipartOnly
+		}
+	}
 	if f.sourceMultipart != nil {
 		catalog.MaxSinglePutBytes = api.MaxObjectProxiedRequestBytes
 		catalog.Items = append(catalog.Items, api.ObjectBucket{
@@ -410,10 +440,17 @@ func (f *qualificationFixture) CreateObjectMultipartUpload(ctx context.Context, 
 		return f.sourceMultipart.CreateObjectMultipartUpload(ctx, app, bucket, req)
 	}
 	f.mu.Lock()
-	if f.session.State == "completed" && f.session.Key == req.Key &&
-		f.session.ResumeFingerprint != req.ResumeFingerprint && f.dstHead == "" {
+	if f.session.State == "completed" && (f.session.Key != req.Key || f.session.ResumeFingerprint != req.ResumeFingerprint) {
 		f.session = api.ObjectMultipartUpload{}
 		f.parts = make(map[int32][]byte)
+	}
+	if f.session.ID == "" {
+		f.dstHead, f.ifMatch = "", ""
+		history := f.buckets[bucket][req.Key]
+		if n := len(history); n != 0 && !history[n-1].version.Deleted {
+			f.dstHead = history[n-1].version.ID
+			f.ifMatch = history[n-1].version.ETag
+		}
 	}
 	f.mu.Unlock()
 	return f.multipartFixture.CreateObjectMultipartUpload(ctx, app, bucket, req)

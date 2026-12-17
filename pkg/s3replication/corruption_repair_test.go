@@ -1,11 +1,14 @@
 package s3replication
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const corruptionRepairPayload = "original replica payload"
@@ -200,5 +203,70 @@ func TestCorruptionRepairRechecksSourceProofBeforeWriting(t *testing.T) {
 	if err := store.Pool.QueryRow(ctx, "SELECT upload_id IS NOT NULL FROM object_replication_repairs WHERE id=$1", job.ID).
 		Scan(&prepared); err != nil || prepared {
 		t.Fatalf("worker requested a write before verifying source proof: %t, %v", prepared, err)
+	}
+}
+
+type pacedCorruptionRepairSource struct {
+	Placement
+	check func(context.Context, Work)
+}
+
+func (p pacedCorruptionRepairSource) Stage(ctx context.Context, w Work) (StagedPayload, error) {
+	p.check(ctx, w)
+	return StagedPayload{
+		Proof: Proof{SHA256: checksumBytes([]byte(corruptionRepairPayload))}, Close: func() {},
+	}, nil
+}
+
+func TestCorruptionRepairAdmissionAllowsPacedSourceRead(t *testing.T) {
+	store, _, placement, req, _ := prepareCorruptionRepair(t)
+	mustExec(t, store.Pool, "UPDATE object_replication_work SET size_bytes=$2 WHERE policy_id=$1", req.PolicyID, int64(MaxPilotObjectBytes))
+	batch := CorruptionRepairBatchRequest{PolicyID: req.PolicyID, ScrubID: req.ScrubID, Limit: 1, MaxBytes: MaxPilotObjectBytes + 1}
+	minimum := time.Duration(MaxPilotObjectBytes/api.MinObjectGatewayTransferBytesPerSecond) * time.Second
+	ctx := t.Context()
+	var leaseQuery string
+	reads := 0
+	runner := RepairRunner{Store: store, Placement: pacedCorruptionRepairSource{Placement: placement, check: func(readCtx context.Context, w Work) {
+		reads++
+		deadline, bounded := readCtx.Deadline()
+		if !bounded || time.Until(deadline) < minimum || w.Size != MaxPilotObjectBytes {
+			t.Fatalf("1 GiB source read needs %s, got %s for %d bytes", minimum, time.Until(deadline), w.Size)
+		}
+		if leaseQuery == "" {
+			return
+		}
+		var leaseSeconds float64
+		if err := store.Pool.QueryRow(readCtx, leaseQuery, req.PolicyID).Scan(&leaseSeconds); err != nil ||
+			time.Duration(leaseSeconds)*time.Second <= time.Until(deadline) {
+			t.Fatalf("scheduled lease must cover the source read and checkpoint: %fs, %v", leaseSeconds, err)
+		}
+	}}}
+	if result, err := runner.PlanCorruption(ctx, req, false); err != nil || result.State != "eligible" {
+		t.Fatalf("single repair did not admit the paced source: %+v, %v", result, err)
+	}
+	if result, err := runner.PlanCorruptionBatch(ctx, batch, false); err != nil || len(result.Items) != 1 ||
+		result.Items[0].Disposition != "eligible" {
+		t.Fatalf("batch repair did not admit the paced source: %+v, %v", result, err)
+	}
+	if err := store.ConfigureRepairPreviewSchedule(ctx, req.PolicyID, RepairPreviewScheduleConfig{
+		Enabled: true, Limit: batch.Limit, MaxBytes: batch.MaxBytes,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leaseQuery = "SELECT extract(epoch FROM lease_until-clock_timestamp())::float8 FROM object_replication_repair_preview_schedules WHERE policy_id=$1"
+	if result, err := runner.RunScheduledPreview(ctx, req.PolicyID); err != nil || result == nil || result.Outcomes.Eligible != 1 {
+		t.Fatalf("scheduled preview did not admit the paced source: %+v, %v", result, err)
+	}
+	if err := store.ConfigureAutoRepairSchedule(ctx, req.PolicyID, AutoRepairScheduleConfig{
+		Enabled: true, Limit: batch.Limit, MaxBytes: batch.MaxBytes, HourlyLimit: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	leaseQuery = "SELECT extract(epoch FROM lease_until-clock_timestamp())::float8 FROM object_replication_auto_repair_schedules WHERE policy_id=$1"
+	if result, err := runner.RunScheduledAutoRepair(ctx, req.PolicyID); err != nil || result == nil || result.Outcomes.Enqueued != 1 {
+		t.Fatalf("automatic repair did not queue the paced source: %+v, %v", result, err)
+	}
+	if reads != 4 {
+		t.Fatalf("expected all four admission paths to verify the source, got %d reads", reads)
 	}
 }

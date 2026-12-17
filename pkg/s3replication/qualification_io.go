@@ -125,7 +125,15 @@ func (r qualificationRun) putOn(ctx context.Context, bucket, key, priorETag stri
 	policy := r.policy
 	policy.TargetBucket = bucket
 	work := Work{Policy: policy, Key: key, Size: size, Proof: obj.Proof, Prior: Head{TargetETag: priorETag}}
-	if bucket == r.policy.SourceBucket && r.sourcePutLimit > 0 && size > r.sourcePutLimit {
+	multipart := r.sourcePutLimit > 0 && size > r.sourcePutLimit
+	if bucket == r.policy.TargetBucket {
+		limit, err := r.Placement.SinglePutLimit(ctx, policy)
+		if err != nil {
+			return obj, err
+		}
+		multipart = size > limit
+	}
+	if multipart {
 		obj.Version, err = r.putMultipart(ctx, work, file)
 		return obj, err
 	}
@@ -155,8 +163,8 @@ func (r qualificationRun) putOn(ctx context.Context, bucket, key, priorETag stri
 	return obj, err
 }
 
-// putMultipart seeds a source fixture through the same guarded multipart
-// capabilities used by the replica. Settlement publishes the live capture event.
+// putMultipart uses the same guarded multipart capabilities as the replica.
+// Settlement of source fixtures publishes the live capture event.
 func (r qualificationRun) putMultipart(ctx context.Context, work Work, file io.ReaderAt) (Version, error) {
 	upload, err := r.Placement.BeginMultipart(ctx, work, work.Proof)
 	if err != nil {

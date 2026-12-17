@@ -132,8 +132,6 @@ func runRepair(ctx context.Context, store s3replication.Store, flags repairFlags
 		}
 		return errors.Join(err, encoder.Encode(report))
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	if flags.scrubID != "" {
 		result, err := runner.PlanCorruption(ctx, flags.corruptionRequest(), flags.apply)
 		if err != nil {
@@ -141,6 +139,8 @@ func runRepair(ctx context.Context, store s3replication.Store, flags repairFlags
 		}
 		return encoder.Encode(result)
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	result, err := runner.Plan(ctx, flags.req, flags.apply)
 	if err != nil {
 		return err

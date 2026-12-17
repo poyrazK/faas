@@ -63,8 +63,6 @@ func runRecoveryRead(ctx context.Context, store s3replication.Store, flags recov
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, s3replication.MaxReplicaRecoveryReceiptAge)
-	defer cancel()
 	report, issueErr := (s3replication.ReplicaReadinessRunner{Store: store, Placement: placement}).IssueRecoveryReads(ctx, flags.req)
 	if len(report.Downloads) == 0 {
 		return issueErr
