@@ -8466,6 +8466,149 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/first-git-previews/plan:
+    post:
+      tags: [previews]
+      operationId: planFirstGitPreview
+      summary: Review a private first preview from a GitHub repository or pull request URL.
+      description: Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewPlanRequest'}
+      responses:
+        '200':
+          description: Reviewed first Git preview source and configuration requirements.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/apply:
+    post:
+      tags: [previews]
+      operationId: applyFirstGitPreview
+      summary: Apply the reviewed preview, production stage, or first activation.
+      description: Requires account-wide deploy access and a current signed review for this account. When a preview key is missing, secret request access lets the caller obtain a signed-in owner entry link. Apply the same operation again after the owner sets the test value. Set stage_production to stage a verified repository preview's commit in the default production scope with zero traffic. Set activate_production with the signed activation_review to publish the exact staged production release after approval. Retries recover the exact accepted deployment or activation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Configuration is required or the review has changed, or the production activation receipt is available. Missing keys include the signed-in owner entry link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '202':
+          description: The exact deployment was accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/status:
+    post:
+      tags: [previews]
+      operationId: getFirstGitPreviewStatus
+      summary: Review configuration or recover the accepted first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Reports missing keys in the requested scope before acceptance and the retained deployment identity afterward. Set activate_production to review or read the activation receipt without probing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Resumable first Git preview operation and its accepted deployment, when available.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/verify:
+    post:
+      tags: [previews]
+      operationId: verifyFirstGitPreview
+      summary: Verify the response of the exact first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Runs the reviewed GET against the accepted deployment once it is ready. With stage_production, the result contains the saved production response metadata. With activate_production, returns the activation review or checks the public response against the exact activated deployment. The application request may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Exact preview or production response evidence from the approved check.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/production-tracking:
+    post:
+      tags: [previews]
+      operationId: firstGitProductionTracking
+      summary: Review or follow the production branch after verified first activation.
+      description: Requires account-wide deploy and GitHub management access. Request with the original operation ID to review the repository and branch tip. Submit the review token after explicit approval to enable future production pushes. Supply a commit SHA to see the deployment initiated by that push and check its exact response on the canonical production hostname.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitTrackingRequest'}
+      responses:
+        '200':
+          description: The production tracking review, durable binding receipt, or push and public response evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitProductionTracking'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/enable-previews:
+    post:
+      tags: [previews]
+      operationId: enableFirstGitPreviewAutomation
+      summary: Enable automatic private previews after verifying the reviewed release.
+      description: Requires account-wide deploy access and explicit approval. Records the verified exact release and enables private builds on subsequent pushes to this pull request. With repository_scope, approves future same-repository pull requests targeting the reviewed base branch. The application check may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Saved approval for future private GitHub pull request previews.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/preview/{slug}:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -14801,48 +14944,76 @@ paths:
         in: path
         required: true
         schema: {type: string, pattern: '^[a-f0-9]{40}$'}
+      - name: branch
+        in: query
+        description: Pushed branch name. Defaults to the app's production branch.
+        schema: {type: string, maxLength: 255}
+      - name: run_id
+        in: query
+        description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: run_attempt
+        in: query
+        description: Exact attempt of the selected GitHub Actions run.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: deploy_run_id
+        in: query
+        description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: deploy_run_attempt
+        in: query
+        description: Exact attempt of the selected downstream deploy run.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
     get:
       tags: [github]
       operationId: getGitHubPushRelease
+      parameters:
+        - name: deployment_id
+          in: query
+          description: Exact deployment from a previous snapshot or an ambiguous match.
+          schema: {type: string, format: uuid}
       summary: Read the exact production release triggered by a GitHub push.
       description: |
         Follow a branch push through its exact deployment and build. A
         successful HTTP check is the platform's recorded response for that
-        deployment. For a direct push handled by the default Gregale GitHub
+        deployment. When one deployment owns 100% of production traffic, the
+        result identifies it separately. For a direct push handled by the default Gregale GitHub
         Actions workflow, read the workflow attempt and any release it produced.
         With a configured CI gate, read the upstream CI attempt and its downstream
         deploy workflow. Repeat with the branch, deployment ID and exact CI and
         deploy attempts when available. This is a read-only operation.
       security:
         - bearerAuth: ['apps:read']
-      parameters:
-        - name: branch
-          in: query
-          description: Pushed branch name. Defaults to the app's production branch.
-          schema: {type: string, maxLength: 255}
-        - name: deployment_id
-          in: query
-          description: Exact deployment from a previous snapshot or an ambiguous match.
-          schema: {type: string, format: uuid}
-        - name: run_id
-          in: query
-          description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: run_attempt
-          in: query
-          description: Exact attempt of the selected GitHub Actions run.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: deploy_run_id
-          in: query
-          description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: deploy_run_attempt
-          in: query
-          description: Exact attempt of the selected downstream deploy run.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
       responses:
         '200':
           description: GitHub push and its exact production release when available.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitHubPushRelease'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [github]
+      operationId: verifyGitHubPushRelease
+      summary: Verify the production response from the exact release triggered by a GitHub push.
+      description: |
+        Read the same push and verify the pinned deployment at the canonical public
+        production URL. The check may wake the app. Pending traffic and responses
+        without exact gateway attribution do not count as proof.
+      security:
+        - bearerAuth: ['apps:read']
+      parameters:
+        - name: deployment_id
+          in: query
+          required: true
+          description: Exact deployment ID from a previous push read.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Exact push status and its production response verification result.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/GitHubPushRelease'}
@@ -49222,6 +49393,130 @@ components:
         path: {type: string, maxLength: 2048, description: App-relative GET path.}
         parent_app: {type: string, description: Optional expected parent app slug.}
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
+    FirstGitPreviewPlanRequest:
+      type: object
+      description: Provide exactly one GitHub source selector.
+      properties:
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri, description: Preview the default branch of a connected repository.}
+        source_root: {type: string}
+        check_path: {type: string}
+    FirstGitTrackingRequest:
+      description: Selectors and approval for enabling or following production pushes from the first connected repository.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        review_token: {type: string}
+        commit_sha: {type: string}
+        deployment_id: {type: string, format: uuid}
+    FirstGitProductionTracking:
+      description: The saved production tracking review, repository binding, or exact push and response evidence.
+      type: object
+      required: [status, app, repository, branch, head_sha, serving_commit_sha, activation_deployment_id, production_url]
+      properties:
+        status: {type: string, enum: [review_required, tracking]}
+        app: {type: string}
+        repository: {type: string, description: GitHub repository in owner/name form.}
+        branch: {type: string}
+        head_sha: {type: string}
+        serving_commit_sha: {type: string, description: Commit that was serving when tracking was reviewed.}
+        activation_deployment_id: {type: string, format: uuid}
+        production_url: {type: string, format: uri}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        binding_id: {type: string}
+        enabled_at: {type: string, format: date-time}
+        release: {$ref: '#/components/schemas/GitHubPushRelease'}
+        public_proof: {$ref: '#/components/schemas/PromotionServingVerification'}
+    FirstGitPreviewOperation:
+      description: An exact Git preview operation that a developer or assistant can resume.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
+        activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
+        activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
+    FirstGitPreviewSecretEntry:
+      description: A signed-in owner handoff for a missing private preview configuration key.
+      type: object
+      required: [key, scope, entry_url, expires_at]
+      properties:
+        key: {type: string}
+        scope: {type: string, enum: [pr-preview, default]}
+        entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitPreview:
+      description: The current first Git preview state, with its exact deployment and recorded response evidence.
+      type: object
+      required: [status, commit_sha, source_root, framework, start_command, check_path, app, preview_app, visibility, verified]
+      properties:
+        operation_id: {type: string}
+        status: {type: string}
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri}
+        production: {$ref: '#/components/schemas/FirstGitProductionStage'}
+        activation: {$ref: '#/components/schemas/FirstGitProductionActivation'}
+        quota: {$ref: '#/components/schemas/FirstGitPreviewQuota'}
+        commit_sha: {type: string}
+        current_head_sha: {type: string}
+        head_status: {type: string}
+        source_root: {type: string}
+        base_branch: {type: string}
+        preview_app_limit: {type: integer}
+        framework: {type: string}
+        start_command: {type: string}
+        check_path: {type: string}
+        app: {type: string}
+        preview_app: {type: string}
+        visibility: {type: string, enum: [internal, public]}
+        preview_url: {type: string, format: uri}
+        review_url: {type: string, format: uri}
+        missing_keys:
+          type: array
+          items: {type: string}
+        secret_entry:
+          $ref: '#/components/schemas/FirstGitPreviewSecretEntry'
+        review_expires_at: {type: string, format: date-time}
+        deployment_id: {type: string}
+        deployment_status: {type: string}
+        verification:
+          $ref: '#/components/schemas/DeploymentResponseCheckResult'
+        proof: {$ref: '#/components/schemas/PreviewVerificationResponse'}
+        verified: {type: boolean}
+        automatic_previews: {type: boolean}
+        repository_previews: {type: boolean}
+    FirstGitProductionStage:
+      description: The production candidate built from the verified first Git preview.
+      type: object
+      required: [preview_deployment_id, scope, traffic_percent]
+      properties:
+        preview_deployment_id: {type: string, format: uuid}
+        scope: {type: string, enum: [default]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 0}
+    FirstGitProductionActivation:
+      description: The review or retained receipt for activating the first public release.
+      type: object
+      required: [production_url, traffic_percent]
+      properties:
+        production_url: {type: string, format: uri}
+        visibility: {type: string, enum: [internal, public]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 100}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        accepted_at: {type: string, format: date-time}
+        proof: {$ref: '#/components/schemas/PromotionServingVerification'}
+    FirstGitPreviewQuota:
+      description: The account capacity available to start a first Git preview.
+      type: object
+      required: [app_slots_available, developer_slots_available, needs_app_slot, needs_developer_slot]
+      properties:
+        app_slots_available: {type: integer, minimum: 0}
+        developer_slots_available: {type: integer, minimum: 0}
+        needs_app_slot: {type: boolean}
+        needs_developer_slot: {type: boolean}
     PreviewVerificationResponse:
       description: "The response check recorded against a specific preview deployment and commit."
       type: object
@@ -52310,6 +52605,34 @@ components:
         preview_response_contract_sha256:
           type: string
           description: Digest of the verification contract selected for a PR preview.
+        first_git_production_preview_id:
+          type: string
+          format: uuid
+          description: Private repository preview that supplied this staged production build.
+        first_git_production_proof:
+          $ref: '#/components/schemas/PreviewVerificationResponse'
+        first_git_production_resume_until:
+          type: string
+          format: date-time
+          description: Deadline for resuming an accepted first production stage whose build has not queued.
+        first_git_production_tracking:
+          $ref: '#/components/schemas/FirstGitProductionTracking'
+        first_git_production_activation:
+          type: object
+          description: Saved state of the exact first release activation and its public response check.
+          required: [account_id, app_id, app_slug, deployment_id, commit_sha, path, url, status, accepted_at, next_check_at]
+          properties:
+            account_id: {type: string, format: uuid}
+            app_id: {type: string, format: uuid}
+            app_slug: {type: string}
+            deployment_id: {type: string, format: uuid}
+            commit_sha: {type: string}
+            path: {type: string}
+            url: {type: string, format: uri}
+            status: {type: string, enum: [pending, verified, withdrawn, superseded]}
+            accepted_at: {type: string, format: date-time}
+            next_check_at: {type: string, format: date-time}
+            proof: {$ref: '#/components/schemas/PromotionServingVerification'}
         rebuild:
           type: object
           description: Exact deployment and cache mode selected when this rebuild was accepted.
@@ -68206,6 +68529,9 @@ components:
           description: Exact native deployments when the commit and branch have multiple matches.
           items: {type: string, format: uuid}
         http_check: {$ref: '#/components/schemas/GitHubPushReleaseCheck'}
+        current_production: {$ref: '#/components/schemas/GitHubPushProduction'}
+        production_check_available: {type: boolean, description: Whether the selected release can be verified on the canonical public URL.}
+        production_proof: {$ref: '#/components/schemas/PromotionServingVerification'}
         actions_run: {$ref: '#/components/schemas/GitHubPushActionsRun'}
         ci_run: {$ref: '#/components/schemas/GitHubPushActionsRun'}
     GitHubPushActionsRun:
@@ -68239,6 +68565,13 @@ components:
         conclusion: {type: string}
         failed_step: {type: string, description: The first failed or timed-out step if GitHub reported one.}
         url: {type: string, description: GitHub link for this exact job.}
+    GitHubPushProduction:
+      description: The exact deployment assigned 100 percent of production traffic.
+      type: object
+      required: [deployment_id]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        commit_sha: {type: string}
     GitHubPushReleaseCheck:
       description: "A recorded HTTP check for the deployment associated with a push."
       type: object
@@ -68282,11 +68615,11 @@ components:
         app: {type: string}
         app_id: {type: string, format: uuid}
         preview_app: {type: string}
-        pr_number: {type: integer, minimum: 1}
+        pr_number: {type: integer, minimum: 0, description: Zero for a repository preview without a pull request.}
         deployment_id: {type: string, format: uuid}
         status: {type: string}
     ReleasePreview:
-      description: "One exact PR preview deployment with its readiness and retained evidence."
+      description: "One exact repository or PR preview deployment with its readiness and retained evidence."
       type: object
       required: [parent_app, parent_app_id, preview_app, preview_app_id, pr_number, deployment_id, commit_sha, status]
       properties:
@@ -68294,7 +68627,7 @@ components:
         parent_app_id: {type: string, format: uuid}
         preview_app: {type: string}
         preview_app_id: {type: string, format: uuid}
-        pr_number: {type: integer, minimum: 1}
+        pr_number: {type: integer, minimum: 0, description: GitHub pull request number with zero reserved for repository-level previews.}
         deployment_id: {type: string, format: uuid}
         commit_sha: {type: string}
         pr_head_sha:
