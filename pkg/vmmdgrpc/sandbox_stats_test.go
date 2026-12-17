@@ -7,6 +7,7 @@ package vmmdgrpc
 import (
 	"context"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/fcvm/activity"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -159,5 +162,93 @@ func TestSandboxStatsRefusesAGoneSession(t *testing.T) {
 	}
 	if _, err := s.SandboxStats(context.Background(), &vmmdpb.SandboxStatsRequest{Instance: "vm-1", SandboxId: "other"}); status.Code(err) != codes.NotFound {
 		t.Fatalf("stats of another session = %v", err)
+	}
+}
+
+// diskStatsVMM answers fs_usage with used and records whether the quiet
+// pause's activity fence was up while it answered.
+type diskStatsVMM struct {
+	VmmdAPI
+	tracker *activity.ActivityTracker
+	mu      sync.Mutex
+	used    int64
+	reads   int
+	fenced  []bool
+}
+
+func (v *diskStatsVMM) SandboxPrivateBytes(string) (int64, error) { return 1, nil }
+func (v *diskStatsVMM) FrozenState(string) (bool, time.Time)      { return false, time.Time{} }
+func (v *diskStatsVMM) QuietPauseReport(string) fcvm.QuietPauseReport {
+	return fcvm.QuietPauseReport{}
+}
+
+func (v *diskStatsVMM) SandboxFsUsage(_ context.Context, instance, _ string) (sandboxproto.FsUsageResult, error) {
+	inflight, _ := v.tracker.Inflight(instance)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.reads++
+	v.fenced = append(v.fenced, inflight > 0)
+	return sandboxproto.FsUsageResult{UsedBytes: v.used, TotalBytes: 1 << 30}, nil
+}
+
+func (v *diskStatsVMM) snapshot() (int, []bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.reads, append([]bool(nil), v.fenced...)
+}
+
+// A disk reading follows the last call's end at once, under the quiet
+// pause's fence: on an idle-ladder node the VM quiet-pauses a second after
+// the call, before any sample tick (ADR-20261214155209 amendment 2).
+func TestSandboxStatsReadsDiskWhenTheLastCallEnds(t *testing.T) {
+	tracker := activity.New(nil)
+	vmm := &diskStatsVMM{tracker: tracker, used: 4096}
+	s := &Server{vmm: vmm, activity: tracker, sandboxStatsEvery: time.Hour}
+	act := newSandboxActivity("sbx-1", api.PlanPro)
+	wake := fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1", VcpuCount: 1, MemSizeMiB: 512}
+	act.stats = s.startSandboxStats(wake, act)
+	defer close(act.done)
+	waitReads := func(n int) []bool {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			reads, fenced := vmm.snapshot()
+			if reads >= n {
+				return fenced
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d disk reads, want %d", reads, n)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitReads(1) // the first sample's
+
+	act.begin()
+	act.begin()
+	vmm.mu.Lock()
+	vmm.used = 64 << 20
+	vmm.mu.Unlock()
+	act.end(time.Now())
+	time.Sleep(50 * time.Millisecond)
+	if reads, _ := vmm.snapshot(); reads != 1 {
+		t.Fatalf("read with a call still in flight: %d reads", reads)
+	}
+	act.end(time.Now())
+	fenced := waitReads(2)
+	if !fenced[1] {
+		t.Fatal("the read after the call ran without the quiet pause's fence")
+	}
+	if n, _ := tracker.Inflight("vm-1"); n != 0 {
+		t.Fatalf("the fence stayed up: %d in flight", n)
+	}
+	if got := act.stats.response(false).GetDiskUsedBytes(); got != 64<<20 {
+		t.Fatalf("disk used %d, want what the call wrote", got)
+	}
+	// No new call: a second kick reads nothing.
+	act.diskKick <- struct{}{}
+	time.Sleep(50 * time.Millisecond)
+	if reads, _ := vmm.snapshot(); reads != 2 {
+		t.Fatalf("read again without a new call: %d reads", reads)
 	}
 }

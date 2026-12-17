@@ -3,11 +3,12 @@ package vmmdgrpc
 // Live stats of a session VM (ADR-20261214155209 §2). While RunSandbox
 // keeps the VM, a sampler records its CPU, private memory and network every
 // SandboxStatsSampleSec into a ring of SandboxStatsHistory samples, and asks
-// the guest how full /workspace is every SandboxStatsDiskSec, and once the
-// session has been quiet for a sample interval after a call, unless the VM
-// is frozen, quiet-paused or pausing. The second read lands before the idle freeze
-// (SandboxIdleFreezeSec after the last call), so a session that writes and
-// then goes quiet shows what it wrote while it stays frozen. Every read is
+// the guest how full /workspace is every SandboxStatsDiskSec, and as soon
+// as the last call in flight ends, unless the VM is frozen, quiet-paused or
+// pausing. The read after a call holds off the idle ladder's quiet pause
+// (IdleLadderQuietPauseAfterMillis after the call) while it runs, so a
+// session that writes and then goes quiet shows what it wrote while it
+// stays paused or frozen (ADR-20261214155209 amendment 2). Every read is
 // host-side but the disk one, and none of them counts as the session's
 // activity.
 
@@ -119,6 +120,14 @@ func (st *sandboxStats) wantDisk(now, lastCall time.Time, quiet bool) bool {
 	return quiet && lastCall.After(st.diskCalls) && now.Sub(lastCall) >= st.interval
 }
 
+// afterCallDue reports whether a call that ended at lastCall is newer than
+// what the last disk reading saw.
+func (st *sandboxStats) afterCallDue(lastCall time.Time) bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return lastCall.After(st.diskCalls)
+}
+
 // diskRead books the next reading after one was asked at now, covering
 // calls that ended by lastCall. A failed one waits the full interval too: a
 // guest that cannot answer is not asked every sample.
@@ -174,6 +183,8 @@ func (s *Server) startSandboxStats(wake fcvm.SandboxWakeRequest, act *sandboxAct
 				return
 			case now := <-t.C:
 				s.sampleSandboxStats(vmm, wake, act, st, now)
+			case <-act.diskKick:
+				s.readDiskAfterCall(vmm, wake, act, st, time.Now())
 			}
 		}
 	}()
@@ -199,9 +210,31 @@ func (s *Server) sampleSandboxStats(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRe
 	}
 	st.observe(c)
 	lastCall, quiet := act.lastCallEnded()
-	// Awake is checked before the hold too: a frozen session, whose reading
-	// stays due, must not hold off a pause every sample.
-	if !st.wantDisk(now, lastCall, quiet) || !sandboxGuestAwake(vmm, wake.Instance) || !act.tryHold() {
+	if !st.wantDisk(now, lastCall, quiet) {
+		return
+	}
+	s.readDisk(vmm, wake, act, st, now, lastCall)
+}
+
+// readDiskAfterCall reads the disk once the last call in flight ended and
+// no reading has seen it yet. The read keeps the instance active for the
+// quiet pause, which would otherwise pause the VM a second after the call
+// and leave the reading from before it (ADR-20261214155209 amendment 2).
+func (s *Server) readDiskAfterCall(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity, st *sandboxStats, now time.Time) {
+	lastCall, quiet := act.lastCallEnded()
+	if !quiet || !st.afterCallDue(lastCall) || !sandboxGuestAwake(vmm, wake.Instance) {
+		return
+	}
+	s.beginActivity(wake.Instance)
+	defer s.endActivity(wake.Instance)
+	s.readDisk(vmm, wake, act, st, now, lastCall)
+}
+
+// readDisk asks the guest for its disk use under a hold that fences a
+// pause. Awake is checked before the hold too: a frozen session, whose
+// reading stays due, must not hold off a pause every sample.
+func (s *Server) readDisk(vmm sandboxStatsVMM, wake fcvm.SandboxWakeRequest, act *sandboxActivity, st *sandboxStats, now, lastCall time.Time) {
+	if !sandboxGuestAwake(vmm, wake.Instance) || !act.tryHold() {
 		return
 	}
 	defer act.release()
