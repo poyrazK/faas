@@ -73678,6 +73678,25 @@ COMMENT ON COLUMN public.sandbox_ports.tcp_public_port IS 'ADR-20261027090013 it
 
 
 --
+-- Name: sandbox_running_billing_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_running_billing_notices (
+    account_id uuid NOT NULL,
+    live_date date NOT NULL,
+    mail_id uuid NOT NULL,
+    sent_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: TABLE sandbox_running_billing_notices; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_running_billing_notices IS 'ADR-20261214155209 amendment 1: sandbox billing notices sent, one per account and live date; apid is the only writer.';
+
+
+--
 -- Name: sandbox_running_shadow_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -93740,6 +93759,14 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_tcp_public_port_check CHECK (((tcp_public_port IS NULL) OR ((tcp_public_port >= 50000) AND (tcp_public_port <= 59999)))) NOT VALID;
+
+
+--
+-- Name: sandbox_running_billing_notices sandbox_running_billing_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_running_billing_notices
+    ADD CONSTRAINT sandbox_running_billing_notices_pkey PRIMARY KEY (account_id, live_date);
 
 
 --
@@ -137890,6 +137917,14 @@ ALTER TABLE ONLY public.sandbox_ports
 
 ALTER TABLE ONLY public.sandbox_ports
     ADD CONSTRAINT sandbox_ports_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_running_billing_notices sandbox_running_billing_notices_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_running_billing_notices
+    ADD CONSTRAINT sandbox_running_billing_notices_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

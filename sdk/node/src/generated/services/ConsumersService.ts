@@ -64,10 +64,12 @@ import type { CreateConsumerSignupRequest } from '../models/CreateConsumerSignup
 import type { CreateConsumerSignupResponse } from '../models/CreateConsumerSignupResponse.js';
 import type { CreateMCPContractOverrideRequest } from '../models/CreateMCPContractOverrideRequest.js';
 import type { CreateStatementInvoiceRequest } from '../models/CreateStatementInvoiceRequest.js';
+import type { MCPConsumerEmailResponse } from '../models/MCPConsumerEmailResponse.js';
 import type { MCPContractOverride } from '../models/MCPContractOverride.js';
 import type { MCPContractResponse } from '../models/MCPContractResponse.js';
 import type { MCPListingResponse } from '../models/MCPListingResponse.js';
 import type { MCPSellerStatsResponse } from '../models/MCPSellerStatsResponse.js';
+import type { MCPServerStatusResponse } from '../models/MCPServerStatusResponse.js';
 import type { PublicMCPListingResponse } from '../models/PublicMCPListingResponse.js';
 import type { PutAPIConsumerBillingPolicyRequest } from '../models/PutAPIConsumerBillingPolicyRequest.js';
 import type { PutAPIConsumerSpendCapRequest } from '../models/PutAPIConsumerSpendCapRequest.js';
@@ -75,6 +77,7 @@ import type { PutAPIConsumerTrialRequest } from '../models/PutAPIConsumerTrialRe
 import type { PutConsumerCredentialFieldRequest } from '../models/PutConsumerCredentialFieldRequest.js';
 import type { PutConsumerCredentialRequest } from '../models/PutConsumerCredentialRequest.js';
 import type { PutConsumerSignupRequest } from '../models/PutConsumerSignupRequest.js';
+import type { PutMCPConsumerEmailRequest } from '../models/PutMCPConsumerEmailRequest.js';
 import type { PutMCPListingRequest } from '../models/PutMCPListingRequest.js';
 import type { StartConsumerUpgradeRequest } from '../models/StartConsumerUpgradeRequest.js';
 import type { StatementInvoiceExportResponse } from '../models/StatementInvoiceExportResponse.js';
@@ -2753,6 +2756,119 @@ export class ConsumersService {
         host age recipient not loaded → registry credential PUT
         returns 503 instead of accepting plaintext).
         `,
+      },
+    });
+  }
+  /**
+   * Availability, error rate and latency of a sold MCP server from its consumers' real calls.
+   * Sums the app's consumer calls over the last `days` UTC days, today to
+   * date included, and per day. Refusals the gateway authored (auth,
+   * limits, spend caps) are left out of `counted`. Availability is
+   * 100 × (1 − platform_errors / counted); error_percent also counts the
+   * 5xx the server returned. Latency covers calls the server answered.
+   * enough_calls is false below 20 counted calls per day. No synthetic
+   * probes: an idle server reports no calls. Needs the MCP server status
+   * release.
+   *
+   * @returns MCPServerStatusResponse The server's status.
+   * @throws ApiError
+   */
+  public static getMcpServerStatus({
+    slug,
+    days = 7,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UTC days to read, 1 to 90 (default 7).
+     */
+    days?: number,
+  }): CancelablePromise<MCPServerStatusResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/mcp-status',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'days': days,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        422: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Whether Gregale emails the app's consumers about breaking tool changes.
+   * Consumer email is off by default. When on,
+   * Gregale mails consumers only at addresses their OAuth issuer marked
+   * verified, at most one email a day each, with an unsubscribe link.
+   * 404 when the app has no sign-up settings.
+   *
+   * @returns MCPConsumerEmailResponse The setting.
+   * @throws ApiError
+   */
+  public static getMcpConsumerEmail({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<MCPConsumerEmailResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/consumer-email',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+      },
+    });
+  }
+  /**
+   * Turn consumer email on or off.
+   * Turning it on needs the MCP server status release; turning it off
+   * never does. 404 when the app has no sign-up settings.
+   *
+   * @returns MCPConsumerEmailResponse The saved consumer email setting.
+   * @throws ApiError
+   */
+  public static putMcpConsumerEmail({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: PutMCPConsumerEmailRequest,
+  }): CancelablePromise<MCPConsumerEmailResponse> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/consumer-email',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
       },
     });
   }

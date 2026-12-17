@@ -1,9 +1,10 @@
 package sandboxes_test
 
 // adr: 20261214155209 §1 — GET /v1/sandboxes/{id}/usage shows a session's
-// measured use and an unbilled estimate at the overage rate.
+// measured use, its charge (amendment 1) and the deprecated estimate.
 
 import (
+	"context"
 	"math"
 	"net/http"
 	"testing"
@@ -42,6 +43,23 @@ func TestSandboxUsage(t *testing.T) {
 		got.Estimate.AmountMillicents != 3*api.OverageMillicentsPerGBHour || got.Estimate.Billed {
 		t.Fatalf("usage = %+v", got)
 	}
+	// Without a pricer the charge is every GB-hour at the overage rate.
+	if got.Charge != (api.SandboxUsageCharge{AmountMillicents: 3 * api.OverageMillicentsPerGBHour,
+		RateMillicentsPerGBHour: api.OverageMillicentsPerGBHour, Basis: "overage"}) {
+		t.Fatalf("charge without a pricer = %+v", got.Charge)
+	}
+	// The pricer gets the session's billed MB-seconds and its answer is the charge.
+	var priced int64
+	want := api.SandboxUsageCharge{RateMillicentsPerGBHour: api.OverageMillicentsPerGBHour, Basis: "included", Billed: true}
+	f.h.UsageCharge = func(_ context.Context, _ state.Account, mbSeconds int64) (api.SandboxUsageCharge, error) {
+		priced = mbSeconds
+		return want, nil
+	}
+	if code := f.call(t, f.h.Usage, pro(), http.MethodGet, target, "", sb.ID, &got); code != http.StatusOK ||
+		got.Charge != want || priced != 2048*5400*api.AgentUsedRAMConversion {
+		t.Fatalf("priced charge = %d %+v (priced %d MB-s)", code, got.Charge, priced)
+	}
+	f.h.UsageCharge = nil
 
 	var p api.Problem
 	other := state.Account{ID: "33333333-3333-3333-3333-333333333333", Plan: api.PlanPro}
