@@ -9696,7 +9696,7 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		if claim.token == "" || m.deliveryClaims[d.ID].token != claim.token {
 			return Deployment{}, 0, ErrDeliveryInProgress
 		}
-		delete(m.deliveryClaims, d.ID)
+		m.finishDeliveryLocked(claim)
 	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
@@ -13600,6 +13600,9 @@ func (m *MemStore) createBuildWithID(ctx context.Context, id, deploymentID strin
 	dep.BuildID = id
 	m.putDeploymentLocked(deploymentID, dep)
 	m.putBuildLocked(b.ID, b)
+	if receipt, ok := m.deliveryClaims[deploymentID]; ok && receipt.buildID == id && receipt.token == "" {
+		delete(m.deliveryClaims, deploymentID)
+	}
 	if notBefore != nil {
 		if m.buildNotBefore == nil {
 			m.buildNotBefore = map[string]time.Time{}

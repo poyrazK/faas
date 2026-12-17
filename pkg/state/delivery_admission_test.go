@@ -35,6 +35,7 @@ type deliveryRateStore interface {
 	BuildByID(context.Context, string) (state.Build, error)
 	ConsumeAccountDeployRate(context.Context, string, int, time.Time) (state.AccountDeployRateSnapshot, error)
 	CreateDeployment(context.Context, state.Deployment) (state.Deployment, error)
+	FailSourceDeployment(context.Context, string, string) error
 	DeploymentByID(context.Context, string) (state.Deployment, error)
 	ReadAccountDeployRate(context.Context, string, int, time.Time) (state.AccountDeployRateSnapshot, error)
 }
@@ -112,6 +113,44 @@ func testDeliveryRate(t *testing.T, ctx context.Context, store deliveryRateStore
 	}
 }
 
+func TestDeliveryLeaseRecovery(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	_, app := seedPgAccountAndApp(t, s, ctx)
+	id, build := uuid.NewString(), uuid.NewSHA1(uuid.NameSpaceOID, []byte("interrupted")).String()
+	rate := &state.DeliveryRate{AccountID: app.AccountID, Limit: 1, Now: time.Now().UTC()}
+	first, err := s.BeginDelivery(ctx, id, build, rate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var busy *state.DeliveryBusyError
+	if _, err = s.BeginDelivery(ctx, id, build, rate); !errors.As(err, &busy) || busy.RetryAfter < 9*time.Minute {
+		t.Fatalf("missing lease delay: %v", err)
+	}
+	if _, err = pool.Exec(ctx, `UPDATE github_delivery_admissions SET touched_at=now()-interval '11 minutes' WHERE deployment_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.BeginDelivery(ctx, id, build, rate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ReleaseDelivery(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := s.ReadAccountDeployRate(ctx, app.AccountID, 1, rate.Now); err != nil || r.Used != 1 {
+		t.Fatalf("lost or double charged reservation: %+v %v", r, err)
+	}
+	if _, err = s.CreateDeployment(next.Context(ctx), state.Deployment{ID: id, AppID: app.ID, Kind: state.DeploymentKindGitHub, Status: state.DeployPending}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CreateBuildWithID(ctx, build, id, state.DeploymentKindGitHub, 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	var receipts int
+	if err = pool.QueryRow(ctx, `SELECT count(*) FROM github_delivery_admissions WHERE deployment_id=$1`, id).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatalf("queued build retained %d receipts: %v", receipts, err)
+	}
+}
+
 func TestDeliveryRejectedSourceRetention(t *testing.T) {
 	t.Run("memstore", func(t *testing.T) {
 		s := state.NewMemStore()
@@ -152,7 +191,11 @@ func testDeliveryOrphan(t *testing.T, ctx context.Context, s deliveryRateStore, 
 		}
 	}
 	check(future, false) // No receipt for an unknown, undated key.
-	first := claim()
+	// A refusal before publication needs no receipt. Once a remote write
+	// is possible, even a later pre-upload rejection must preserve it.
+	release(claim())
+	check(future, false)
+	first := claim().WithSource()
 	check(future, false)
 	release(first)
 	check(now.Add(time.Hour), false)
@@ -174,6 +217,26 @@ func testDeliveryOrphan(t *testing.T, ctx context.Context, s deliveryRateStore, 
 	}
 	if ok, err := state.DeleteSourceArchive(ctx, s, key, future, time.Hour, remove); err != nil || !ok || !removed {
 		t.Fatalf("orphan cleanup: %v %v", ok, err)
+	}
+	check(future, false)
+	accepted, err := s.BeginDelivery(ctx, id, buildID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted = accepted.WithSource()
+	if _, err := s.CreateDeployment(accepted.Context(ctx), state.Deployment{ID: id, AppID: app.ID, Kind: state.DeploymentKindGitHub, Status: state.DeployPending}); err != nil {
+		t.Fatal(err)
+	}
+	release(accepted) // Simulate a lost COMMIT acknowledgement.
+	check(future, false)
+	if err := s.FailSourceDeployment(ctx, id, "prepare failed"); err != nil {
+		t.Fatal(err)
+	}
+	check(now.Add(time.Hour), false)
+	check(future, true)
+	removed = false
+	if ok, err := state.DeleteSourceArchive(ctx, s, key, future, time.Hour, remove); err != nil || !ok || !removed {
+		t.Fatalf("terminal handoff cleanup: %v %v", ok, err)
 	}
 	check(future, false)
 }

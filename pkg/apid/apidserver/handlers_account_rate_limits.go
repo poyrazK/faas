@@ -90,10 +90,24 @@ func eligibleAccountDeploy(w http.ResponseWriter, r *http.Request, acct state.Ac
 	return true
 }
 
+// Operations reserve the owner's slot together with the deterministic key.
+func operationDeployRate(acct state.Account, operationID string) *state.DeliveryRate {
+	if operationID == "" {
+		return nil
+	}
+	return &state.DeliveryRate{AccountID: acct.ResourceOwnerID(), Limit: acct.Plan.DeploysPerHour(), Now: timeNow().UTC()}
+}
+
 // Source submissions check account eligibility immediately. Charge only after
 // Enqueue has resolved the effective builder and validated its build secrets.
 func (s *server) admitSourceDeploy(headers http.Header, acct state.Account) func(context.Context, *apidsource.EnqueueParams) (context.Context, error) {
 	return func(ctx context.Context, _ *apidsource.EnqueueParams) (context.Context, error) {
+		if rate, reserved := state.ReservedDeliveryRate(ctx); reserved {
+			if headers != nil {
+				writeDeployRateHeaders(headers, rate, timeNow().UTC())
+			}
+			return ctx, nil
+		}
 		if p := s.chargeAccountDeploy(ctx, headers, acct); p != nil {
 			return nil, p
 		}

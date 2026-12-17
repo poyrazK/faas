@@ -1459,6 +1459,9 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		enqParams.BuildSecretAdmission = admissions[app.ID]
 		if !rateReserved {
 			enqParams.AdmitDelivery = s.admitSourceDeploy(nil, acct)
+			if enqParams.ImageRef == "" {
+				enqParams.DeliveryRate = operationDeployRate(acct, operationID)
+			}
 		}
 		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
 		// A definite preflight refusal has no deployment referencing the
@@ -1566,7 +1569,17 @@ func propagateProjectRefusals(apps []state.App, selected map[string]bool, refuse
 			if refused[app.ID] != "" {
 				continue
 			}
-			if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, eligible); blocker != "" {
+			blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, eligible)
+			if blocker == "" {
+				for _, service := range app.Manifest.DockerfileBuild.ServiceContexts() {
+					key := strings.ToLower(service)
+					if selected[key] && !eligible[key] {
+						blocker = fmt.Sprintf("service %q, whose image this build reads, was refused; fix it and deploy again", service)
+						break
+					}
+				}
+			}
+			if blocker != "" {
 				refused[app.ID] = blocker
 				eligible[strings.ToLower(app.WorkloadName)] = false
 				changed = true

@@ -1037,6 +1037,10 @@ func (g *githubdBridge) asGRPC(op string, err error) error {
 	if err == nil {
 		return nil
 	}
+	var busy *state.DeliveryBusyError
+	if errors.As(err, &busy) {
+		return githubdgrpc.DeliveryInProgress(busy.RetryAfter)
+	}
 	if errors.Is(err, state.ErrDeliveryInProgress) {
 		return status.Error(codes.Unavailable, "delivery admission in progress")
 	}

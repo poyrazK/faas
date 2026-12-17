@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -193,6 +194,38 @@ func TestProjectBuildSecretBatchQuota(t *testing.T) {
 	}
 }
 
+func TestOperationRateHeadersAndReplay(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	ctx := t.Context()
+	s, store, acct, _ := projectSecretsTestServer(t, api.ScopesAdminOnly)
+	app, err := store.MemStore.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "actions-quota", Type: state.AppTypeApp, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _ := stageFixtureFile(t, t.TempDir(), "repo", []byte("x"))
+	size := writeBridgeSourceArchive(t, path, map[string]string{"index.js": "console.log('ok')"})
+	headers := make(http.Header)
+	p := apidsource.EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindGitHub, SourcePath: path, SourceBytes: size,
+		Log: discLog(), LogSpool: t.TempDir(), OperationID: "push-run", AdmitDelivery: s.admitSourceDeploy(headers, acct)}
+	p.DeliveryRate = operationDeployRate(acct, p.OperationID)
+	p.DeliveryRate.Limit = 1
+	for range 2 {
+		if _, err := apidsource.Enqueue(ctx, store.MemStore, &bridgeStubNotifier{}, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := store.MemStore.ReadAccountDeployRate(ctx, acct.ID, 1, p.DeliveryRate.Now); err != nil || r.Used != 1 || headers.Get("RateLimit-Remaining") != "0" {
+		t.Fatalf("actions charge: %+v %v %v", r, headers, err)
+	}
+	p.OperationID = "another-run"
+	_, err = apidsource.Enqueue(ctx, store.MemStore, &bridgeStubNotifier{}, p)
+	rec := httptest.NewRecorder()
+	s.writeDeploymentCreateError(rec, err)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("RateLimit-Remaining") != "0" || rec.Header().Get("RateLimit-Reset") == "" {
+		t.Fatalf("rate refusal: %d %v %v", rec.Code, rec.Header(), err)
+	}
+}
+
 func TestSourceDeployMetadataFailureDoesNotCharge(t *testing.T) {
 	t.Setenv("FAAS_STORAGE_BACKEND", "local")
 	ctx := t.Context()
@@ -225,11 +258,18 @@ func TestProjectRefusalsBeforeRateReservation(t *testing.T) {
 		}}
 	}
 	apps := []state.App{dependent("web", "api"), dependent("api", "db"), {ID: "db", WorkloadName: "DB"}, dependent("worker", "external")}
+	image := func(id, dependency string) state.App {
+		return state.App{ID: id, WorkloadName: id, Manifest: state.AppManifest{
+			DockerfileBuild: &api.DockerfileBuildOptions{Contexts: []api.DockerfileBuildContext{{Service: dependency}}},
+		}}
+	}
+	apps = append(apps, image("ui", "assets"), image("assets", "DB"), dependent("cdn", "ui"))
 	refused := map[string]string{"db": "missing secret"}
-	selected := map[string]bool{"api": true, "web": true, "db": true, "worker": true}
+	selected := map[string]bool{"api": true, "web": true, "db": true, "worker": true, "assets": true, "ui": true, "cdn": true}
 	propagateProjectRefusals(apps, selected, refused)
 	if len(apps)-len(refused) != 1 || refused["db"] != "missing secret" || refused["worker"] != "" ||
-		!strings.Contains(refused["api"], "db") || !strings.Contains(refused["web"], "api") {
+		!strings.Contains(refused["api"], "db") || !strings.Contains(refused["web"], "api") ||
+		!strings.Contains(refused["ui"], "assets") || !strings.Contains(refused["cdn"], "ui") {
 		t.Fatalf("only worker should consume quota, refusals = %v", refused)
 	}
 }

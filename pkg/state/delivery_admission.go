@@ -31,11 +31,19 @@ type DeliveryAdmissionStore interface {
 type DeliveryClaim struct {
 	deploymentID, buildID, token, accountID string
 	windowStart, touched                    time.Time
+	rate                                    AccountDeployRateSnapshot
+	sourcePossible                          bool
 }
 
 type deliveryClaimKey struct{}
 
 var ErrDeliveryInProgress = errors.New("delivery admission already in progress")
+
+// DeliveryBusyError reports how long the previous writer still owns the key.
+type DeliveryBusyError struct{ RetryAfter time.Duration }
+
+func (e *DeliveryBusyError) Error() string { return ErrDeliveryInProgress.Error() }
+func (e *DeliveryBusyError) Unwrap() error { return ErrDeliveryInProgress }
 
 // Leave ample room for settings and a full-size source upload. The uploader
 // has a shorter deadline than recovery, so a stale worker cannot publish.
@@ -43,6 +51,21 @@ const deliveryLease = 10 * time.Minute
 
 func (c DeliveryClaim) Context(ctx context.Context) context.Context {
 	return context.WithValue(ctx, deliveryClaimKey{}, c)
+}
+
+// ReservedDeliveryRate returns the rate already charged by this submission.
+func ReservedDeliveryRate(ctx context.Context) (AccountDeployRateSnapshot, bool) {
+	c, ok := ctx.Value(deliveryClaimKey{}).(DeliveryClaim)
+	return c.rate, ok && c.accountID != ""
+}
+
+// WithSource retains evidence of a possible remote write, including an
+// ambiguous PUT. Timestamped build keys already carry their retention date.
+func (c DeliveryClaim) WithSource() DeliveryClaim {
+	if id, err := uuid.Parse(c.buildID); err == nil && id.Version() == 5 {
+		c.sourcePossible = true
+	}
+	return c
 }
 
 func (c DeliveryClaim) PublishDeadline() time.Time {
@@ -80,17 +103,23 @@ func (m *MemStore) BeginDelivery(ctx context.Context, id, buildID string, rate *
 		m.deliveryClaims = make(map[string]DeliveryClaim)
 	}
 	old := m.deliveryClaims[id]
-	if old.token != "" && time.Since(old.touched) < deliveryLease {
-		return DeliveryClaim{}, ErrDeliveryInProgress
+	if remaining := time.Until(old.touched.Add(deliveryLease)); old.token != "" && remaining > 0 {
+		return DeliveryClaim{}, &DeliveryBusyError{RetryAfter: remaining}
 	}
-	if old.token != "" {
-		m.releaseDeliveryLocked(old)
+	if old.deploymentID != "" {
+		// A crashed worker may already have published. Preserve its evidence
+		// even when the next attempt fails before it reaches storage.
+		c = c.WithSource()
+		if old.token != "" {
+			m.releaseDeliveryLocked(old.WithSource())
+		}
 	}
 	if rate != nil {
 		snapshot, err := m.reserveAccountDeployRateLocked(rate.AccountID, rate.Limit, 1, rate.Now.UTC())
 		if err := checkDeliveryRate(snapshot, err); err != nil {
 			return DeliveryClaim{}, err
 		}
+		c.rate = snapshot
 		c.windowStart = snapshot.WindowStart
 	}
 	m.deliveryClaims[id] = c
@@ -112,7 +141,15 @@ func (m *MemStore) releaseDeliveryLocked(c DeliveryClaim) {
 		row.Used--
 		m.accountDeployRates[c.accountID] = row
 	}
-	m.deliveryClaims[c.deploymentID] = DeliveryClaim{deploymentID: c.deploymentID, buildID: c.buildID, touched: time.Now().UTC()}
+	m.finishDeliveryLocked(c)
+}
+
+func (m *MemStore) finishDeliveryLocked(c DeliveryClaim) {
+	if !c.sourcePossible {
+		delete(m.deliveryClaims, c.deploymentID)
+		return
+	}
+	m.deliveryClaims[c.deploymentID] = DeliveryClaim{deploymentID: c.deploymentID, buildID: c.buildID, touched: time.Now().UTC(), sourcePossible: true}
 }
 
 func (s *PgStore) BeginDelivery(ctx context.Context, id, buildID string, rate *DeliveryRate) (DeliveryClaim, error) {
@@ -125,19 +162,21 @@ func (s *PgStore) BeginDelivery(ctx context.Context, id, buildID string, rate *D
 		return DeliveryClaim{}, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// Serialize contenders before checking the deployment. A prior writer may
-	// have committed and removed its token since the caller's replay lookup.
-	var busy, stale bool
-	err = tx.QueryRow(ctx, `INSERT INTO github_delivery_admissions AS a (deployment_id,build_id)
-		VALUES ($1,$2) ON CONFLICT (deployment_id) DO UPDATE SET build_id=a.build_id
+	// A fresh insert carries our token. A conflict preserves the previous
+	// token and any receipt until the deployment and rate checks succeed.
+	var remaining float64
+	var stale, prior bool
+	err = tx.QueryRow(ctx, `INSERT INTO github_delivery_admissions AS a (deployment_id,build_id,token)
+		VALUES ($1,$2,$4) ON CONFLICT (deployment_id) DO UPDATE SET build_id=a.build_id
 		WHERE a.build_id=excluded.build_id
-		RETURNING token IS NOT NULL AND touched_at > clock_timestamp() - $3::interval,
-		          account_id IS NOT NULL`, id, buildID, deliveryLease).Scan(&busy, &stale)
+		RETURNING CASE WHEN token IS NULL OR token=$4 THEN 0 ELSE
+		             extract(epoch from (touched_at + $3::interval - clock_timestamp())) END,
+		          account_id IS NOT NULL, token IS DISTINCT FROM $4`, id, buildID, deliveryLease, c.token).Scan(&remaining, &stale, &prior)
 	if err != nil {
 		return DeliveryClaim{}, mapErr(err)
 	}
-	if busy {
-		return DeliveryClaim{}, ErrDeliveryInProgress
+	if remaining > 0 {
+		return DeliveryClaim{}, &DeliveryBusyError{RetryAfter: time.Duration(remaining * float64(time.Second))}
 	}
 	var exists bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE id=$1)`, id).Scan(&exists); err != nil {
@@ -145,6 +184,9 @@ func (s *PgStore) BeginDelivery(ctx context.Context, id, buildID string, rate *D
 	}
 	if exists {
 		return DeliveryClaim{}, ErrConflict
+	}
+	if prior {
+		c = c.WithSource()
 	}
 	if stale {
 		if err = refundDeliveryTx(ctx, tx, id); err != nil {
@@ -156,6 +198,7 @@ func (s *PgStore) BeginDelivery(ctx context.Context, id, buildID string, rate *D
 		if err := checkDeliveryRate(snapshot, err); err != nil {
 			return DeliveryClaim{}, err
 		}
+		c.rate = snapshot
 		c.windowStart = snapshot.WindowStart
 	}
 	if _, err = tx.Exec(ctx, `UPDATE github_delivery_admissions SET token=$2, account_id=$3,
@@ -185,21 +228,21 @@ func (s *PgStore) ReleaseDelivery(ctx context.Context, c DeliveryClaim) error {
 		return mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	// A lost commit response is safe: successful creation already consumed
-	// the token. Keep the orphan timestamp for the source retention sweep.
-	tag, err := tx.Exec(ctx, `UPDATE github_delivery_admissions SET token=NULL,touched_at=clock_timestamp()
-		WHERE deployment_id=$1 AND token=$2`, c.deploymentID, c.token)
+	// Lock the token before refunding. A committed deployment has already
+	// cleared it, including when the caller lost the COMMIT acknowledgement.
+	var owned bool
+	err = tx.QueryRow(ctx, `SELECT true FROM github_delivery_admissions WHERE deployment_id=$1 AND token=$2 FOR UPDATE`, c.deploymentID, c.token).Scan(&owned)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return mapErr(err)
-	}
-	if tag.RowsAffected() == 0 {
-		return nil
 	}
 	if err = refundDeliveryTx(ctx, tx, c.deploymentID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE github_delivery_admissions SET account_id=NULL,window_start=NULL WHERE deployment_id=$1`, c.deploymentID); err != nil {
-		return mapErr(err)
+	if err = consumeDeliveryTx(ctx, tx, c.deploymentID, c); err != nil {
+		return err
 	}
 	return mapErr(tx.Commit(ctx))
 }
@@ -208,7 +251,12 @@ func consumeDeliveryTx(ctx context.Context, tx pgx.Tx, id string, c DeliveryClai
 	if c.deploymentID != id {
 		return ErrInvalidArgument
 	}
-	tag, err := tx.Exec(ctx, `DELETE FROM github_delivery_admissions WHERE deployment_id=$1 AND token=$2`, id, c.token)
+	query := `DELETE FROM github_delivery_admissions WHERE deployment_id=$1 AND token=$2`
+	if c.sourcePossible {
+		query = `UPDATE github_delivery_admissions SET token=NULL, account_id=NULL, window_start=NULL,touched_at=clock_timestamp()
+			WHERE deployment_id=$1 AND token=$2`
+	}
+	tag, err := tx.Exec(ctx, query, id, c.token)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -277,7 +325,7 @@ func DeploymentCreateRejected(err error) bool {
 }
 
 // A missing build is collectible only with positive evidence of an abandoned
-// handoff. Successful creation removes this receipt even if queueing fails.
+// handoff. An accepted deployment keeps its receipt until the build commits.
 func (m *MemStore) collectDeliverySource(_ context.Context, buildID string, cutoff time.Time, remove func() error) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -285,7 +333,13 @@ func (m *MemStore) collectDeliverySource(_ context.Context, buildID string, cuto
 		if c.buildID != buildID {
 			continue
 		}
-		if _, exists := m.deployments[id]; exists || c.touched.After(cutoff) || c.token != "" && time.Since(c.touched) < deliveryLease {
+		if _, built := m.builds[buildID]; built {
+			return false, nil
+		}
+		if d, exists := m.deployments[id]; exists && (d.BuildID != "" || (d.Status != DeployFailed && d.Status != DeployCancelled && d.Status != DeploySuperseded)) {
+			return false, nil
+		}
+		if c.touched.After(cutoff) || c.token != "" && time.Since(c.touched) < deliveryLease {
 			return false, nil
 		}
 		if remove != nil {
@@ -308,7 +362,9 @@ func (s *PgStore) collectDeliverySource(ctx context.Context, buildID string, cut
 	var id string
 	err = tx.QueryRow(ctx, `SELECT deployment_id FROM github_delivery_admissions a
 		WHERE build_id=$1 AND touched_at <= $2 AND (token IS NULL OR touched_at <= clock_timestamp() - $3::interval)
-		AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.id=a.deployment_id)
+		AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.id=a.build_id)
+		AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.id=a.deployment_id
+		    AND (d.build_id IS NOT NULL OR d.status NOT IN ('failed','cancelled','superseded')))
 		FOR UPDATE`, buildID, cutoff, deliveryLease).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

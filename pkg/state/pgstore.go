@@ -14788,6 +14788,12 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if err != nil {
 		return Build{}, 0, err
 	}
+	// Once the build exists it is authoritative for source retention.
+	if buildID, parseErr := uuid.Parse(id); parseErr == nil && buildID.Version() == 5 {
+		if _, err := tx.Exec(ctx, `DELETE FROM github_delivery_admissions WHERE deployment_id=$1 AND build_id=$2 AND token IS NULL`, deploymentID, id); err != nil {
+			return Build{}, 0, err
+		}
+	}
 	if _, err := tx.Exec(ctx, `update deployments set build_id=$2 where id=$1`, deploymentID, id); err != nil {
 		return Build{}, 0, err
 	}

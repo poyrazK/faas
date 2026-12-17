@@ -72,6 +72,10 @@ func TestEnqueuePublishesSourceBeforeDurableWork(t *testing.T) {
 	}
 }
 
+type absentSourceBackend struct{ *memBackend }
+
+func (absentSourceBackend) Exists(context.Context, string) (bool, error) { return false, nil }
+
 func TestDeliveryRateAfterFailedSourceUpload(t *testing.T) {
 	ctx, store := t.Context(), state.NewMemStore()
 	app := mustSeedApp(t, store)
@@ -81,7 +85,7 @@ func TestDeliveryRateAfterFailedSourceUpload(t *testing.T) {
 		SourcePath: path, SourceBytes: size, LogSpool: t.TempDir(), Log: quietLogger(),
 		DeliveryRate: &state.DeliveryRate{AccountID: app.AccountID, Limit: 1, Now: now},
 	}
-	backend := newMemBackend()
+	backend := absentSourceBackend{newMemBackend()}
 	backend.putErr = errors.New("storage temporarily unavailable")
 	for want := 0; want < 2; want++ {
 		result, err := enqueueWithSourceStorage(ctx, store, &recordingNotifier{}, p, backend)
@@ -91,11 +95,22 @@ func TestDeliveryRateAfterFailedSourceUpload(t *testing.T) {
 		if rate, err := store.ReadAccountDeployRate(ctx, app.AccountID, 1, now); err != nil || rate.Used != want {
 			t.Fatalf("attempt %d: rate %+v, %v", want, rate, err)
 		}
+		if want == 0 {
+			_, id := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+			if ok, err := state.SourceArchiveCollectible(ctx, store, "sources/"+id+".tar.gz", now.Add(48*time.Hour), time.Hour); err != nil || ok {
+				t.Fatalf("absent upload retained a receipt: %v %v", ok, err)
+			}
+		}
 		backend.putErr = nil
 	}
 }
 
 func TestDeliveryOverlappingSourceAndQuota(t *testing.T) {
+	t.Run("webhook", func(t *testing.T) { testOverlappingSourceAndQuota(t, false) })
+	t.Run("actions", func(t *testing.T) { testOverlappingSourceAndQuota(t, true) })
+}
+
+func testOverlappingSourceAndQuota(t *testing.T, operation bool) {
 	ctx, store := t.Context(), state.NewMemStore()
 	app := mustSeedApp(t, store)
 	path, n := writeHandlerOnlyTarball(t)
@@ -123,10 +138,15 @@ func TestDeliveryOverlappingSourceAndQuota(t *testing.T) {
 			}
 			return c, nil
 		}}
+	resume := resumeDelivery
+	if operation {
+		p.DeliveryID, p.OperationID = "", "actions-run"
+		resume = resumeOperation
+	}
 	q := p
 	q.SourcePath = other
 	overlap := inspectingSourceBackend{backend, func(_ string) {
-		if prior, e := resumeDelivery(ctx, store, notify, q); e != nil || prior.DeploymentID != "" {
+		if prior, e := resume(ctx, store, notify, q); e != nil || prior.DeploymentID != "" {
 			t.Fatalf("expected initial replay miss: %+v, %v", prior, e)
 		}
 		if _, e := enqueueWithSourceStorage(ctx, store, notify, q, backend); !errors.Is(e, state.ErrDeliveryInProgress) {
@@ -149,11 +169,47 @@ func TestDeliveryOverlappingSourceAndQuota(t *testing.T) {
 	if actual != d.SourceSHA256 {
 		t.Fatalf("published %s, accepted %s", actual, d.SourceSHA256)
 	}
-	q.DeliveryID = "different"
+	if operation {
+		q.OperationID = "different"
+	} else {
+		q.DeliveryID = "different"
+	}
 	var limit *state.DeliveryRateLimitError
 	if _, err = enqueueWithSourceStorage(ctx, store, notify, q, backend); !errors.As(err, &limit) || settings != 1 || len(backend.puts) != 1 {
 		t.Fatalf("full window reached staging: settings=%d puts=%d err=%v", settings, len(backend.puts), err)
 	}
+}
+
+func TestDeliveryFailedPreparationRetention(t *testing.T) {
+	ctx, store := t.Context(), state.NewMemStore()
+	app := mustSeedApp(t, store)
+	path, n := stageSource(t, t.TempDir())
+	backend := newMemBackend()
+	p := EnqueueParams{AppID: app.ID, Kind: state.DeploymentKindGitHub, DeliveryID: "preparation", SourcePath: path, SourceBytes: n, LogSpool: t.TempDir(), Log: quietLogger()}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, app.ID)
+	key := "sources/" + buildID + ".tar.gz"
+	later := time.Now().Add(7 * 24 * time.Hour)
+	check := func(want bool) {
+		t.Helper()
+		if got, err := state.SourceArchiveCollectible(ctx, store, key, later, time.Hour); err != nil || got != want {
+			t.Fatalf("collectible %v, want %v: %v", got, want, err)
+		}
+	}
+	p.AdmitDelivery = func(context.Context, *EnqueueParams) (context.Context, error) { return nil, errors.New("refused") }
+	if _, err := enqueueWithSourceStorage(ctx, store, &recordingNotifier{}, p, backend); err == nil || len(backend.puts) != 0 {
+		t.Fatal("admission refusal reached storage")
+	}
+	check(false)
+	p.AdmitDelivery = nil
+	p.PrepareBuild = func(context.Context, state.Deployment) error {
+		check(false)
+		return errors.New("staging failed")
+	}
+	result, err := enqueueWithSourceStorage(ctx, store, &recordingNotifier{}, p, backend)
+	if err == nil || result.DeploymentID != id || len(backend.puts[key]) == 0 {
+		t.Fatalf("failed handoff: %+v %v", result, err)
+	}
+	check(true)
 }
 
 type rejectedDeliveryStore struct{ MemStore *state.MemStore }

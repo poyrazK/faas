@@ -478,6 +478,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
 		AdmitDelivery:               s.admitSourceDeploy(w.Header(), acct),
 		OperationID:                 operationID,
+		DeliveryRate:                operationDeployRate(acct, operationID),
 		Rebuild:                     rebuildSource,
 		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		ExpectedReview:              rolloutReq.ExpectedReview,
@@ -594,6 +595,9 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read deployment"))
 		return
+	}
+	if operationID != "" && d.SourcePath != "" && d.SourcePath != spoolPath {
+		sourceAccepted = false
 	}
 	d.StagedReview = res.StagedReview
 	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)

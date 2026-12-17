@@ -4,14 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/onebox-faas/faas/pkg/state/sqlc"
 	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/onebox-faas/faas/pkg/githubdgrpc"
+	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
 const (
@@ -63,6 +65,7 @@ type WebhookDeliveryStore interface {
 	Enqueue(ctx context.Context, delivery WebhookDelivery) (bool, error)
 	Claim(ctx context.Context) (WebhookDelivery, error)
 	Complete(ctx context.Context, deliveryID string) error
+	DeferDelivery(ctx context.Context, delivery WebhookDelivery, delay time.Duration) error
 	Fail(ctx context.Context, deliveryID, message string, nextAttempt time.Time, dead bool) error
 	Prune(ctx context.Context, before time.Time) error
 }
@@ -173,6 +176,18 @@ func (s *PGWebhookStore) CompleteSkipped(ctx context.Context, deliveryID, reason
 		return fmt.Errorf("githubd: complete webhook delivery: %w", err)
 	}
 	return nil
+}
+
+// DeferDelivery returns the attempt spent observing a live admission lease.
+// Only the current claim can defer, even if an older worker finishes late.
+func (s *PGWebhookStore) DeferDelivery(ctx context.Context, delivery WebhookDelivery, delay time.Duration) error {
+	_, err := s.pool.Exec(ctx, `
+		update github_webhook_deliveries
+		set status = 'pending', attempts = attempts - 1, next_attempt_at = clock_timestamp() + $3::interval,
+		    updated_at = now(), last_error = 'delivery admission in progress'
+		where delivery_id = $1 and status = 'processing' and attempts = $2`,
+		delivery.DeliveryID, delivery.Attempts, delay)
+	return err
 }
 
 func (s *PGWebhookStore) Fail(ctx context.Context, deliveryID, message string, nextAttempt time.Time, dead bool) error {
@@ -435,6 +450,12 @@ func RunWebhookDeliveryWorker(ctx context.Context, store WebhookDeliveryStore, s
 			if dispatchErr == nil || IsNoBinding(dispatchErr) || IsIgnored(dispatchErr) || IsSkipDeploy(dispatchErr) || isReleaseTagRejected(dispatchErr) {
 				if err := completeWebhookDelivery(ctx, store, delivery.DeliveryID, SkipReason(dispatchErr)); err != nil {
 					log.Error("githubd: complete webhook delivery", "delivery_id", delivery.DeliveryID, "err", err)
+				}
+				continue
+			}
+			if delay := githubdgrpc.DeliveryRetryDelay(dispatchErr); delay > 0 {
+				if err := store.DeferDelivery(ctx, delivery, delay); err != nil {
+					log.Error("githubd: defer busy webhook delivery", "delivery_id", delivery.DeliveryID, "err", err)
 				}
 				continue
 			}

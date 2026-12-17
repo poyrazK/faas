@@ -13,6 +13,18 @@ import (
 // capacity failures. CreateDeployment uses ErrNotFound when the app vanished
 // or became terminal after the handler's initial lookup.
 func (s *server) writeDeploymentCreateError(w http.ResponseWriter, err error) {
+	var rate *state.DeliveryRateLimitError
+	if errors.As(err, &rate) {
+		now := timeNow().UTC()
+		writeDeployRateHeaders(w.Header(), rate.Snapshot, now)
+		api.WriteProblem(w, api.ErrDeployRateLimited(rate.Snapshot.Limit, deployRateResetSeconds(rate.Snapshot, now)))
+		return
+	}
+	var busy *state.DeliveryBusyError
+	if errors.As(err, &busy) {
+		api.WriteProblem(w, api.ErrCapacity("This deployment is already being submitted. Retry the same operation shortly."))
+		return
+	}
 	if errors.Is(err, state.ErrDeploymentSubmissionConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeDeploymentAttemptAccepted,
 			"Deployment attempt already accepted", "recover the original deployment using its submission receipt; do not resubmit"))
