@@ -5844,6 +5844,11 @@ func (h *Handler) buildFullRootfsLayer(
 	if len(appManifest.Layers) == 0 {
 		return fmt.Errorf("imaged: full-rootfs image has zero layers")
 	}
+	// The primary image is now known to be self-contained. Shared drive0
+	// staging can run alongside its blob downloads and ext4 conversion.
+	if prepared.Verification.ID == "" {
+		h.startMinimalBase(ctx, dep.ID)
+	}
 	closers := make([]io.ReadCloser, 0, len(appManifest.Layers))
 	for _, l := range appManifest.Layers {
 		start := time.Now()

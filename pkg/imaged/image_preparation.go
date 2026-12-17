@@ -21,6 +21,7 @@ type imagePreparationClaimKey struct{}
 type imagePreparationClaim struct {
 	id, token string
 	store     state.DeploymentImagePreparationStore
+	base      *minimalBaseStage
 }
 type imagePublication struct {
 	deploymentID, path, key string
@@ -99,7 +100,12 @@ func (h *Handler) handleSnapshotBoot(ctx context.Context, payload snapshotBootPa
 	if err != nil {
 		return err
 	}
-	workCtx := context.WithValue(ctx, imagePreparationClaimKey{}, imagePreparationClaim{id: dep.ID, token: p.ClaimToken, store: images})
+	claim := imagePreparationClaim{id: dep.ID, token: p.ClaimToken, store: images}
+	if p.Phase == state.ImagePreparing && h.runtimeBaseStagingEnabled && canStageMinimalBase(app, dep) {
+		claim.base = &minimalBaseStage{}
+		defer claim.base.stop()
+	}
+	workCtx := context.WithValue(ctx, imagePreparationClaimKey{}, claim)
 	return h.resumeImagePreparation(workCtx, images, app, dep, p)
 }
 
@@ -128,9 +134,16 @@ func (h *Handler) resumeImagePreparation(ctx context.Context, images state.Deplo
 	ctx, timing := withPhaseTimer(ctx, preparationTimingKey{})
 	defer func() {
 		if err == nil && h.log != nil {
-			h.log.Info("imaged: image preparation timing", append([]any{
+			attrs := []any{
 				"deployment", dep.ID, "app", app.Slug, "resumed_at", resumedAt,
-			}, timing.attrs()...)...)
+			}
+			claim, _ := ctx.Value(imagePreparationClaimKey{}).(imagePreparationClaim)
+			if claim.base != nil && claim.base.used {
+				attrs = append(attrs, "runtime_base_parallel", true, "runtime_base_stage_ms", claim.base.elapsed.Milliseconds())
+			} else {
+				attrs = append(attrs, "runtime_base_parallel", false)
+			}
+			h.log.Info("imaged: image preparation timing", append(attrs, timing.attrs()...)...)
 		}
 	}()
 	var replicatedKey string

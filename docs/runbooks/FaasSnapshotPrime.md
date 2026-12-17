@@ -123,6 +123,25 @@ device state), `snapshot_freeze_drive_ms` (freezing the private drive), and
 publication reports one `snapshot_publish_mem_drive_ms` interval instead.
 Keep the local and remote cohorts separate.
 
+### Measure runtime base preparation
+
+For fresh image preparations, compare `image_layer_ms` with
+`image_runtime_base_ms`. The latter measures the time left at the base
+gate after layer publication and replication, including the publication
+notice and final checks. When `runtime_base_parallel=true`, the worker
+also records the entire background operation as `runtime_base_stage_ms`.
+The analyzer calls it `image_runtime_base_stage_ms`. It overlaps the
+other intervals, so adding it to `image_preparation_ms` would double count.
+
+The report groups fresh deployments under `by_base_preparation.parallel`
+and `by_base_preparation.serial`. Older logs lack an explicit mode and
+contribute only to the overall intervals. Recovered checkpoints are excluded
+from the comparison. Compare the same image, node class, storage backend
+and cache state, and track failures separately. Lock contention, signed
+images and different base choices can all put work in the serial group.
+Check both `image_preparation_ms` and `pending_to_live_ms` before attributing
+a shorter wait to an end-to-end improvement.
+
 ### Verify sparse first snapshots
 
 Leave `sparse_init_snapshots` off until the native gate passes. The

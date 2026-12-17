@@ -174,6 +174,15 @@ func (h *Handler) ensureDeploymentRuntimeBaseForDeployment(ctx context.Context, 
 		return err
 	}
 	if target == nil {
+		// Keep the runtime upgrade checks above at the original post-layer
+		// gate. A restart has no in-memory result and stages normally.
+		claim, _ := ctx.Value(imagePreparationClaimKey{}).(imagePreparationClaim)
+		if claim.id == dep.ID && claim.base != nil && claim.base.done != nil {
+			if canStageMinimalBase(app, dep) {
+				return claim.base.wait(ctx, h)
+			}
+			claim.base.stop()
+		}
 		return h.ensureDeploymentRuntimeBase(ctx, app)
 	}
 	if !h.runtimeBaseStagingEnabled {

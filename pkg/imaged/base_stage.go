@@ -1241,6 +1241,16 @@ func (h *Handler) EnsureBases(ctx context.Context, arch string, refs []RuntimeBa
 // The first plain-app deployment therefore gets the same idempotent,
 // digest-pinned staging behavior as language runtimes.
 func (h *Handler) EnsureMinimalBase(ctx context.Context, arch string, envLookup func(string) string) (BaseStageResult, error) {
+	// Two plain-image deployments publishing the same key could supersede
+	// each other's producer before its scan was published.
+	h.runtimeBaseMu.Lock()
+	defer h.runtimeBaseMu.Unlock()
+	return h.ensureMinimalBaseLocked(ctx, arch, envLookup)
+}
+
+// ensureMinimalBaseLocked also serves speculative staging, which takes the
+// same lock with TryLock before starting any concurrent work.
+func (h *Handler) ensureMinimalBaseLocked(ctx context.Context, arch string, envLookup func(string) string) (BaseStageResult, error) {
 	if arch == "" {
 		return BaseStageResult{}, errors.New("imaged: EnsureMinimalBase: empty arch")
 	}
@@ -1254,11 +1264,6 @@ func (h *Handler) EnsureMinimalBase(ctx context.Context, arch string, envLookup 
 	if err := requireProductionBaseDigest("FAAS_DEPLOY_BASE_REF_MINIMAL", ref, envLookup); err != nil {
 		return BaseStageResult{}, err
 	}
-	// Serialized like runtime bases: two plain-image deployments arriving
-	// together each published a producer for the same key, and the first
-	// one's scan publication then failed as stale, failing its deploy.
-	h.runtimeBaseMu.Lock()
-	defer h.runtimeBaseMu.Unlock()
 	results, err := h.EnsureBases(ctx, arch, []RuntimeBaseRef{{Runtime: "", Ref: ref}}, envLookup)
 	if err != nil {
 		return BaseStageResult{}, err

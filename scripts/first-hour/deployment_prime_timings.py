@@ -148,6 +148,20 @@ def measurements(deployment_id, deployment):
     prepared = timestamp(image)
     if prepared and start <= prepared <= end and duration(image.get("total_ms")):
         row["image_preparation_ms"] = image["total_ms"]
+        # A recovered checkpoint may have no layer work in this attempt.
+        # Its remaining base time is not comparable to a fresh assembly.
+        if image.get("resumed_at") == "preparing":
+            for phase in ("layer_ms", "runtime_base_ms"):
+                if duration(image.get(phase)) and image[phase] <= image["total_ms"]:
+                    row["image_" + phase] = image[phase]
+            parallel = image.get("runtime_base_parallel")
+            if "image_layer_ms" in row and "image_runtime_base_ms" in row:
+                if parallel is False:
+                    row["base_preparation"] = "serial"
+                elif (parallel is True and duration(image.get("runtime_base_stage_ms"))
+                      and image["runtime_base_stage_ms"] <= image["total_ms"]):
+                    row["base_preparation"] = "parallel"
+                    row["image_runtime_base_stage_ms"] = image["runtime_base_stage_ms"]
 
     # Select only a single observed cold boot inside this deployment.
     boots = []
@@ -211,12 +225,18 @@ def report(events):
     # Older captures have no mode. Never count an unknown or a Full retry
     # as a successful sparse capture or an untracked control.
     by_mode = defaultdict(list)
+    by_base = defaultdict(list)
     for row in rows:
         if "create_mode" in row:
             by_mode[row["create_mode"]].append(row)
+        if "base_preparation" in row:
+            by_base[row["base_preparation"]].append(row)
     if by_mode:
         result["by_create_mode"] = {mode: percentiles(group, ("_ms", "_bytes"))
                                     for mode, group in sorted(by_mode.items())}
+    if by_base:
+        result["by_base_preparation"] = {mode: percentiles(group, "_ms")
+                                         for mode, group in sorted(by_base.items())}
     return result
 
 

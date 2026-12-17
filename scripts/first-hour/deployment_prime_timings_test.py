@@ -32,6 +32,28 @@ def trace(key="private"):
 
 
 class DeploymentPrimeTimingsTest(unittest.TestCase):
+    def test_runtime_base_parallel_time_is_separate_from_remaining_wait(self):
+        rows = []
+        for index, extra in enumerate((
+                {"runtime_base_parallel": True, "runtime_base_stage_ms": 640},
+                {"runtime_base_parallel": False, "runtime_base_ms": 400},
+                {}, {"runtime_base_parallel": "false"},
+                {"runtime_base_parallel": True, "runtime_base_stage_ms": 801},
+                {"runtime_base_parallel": False, "resumed_at": "layer_published"})):
+            sample = trace(f"private-{index}")
+            sample[1].update({"resumed_at": "preparing", "layer_ms": 390, "runtime_base_ms": 270, **extra})
+            rows.extend(sample)
+        result = report(rows)
+        self.assertEqual(result["intervals_ms"]["image_layer_ms"]["n"], 5)
+        groups = result["by_base_preparation"]
+        self.assertEqual(set(groups), {"parallel", "serial"})
+        self.assertEqual(groups["parallel"]["image_runtime_base_stage_ms"]["p50"], 640)
+        self.assertEqual(groups["parallel"]["image_runtime_base_ms"], {"n": 1, "p50": 270, "p95": 270})
+        self.assertEqual(groups["parallel"]["image_preparation_ms"]["p50"], 800)
+        self.assertEqual(groups["serial"]["image_runtime_base_ms"]["n"], 1)
+        self.assertNotIn("image_runtime_base_stage_ms", groups["serial"])
+        self.assertNotIn("private", json.dumps(result))
+
     def test_mixed_daemon_formats_and_duplicate_captures(self):
         rows = trace()
         del rows[4:6]  # no HTTP burst or slow park warning

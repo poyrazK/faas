@@ -63,6 +63,28 @@ and security-gate failures still fail the candidate. The existing stale-row
 reconciler bounds recovery for an unavailable owner or repeatedly failing
 infrastructure. The predecessor's serving deployment is untouched.
 
+### Overlap the minimal base with full-rootfs conversion
+
+An unsigned, single-container OCI image with no runtime selected can
+prepare its minimal boot drive while downloading and converting the app
+layers. Start only after imaged has selected the full-rootfs path and
+validated that the app manifest contains layers. Signed images may bind
+the current base producer during conversion. Those images, sidecars,
+upstream splits, functions and source builds retain their own ordering.
+
+The fresh preparation claim owns this work. Try the same staging lock as
+ordinary minimal-base preparation. Leave staging to the normal post-layer
+step if the lock is busy. On failure or cancellation, cancel and join any
+outstanding work before releasing the claim. The app layer's error retains
+priority when the layer fails.
+
+At the existing runtime-base gate, recheck the deployment after publishing
+the layer and apply the runtime upgrade checks. Wait for staging and, for a
+verified base, recheck the artifact bytes and confirm that the producer
+and its scan lease are current. A stale base uses the retry window. A resumed
+`layer_published` checkpoint stages again without rebuilding the app.
+The staging result stays in memory and grants no scan or admission authority.
+
 ## Consequences
 
 Completed conversion and scan checkpoints survive daemon restarts. The worker
@@ -81,6 +103,12 @@ or artifacts. Upgrade every named imaged worker before relying on fleet-wide
 serialization; older binaries do not participate in preparation locking.
 
 ## Verification
+
+`TestMinimalBaseConcurrentPreparation` makes both builders wait for each
+other to start. It covers explicit and automatic full-rootfs selection,
+failure, cancellation and a stale-base retry. `TestMinimalBaseProducerChangedBeforeScan`
+replaces a verified producer, artifact bytes or scan before the security gate.
+`TestMinimalBaseBusyFallsBackAfterLayer` exercises lock contention.
 
 TestImagePreparationCheckpointContract covers source preservation, token
 replacement, phase ordering, node routing and terminal fences in memory and
