@@ -52,18 +52,21 @@ Each package's README has a full example. Every client reads
 `GREGALE_API_KEY`.
 
 **Installing during the beta.** The packages are not on npm or PyPI yet.
-We send you each one as a package file. Install the E2B client first,
-because the framework packages build on it:
+We send you each one as a package file, all at version `0.1.0-beta.1`
+(`0.1.0b1` for Python). The framework packages need the E2B client at the
+same version, so install them together in one command:
 
 ```sh
-npm install ./gregale-sandbox-e2b-<version>.tgz
-npm install ./gregale-mastra-sandbox-<version>.tgz
+npm install ./gregale-sandbox-e2b-0.1.0-beta.1.tgz ./gregale-mastra-sandbox-0.1.0-beta.1.tgz
 ```
 
 ```sh
-pip install ./gregale_sandbox_e2b-<version>-py3-none-any.whl
-pip install ./openai_agents_gregale-<version>-py3-none-any.whl
+pip install ./gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl ./openai_agents_gregale-0.1.0b1-py3-none-any.whl
 ```
+
+`@gregale/agents-sandbox` stands alone and needs no E2B client file.
+npm and pip fetch the framework itself (Mastra, Deep Agents, the Agents
+SDK) from their public registries.
 
 ## What the beta includes
 
