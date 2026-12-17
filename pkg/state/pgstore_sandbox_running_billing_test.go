@@ -128,6 +128,50 @@ func TestPgStoreSandboxRunningBilling(t *testing.T) {
 	if !found {
 		t.Fatalf("month usage %+v lacks the session's %d+ MB-s", usage, 512*15)
 	}
+
+	// Slice 2: the month's sandbox line reads the billed rows, their
+	// sessions and the shadow month.
+	month, err := sb.SandboxRunningMonth(ctx, account.ID, time.Now())
+	if err != nil || month.Sessions != 1 || month.BilledMBSeconds < int64(512*15)*api.AgentUsedRAMConversion || month.ShadowMBSeconds != 512*30 {
+		t.Fatalf("running month = %+v, %v", month, err)
+	}
+	among, err := sb.SandboxSessionsAmong(ctx, account.ID, []string{sessionID, account.ID, "not-a-uuid"})
+	if err != nil || len(among) != 1 || !among[sessionID] {
+		t.Fatalf("sessions among = %v, %v", among, err)
+	}
+	if other, err := sb.SandboxSessionsAmong(ctx, "00000000-0000-4000-8000-00000000ffff", []string{sessionID}); err != nil || len(other) != 0 {
+		t.Fatalf("another account sees the session: %v, %v", other, err)
+	}
+
+	// The notice goes once per account and live date to accounts with
+	// recent use.
+	live := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	due, err := sb.DueSandboxRunningBillingNotices(ctx, live, api.SandboxRunningBillingNoticeRecentDays, 1000)
+	if err != nil || !containsString(due, account.ID) {
+		t.Fatalf("due = %v, %v; want the account", due, err)
+	}
+	const mailID = "00000000-0000-4000-8000-00000000abcd"
+	if ok, err := sb.RecordSandboxRunningBillingNotice(ctx, account.ID, live, mailID); err != nil || !ok {
+		t.Fatalf("record = %v, %v", ok, err)
+	}
+	if ok, err := sb.RecordSandboxRunningBillingNotice(ctx, account.ID, live, mailID); err != nil || ok {
+		t.Fatalf("second record = %v, %v; want already recorded", ok, err)
+	}
+	if due, err := sb.DueSandboxRunningBillingNotices(ctx, live, api.SandboxRunningBillingNoticeRecentDays, 1000); err != nil || containsString(due, account.ID) {
+		t.Fatalf("due after the notice = %v, %v", due, err)
+	}
+	if due, err := sb.DueSandboxRunningBillingNotices(ctx, live.AddDate(0, 0, 7), api.SandboxRunningBillingNoticeRecentDays, 1000); err != nil || !containsString(due, account.ID) {
+		t.Fatalf("a new live date is not due: %v, %v", due, err)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }
 
 func sandboxUsageRows(t *testing.T, pool *pgxpool.Pool, ctx context.Context, sessionID string) int {

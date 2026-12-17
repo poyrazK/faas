@@ -20,6 +20,7 @@ export {
   type GregaleLiveView,
   type GregaleFileLink,
   type GregaleSessionStats,
+  type GregaleSessionCharge,
   type GregaleSessionUsage,
   type GregaleStatsSample,
   type GregaleTcpPort,
