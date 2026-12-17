@@ -53,8 +53,18 @@ func ParseDeploymentCursor(raw string) (cursor.Key, error) {
 // timestamp in the middle of a keyset walk or accept a non-advancing page.
 func (p DeploymentListResponse) Continuation(before string) (string, error) {
 	if p.NextCursor == "" {
-		if p.NextBefore != "" && (strings.HasPrefix(before, "d1.") || p.NextBefore == before || strings.HasPrefix(p.NextBefore, "d1.")) {
+		if p.NextBefore == "" {
+			return "", nil
+		}
+		if strings.HasPrefix(before, "d1.") || p.NextBefore == before || strings.HasPrefix(p.NextBefore, "d1.") {
 			return "", errDeploymentCursor
+		}
+		// Legacy timestamps must decrease even when the UTC offset or
+		// fractional precision changes. Other legacy tokens are opaque.
+		if prev, err := time.Parse(time.RFC3339Nano, before); err == nil {
+			if next, err := time.Parse(time.RFC3339Nano, p.NextBefore); err == nil && !next.Before(prev) {
+				return "", errDeploymentCursor
+			}
 		}
 		return p.NextBefore, nil
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -51,6 +52,58 @@ func TestDeploymentCursorProgress(t *testing.T) {
 				t.Fatalf("continuation %q, %v", got, err)
 			}
 		})
+	}
+}
+
+func TestDeploymentCursorLegacyProgress(t *testing.T) {
+	const before = "2026-12-17T00:00:00Z"
+	for _, next := range []string{before, "2026-12-17T01:00:00+01:00", "2026-12-17T00:00:00.000Z", "2026-12-17T00:00:00.000000001Z"} {
+		if _, err := (DeploymentListResponse{NextBefore: next}).Continuation(before); !errors.Is(err, errDeploymentCursor) {
+			t.Errorf("accepted non-decreasing legacy cursor %q: %v", next, err)
+		}
+	}
+	const older = "2026-12-17T00:59:59.999999999+01:00"
+	if got, err := (DeploymentListResponse{NextBefore: older}).Continuation(before); err != nil || got != older {
+		t.Fatalf("lost older boundary: %q, %v", got, err)
+	}
+}
+
+func TestDeploymentCursorWalkersRejectCycles(t *testing.T) {
+	for _, tc := range []struct{ name, first, second string }{
+		{"timestamps", "2026-12-17T00:00:00Z", "2026-12-16T00:00:00Z"},
+		{"opaque", "page-a", "page-b"},
+	} {
+		for _, endpoint := range []string{"account", "app"} {
+			t.Run(tc.name+"/"+endpoint, func(t *testing.T) {
+				var calls atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if calls.Add(1) > 3 {
+						t.Error("walk followed a cycle")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					next := tc.first
+					if r.URL.Query().Get("before") == tc.first {
+						next = tc.second
+					}
+					_ = json.NewEncoder(w).Encode(DeploymentListResponse{
+						Items: []DeploymentResponse{{ID: next}}, NextBefore: next,
+					})
+				}))
+				defer server.Close()
+				client := NewClient(server.URL, "fp_test")
+				var rows []DeploymentResponse
+				var err error
+				if endpoint == "account" {
+					rows, err = client.ListDeploymentsAll(t.Context())
+				} else {
+					rows, err = client.ListAppDeploymentsAll(t.Context(), "alpha")
+				}
+				if !errors.Is(err, errDeploymentCursor) || calls.Load() != 3 || len(rows) != 2 {
+					t.Fatalf("calls=%d rows=%d err=%v", calls.Load(), len(rows), err)
+				}
+			})
+		}
 	}
 }
 

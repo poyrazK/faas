@@ -64,14 +64,6 @@ func (m *management) checkDeploymentPage(page api.DeploymentListResponse, before
 	if !m.validDeploymentCursor(next) || next == before {
 		return invalid("invalid_response", "invalid or repeated deployment cursor. History is incomplete")
 	}
-	// Native timestamp cursors must move backwards, even when spelled with
-	// different offsets or precision. Other cursor formats remain opaque.
-	previous, err := time.Parse(time.RFC3339Nano, before)
-	if err == nil {
-		if at, err := time.Parse(time.RFC3339Nano, next); err == nil && !at.Before(previous) {
-			return invalid("invalid_response", "deployment cursor did not move back. History is incomplete")
-		}
-	}
 	return nil
 }
 

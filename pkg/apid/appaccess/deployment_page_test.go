@@ -107,24 +107,61 @@ func TestVisibleDeploymentPageAfterOffboarding(t *testing.T) {
 	}
 }
 
+func TestVisibleDeploymentPageLegacyTies(t *testing.T) {
+	ctx := t.Context()
+	store, creator, successor, org, company := fixture(t, state.OrgRoleAdmin)
+	personal, err := store.CreateApp(ctx, state.App{AccountID: creator.ID, Slug: "personal-api"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	visibleID := strings.Repeat("a", 32)
+	for _, row := range []state.Deployment{
+		{AppID: company.ID, ID: strings.Repeat("c", 32)},
+		{AppID: personal.ID, ID: strings.Repeat("b", 32), DeletedAt: &at},
+		{AppID: personal.ID, ID: visibleID},
+	} {
+		row.CreatedAt, row.Status, row.ImageDigest = at, state.DeployFailed, "sha256:test"
+		if _, err := store.CreateDeployment(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.TransferOrgOwnership(ctx, org.ID, creator.ID, successor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RemoveOrgMember(ctx, org.ID, creator.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Wrap only the original Store interface, without DeploymentHistoryStore.
+	legacy := struct{ state.Store }{store}
+	rows, more, err := VisibleDeploymentPage(ctx, legacy, creator, creator.ID, nil, cursor.Key{}, 1)
+	if err != nil || len(rows) != 1 || rows[0].ID != visibleID || more {
+		t.Fatalf("expected only visible tie, got %d rows, more=%v err=%v", len(rows), more, err)
+	}
+	rows, more, err = VisibleDeploymentPage(ctx, legacy, creator, creator.ID, nil, cursor.Key{CreatedAt: at}, 1)
+	if err != nil || len(rows) != 0 || more {
+		t.Fatalf("timestamp cutoff repeated a tie: %d rows, more=%v err=%v", len(rows), more, err)
+	}
+}
+
 type hiddenDeploymentStore struct {
 	state.Store
 	reads int
 }
 
-func (s *hiddenDeploymentStore) ListDeploymentsForAccount(_ context.Context, _ string, before time.Time, limit int) ([]state.Deployment, error) {
+func (s *hiddenDeploymentStore) ListDeploymentsForAccountPage(_ context.Context, _ string, before time.Time, _ string, limit int) ([]state.Deployment, error) {
 	s.reads++
 	if before.IsZero() {
 		before = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	}
 	rows := make([]state.Deployment, limit)
 	for i := range rows {
-		rows[i] = state.Deployment{AppID: "hidden", CreatedAt: before.Add(-time.Duration(i+1) * time.Minute)}
+		rows[i] = state.Deployment{ID: "hidden-row", AppID: "hidden", CreatedAt: before.Add(-time.Duration(i+1) * time.Minute)}
 	}
 	return rows, nil
 }
 
-func TestVisibleDeploymentPageBoundsTimestampAdapter(t *testing.T) {
+func TestVisibleDeploymentPageBoundsLegacyAdapter(t *testing.T) {
 	store, actor, _, _, _ := fixture(t, state.OrgRoleAdmin)
 	legacy := &hiddenDeploymentStore{Store: store}
 	rows, more, err := VisibleDeploymentPage(t.Context(), legacy, actor, actor.ID, nil, cursor.Key{}, 1)

@@ -51,17 +51,24 @@ func VisibleDeploymentPage(ctx context.Context, store state.Store, actor state.A
 			return nil, false, err
 		}
 		var rows []state.Deployment
-		if history != nil {
+		switch {
+		case history != nil:
 			rows, err = history.ListAccountDeploymentPage(ctx, accountID, before, size)
-		} else {
+		case !before.CreatedAt.IsZero() && before.ID == "":
+			// An explicit timestamp excludes all deployments at that instant.
 			rows, err = store.ListDeploymentsForAccount(ctx, accountID, before.CreatedAt, size)
+		default:
+			// Even older stores support the export keyset. Keep an ID on
+			// internal boundaries so hidden rows cannot skip a tied deployment.
+			rows, err = store.ListDeploymentsForAccountPage(ctx, accountID, before.CreatedAt, before.ID, size)
 		}
 		if err != nil {
 			return nil, false, err
 		}
 		visible := make([]state.Deployment, 0, min(limit, len(rows)))
 		for _, row := range rows {
-			if allowed[row.AppID] {
+			// Account export can include soft-deleted deployments.
+			if row.DeletedAt == nil && allowed[row.AppID] {
 				if len(visible) == limit {
 					return visible, true, nil
 				}
@@ -72,11 +79,8 @@ func VisibleDeploymentPage(ctx context.Context, store state.Store, actor state.A
 			return visible, len(rows) == size, nil
 		}
 		last := rows[len(rows)-1]
-		next := cursor.Key{CreatedAt: last.CreatedAt}
-		if history != nil {
-			next.ID = last.ID
-		}
-		if next.CreatedAt.IsZero() || history != nil && next.ID == "" {
+		next := cursor.Key{CreatedAt: last.CreatedAt, ID: last.ID}
+		if next.CreatedAt.IsZero() || next.ID == "" {
 			return nil, false, errors.New("missing deployment history boundary")
 		}
 		if !before.CreatedAt.IsZero() && (next.CreatedAt.After(before.CreatedAt) ||
