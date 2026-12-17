@@ -62,9 +62,10 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 	var example api.DebugRouteRecoveryExample
 	var receivedAt *time.Time
 	var samples, success []byte
+	var instances []string
 	err = tx.QueryRow(ctx, debugRouteRecoveryEvidenceSQL, accountID, appID, out.ServingDeploymentIDs,
-		route.Method, route.Method+" "+route.Path, out.WindowStart, out.WindowEnd, api.DebugRouteFailureSampleLimit, opts.CompareSuccess).Scan(
-		&requests, &serverErrors, &unattributed, &example.RequestID, &example.DeploymentID, &example.Status, &receivedAt, &samples, &success)
+		route.Method, route.Method+" "+route.Path, out.WindowStart, out.WindowEnd, api.DebugRouteFailureSampleLimit, opts.CompareSuccess, opts.IncludeRuntime).Scan(
+		&requests, &serverErrors, &unattributed, &example.RequestID, &example.DeploymentID, &example.Status, &receivedAt, &samples, &success, &instances)
 	if err != nil {
 		return out, fmt.Errorf("read route recovery telemetry: %w", err)
 	}
@@ -90,7 +91,40 @@ func (s *PgStore) ReadDebugRouteRecovery(ctx context.Context, accountID, appID, 
 		defer cancel()
 		out.RolloutComparison = readDebugRouteRollout(comparisonCtx, tx, accountID, out)
 	}
+	if opts.IncludeRuntime && len(instances) > 0 && len(out.ServingDeploymentIDs) == 1 && len(out.FailureSamples) >= 3 {
+		out.RuntimeEvents = readRouteRuntimeEvents(ctx, tx, out, instances)
+	}
 	return out, nil
+}
+
+// Read only terminal signals for the same scoped release and sampled
+// instances. Run last so unavailable optional evidence cannot discard the
+// route counts or rollout comparison. Never return partial event lists.
+func readRouteRuntimeEvents(ctx context.Context, tx pgx.Tx, out api.DebugRouteRecoveryEvidence, instances []string) []api.DebugRouteRuntimeEvent {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	// There is at most one terminal transition per sampled instance. Allow
+	// one successful control and fetch one more to detect overflow.
+	const maxEvents = api.DebugRouteFailureSampleLimit + 1
+	rows, err := tx.Query(ctx, `
+		SELECT at, kind, data->>'app_id', data->>'deployment_id', data->>'instance_id',
+		       COALESCE((data->>'peak_mb')::int,0), COALESCE((data->>'plan_mb')::int,0)
+		FROM events
+		WHERE kind IN ('instances.workload_oom_failed','instances.liveness_failed')
+		  AND at >= $1 AND at < $2
+		  AND data->>'app_id' = $3 AND data->>'deployment_id' = $4
+		  AND data->>'instance_id' = ANY($5::text[])
+		  AND NOT COALESCE((data->>'deployment_failed')::boolean, false)
+		ORDER BY at DESC, id DESC LIMIT $6`,
+		out.WindowStart, out.WindowEnd, out.AppID, out.ServingDeploymentIDs[0], instances, maxEvents+1)
+	if err != nil {
+		return nil
+	}
+	result, err := pgx.CollectRows(rows, pgx.RowToStructByPos[api.DebugRouteRuntimeEvent])
+	if err != nil || len(result) > maxEvents {
+		return nil
+	}
+	return result
 }
 
 // Extended evidence must fit the current full-traffic period. The promotion
@@ -201,7 +235,7 @@ func readDebugRouteWindow(ctx context.Context, tx pgx.Tx, accountID, appID, scop
 // for the selected method. A pattern sample must represent one request.
 const debugRouteRecoveryEvidenceSQL = `
 WITH observed AS MATERIALIZED (
- SELECT id, deployment_id, route, status, count, received_at, cold_boot
+ SELECT id, deployment_id, route, status, count, received_at, cold_boot, CASE WHEN $10::boolean THEN instance_id END AS instance_id
  FROM request_telemetry
  WHERE account_id = $1::text::uuid AND app_id = $2::text::uuid
    AND deployment_id = ANY($3::text[]::uuid[])
@@ -218,11 +252,11 @@ WITH observed AS MATERIALIZED (
  WHERE route = $5 AND status BETWEEN 500 AND 599
  ORDER BY received_at DESC, id DESC LIMIT 1
 ), sampled AS (
- SELECT id, deployment_id, status, received_at, cold_boot FROM observed
+ SELECT id, deployment_id, status, received_at, cold_boot, instance_id FROM observed
  WHERE route = $5 AND status BETWEEN 500 AND 599 AND count = 1
  ORDER BY received_at DESC, id DESC LIMIT $8::integer
 ), successful AS (
- SELECT s.id, s.deployment_id, s.status, s.received_at, f.id AS failed_id
+ SELECT s.id, s.deployment_id, s.status, s.received_at, s.instance_id, f.id AS failed_id
  FROM (SELECT * FROM sampled ORDER BY received_at DESC, id DESC LIMIT 1) f
  JOIN observed s ON s.deployment_id = f.deployment_id
  WHERE $9::boolean AND s.route = $5 AND s.status BETWEEN 200 AND 299 AND s.count = 1
@@ -235,5 +269,7 @@ SELECT requests, errors, unattributed, COALESCE(id::text, ''), COALESCE(deployme
            'request_id', id, 'deployment_id', deployment_id, 'status', status, 'received_at', received_at
         ) ORDER BY received_at DESC, id DESC), '[]'::jsonb) FROM sampled),
        (SELECT jsonb_build_object('failure_request_id', failed_id, 'request_id', id,
-           'deployment_id', deployment_id, 'status', status, 'received_at', received_at) FROM successful)
+           'deployment_id', deployment_id, 'status', status, 'received_at', received_at) FROM successful),
+       ARRAY(SELECT instance_id FROM sampled WHERE instance_id <> ''
+             UNION SELECT instance_id FROM successful WHERE instance_id <> '')
 FROM counts LEFT JOIN example ON true`

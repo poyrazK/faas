@@ -3,6 +3,7 @@ package apidserver
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -19,16 +20,36 @@ type appDeploymentCursorLister interface {
 
 // listAppDeployments serves GET /v1/apps/{slug}/deployments. The app is
 // resolved before touching deployment rows, preserving the IDOR-safe 404
-// contract. The cursor is the created_at timestamp of the last row, matching
-// the account-wide deployment list shape.
+// contract. Both history endpoints use the same exclusive boundary.
 func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
 	if !ok {
 		return
 	}
 
+	// Parse strictly so a malformed or repeated filter cannot silently
+	// become an unfiltered history request.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	badFilter := func(detail string) {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation, "Bad deployment filter", detail))
+	}
+	if err != nil {
+		badFilter("invalid query encoding")
+		return
+	}
+	for _, name := range []string{"commit_sha", "status", "environment", "since", "until"} {
+		if query.Has(name) && (len(query[name]) != 1 || query.Get(name) == "") {
+			badFilter("provide one nonempty " + name)
+			return
+		}
+	}
+	filter, err := api.NewDeploymentHistoryFilter(query.Get("commit_sha"), query.Get("status"), query.Get("environment"), query.Get("since"), query.Get("until"))
+	if err != nil {
+		badFilter(err.Error())
+		return
+	}
 	limit := 50
-	if raw := r.URL.Query().Get("limit"); raw != "" {
+	if raw := query.Get("limit"); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			if n > 200 {
 				n = 200
@@ -37,27 +58,53 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 		}
 	}
 
-	var before time.Time
-	if raw := r.URL.Query().Get("before"); raw != "" {
-		parsed, err := time.Parse(time.RFC3339Nano, raw)
-		if err != nil {
-			parsed, err = time.Parse(time.RFC3339, raw)
-		}
-		if err != nil {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-				"Bad cursor", "expected RFC3339 timestamp"))
-			return
-		}
-		before = parsed
+	history, snapshot, ok := s.deploymentHistory(w, r, acct.ID, app.ID, filter.Binding())
+	if !ok {
+		return
+	}
+	keyset := history != nil
+	before, err := api.ParseDeploymentCursor(query.Get("before"))
+	if err != nil || (before.ID != "" && !keyset) {
+		badDeploymentCursor(w)
+		return
 	}
 
-	rows, err := s.listDeploymentsForAppBefore(r.Context(), app.ID, before, limit)
+	var rows []state.Deployment
+	var more bool
+	switch {
+	case filter != (api.DeploymentHistoryFilter{}):
+		// Look ahead by one match so even a full final page can terminate.
+		if reader, ok := history.(state.FilteredDeploymentHistoryStore); ok {
+			rows, err = reader.ListFilteredAppDeploymentPage(r.Context(), app.ID, filter, before, limit+1)
+		} else if reader, ok := history.(state.DeploymentCommitHistoryStore); ok && !filter.RequiresConfirmation() {
+			rows, err = reader.ListAppDeploymentCommitPage(r.Context(), app.ID, filter.CommitSHA, before, limit+1)
+		} else {
+			api.WriteProblem(w, api.ErrCapacity("deployment filtering is unavailable"))
+			return
+		}
+		if len(rows) > limit {
+			more = true
+			rows = rows[:limit]
+		}
+	case keyset:
+		rows, err = history.ListAppDeploymentPage(r.Context(), app.ID, before, limit)
+	default:
+		rows, err = s.listDeploymentsForAppBefore(r.Context(), app.ID, before.CreatedAt, limit)
+	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list app deployments"))
 		return
 	}
-	resp := api.DeploymentListResponse{Items: s.deploymentResponses(r.Context(), rows, func(state.Deployment) state.App { return app })}
-	if before.IsZero() && app.ProjectID != "" && r.URL.Query().Get("include_production_graph") == "true" {
+	resp := api.DeploymentListResponse{Snapshot: snapshot, Items: s.deploymentResponses(r.Context(), rows, func(state.Deployment) state.App { return app })}
+	resp.FiltersApplied = filter.RequiresConfirmation()
+	if filter.HasRange() {
+		// Preserve the precision used for matching so clients can independently
+		// verify deployments on either side of a sub-second boundary.
+		for i := range rows {
+			resp.Items[i].CreatedAt = rows[i].CreatedAt.UTC().Format(time.RFC3339Nano)
+		}
+	}
+	if before.CreatedAt.IsZero() && app.ProjectID != "" && query.Get("include_production_graph") == "true" {
 		resolver, ok := s.store.(interface {
 			ReadProductionGraphDeployments(context.Context, state.App) (string, string, error)
 		})
@@ -73,10 +120,22 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 		resp.ProductionGraphDeploymentID = deploymentID
 		resp.ProductionGraphCandidateDeploymentID = candidateID
 	}
-	if len(rows) == limit && len(rows) > 0 {
-		resp.NextBefore = rows[len(rows)-1].CreatedAt.UTC().Format(time.RFC3339Nano)
+	if more || (filter == (api.DeploymentHistoryFilter{}) && len(rows) == limit) {
+		setDeploymentBoundary(&resp, rows[len(rows)-1], keyset)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func badDeploymentCursor(w http.ResponseWriter) {
+	api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
+		"Bad cursor", "expected next_cursor or an RFC3339 timestamp"))
+}
+
+func setDeploymentBoundary(resp *api.DeploymentListResponse, last state.Deployment, keyset bool) {
+	resp.NextBefore = last.CreatedAt.UTC().Format(time.RFC3339Nano)
+	if keyset {
+		resp.NextCursor = api.DeploymentCursor(last.CreatedAt, last.ID)
+	}
 }
 
 func (s *server) listDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]state.Deployment, error) {

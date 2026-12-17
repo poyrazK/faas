@@ -1,0 +1,239 @@
+package state
+
+import (
+	"context"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/cursor"
+)
+
+// DeploymentHistoryStore is optional for older store adapters. A timestamp
+// alone remains an exclusive cutoff for pre-keyset callers.
+type DeploymentHistoryStore interface {
+	ListAppDeploymentPage(context.Context, string, cursor.Key, int) ([]Deployment, error)
+	ListAccountDeploymentPage(context.Context, string, cursor.Key, int) ([]Deployment, error)
+}
+
+// DeploymentCommitHistoryStore filters before applying the page limit.
+// Both live and snapshot readers support this optional app-scoped query.
+type DeploymentCommitHistoryStore interface {
+	ListAppDeploymentCommitPage(ctx context.Context, appID, commitSHA string, before cursor.Key, limit int) ([]Deployment, error)
+}
+
+// FilteredDeploymentHistoryStore applies all predicates before the keyset
+// page limit, including when reading through an insertion snapshot.
+type FilteredDeploymentHistoryStore interface {
+	ListFilteredAppDeploymentPage(context.Context, string, api.DeploymentHistoryFilter, cursor.Key, int) ([]Deployment, error)
+}
+
+// DeploymentSnapshotStore pins insertion membership without keeping a
+// transaction or connection open between requests. Only pass a token
+// previously returned by this store and authenticated by the caller.
+// A fresh read still enforces ownership, deletion and current status.
+type DeploymentSnapshotStore interface {
+	DeploymentHistorySnapshot(ctx context.Context, token string) (DeploymentHistoryStore, string, error)
+}
+
+type memDeploymentHistory struct {
+	store   *MemStore
+	through uint64
+}
+
+func (m *MemStore) DeploymentHistorySnapshot(_ context.Context, token string) (DeploymentHistoryStore, string, error) {
+	if token == "" {
+		m.mu.Lock()
+		token = strconv.FormatUint(m.deploymentSequence, 10)
+		m.mu.Unlock()
+	}
+	n, err := strconv.ParseUint(token, 10, 64)
+	if err != nil {
+		return nil, "", err
+	}
+	return memDeploymentHistory{store: m, through: n}, token, nil
+}
+
+func (m *MemStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
+	return m.ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
+}
+
+func (m *MemStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
+	return m.ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
+}
+
+func (m *MemStore) ListAppDeploymentPage(ctx context.Context, appID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListAppDeploymentPage(ctx, appID, before, limit)
+}
+
+func (m *MemStore) ListAppDeploymentCommitPage(ctx context.Context, appID, commitSHA string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListAppDeploymentCommitPage(ctx, appID, commitSHA, before, limit)
+}
+
+func (m *MemStore) ListFilteredAppDeploymentPage(ctx context.Context, appID string, f api.DeploymentHistoryFilter, before cursor.Key, limit int) ([]Deployment, error) {
+	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListFilteredAppDeploymentPage(ctx, appID, f, before, limit)
+}
+
+func (m *MemStore) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListAccountDeploymentPage(ctx, accountID, before, limit)
+}
+
+func (h memDeploymentHistory) ListAppDeploymentPage(ctx context.Context, appID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.ListAppDeploymentCommitPage(ctx, appID, "", before, limit)
+}
+
+func (h memDeploymentHistory) ListAppDeploymentCommitPage(ctx context.Context, appID, commitSHA string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.ListFilteredAppDeploymentPage(ctx, appID, api.DeploymentHistoryFilter{CommitSHA: commitSHA}, before, limit)
+}
+
+func (h memDeploymentHistory) ListFilteredAppDeploymentPage(ctx context.Context, appID string, f api.DeploymentHistoryFilter, before cursor.Key, limit int) ([]Deployment, error) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	return h.deploymentPageLocked(before, limit, func(d Deployment) bool {
+		return d.AppID == appID && f.Matches(d.CommitSHA, string(d.Status), d.Scope, d.CreatedAt)
+	}), nil
+}
+
+func (h memDeploymentHistory) ListAccountDeploymentPage(_ context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	return h.deploymentPageLocked(before, limit, func(d Deployment) bool {
+		a, ok := h.store.apps[d.AppID]
+		return ok && a.AccountID == accountID && a.Status != AppDeleted
+	}), nil
+}
+
+func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int, include func(Deployment) bool) []Deployment {
+	var all []Deployment
+	for _, d := range h.store.deployments {
+		if d.historySequence > h.through || !include(d) {
+			continue
+		}
+		if !before.CreatedAt.IsZero() && (d.CreatedAt.After(before.CreatedAt) || (d.CreatedAt.Equal(before.CreatedAt) && d.ID >= before.ID)) {
+			continue
+		}
+		all = append(all, d)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].CreatedAt.Equal(all[j].CreatedAt) {
+			return all[i].ID > all[j].ID
+		}
+		return all[i].CreatedAt.After(all[j].CreatedAt)
+	})
+	if limit > 0 && limit < len(all) {
+		all = all[:limit]
+	}
+	return all
+}
+
+func (s *PgStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
+	return s.ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
+}
+
+func (s *PgStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
+	return s.ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
+}
+
+type pgDeploymentHistory struct {
+	store    *PgStore
+	snapshot string
+}
+
+func (s *PgStore) DeploymentHistorySnapshot(ctx context.Context, token string) (DeploymentHistoryStore, string, error) {
+	// A sequence high-water mark would include outstanding inserts that
+	// commit later. The snapshot also records in-flight transactions.
+	if token == "" {
+		if err := s.pool.QueryRow(ctx, "select pg_current_snapshot()::text").Scan(&token); err != nil {
+			return nil, "", err
+		}
+	}
+	return pgDeploymentHistory{store: s, snapshot: token}, token, nil
+}
+
+func (s *PgStore) ListAppDeploymentPage(ctx context.Context, appID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (pgDeploymentHistory{store: s}).ListAppDeploymentPage(ctx, appID, before, limit)
+}
+
+func (s *PgStore) ListAppDeploymentCommitPage(ctx context.Context, appID, commitSHA string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (pgDeploymentHistory{store: s}).ListAppDeploymentCommitPage(ctx, appID, commitSHA, before, limit)
+}
+
+func (s *PgStore) ListFilteredAppDeploymentPage(ctx context.Context, appID string, f api.DeploymentHistoryFilter, before cursor.Key, limit int) ([]Deployment, error) {
+	return (pgDeploymentHistory{store: s}).ListFilteredAppDeploymentPage(ctx, appID, f, before, limit)
+}
+
+func (s *PgStore) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (pgDeploymentHistory{store: s}).ListAccountDeploymentPage(ctx, accountID, before, limit)
+}
+
+func (h pgDeploymentHistory) ListAppDeploymentPage(ctx context.Context, appID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.ListAppDeploymentCommitPage(ctx, appID, "", before, limit)
+}
+
+func (h pgDeploymentHistory) ListAppDeploymentCommitPage(ctx context.Context, appID, commitSHA string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.ListFilteredAppDeploymentPage(ctx, appID, api.DeploymentHistoryFilter{CommitSHA: commitSHA}, before, limit)
+}
+
+func (h pgDeploymentHistory) ListFilteredAppDeploymentPage(ctx context.Context, appID string, f api.DeploymentHistoryFilter, before cursor.Key, limit int) ([]Deployment, error) {
+	const query = `select ` + deploymentSelectColumnsWithRootfs + ` from deployments d where d.app_id = $1`
+	// App history has historically allowed an unbounded internal read.
+	if limit <= 0 {
+		return h.deploymentPage(ctx, query, appID, f, before, nil)
+	}
+	return h.deploymentPage(ctx, query, appID, f, before, limit)
+}
+
+func (h pgDeploymentHistory) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	const query = `select ` + deploymentSelectColumnsQualified + `
+ from deployments d join apps a on a.id = d.app_id
+ where a.account_id = $1 and a.status <> 'deleted'`
+	return h.deploymentPage(ctx, query, accountID, api.DeploymentHistoryFilter{}, before, limit)
+}
+
+func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any) ([]Deployment, error) {
+	args := []any{owner, limit}
+	switch {
+	case before.ID != "":
+		query += " and (d.created_at, d.id) < ($3, $4)"
+		args = append(args, before.CreatedAt, before.ID)
+	case !before.CreatedAt.IsZero():
+		query += " and d.created_at < $3"
+		args = append(args, before.CreatedAt)
+	}
+	add := func(predicate string, value any) {
+		args = append(args, value)
+		query += " and " + predicate + " $" + strconv.Itoa(len(args))
+	}
+	if f.CommitSHA != "" {
+		add("d.commit_sha =", f.CommitSHA)
+	}
+	if f.Status != "" {
+		add("d.status =", f.Status)
+	}
+	if f.Environment != "" {
+		add("d.scope =", f.Environment)
+	}
+	// PostgreSQL stores microseconds. Round inward so a sub-microsecond
+	// boundary never admits a timestamp outside the requested interval.
+	if !f.Since.IsZero() {
+		low := f.Since.Truncate(time.Microsecond)
+		if low.Before(f.Since) {
+			low = low.Add(time.Microsecond)
+		}
+		add("d.created_at >=", low)
+	}
+	if !f.Until.IsZero() {
+		add("d.created_at <=", f.Until.Truncate(time.Microsecond))
+	}
+	if h.snapshot != "" {
+		args = append(args, h.snapshot)
+		query += " and (d.history_insert_xid is null or pg_visible_in_snapshot(d.history_insert_xid, $" + strconv.Itoa(len(args)) + "::text::pg_snapshot))"
+	}
+	rows, err := h.store.pool.Query(ctx, query+" order by d.created_at desc, d.id desc limit $2", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanDeployments(rows)
+}

@@ -7615,55 +7615,43 @@ func cronResponse(c state.Cron) api.CronResponse {
 
 // --- dashboard support endpoints (M7.5 slice 4) -----------------------------
 
-// listDeployments serves GET /v1/deployments — every deployment the
-// account owns, in created_at DESC order. Cursor pagination via
-// ?before=<RFC3339Nano>; limit defaults to 50, capped at 200.
+// listDeployments serves GET /v1/deployments, newest first with ID ties.
 func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct state.Account) {
 	requestCtx := r.Context()
 	limit := 50
-	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			if n > 200 {
-				n = 200
+	if n, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && n > 0 {
+		limit = min(n, 200)
+	}
+	history, snapshot, ok := s.deploymentHistory(w, r, acct.ID, "", "")
+	if !ok {
+		return
+	}
+	keyset := history != nil
+	raw := r.URL.Query().Get("before")
+	if before, err := api.ParseDeploymentCursor(raw); err != nil || (before.ID != "" && !keyset) {
+		badDeploymentCursor(w)
+		return
+	}
+	rows, nextBefore, err := appaccess.VisiblePage(requestCtx, raw, limit,
+		func(raw string) ([]state.Deployment, error) {
+			before, err := api.ParseDeploymentCursor(raw)
+			if err != nil {
+				return nil, err
 			}
-			limit = n
-		}
-	}
-	var before time.Time
-	if v := r.URL.Query().Get("before"); v != "" {
-		// RFC3339Nano — matches state.Deployment.CreatedAt. Lenient on
-		// RFC3339 too via a fallback parse so callers sending either
-		// format succeed.
-		if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-			before = t
-		} else if t, err := time.Parse(time.RFC3339, v); err == nil {
-			before = t
-		} else {
-			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
-				"Bad cursor", "expected RFC3339 timestamp"))
-			return
-		}
-	}
-	cursor := ""
-	if !before.IsZero() {
-		cursor = before.UTC().Format(time.RFC3339Nano)
-	}
-	rows, nextBefore, err := appaccess.VisiblePage(requestCtx, cursor, limit,
-		func(cursor string) ([]state.Deployment, error) {
-			var anchor time.Time
-			if cursor != "" {
-				parsed, err := time.Parse(time.RFC3339Nano, cursor)
-				if err != nil {
-					return nil, err
-				}
-				anchor = parsed
+			if keyset {
+				return history.ListAccountDeploymentPage(requestCtx, acct.ID, before, limit)
 			}
-			return s.store.ListDeploymentsForAccount(requestCtx, acct.ID, anchor, limit)
+			return s.store.ListDeploymentsForAccount(requestCtx, acct.ID, before.CreatedAt, limit)
 		},
 		func(rows []state.Deployment) ([]state.Deployment, error) {
 			return appaccess.VisibleResources(r, s.store, actorAccount(r, acct), rows, func(row state.Deployment) string { return row.AppID })
 		},
-		func(row state.Deployment) string { return row.CreatedAt.UTC().Format(time.RFC3339Nano) })
+		func(row state.Deployment) string {
+			if keyset {
+				return api.DeploymentCursor(row.CreatedAt, row.ID)
+			}
+			return row.CreatedAt.UTC().Format(time.RFC3339Nano)
+		})
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
 		return
@@ -7692,8 +7680,17 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 			visible = append(visible, d)
 		}
 	}
-	resp := api.DeploymentListResponse{NextBefore: nextBefore,
-		Items: s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	resp := api.DeploymentListResponse{
+		Snapshot: snapshot,
+		Items:    s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
+	// Never publish a cursor for a row removed by the final visibility check.
+	if nextBefore != "" {
+		if len(visible) == 0 {
+			api.WriteProblem(w, api.ErrCapacity("deployment visibility changed during pagination"))
+			return
+		}
+		setDeploymentBoundary(&resp, visible[len(visible)-1], keyset)
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

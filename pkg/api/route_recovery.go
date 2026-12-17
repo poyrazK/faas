@@ -62,12 +62,25 @@ type DebugRouteSuccessfulSample struct {
 type DebugRouteRecoveryOptions struct {
 	CompareRollout bool
 	CompareSuccess bool
+	IncludeRuntime bool
 	Signal         string
 	StartupGroup   string
 	WindowMinutes  int
 }
 
 const DebugRouteFailureSampleLimit = 5
+
+// DebugRouteRuntimeEvent is a terminal scheduler observation for an instance
+// represented in the route's bounded request sample. It contains no audit body.
+type DebugRouteRuntimeEvent struct {
+	At           time.Time `json:"at"`
+	Kind         string    `json:"kind"`
+	AppID        string    `json:"app_id"`
+	DeploymentID string    `json:"deployment_id"`
+	InstanceID   string    `json:"instance_id"`
+	PeakMB       int       `json:"peak_mb,omitempty"`
+	PlanMB       int       `json:"plan_mb,omitempty"`
+}
 
 // DebugRouteRecoveryMaxWindow bounds extended post-change observations.
 const DebugRouteRecoveryMaxWindow = 30 * time.Minute
@@ -128,6 +141,7 @@ type DebugRouteRecoveryEvidence struct {
 	FailureSamples          []DebugRouteRecoveryExample      `json:"failure_samples,omitempty"`
 	RolloutComparison       *DebugRouteRolloutComparison     `json:"rollout_comparison,omitempty"`
 	SuccessfulSample        *DebugRouteSuccessfulSample      `json:"successful_sample,omitempty"`
+	RuntimeEvents           []DebugRouteRuntimeEvent         `json:"runtime_events,omitempty"`
 	Latency                 *DebugRouteLatencyWindow         `json:"latency,omitempty"`
 	LatencySample           *DebugRouteLatencySample         `json:"latency_sample,omitempty"`
 	StartupBreakdown        *DebugRouteLatencyStartupWindow  `json:"startup_breakdown,omitempty"`
@@ -163,6 +177,9 @@ func (c *Client) GetAppDebugRouteRecoveryWithOptions(ctx context.Context, slug, 
 	}
 	if opts.CompareSuccess {
 		q.Set("compare_success", "true")
+	}
+	if opts.IncludeRuntime {
+		q.Set("include_runtime", "true")
 	}
 	if opts.Signal != "" {
 		q.Set("signal", opts.Signal)

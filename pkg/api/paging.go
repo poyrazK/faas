@@ -6,7 +6,7 @@ import (
 	"strconv"
 )
 
-// ListDeploymentsAll walks the next_before cursor on
+// ListDeploymentsAll walks the deployment cursor on
 // GET /v1/deployments until the server returns an empty cursor,
 // returning every deployment in created_at DESC order. Useful for
 // dashboards that want to render "every deploy ever" without forcing
@@ -26,10 +26,13 @@ func (c *Client) ListDeploymentsAll(ctx context.Context) ([]DeploymentResponse, 
 			return out, err
 		}
 		out = append(out, page.Items...)
-		if page.NextBefore == "" {
+		cursor, err = page.Continuation(cursor)
+		if err != nil {
+			return out, err
+		}
+		if cursor == "" {
 			return out, nil
 		}
-		cursor = page.NextBefore
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
@@ -83,10 +86,13 @@ func (c *Client) listAppDeploymentHistory(ctx context.Context, slug string, grap
 			candidateDeploymentID = page.ProductionGraphCandidateDeploymentID
 		}
 		out = append(out, page.Items...)
-		if page.NextBefore == "" || (graphMode == preferAppDeploymentGraph && graphDeploymentID != "") {
+		if graphMode == preferAppDeploymentGraph && graphDeploymentID != "" {
 			return out, graphDeploymentID, candidateDeploymentID, nil
 		}
-		cursor = page.NextBefore
+		cursor, err = page.Continuation(cursor)
+		if err != nil || cursor == "" {
+			return out, graphDeploymentID, candidateDeploymentID, err
+		}
 		if err := ctx.Err(); err != nil {
 			return out, graphDeploymentID, candidateDeploymentID, err
 		}

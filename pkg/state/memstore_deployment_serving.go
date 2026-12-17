@@ -16,6 +16,12 @@ func (m *MemStore) putDeploymentLocked(id string, d Deployment) {
 		}
 	}
 	prev, existed := m.deployments[id]
+	if !existed {
+		m.deploymentSequence++
+		d.historySequence = m.deploymentSequence
+	} else {
+		d.historySequence = prev.historySequence
+	}
 	if existed && ((d.LastAutoRollbackAt != nil && (prev.LastAutoRollbackAt == nil || !d.LastAutoRollbackAt.Equal(*prev.LastAutoRollbackAt))) ||
 		(d.Status == DeployLive && d.TrafficPercent == 100 && prev.TrafficPercent == 0 && m.deploymentServedLocked(id))) {
 		m.pauseReleaseAutomationLocked(d.AppID, d.Scope)
