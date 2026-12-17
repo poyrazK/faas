@@ -39242,8 +39242,8 @@ func (q *Queries) InsertProjectEnvironmentCloneCron(ctx context.Context, db DBTX
 const insertProjectEnvironmentCloneDatabase = `-- name: InsertProjectEnvironmentCloneDatabase :one
 INSERT INTO managed_postgres_databases(id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero,
     storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, restore_source_database_id, restore_source_resource_id,
-    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17) RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
+    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role, accounting_required)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17,$18::boolean) RETURNING id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero, storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, provider_resource_id, state, desired_generation, observed_generation, last_error_code, lease_token, lease_until, created_at, updated_at, deleted_at, attempt_count, retry_at, restore_source_database_id, restore_source_resource_id, restore_point_in_time, cutover_id, environment_clone_operation_id, data_resource_id, clone_resource_role, accounting_required, org_id, purge_after, restore_slot_until, labels, previews, preview_source_database_id, preview_environment_id, preview_pr_number, expires_at, data_api_inspection_revision, recovery_region, restore_from_recovery, restore_recovery_timeline
 `
 
 type InsertProjectEnvironmentCloneDatabaseParams struct {
@@ -39264,8 +39264,12 @@ type InsertProjectEnvironmentCloneDatabaseParams struct {
 	RestorePointInTime          pgtype.Timestamptz
 	EnvironmentCloneOperationID pgtype.UUID
 	CloneResourceRole           string
+	AccountingRequired          bool
 }
 
+// ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+// provider I/O and records no obligation yet; adopting a restore that may
+// already exist upstream records one. Callers state which.
 func (q *Queries) InsertProjectEnvironmentCloneDatabase(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneDatabaseParams) (ManagedPostgresDatabase, error) {
 	row := db.QueryRow(ctx, insertProjectEnvironmentCloneDatabase,
 		arg.ID,
@@ -39285,6 +39289,7 @@ func (q *Queries) InsertProjectEnvironmentCloneDatabase(ctx context.Context, db 
 		arg.RestorePointInTime,
 		arg.EnvironmentCloneOperationID,
 		arg.CloneResourceRole,
+		arg.AccountingRequired,
 	)
 	var i ManagedPostgresDatabase
 	err := row.Scan(
