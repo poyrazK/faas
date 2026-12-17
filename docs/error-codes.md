@@ -176,7 +176,7 @@ See [Deploy a multi-service app](multi-service-apps.md).
 
 HTTP 409 Conflict · Conflict
 
-See [Managed PostgreSQL](postgres.md).
+See [Managed PostgreSQL](postgres.md), [Data API reference](data-api-reference.md).
 
 ### `app_health_unavailable`
 
@@ -719,6 +719,12 @@ HTTP 403 Forbidden · Missing CSRF state
 HTTP 422 Unprocessable Entity · Custom metric limit reached
 
 ## D
+
+### `data_api_mcp_agent_not_listed`
+
+HTTP 403 Forbidden · This agent has no scope on this Data API
+
+See [Data API reference](data-api-reference.md).
 
 ### `data_upstreams_disabled`
 
@@ -1589,6 +1595,8 @@ The response's `title` and `detail` describe the failure.
 ### `idempotency_conflict`
 
 HTTP 409 Conflict · Idempotency key conflict
+
+See [Data API reference](data-api-reference.md).
 
 ### `idempotency_key_reused`
 
@@ -4106,7 +4114,7 @@ HTTP 503 Service Unavailable · Request admission unavailable
 
 HTTP 429 Too Many Requests · Rate limit exceeded; Pre-auth rate limit exceeded
 
-See [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
+See [Data API reference](data-api-reference.md), [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
 
 ### `realtime_connection_limit`
 
@@ -4451,6 +4459,8 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 ### `response_too_large`
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
+
+See [Data API reference](data-api-reference.md).
 
 ### `restore_drill_schedule_requires_regular_credential`
 
