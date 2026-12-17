@@ -239,23 +239,29 @@ func (h *Handler) runSessionOpenProblem(acct state.Account, limit int, op string
 }
 
 // RunSessionAction records an agent run's action on a session it opened,
-// with the caps of a browser session: SandboxBrowserActionsMax or the
-// session's own, with the capture, PDF and extract budgets. A session the
-// run did not open is refused as one it has not.
+// with the caps of the session's kind: a browser's SandboxBrowserActionsMax
+// or the session's own, with the capture, PDF and extract budgets, and an
+// exec session's SandboxExecActionsMax. A session the run did not open is
+// refused as one it has not.
 func (h *Handler) RunSessionAction(ctx context.Context, acct state.Account, call agentstore.RunToolCall, sessionID, kind string,
 	args agentstore.SandboxActionArgs) (seq int, existing bool, prob *api.Problem) {
 	store, ok := h.Store.(RunSessionStore)
 	if !ok || h.Store == nil {
 		return 0, false, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host")
 	}
-	limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
-	if api.IsSandboxBrowserCaptureKind(kind) {
+	limit, exec := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()], api.IsSandboxExecActionKind(kind)
+	switch {
+	case exec:
+		limit = api.SandboxExecActionsMax[acct.Plan.PlanIndex()]
+	case api.IsSandboxBrowserCaptureKind(kind):
 		limit = api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
 	}
 	action, existing, err := store.CreateRunSandboxAction(ctx, call.Run, sessionID, kind, args, call.CallID, limit)
 	switch {
 	case err == nil:
 		return action.Seq, existing, nil
+	case exec && errors.Is(err, agentstore.ErrSandboxActionsFull):
+		return 0, false, api.ErrAgentLimit(acct.Plan, "SandboxExecActionsMax", limit, limit+1)
 	case errors.Is(err, agentstore.ErrNotFound):
 		return 0, false, api.ErrValidation("the run has no session " + strconv.Quote(sessionID) + "; open one")
 	case errors.Is(err, agentstore.ErrSandboxNotLive):

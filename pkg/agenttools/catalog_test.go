@@ -217,7 +217,7 @@ func TestCatalogGatewayDescriptions(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse, agenttools.NameBrowser}) {
+	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse, agenttools.NameBrowser, agenttools.NameSandbox}) {
 		t.Fatalf("the gateway is offered %v", offered)
 	}
 }
@@ -259,6 +259,42 @@ func TestBrowserGatewayIsTheCatalogsLessWhatARunCannotRead(t *testing.T) {
 	if again := agenttools.Browser(false, false); !reflect.DeepEqual(again.InputSchema, full.InputSchema) ||
 		!slices.Contains(again.Actions, agenttools.BrowserGatewayOmitsAction) {
 		t.Fatal("declaring the gateway's tool changed the catalog's")
+	}
+}
+
+// The gateway's gregale_sandbox is the catalog's, without credentials and
+// with the exec timeout the gateway can wait for.
+func TestSandboxGatewayIsTheCatalogsWithoutCredentials(t *testing.T) {
+	full, gateway := agenttools.Sandbox(), agenttools.SandboxGateway()
+	if gateway.Name != full.Name || gateway.Description != full.GatewayDescription || gateway.Class != full.Class ||
+		gateway.Sensitive != full.Sensitive || !reflect.DeepEqual(gateway.Actions, full.Actions) {
+		t.Fatalf("the gateway's tool is not the catalog's: %+v", gateway)
+	}
+	fullProps, _ := full.InputSchema["properties"].(map[string]any)
+	props, _ := gateway.InputSchema["properties"].(map[string]any)
+	if _, ok := props["credentials"]; ok || len(props) != len(fullProps)-1 || !reflect.DeepEqual(agenttools.SandboxGatewayOmits, []string{"credentials"}) {
+		t.Fatalf("the gateway takes %d arguments of the catalog's %d, credentials among them: %v", len(props), len(fullProps), ok)
+	}
+	for name, schema := range props {
+		if name != "timeout_s" && !reflect.DeepEqual(schema, fullProps[name]) {
+			t.Errorf("the gateway declares %q differently", name)
+		}
+	}
+	timeout, _ := props["timeout_s"].(map[string]any)
+	if timeout["maximum"] != api.AgentRunToolExecTimeoutSec[api.PlanScale.PlanIndex()] {
+		t.Fatalf("timeout_s = %v", timeout)
+	}
+	if _, ok := agenttools.Sandbox().InputSchema["properties"].(map[string]any)["credentials"]; !ok {
+		t.Fatal("declaring the gateway's tool changed the catalog's")
+	}
+	// An exec the gateway admits ends before the gateway's call does, and
+	// is one the plan allows.
+	for idx, exec := range api.AgentRunToolExecTimeoutSec {
+		if exec > api.SandboxExecActionTimeoutSec[idx] || (exec == 0) != (api.SandboxTaskTimeoutSec[idx] == 0) ||
+			exec != 0 && api.SandboxTaskTimeoutSec[idx]-exec < 15 {
+			t.Errorf("plan %d: an exec of %d s against a call of %d s and a plan of %d s", idx, exec, api.SandboxTaskTimeoutSec[idx],
+				api.SandboxExecActionTimeoutSec[idx])
+		}
 	}
 }
 

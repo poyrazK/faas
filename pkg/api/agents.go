@@ -216,6 +216,12 @@ const AgentCapabilityBrowse = "gregale_browse"
 // marks it sensitive.
 const AgentCapabilityBrowser = "gregale_browser"
 
+// AgentCapabilitySandbox is the capability gateway's gregale_sandbox tool
+// (amendment 4, rollout step 5): the catalog's sandbox, a second microVM
+// the run opens for commands and files it wants apart from its own. The
+// catalog marks it sensitive.
+const AgentCapabilitySandbox = "gregale_sandbox"
+
 // AgentRunToolCallsPath is apid's route that admits a run's catalog tool
 // call for the capability gateway (ADR-20261027090016 amendment 4). It is
 // host-to-host: the run's lease authenticates it.
@@ -224,7 +230,7 @@ const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
-var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser}
+var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser, AgentCapabilitySandbox}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
 // §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until

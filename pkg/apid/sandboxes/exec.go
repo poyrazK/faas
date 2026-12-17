@@ -34,45 +34,7 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("exec sessions are unavailable on this control-plane host")
 	}
-	idx := acct.Plan.PlanIndex()
-	idle, lifetime := api.SandboxExecIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
-	for _, l := range []struct {
-		name  string
-		value int
-	}{{"SandboxMaxLifetimeSec", lifetime}, {"SandboxExecIdleCloseSec", idle}, {"SandboxExecActionTimeoutSec", api.SandboxExecActionTimeoutSec[idx]}} {
-		if l.value == 0 {
-			// The plan's own zero is the limit that refuses it.
-			return sb, false, api.ErrAgentLimit(acct.Plan, l.name, 0, 1)
-		}
-	}
-	if open.LifetimeS != 0 {
-		// admission checks it against the plan.
-		lifetime = open.LifetimeS
-	}
-	set := 0
-	for _, v := range []string{open.Preset, open.Image, open.Template} {
-		if v != "" {
-			set++
-		}
-	}
-	switch {
-	case set > 1:
-		return sb, false, api.ErrValidation("name one of preset, image or template")
-	case open.Preset == api.SandboxPresetDesktop:
-		return sb, false, api.ErrValidation("the desktop preset is gregale_desktop's; open it there")
-	case set == 0:
-		open.Preset = agentpresets.Names()[0]
-	}
-	req := api.CreateSandboxRequest{Preset: open.Preset, Image: open.Image, Template: open.Template, RAMMB: open.RAMMB,
-		IdleTimeoutS: idle, LifetimeS: lifetime}
-	if open.Network == "" && len(open.Credentials) > 0 {
-		// The gateway brokers only traffic it sees (ADR-20261208174206 §6).
-		open.Network = api.SandboxNetworkWeb
-	}
-	if open.Network != "" {
-		req.Network = &api.SandboxNetwork{Mode: open.Network}
-	}
-	a, prob := h.admission(ctx, acct, createBody{CreateSandboxRequest: req})
+	a, prob := h.execAdmission(ctx, acct, open)
 	if prob != nil {
 		return sb, false, prob
 	}
@@ -89,8 +51,6 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 	if prob := h.credentials(ctx, acct, open.Credentials, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
 		return sb, false, prob
 	}
-	// The session is driven by its actions, not over a preview.
-	a.Ports = nil
 	sb, existing, err := store.CreateExecSession(ctx, a, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.exec.create", err)
@@ -99,4 +59,86 @@ func (h *Handler) AdmitExecSession(ctx context.Context, acct state.Account, open
 		h.audit(ctx, "sandbox.created", sb)
 	}
 	return sb, existing, nil
+}
+
+// AdmitRunExecSession admits a gregale_sandbox session for an agent run's
+// open through the capability gateway (ADR-20261027090016 amendment 4): the
+// same session under the same switches, plan limits and concurrency, linked
+// to the run and its call, within the run's AgentRunToolSessionsMax. It
+// takes no credentials: a run does not attach the account's secrets to a
+// session it drives.
+func (h *Handler) AdmitRunExecSession(ctx context.Context, acct state.Account, open agentstore.ExecOpen,
+	call agentstore.RunToolCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	store, ok := h.Store.(RunSessionStore)
+	if !ok || h.Store == nil {
+		return sb, false, api.ErrCapacity("exec sessions are unavailable on this control-plane host")
+	}
+	if len(open.Credentials) > 0 {
+		return sb, false, api.ErrValidation("an agent run's sandbox takes no credentials")
+	}
+	a, prob := h.execAdmission(ctx, acct, open)
+	if prob != nil {
+		return sb, false, prob
+	}
+	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
+	sb, existing, err := store.CreateRunActionSession(ctx, a, api.SandboxExecActionFileList,
+		agentstore.SandboxActionArgs{Exec: &api.SandboxExecAction{}}, call, limit)
+	if err != nil {
+		return sb, false, h.runSessionOpenProblem(acct, limit, "sandbox.exec.create", err)
+	}
+	if !existing {
+		h.audit(ctx, "sandbox.created", sb)
+	}
+	return sb, existing, nil
+}
+
+// execAdmission checks an exec session's open against the plan and builds
+// its admission: an ephemeral session that closes after
+// SandboxExecIdleCloseSec without an action and exposes no port.
+func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open agentstore.ExecOpen) (a agentstore.SandboxAdmission, prob *api.Problem) {
+	idx := acct.Plan.PlanIndex()
+	idle, lifetime := api.SandboxExecIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
+	for _, l := range []struct {
+		name  string
+		value int
+	}{{"SandboxMaxLifetimeSec", lifetime}, {"SandboxExecIdleCloseSec", idle}, {"SandboxExecActionTimeoutSec", api.SandboxExecActionTimeoutSec[idx]}} {
+		if l.value == 0 {
+			// The plan's own zero is the limit that refuses it.
+			return a, api.ErrAgentLimit(acct.Plan, l.name, 0, 1)
+		}
+	}
+	if open.LifetimeS != 0 {
+		// admission checks it against the plan.
+		lifetime = open.LifetimeS
+	}
+	set := 0
+	for _, v := range []string{open.Preset, open.Image, open.Template} {
+		if v != "" {
+			set++
+		}
+	}
+	switch {
+	case set > 1:
+		return a, api.ErrValidation("name one of preset, image or template")
+	case open.Preset == api.SandboxPresetDesktop:
+		return a, api.ErrValidation("the desktop preset is gregale_desktop's; open it there")
+	case set == 0:
+		open.Preset = agentpresets.Names()[0]
+	}
+	req := api.CreateSandboxRequest{Preset: open.Preset, Image: open.Image, Template: open.Template, RAMMB: open.RAMMB,
+		IdleTimeoutS: idle, LifetimeS: lifetime}
+	if open.Network == "" && len(open.Credentials) > 0 {
+		// The gateway brokers only traffic it sees (ADR-20261208174206 §6).
+		open.Network = api.SandboxNetworkWeb
+	}
+	if open.Network != "" {
+		req.Network = &api.SandboxNetwork{Mode: open.Network}
+	}
+	a, prob = h.admission(ctx, acct, createBody{CreateSandboxRequest: req})
+	if prob != nil {
+		return a, prob
+	}
+	// The session is driven by its actions, not over a preview.
+	a.Ports = nil
+	return a, nil
 }

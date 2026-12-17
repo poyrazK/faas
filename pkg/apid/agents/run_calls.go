@@ -45,7 +45,7 @@ type RunBrowseAdmitter func(ctx context.Context, acct state.Account, url string,
 
 // runCallTools are the catalog tools the route admits for a run. Each is of
 // class call: a run cannot hold a gateway call open for a wait or a spawn.
-var runCallTools = []string{agenttools.NameBrowse, agenttools.NameBrowser}
+var runCallTools = []string{agenttools.NameBrowse, agenttools.NameBrowser, agenttools.NameSandbox}
 
 // RunCall handles POST /v1/agent-tools/run-calls.
 func (h *Handler) RunCall(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +101,8 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 	switch tool.Name {
 	case agenttools.NameBrowser:
 		return h.admitRunBrowser(ctx, acct, req.Arguments, call)
+	case agenttools.NameSandbox:
+		return h.admitRunSandbox(ctx, acct, req.Arguments, call)
 	}
 	return h.admitRunBrowse(ctx, acct, req.Arguments, call)
 }

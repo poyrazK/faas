@@ -32,6 +32,9 @@ const apidLoopbackDefault = "http://127.0.0.1:8081"
 //
 // FAAS_OUTBOUND_AGENT_TOOL_BROWSER=1 lists gregale_browser (rollout step
 // 5): apid admits a session the run owns, and each action on it.
+//
+// FAAS_OUTBOUND_AGENT_TOOL_SANDBOX=1 lists gregale_sandbox the same way;
+// apid's FAAS_AGENT_SANDBOX_TOOL must be on too.
 func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.Logger) ([]outbound.CapabilityTool, error) {
 	on := func(name string) bool { return strings.TrimSpace(getenv(name)) == "1" }
 	webFetch := &outbound.WebFetch{On: on("FAAS_OUTBOUND_AGENT_WEB_FETCH")}
@@ -40,7 +43,8 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 	}
 	browse := &outbound.AgentToolBrowse{On: on("FAAS_OUTBOUND_AGENT_TOOL_BROWSE")}
 	browser := &outbound.AgentToolBrowser{On: on("FAAS_OUTBOUND_AGENT_TOOL_BROWSER")}
-	if browse.On || browser.On {
+	sandbox := &outbound.AgentToolSandbox{On: on("FAAS_OUTBOUND_AGENT_TOOL_SANDBOX")}
+	if browse.On || browser.On || sandbox.On {
 		base := strings.TrimSpace(getenv("FAAS_OUTBOUND_APID_URL"))
 		if base == "" {
 			base = apidLoopbackDefault
@@ -52,10 +56,11 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 		sessions := runSandboxTasks{store: agentstore.New(pool)}
 		browse.Apid, browse.Tasks = apid, sessions
 		browser.Apid, browser.Actions = apid, sessions
+		sandbox.Apid, sandbox.Actions = apid, sessions
 		log.Info("capability gateway: catalog tools are on", "gregale_browse", browse.On, "gregale_browser", browser.On,
-			"apid", base)
+			"gregale_sandbox", sandbox.On, "apid", base)
 	}
-	return []outbound.CapabilityTool{webFetch, browse, browser}, nil
+	return []outbound.CapabilityTool{webFetch, browse, browser, sandbox}, nil
 }
 
 // runSandboxTasks adapts the agents store's task sessions, and the sessions

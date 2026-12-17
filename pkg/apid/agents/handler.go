@@ -106,6 +106,9 @@ type Handler struct {
 	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
 	RunBrowserOpen RunBrowserOpener
 	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.

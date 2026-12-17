@@ -2251,3 +2251,31 @@ SELECT l.sandbox_id, l.tool, l.call_id, sb.state, sb.outcome_code,
   FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id = l.sandbox_id
  WHERE l.run_id = '<run>' ORDER BY l.created_at;
 ```
+
+### `gregale_sandbox`
+
+The catalog's sandbox on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a second microVM a run opens for commands and files it
+wants apart from its own VM, such as untrusted code, another image, or a
+session with no network.
+
+- **How it runs.** As `gregale_browser`: `open` admits an exec session
+  linked to the run, and its first action, a listing of `/workspace`, is
+  the call's result. `exec`, `read_file`, `write_file` and `list_files` are
+  recorded as the session's next action only for the run that opened it
+  with this tool; `close` answers at once. A session `gregale_browser`
+  opened is refused here, and the other way round.
+- **No credentials.** A run cannot attach the account's secret group values
+  to its sandbox: the gateway's schema leaves `credentials` out and apid
+  refuses it.
+- **Bounds.** An exec's `timeout_s` is at most the plan's
+  `AgentRunToolExecTimeoutSec` (45 / 100 / 100 s), which is also its
+  default, so it ends inside the call's `SandboxTaskTimeoutSec`. A session
+  takes `SandboxExecActionsMax` actions and closes after
+  `SandboxExecIdleCloseSec` without one. It counts against
+  `AgentRunToolSessionsMax` together with the run's browser sessions, and
+  against `AgentRunConcurrentPerAccount`. Long output is shortened from its
+  start, and the result says how many bytes it left out.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_SANDBOX=1` on outboundd, and
+  `FAAS_AGENT_SANDBOX_TOOL=1` on apid, which also switches the RAP tool.
+  The query above lists these sessions too; `l.tool` tells them apart.

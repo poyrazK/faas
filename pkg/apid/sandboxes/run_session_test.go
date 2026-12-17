@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
@@ -181,5 +182,72 @@ func TestAPIRefusesActionsOnARunsSession(t *testing.T) {
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), api.CodeSandboxAgentBrowser) ||
 		!strings.Contains(w.Body.String(), "agent run") || len(f.store.apiActions) != 0 {
 		t.Fatalf("act = %d %s, %d actions", w.Code, w.Body, len(f.store.apiActions))
+	}
+}
+
+// A run's gregale_sandbox session is admitted like an agent thread's, with
+// the workspace listing as its first action, and never with credentials.
+func TestAdmitRunExecSession(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		acct state.Account
+		open agentstore.ExecOpen
+	}{
+		"a plan without it": {state.Account{ID: account, Plan: api.PlanFree}, agentstore.ExecOpen{}},
+		"two sources":       {pro(), agentstore.ExecOpen{Preset: "ubuntu", Image: "alpine:3"}},
+		"the desktop":       {pro(), agentstore.ExecOpen{Preset: api.SandboxPresetDesktop}},
+		"credentials": {pro(), agentstore.ExecOpen{Credentials: []api.SandboxCredential{{Env: "TOKEN", Hosts: []string{"api.example.com"},
+			Secret: &api.SandboxCredentialSecret{Group: "prod", Key: "token"}}}}},
+	} {
+		if _, _, p := f.h.AdmitRunExecSession(ctx, tc.acct, tc.open, runCall("run-1", "call-1")); p == nil || p.Status >= 500 {
+			t.Errorf("%s: admitted, or %+v", name, p)
+		}
+	}
+	if len(f.store.sessions) != 0 {
+		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
+	}
+
+	sb, existing, p := f.h.AdmitRunExecSession(ctx, pro(), agentstore.ExecOpen{}, runCall("run-1", "call-1"))
+	a, idx := f.store.admitted, api.PlanPro.PlanIndex()
+	if p != nil || existing || a.Browser || a.DesktopResolution != "" || len(a.Ports) != 0 || a.Task != nil ||
+		a.IdleTimeoutSec != api.SandboxExecIdleCloseSec[idx] || len(a.Credentials) != 0 {
+		t.Fatalf("admitted %+v, %v, %+v", a, existing, p)
+	}
+	if f.store.runs.kind != api.SandboxExecActionFileList || f.store.runs.first.Exec == nil ||
+		f.store.runs.maxSessions != api.AgentRunToolSessionsMax[idx] {
+		t.Fatalf("the first action = %q %+v, under a cap of %d", f.store.runs.kind, f.store.runs.first, f.store.runs.maxSessions)
+	}
+	again, existing, p := f.h.AdmitRunExecSession(ctx, pro(), agentstore.ExecOpen{}, runCall("run-1", "call-1"))
+	if p != nil || !existing || again.ID != sb.ID || len(f.store.sessions) != 1 {
+		t.Fatalf("a retried open: %+v, %v, %+v, %d sessions", again, existing, p, len(f.store.sessions))
+	}
+
+	f.store.runs.err = agentstore.ErrRunToolSessionsFull
+	if _, _, p = f.h.AdmitRunExecSession(ctx, pro(), agentstore.ExecOpen{}, runCall("run-1", "call-2")); p == nil || p.Code != api.CodeAgentLimit ||
+		!strings.Contains(p.Detail, "AgentRunToolSessionsMax") {
+		t.Fatalf("an open past the run's cap = %+v", p)
+	}
+	f.store.runs.err = agentstore.ErrRunNotRunning
+	if _, _, p = f.h.AdmitRunExecSession(ctx, pro(), agentstore.ExecOpen{}, runCall("run-1", "call-3")); p == nil || p.Status != http.StatusNotFound {
+		t.Fatalf("an ended run's open = %+v", p)
+	}
+	f.store.runs.err = errors.New("connection refused")
+	if _, _, p = f.h.AdmitRunExecSession(ctx, pro(), agentstore.ExecOpen{}, runCall("run-1", "call-4")); p == nil || p.Status < 500 ||
+		strings.Contains(p.Detail, "connection refused") {
+		t.Fatalf("a store failure = %+v", p)
+	}
+
+	// An exec action counts against the exec session's cap, and names it.
+	f.store.runs.err = nil
+	exec := agentstore.SandboxActionArgs{Exec: &api.SandboxExecAction{Shell: "true", TimeoutS: 30}}
+	if seq, _, p := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-5"), sb.ID, api.SandboxExecActionExec, exec); p != nil || seq != 1 {
+		t.Fatalf("an exec = %d, %+v", seq, p)
+	}
+	f.store.actionErr = agentstore.ErrSandboxActionsFull
+	_, _, p = f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-6"), sb.ID, api.SandboxExecActionExec, exec)
+	if want := api.ErrAgentLimit(api.PlanPro, "SandboxExecActionsMax", api.SandboxExecActionsMax[idx], api.SandboxExecActionsMax[idx]+1); p == nil ||
+		p.Detail != want.Detail {
+		t.Fatalf("an exec past the cap = %+v, want %+v", p, want)
 	}
 }
