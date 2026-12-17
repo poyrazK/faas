@@ -319,6 +319,12 @@ from .app_response_visibility import AppResponseVisibility
 from .app_response_workload_class import AppResponseWorkloadClass
 from .app_restart_not_running_response import AppRestartNotRunningResponse
 from .app_restart_response import AppRestartResponse
+from .app_rollback_protection import AppRollbackProtection
+from .app_rollback_protection_request import AppRollbackProtectionRequest
+from .app_rollback_target import AppRollbackTarget
+from .app_rollback_targets import AppRollbackTargets
+from .app_rollback_undo_preview import AppRollbackUndoPreview
+from .app_rollback_undo_request import AppRollbackUndoRequest
 from .app_scaling_receipt import AppScalingReceipt
 from .app_scaling_settings import AppScalingSettings
 from .app_scaling_snapshot import AppScalingSnapshot
@@ -831,8 +837,12 @@ from .data_apimcp_settings_request import DataAPIMCPSettingsRequest
 from .data_apimcp_settings_response import DataAPIMCPSettingsResponse
 from .database_switch import DatabaseSwitch
 from .database_switch_drain import DatabaseSwitchDrain
+from .database_switch_health_policy import DatabaseSwitchHealthPolicy
 from .database_switch_list import DatabaseSwitchList
 from .database_switch_phase import DatabaseSwitchPhase
+from .database_switch_probe import DatabaseSwitchProbe
+from .database_switch_verification import DatabaseSwitchVerification
+from .database_switch_verification_run import DatabaseSwitchVerificationRun
 from .debug_compare_before_after import DebugCompareBeforeAfter
 from .debug_compare_before_after_source import DebugCompareBeforeAfterSource
 from .debug_compare_response import DebugCompareResponse
@@ -3566,13 +3576,23 @@ from .review_binding_verification_request_service_targets import ReviewBindingVe
 from .rollback_cache_status import RollbackCacheStatus
 from .rollback_cache_status_first_hit_state import RollbackCacheStatusFirstHitState
 from .rollback_cache_status_status import RollbackCacheStatusStatus
+from .rollback_comparison_metrics import RollbackComparisonMetrics
+from .rollback_comparison_window import RollbackComparisonWindow
 from .rollback_crossed_release import RollbackCrossedRelease
 from .rollback_database_restore_preview import RollbackDatabaseRestorePreview
 from .rollback_edge_rules_request import RollbackEdgeRulesRequest
+from .rollback_health_recheck_request import RollbackHealthRecheckRequest
+from .rollback_live_traffic import RollbackLiveTraffic
 from .rollback_operation import RollbackOperation
 from .rollback_operation_status import RollbackOperationStatus
 from .rollback_operation_trigger import RollbackOperationTrigger
+from .rollback_pre_cutover_health import RollbackPreCutoverHealth
+from .rollback_regression_guard import RollbackRegressionGuard
 from .rollback_request import RollbackRequest
+from .rollback_route_comparison import RollbackRouteComparison
+from .rollback_routing import RollbackRouting
+from .rollback_stage import RollbackStage
+from .rollback_stage_comparison import RollbackStageComparison
 from .rollout_aborted_webhook_payload import RolloutAbortedWebhookPayload
 from .rollout_aborted_webhook_payload_rollout_state import RolloutAbortedWebhookPayloadRolloutState
 from .rollout_completed_webhook_payload import RolloutCompletedWebhookPayload
@@ -4807,6 +4827,12 @@ __all__ = (
     "AppResponseWorkloadClass",
     "AppRestartNotRunningResponse",
     "AppRestartResponse",
+    "AppRollbackProtection",
+    "AppRollbackProtectionRequest",
+    "AppRollbackTarget",
+    "AppRollbackTargets",
+    "AppRollbackUndoPreview",
+    "AppRollbackUndoRequest",
     "AppScalingReceipt",
     "AppScalingSettings",
     "AppScalingSnapshot",
@@ -5301,8 +5327,12 @@ __all__ = (
     "DataAPIUserAuth",
     "DatabaseSwitch",
     "DatabaseSwitchDrain",
+    "DatabaseSwitchHealthPolicy",
     "DatabaseSwitchList",
     "DatabaseSwitchPhase",
+    "DatabaseSwitchProbe",
+    "DatabaseSwitchVerification",
+    "DatabaseSwitchVerificationRun",
     "DebugCompareBeforeAfter",
     "DebugCompareBeforeAfterSource",
     "DebugCompareResponse",
@@ -7842,13 +7872,23 @@ __all__ = (
     "RollbackCacheStatus",
     "RollbackCacheStatusFirstHitState",
     "RollbackCacheStatusStatus",
+    "RollbackComparisonMetrics",
+    "RollbackComparisonWindow",
     "RollbackCrossedRelease",
     "RollbackDatabaseRestorePreview",
     "RollbackEdgeRulesRequest",
+    "RollbackHealthRecheckRequest",
+    "RollbackLiveTraffic",
     "RollbackOperation",
     "RollbackOperationStatus",
     "RollbackOperationTrigger",
+    "RollbackPreCutoverHealth",
+    "RollbackRegressionGuard",
     "RollbackRequest",
+    "RollbackRouteComparison",
+    "RollbackRouting",
+    "RollbackStage",
+    "RollbackStageComparison",
     "RolloutAbortedWebhookPayload",
     "RolloutAbortedWebhookPayloadRolloutState",
     "RolloutCompletedWebhookPayload",

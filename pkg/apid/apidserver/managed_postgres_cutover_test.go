@@ -24,7 +24,7 @@ func cutoverAPIFixture(t *testing.T) (apidserver.SourceRefTestEnv, *managedpostg
 	t.Helper()
 	ctx := context.Background()
 	env := apidserver.NewSourceRefTestServer(t, api.PlanPro, "cutover-api", 7777)
-	store, _, sourceID := apidserver.ConfigureSourceRefManagedPostgres(t, env)
+	store, _, sourceID := apidserver.ConfigureSwitchPostgres(t, env)
 	source, err := store.Get(ctx, (*env.AcctID()), sourceID)
 	if err != nil {
 		t.Fatal(err)
