@@ -60,10 +60,15 @@ func (u snapshotUpload) putDrive(ctx context.Context) error {
 // Restrict overlap to ordinary remote init captures under a fresh UUID.
 // Legacy, sealed, migration and warm paths retain ordered publication.
 func (u snapshotUpload) canOverlap(spec SnapshotSpec) bool {
-	if u.memoryPath == "" || u.driveKey == "" || spec.Storage != nil || spec.ResumeBeforePublish ||
+	return u.memoryPath != "" && u.driveKey != "" &&
+		storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) &&
+		ordinaryInitSnapshot(spec) && u.driveKey == state.SnapshotDriveKey(state.Snapshot{StorageKey: spec.StorageKey})
+}
+
+func ordinaryInitSnapshot(spec SnapshotSpec) bool {
+	if spec.Storage != nil || spec.ResumeBeforePublish ||
 		spec.whilePaused != nil || spec.memDeltaBase != "" || spec.functionMigration != nil ||
-		spec.functionMigrationGrant != nil || spec.admittedGrant != nil || spec.nativeRuntime != nil ||
-		!storage.IsRemoteBackendKind(os.Getenv("FAAS_STORAGE_BACKEND")) {
+		spec.functionMigrationGrant != nil || spec.admittedGrant != nil || spec.nativeRuntime != nil {
 		return false
 	}
 	// Sandbox, agent and execution-template snapshots also use v2 keys.
@@ -76,7 +81,7 @@ func (u snapshotUpload) canOverlap(spec SnapshotSpec) bool {
 	snap := state.Snapshot{StorageKey: spec.StorageKey}
 	token, unique := state.SnapshotCaptureToken(spec.StorageKey)
 	return unique && spec.StorageKey == state.SnapshotCaptureMemKey(namespace, state.SnapshotTierInit, token) &&
-		u.driveKey == state.SnapshotDriveKey(snap) && spec.VMStateStorageKey == state.SnapshotVMStateKey(snap)
+		spec.VMStateStorageKey == state.SnapshotVMStateKey(snap)
 }
 
 // VM state has already been published. Wait for both writers before the

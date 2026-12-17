@@ -29,7 +29,7 @@ def vm_text_record(line):
         key, sep, value = token.partition("=")
         if not sep or key in event:
             return None
-        if key.endswith("_ms") and re.fullmatch(r"[0-9]{1,15}", value):
+        if key.endswith(("_ms", "_bytes")) and re.fullmatch(r"[0-9]{1,15}", value):
             value = int(value)
         event[key] = value
     return event
@@ -125,8 +125,15 @@ def capture_phases(event, deployment_id):
     total = event.get("total_ms")
     if not duration(total):
         return {}
-    return {"snapshot_" + field: event[field] for field in CAPTURE_PHASES
-            if duration(event.get(field)) and event[field] <= total}
+    fields = {"snapshot_" + field: event[field] for field in CAPTURE_PHASES
+              if duration(event.get(field)) and event[field] <= total}
+    mode = event.get("create_mode")
+    if "snapshot_create_ms" in fields and mode in ("full", "sparse_init", "full_retry"):
+        fields["create_mode"] = mode
+        for key in ("mem_bytes", "create_allocated_bytes"):
+            if type(event.get(key)) is int and event[key] > 0:
+                fields[key] = event[key]
+    return fields
 
 
 def measurements(deployment_id, deployment):
@@ -187,15 +194,30 @@ def measurements(deployment_id, deployment):
     return row
 
 
+def percentiles(rows, suffixes):
+    result = {}
+    for key in sorted({k for row in rows for k in row if k.endswith(suffixes)}):
+        samples = sorted(row[key] for row in rows if key in row)
+        result[key] = {"n": len(samples), "p50": statistics.median(samples),
+                       "p95": samples[math.ceil(0.95 * len(samples)) - 1]}
+    return result
+
+
 def report(events):
     deployments = collect(events)
     rows = [row for key, group in deployments.items() if (row := measurements(key, group))]
-    intervals = {}
-    for key in sorted({k for row in rows for k in row}):
-        samples = sorted(row[key] for row in rows if key in row)
-        intervals[key] = {"n": len(samples), "p50": statistics.median(samples),
-                          "p95": samples[math.ceil(0.95 * len(samples)) - 1]}
-    return {"complete": len(rows), "excluded": len(deployments) - len(rows), "intervals_ms": intervals}
+    result = {"complete": len(rows), "excluded": len(deployments) - len(rows),
+              "intervals_ms": percentiles(rows, "_ms")}
+    # Older captures have no mode. Never count an unknown or a Full retry
+    # as a successful sparse capture or an untracked control.
+    by_mode = defaultdict(list)
+    for row in rows:
+        if "create_mode" in row:
+            by_mode[row["create_mode"]].append(row)
+    if by_mode:
+        result["by_create_mode"] = {mode: percentiles(group, ("_ms", "_bytes"))
+                                    for mode, group in sorted(by_mode.items())}
+    return result
 
 
 def main():

@@ -40,7 +40,8 @@ class DeploymentPrimeTimingsTest(unittest.TestCase):
         ready = prefix + ("cold boot readiness instance=private-vm deployment=private "
                           "wake_id=private-wake pre_ready_ms=16 wait_ready_ms=30")
         capture = prefix + ("snapshot capture timing instance=private-vm "
-                            "key=snap/private/captures/id/v2/mem create_ms=23 publish_drive_ms=0 total_ms=50")
+                            "key=snap/private/captures/id/v2/mem create_ms=23 publish_drive_ms=0 total_ms=50 "
+                            "create_mode=sparse_init mem_bytes=1048576 create_allocated_bytes=4096")
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "run.log"
             log.write_text("\n".join([*(json.dumps(row) for row in rows), ready, capture, capture, "PASS"]))
@@ -49,7 +50,30 @@ class DeploymentPrimeTimingsTest(unittest.TestCase):
         self.assertEqual(timings["snapshot_create_ms"], {"n": 1, "p50": 23, "p95": 23})
         self.assertEqual(timings["snapshot_publish_drive_ms"]["p50"], 0)
         self.assertEqual(timings["wait_ready_ms"]["p50"], 30)
+        self.assertNotIn("mem_bytes", timings)
+        sparse = result["by_create_mode"]["sparse_init"]
+        self.assertEqual(sparse["create_allocated_bytes"], {"n": 1, "p50": 4096, "p95": 4096})
+        self.assertEqual(sparse["pending_to_live_ms"]["p50"], 6000)
         self.assertNotIn("private", json.dumps(result))
+
+    def test_creation_modes_keep_retries_separate_and_omit_unmeasured_bytes(self):
+        rows = []
+        for index, mode in enumerate(("full", "full_retry", "sparse_init", "private-text", None)):
+            key = "private-" + str(index)
+            rows.extend(trace(key))
+            rows.append({"msg": "vmm: snapshot capture timing", "instance": key + "-vm",
+                         "key": f"snap/{key}/captures/id/v2/mem", "create_mode": mode,
+                         "create_ms": 10 + index, "total_ms": 20, "mem_bytes": True,
+                         "create_allocated_bytes": -1})
+        result = report(rows)
+        self.assertEqual(result["intervals_ms"]["snapshot_create_ms"]["n"], 5)
+        groups = result["by_create_mode"]
+        self.assertEqual(set(groups), {"full", "full_retry", "sparse_init"})
+        self.assertEqual(groups["full_retry"]["snapshot_create_ms"]["p50"], 11)
+        self.assertNotIn("create_allocated_bytes", groups["full_retry"])
+        self.assertNotIn("mem_bytes", groups["full"])
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("by_create_mode", report(trace()))
 
     def test_only_use_unambiguous_matching_init_capture_phases(self):
         event = {"msg": "vmm: snapshot capture timing", "instance": "private-vm",

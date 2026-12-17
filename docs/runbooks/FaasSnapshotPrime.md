@@ -123,6 +123,55 @@ device state), `snapshot_freeze_drive_ms` (freezing the private drive), and
 publication reports one `snapshot_publish_mem_drive_ms` interval instead.
 Keep the local and remote cohorts separate.
 
+### Verify sparse first snapshots
+
+Leave `sparse_init_snapshots` off until the native gate passes. The
+`FAAS_SPARSE_INIT_SNAPSHOTS` environment variable overrides vmmd's TOML.
+The experiment requires a detected Firecracker version of at least 1.14.0.
+[Firecracker's snapshot guide](https://github.com/firecracker-microvm/firecracker/blob/v1.17.0/docs/snapshotting/snapshot-support.md)
+describes Diff snapshots as a developer preview. Only the first Diff of a
+fresh boot can stand alone. A subsequent Diff would need the prior image.
+
+When enabled, vmmd turns on KVM dirty tracking at boot for eligible
+request and service VMs. This can add CPU cost even to a cold boot that
+serves traffic without an immediate capture. Only a terminal deployment
+init capture with a matching v2 memory and state key can use the sparse
+path. A warm capture or failed create consumes the opportunity. Adoptions
+and restores have no first-boot marker. The separate sandbox merge policy
+is unchanged. All three snapshot objects retain their existing formats.
+
+On an isolated native x86_64 Linux KVM host with the usual metal fixtures,
+matching Firecracker and jailer binaries, and `FAAS_TEST_FC_VERSION` set
+to their version, run the following as part of native qualification.
+
+```sh
+RUN_REGEX='^TestMetal(TwoRestoresDistinctUUID|SparseInitRestores)$' \
+  FAAS_TEST_FREE_PAGE_REPORTING=1 make test-metal PKGS=./pkg/fcvm RUN_ARGS=-v
+make leakcheck
+```
+
+Both tests must pass without skips. The sparse test checks a 512 MiB
+image, allocated blocks before export, two restores without cold fallback,
+HTTP responses and distinct guest identities. Repeat with free page
+reporting disabled on nodes where that configuration is used.
+
+For a timing comparison, run matched disposable deployments on isolated
+nodes with the flag off and on. Keep the guest, RAM, storage, image and
+host type fixed. Compare the analyzer's `by_create_mode` groups for
+`snapshot_create_ms`, `cold_boot_ms` and `pending_to_live_ms`. The
+`create_allocated_bytes` field measures the jail memory file before
+export. `mem_bytes` is its logical length. Neither measures bytes sent
+to object storage. Older logs only contribute to the overall timings.
+
+Look for `sparse_init` on the candidate. A `full_retry` includes the
+failed attempt and a single Full capture while paused, after a definite
+bad-request response or invalid output. A timeout or uncertain response
+fails the capture. Review failed deployments separately since the analyzer
+only includes completed traces. Disable the flag and restart the canary
+vmmd if restores fail, retries recur or end-to-end timings regress.
+
+### Check local drive publication
+
 On a test node with a writable reflink-enabled XFS directory, check the
 local drive's shared extents and benchmark publication with the same input
 file presented as a stream and as a file. Check that the shared-block test
@@ -132,6 +181,8 @@ passes. A skip means this filesystem could not prove sharing.
 TMPDIR=/srv/fc go test ./pkg/storage -run '^TestLocalSnapshotDrive' -v \
   -bench '^BenchmarkLocalSnapshotDrivePublication$' -benchtime=4x -count=2
 ```
+
+### Check cold boot readiness
 
 `initial_wake_ms` includes `cold_boot_ms`. During cold boot, `pre_ready_ms`
 measures VM setup after image resolution and `wait_ready_ms` measures the

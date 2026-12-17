@@ -114,6 +114,8 @@ type JailerVMM struct {
 	// sandboxDiff takes persistent sandbox sessions' captures as merged
 	// diffs (ADR-20261122132055).
 	sandboxDiff sandboxDiffSnapshots
+	// sparseInitSnapshots is fixed at vmmd startup. See sparse_init_snapshot.go.
+	sparseInitSnapshots bool
 	// captureDeltas is the sandbox_capture_deltas switch (sandbox_capture_delta.go).
 	captureDeltas sandboxCaptureDeltas
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
@@ -483,14 +485,17 @@ type coldBootArtifactTiming struct {
 // started in startJailer; reads in DestroyWithExport block until the watchdog
 // signals done via the cond.
 type instanceRecord struct {
-	waitErr     error // guarded by JailerVMM.mu; done alone cannot prove a failed Wait
-	cmd         *exec.Cmd
-	consolePath string        // serial console file used to detect a guest halt
-	isBuilder   bool          // builderd owns the expected process exit/export path
-	stopping    bool          // explicit stop owns the exit; guarded by JailerVMM.mu
-	exited      bool          // set by the watchdog when cmd.Wait completes
-	exitCode    int           // captured from cmd.Wait's ProcessState.ExitCode()
-	done        chan struct{} // closed by the watchdog; readers <-done to wake
+	// firstSnapshotBytes is consumed before the first /snapshot/create
+	// on a tracked cold boot. Guarded by JailerVMM.mu.
+	firstSnapshotBytes int64
+	waitErr            error // guarded by JailerVMM.mu; done alone cannot prove a failed Wait
+	cmd                *exec.Cmd
+	consolePath        string        // serial console file used to detect a guest halt
+	isBuilder          bool          // builderd owns the expected process exit/export path
+	stopping           bool          // explicit stop owns the exit; guarded by JailerVMM.mu
+	exited             bool          // set by the watchdog when cmd.Wait completes
+	exitCode           int           // captured from cmd.Wait's ProcessState.ExitCode()
+	done               chan struct{} // closed by the watchdog; readers <-done to wake
 	// fileConsole marks a guest whose stdout and stderr are its console
 	// file, not a pipe into vmmd (console_file.go).
 	fileConsole bool
@@ -1442,7 +1447,9 @@ func (v *JailerVMM) BootColdBoot(ctx context.Context, l Lease, spec ColdBootSpec
 		v.logColdBootBreakdown(ctx, l, breakdown)
 		return nil
 	}
-	if err = v.boot(withProbeHost(ctx, spec.ProbeHost), l, BuildColdBootConfig(spec, l.Slot), false, spec.HealthcheckPath, spec.HealthcheckGRPC, spec.HealthcheckGRPCService, spec.ImageHealthcheckRequired, spec.StartupDeadlineS, spec.ExecutionMode, spec.WorkerPushDelivery, spec.Workloads, spec.SecretsEnvJSON, spec.APIEnvJSON, spec.ServiceDiscoveryIP, spec.AppTask, nil, &breakdown); err != nil {
+	cfg := BuildColdBootConfig(spec, l.Slot)
+	cfg.MachineConfig.TrackDirtyPages = v.trackInitPages(l, spec)
+	if err = v.boot(withProbeHost(ctx, spec.ProbeHost), l, cfg, false, spec.HealthcheckPath, spec.HealthcheckGRPC, spec.HealthcheckGRPCService, spec.ImageHealthcheckRequired, spec.StartupDeadlineS, spec.ExecutionMode, spec.WorkerPushDelivery, spec.Workloads, spec.SecretsEnvJSON, spec.APIEnvJSON, spec.ServiceDiscoveryIP, spec.AppTask, nil, &breakdown); err != nil {
 		return err
 	}
 	breakdown.TotalMs = time.Since(t0).Milliseconds()
@@ -1593,7 +1600,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if _, _, err = awaitWakeNetwork(ctx); err != nil {
 		return err
 	}
-	if err = v.startJailer(ctx, l, "--config-file", VMConfigName); err != nil {
+	var firstSnapshotBytes int64
+	if v.sparseInitSnapshots && jailed.MachineConfig.TrackDirtyPages {
+		firstSnapshotBytes = int64(jailed.MachineConfig.MemSizeMib) << 20
+	}
+	if err = v.startJailerForBoot(ctx, l, firstSnapshotBytes, "--config-file", VMConfigName); err != nil {
 		return err
 	}
 	startedJailerAt := time.Now()
@@ -3917,7 +3928,7 @@ func (v *JailerVMM) SendStatelessAdvisory(ctx context.Context, l Lease, appID st
 // runner is alive), then Snapshot fires the init-tier capture with
 // the trailing Kill (the legacy park step).
 func (v *JailerVMM) Snapshot(ctx context.Context, l Lease, spec SnapshotSpec) (SnapshotInfo, error) {
-	info, err := v.SnapshotKeepAlive(ctx, l, spec)
+	info, err := v.captureSnapshot(ctx, l, spec, true)
 	if err != nil {
 		return SnapshotInfo{}, err
 	}
@@ -3946,6 +3957,10 @@ func (v *JailerVMM) Snapshot(ctx context.Context, l Lease, spec SnapshotSpec) (S
 // for the vmmd side, distinct from the engine's Destroy-the-VM
 // failure handler in pkg/sched.engine.captureWarmSnapshotLocked).
 func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec SnapshotSpec) (info SnapshotInfo, retErr error) {
+	return v.captureSnapshot(ctx, l, spec, false)
+}
+
+func (v *JailerVMM) captureSnapshot(ctx context.Context, l Lease, spec SnapshotSpec, terminal bool) (info SnapshotInfo, retErr error) {
 	if v.nativeRecovery != nil {
 		// This legacy path creates memory/state files before drive export.
 		// Native capture requires its original output/publication session;
@@ -4043,36 +4058,44 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		}
 	}()
 	memSrc := filepath.Join(root, memName)
-	// diffBytes is a merged Diff capture's dirty bytes, -1 for a Full one.
+	// Only a merged sandbox Diff is eligible for a memory delta.
 	diffBytes := int64(-1)
-	snapshotType := "Full"
-	if diffParent != nil {
-		snapshotType = "Diff"
+	var snapshotType string
+	create := func(kind string) error {
+		snapshotType = kind
+		return v.apiPut(ctx, l.Instance, "/snapshot/create", map[string]any{
+			"snapshot_type": kind, "snapshot_path": stateName, "mem_file_path": memName,
+		})
 	}
-	create := map[string]any{
-		"snapshot_type": snapshotType,
-		"snapshot_path": stateName,
-		"mem_file_path": memName,
+	firstBytes := v.takeFirstSnapshotBytes(l.Instance)
+	switch {
+	case diffParent != nil:
+		timer.createMode, err = "sandbox_diff", create("Diff")
+	case firstBytes > 0 && terminal && capture == nil && parentErr == nil &&
+		spec.operatorGeneration == "" && spec.admittedParent.Binding.ProtocolVersion == 0 && ordinaryInitSnapshot(spec):
+		timer.createMode, err = createSparseInit(ctx, l.Instance, root, firstBytes, create)
+	default:
+		timer.createMode, err = "full", create("Full")
 	}
-	if err := v.apiPut(ctx, l.Instance, "/snapshot/create", create); err != nil {
+	if err != nil {
 		// Keep the Firecracker response in the vmmd journal. The gRPC
 		// boundary intentionally reduces this to an Internal problem, but
 		// the response body is the only useful explanation for a snapshot
 		// rejection on a bare-metal node.
-		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", snapshotType, "err", err)
+		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", snapshotType, "create_mode", timer.createMode, "err", err)
 		return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot: %w", err)
 	}
 	timer.mark("create")
+	timer.createAllocatedBytes = allocatedBytesOrLogical(memSrc, -1)
 	if diffParent != nil {
 		merged, mergedDiff, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
 		if mergeErr != nil {
 			// The guest is still paused: a Full capture of it matches the
 			// drive frozen below exactly, whatever the bitmap holds.
 			slog.Default().Warn("vmm: diff capture merge failed; taking a full capture", "instance", l.Instance, "err", mergeErr)
-			create["snapshot_type"] = "Full"
 			_ = os.Remove(memSrc)
 			_ = os.Remove(filepath.Join(root, stateName))
-			if err := v.apiPut(ctx, l.Instance, "/snapshot/create", create); err != nil {
+			if err := create("Full"); err != nil {
 				slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", "Full", "err", err)
 				return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot after failed diff merge: %w", err)
 			}
@@ -5955,6 +5978,10 @@ func (v *JailerVMM) mkChrootLegacy(instance string) (string, error) {
 // to avoid mixing error noise into the customer's log tail.
 
 func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...string) error {
+	return v.startJailerForBoot(ctx, l, 0, extraFCArgs...)
+}
+
+func (v *JailerVMM) startJailerForBoot(ctx context.Context, l Lease, firstSnapshotBytes int64, extraFCArgs ...string) error {
 	if err := v.prepareJournalLaunch(l); err != nil {
 		return err
 	}
@@ -6083,7 +6110,7 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 	}
 	v.mu.Lock()
 	v.proc[l.Instance] = cmd
-	rec := &instanceRecord{cmd: cmd, consolePath: consolePath, isBuilder: l.IsBuilder, done: make(chan struct{}), fileConsole: fileConsole}
+	rec := &instanceRecord{cmd: cmd, consolePath: consolePath, isBuilder: l.IsBuilder, done: make(chan struct{}), fileConsole: fileConsole, firstSnapshotBytes: firstSnapshotBytes}
 	v.recs[l.Instance] = rec
 	v.mu.Unlock()
 	if fileConsole {
