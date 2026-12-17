@@ -34,8 +34,13 @@ const (
 	CapabilityFailed   = "failed"
 )
 
-// capabilitySourceBuiltin labels the built-in tools (ADR-20261027090016 §1).
-const capabilitySourceBuiltin = "builtin"
+// The sources outbound_capability_calls_total labels a call with: the
+// built-in tools (ADR-20261027090016 §1), and the agent tool catalog's tools
+// that the owning daemon runs behind the gateway (amendment 4).
+const (
+	capabilitySourceBuiltin    = "builtin"
+	capabilitySourceAgentTools = "agent_tools"
+)
 
 // CapabilityTool is one tool the gateway can execute.
 type CapabilityTool interface {
@@ -50,6 +55,25 @@ type CapabilityTool interface {
 	// Call runs the tool. A failure the agent should see is a result with
 	// isError; err is reserved for the gateway's own faults.
 	Call(ctx context.Context, run AgentRunIdentity, args json.RawMessage) (text string, isError bool, err error)
+}
+
+// CatalogCapabilityTool is a tool of the agent tool catalog that another
+// daemon runs behind the gateway (amendment 4). Its calls are labelled
+// agent_tools, and it sets its own timeout: a session-backed tool is
+// bounded by its session's limit for the plan, not by the gateway's minute.
+type CatalogCapabilityTool interface {
+	CapabilityTool
+	// CallTimeout bounds one call for an account on plan.
+	CallTimeout(plan api.Plan) time.Duration
+}
+
+// capabilitySource is the metric source of a tool, and of a refused call
+// that names no tool the gateway has.
+func capabilitySource(tool CapabilityTool) string {
+	if _, ok := tool.(CatalogCapabilityTool); ok {
+		return capabilitySourceAgentTools
+	}
+	return capabilitySourceBuiltin
 }
 
 // AgentRunCapabilities is what a running agent run may do over the gateway.
@@ -99,13 +123,13 @@ func NewCapabilityMetrics(reg prometheus.Registerer) (*CapabilityMetrics, error)
 	return m, nil
 }
 
-func (m *CapabilityMetrics) observe(decision string, began time.Time) {
+func (m *CapabilityMetrics) observe(source, decision string, began time.Time) {
 	if m == nil {
 		return
 	}
-	m.calls.WithLabelValues(capabilitySourceBuiltin, decision).Inc()
+	m.calls.WithLabelValues(source, decision).Inc()
 	if decision == CapabilityAllowed || decision == CapabilityFailed {
-		m.seconds.WithLabelValues(capabilitySourceBuiltin).Observe(time.Since(began).Seconds())
+		m.seconds.WithLabelValues(source).Observe(time.Since(began).Seconds())
 	}
 	if decision == CapabilityBudget {
 		m.exhausted.WithLabelValues("tool_calls").Inc()
@@ -117,7 +141,8 @@ type CapabilityGateway struct {
 	Store   AgentCapabilityStore
 	Tools   []CapabilityTool
 	Metrics *CapabilityMetrics
-	// ToolTimeout bounds one tool call; zero means a minute.
+	// ToolTimeout bounds one built-in tool call; zero means a minute. A
+	// catalog tool sets its own (CatalogCapabilityTool).
 	ToolTimeout time.Duration
 	// ApprovalPoll is how often a held call reads its decision; zero means
 	// AgentRunApprovalPollMillis.
@@ -167,10 +192,11 @@ func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProblem(w, http.StatusForbidden, "outbound_agent_run_not_authorized", "This agent run is not running under its lease", "")
 		return
 	}
-	if holdsApprovals(caps.Policy) {
-		// A held call outlives the relay's write timeout (amendment 2). A
-		// writer that cannot move its deadline keeps the server's.
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(g.approvalWait()))
+	if wait := g.longestCall(caps); wait > 0 {
+		// A held call (amendment 2) or a session-backed tool (amendment 4)
+		// can outlive the relay's write timeout. A writer that cannot move
+		// its deadline keeps the server's.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(wait))
 	}
 	ctx := context.WithValue(r.Context(), capabilityRunKey{}, capabilityRun{run: run, caps: caps})
 	g.mcp.ServeHTTP(w, r.WithContext(ctx))
@@ -224,7 +250,7 @@ func (g *CapabilityGateway) refuseUnlisted(cr capabilityRun, listed []Capability
 			if g.known(name) && !g.enabled(name) {
 				decision, why = CapabilityDisabled, fmt.Sprintf("%s is switched off on this Gregale region", name)
 			}
-			g.Metrics.observe(decision, time.Now())
+			g.Metrics.observe(g.source(name), decision, time.Now())
 			if g.known(name) {
 				g.record(ctx, cr.run, name, decision)
 			}
@@ -237,6 +263,17 @@ func (g *CapabilityGateway) known(name string) bool {
 	return slices.ContainsFunc(g.Tools, func(t CapabilityTool) bool { return t.Name() == name })
 }
 
+// source is the metric source of the gateway's tool name, builtin when it
+// has none by that name.
+func (g *CapabilityGateway) source(name string) string {
+	for _, t := range g.Tools {
+		if t.Name() == name {
+			return capabilitySource(t)
+		}
+	}
+	return capabilitySourceBuiltin
+}
+
 func (g *CapabilityGateway) enabled(name string) bool {
 	return slices.ContainsFunc(g.Tools, func(t CapabilityTool) bool { return t.Name() == name && t.Enabled() })
 }
@@ -245,6 +282,7 @@ func (g *CapabilityGateway) enabled(name string) bool {
 // against the run's budget, then runs the tool. A denied or expired call is
 // not counted.
 func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.ToolHandler {
+	source := capabilitySource(tool)
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
 			refused, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
@@ -256,22 +294,22 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
 		ok, err := g.Store.ReserveToolCall(ctx, cr.run, budget)
 		if err != nil {
-			g.Metrics.observe(CapabilityFailed, began)
+			g.Metrics.observe(source, CapabilityFailed, began)
 			return nil, fmt.Errorf("capability gateway: budget unavailable: %w", err)
 		}
 		if !ok {
-			g.Metrics.observe(CapabilityBudget, began)
+			g.Metrics.observe(source, CapabilityBudget, began)
 			g.record(ctx, cr.run, tool.Name(), CapabilityBudget)
 			return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget)), nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, g.toolTimeout())
+		ctx, cancel := context.WithTimeout(ctx, g.callTimeout(tool, cr.caps.Plan))
 		defer cancel()
 		text, isError, err := tool.Call(ctx, cr.run, req.Params.Arguments)
 		if err != nil {
-			g.Metrics.observe(CapabilityFailed, began)
+			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
 		}
-		g.Metrics.observe(CapabilityAllowed, began)
+		g.Metrics.observe(source, CapabilityAllowed, began)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		return res, nil
 	}
@@ -282,6 +320,33 @@ func (g *CapabilityGateway) toolTimeout() time.Duration {
 		return time.Minute
 	}
 	return g.ToolTimeout
+}
+
+// callTimeout bounds one call of tool for an account on plan.
+func (g *CapabilityGateway) callTimeout(tool CapabilityTool, plan api.Plan) time.Duration {
+	if catalog, ok := tool.(CatalogCapabilityTool); ok {
+		if timeout := catalog.CallTimeout(plan); timeout > 0 {
+			return timeout
+		}
+	}
+	return g.toolTimeout()
+}
+
+// longestCall is how long one of the run's requests may take when that is
+// more than the relay allows by default: an approval wait, or a listed tool
+// whose own timeout passes the gateway's. Zero keeps the relay's deadline.
+func (g *CapabilityGateway) longestCall(caps AgentRunCapabilities) time.Duration {
+	longest := g.toolTimeout()
+	for _, tool := range g.listed(caps) {
+		longest = max(longest, g.callTimeout(tool, caps.Plan))
+	}
+	switch {
+	case holdsApprovals(caps.Policy):
+		return g.approvalWait() - g.toolTimeout() + longest
+	case longest > g.toolTimeout():
+		return longest + time.Minute
+	}
+	return 0
 }
 
 // record writes a decision row. A store error does not change the answer:

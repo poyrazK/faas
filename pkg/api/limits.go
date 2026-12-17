@@ -13666,6 +13666,13 @@ var (
 	// stateless agent's tool call ID is bounded.
 	AgentRunToolCallIDMaxBytes = 512
 
+	// AgentCapabilityResultMaxBytes caps one capability gateway result of
+	// a catalog tool (ADR-20261027090016 amendment 4); it equals
+	// SandboxTaskOutputMaxBytes, the most a task can return. The gateway
+	// reads the ended action every AgentCapabilityResultPollMillis.
+	AgentCapabilityResultMaxBytes   = 256 << 10
+	AgentCapabilityResultPollMillis = 500
+
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}

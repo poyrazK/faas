@@ -2168,3 +2168,41 @@ requires tool traffic to leave through the agent egress gateway; routing
 outboundd's fetches there is its own change, after the gateway host exists
 (`docs/runbooks/agent-egress-production-rollout.md`). It is safe to switch on
 in a development fleet.
+
+### `gregale_browse`
+
+The first tool of the agent tool catalog on the gateway (ADR-20261027090016
+amendment 4, rollout step 4). It loads one page in a headless browser,
+running its JavaScript, and returns the page's title and text. It is the
+same tool a stateless agent gets from the RAP toolset; the gateway returns
+the result as the call's answer.
+
+- **How it runs.** outboundd writes no session row. It asks apid
+  (`POST /v1/agent-tools/run-calls`) to admit the call as a browser sandbox
+  task, with the run's verified claims and lease. apid checks the run's
+  lease and policy again and links the task to the run and the call. A
+  retried admission finds the same task. outboundd then reads the task every
+  `AgentCapabilityResultPollMillis` until its session ends.
+- **Egress.** The page loads from the task's own sandbox, on the session's
+  `web` network mode, and not from the control-plane host. `web_fetch`'s
+  reason to stay off in production does not apply.
+- **Bounds.** One call takes at most the plan's `SandboxTaskTimeoutSec`. The
+  result holds at most `AgentCapabilityResultMaxBytes`, and says when its
+  text was shortened. A task counts against `AgentRunConcurrentPerAccount`
+  with runs and sessions, so on Hobby a run that browses uses both slots.
+- **When the run ends.** agentd's session sweep closes the sessions an ended
+  or cancelled run opened: a queued one at once, a claimed one through the
+  usual close request. Their outcome code is `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSE=1` on outboundd, with browser
+  sandbox sessions on in apid. `FAAS_OUTBOUND_APID_URL` is apid's listener
+  (default `http://127.0.0.1:8081`); it must be a loopback address or
+  https, because the request carries the run's lease. Off, the tool is not
+  listed, and a call to it is recorded as `disabled`.
+- **Metrics.** `outbound_capability_calls_total` and
+  `outbound_capability_call_seconds` carry `source="agent_tools"` for it.
+
+```sql
+SELECT c.call_id, c.tool, c.created_at, sb.state, sb.outcome_code, sb.task_exit_code
+  FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id = c.sandbox_id
+ WHERE c.run_id = '<run>' ORDER BY c.created_at;
+```

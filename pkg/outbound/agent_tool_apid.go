@@ -1,0 +1,130 @@
+package outbound
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// ApidAgentTools is the gateway's path to apid for catalog tools
+// (ADR-20261027090016 amendment 4, owner decision 2): one HTTP call to
+// api.AgentRunToolCallsPath, authenticated by the run's lease, which the
+// request carries. The lease is internal capability material, so the base
+// URL is loopback or https, and nothing here logs or returns the request.
+type ApidAgentTools struct {
+	base   string
+	client *http.Client
+}
+
+const (
+	// apidAgentToolAttempts bounds the tries of one admission. A retry
+	// carries the same call ID, so apid admits one session at most.
+	apidAgentToolAttempts = 3
+	apidAgentToolBackoff  = 200 * time.Millisecond
+	apidAgentToolBodyMax  = 64 << 10
+)
+
+// NewApidAgentTools returns the client for apid at base, such as
+// http://127.0.0.1:8081. It refuses plain http to a host that is not
+// loopback: the lease would cross the network in the clear.
+func NewApidAgentTools(base string) (*ApidAgentTools, error) {
+	u, err := url.Parse(strings.TrimRight(strings.TrimSpace(base), "/"))
+	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.User != nil {
+		return nil, fmt.Errorf("apid agent tools: %q is not a base URL", base)
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+			return nil, fmt.Errorf("apid agent tools: plain http is for a loopback address only, not %q", u.Host)
+		}
+	default:
+		return nil, fmt.Errorf("apid agent tools: scheme %q is not http or https", u.Scheme)
+	}
+	transport := &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4, IdleConnTimeout: time.Minute,
+		ResponseHeaderTimeout: api.RequestBudgetApidDefault + time.Second}
+	return &ApidAgentTools{base: u.String(), client: &http.Client{Transport: transport,
+		// The route never redirects; following one could carry the lease
+		// to another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+}
+
+// AdmitRunToolCall asks apid to admit the call. apid's answers below 500
+// are final: 200 is the admission and anything else a refusal. A transport
+// error or a 5xx is tried again with the same call ID.
+func (c *ApidAgentTools) AdmitRunToolCall(ctx context.Context, req api.AgentRunToolCallRequest) (api.AgentRunToolCall, *api.Problem, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return api.AgentRunToolCall{}, nil, fmt.Errorf("encode run tool call: %w", err)
+	}
+	var last error
+	for attempt := range apidAgentToolAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return api.AgentRunToolCall{}, nil, errors.Join(ctx.Err(), last)
+			case <-time.After(time.Duration(attempt) * apidAgentToolBackoff):
+			}
+		}
+		call, problem, err := c.admitOnce(ctx, body)
+		if err == nil {
+			return call, problem, nil
+		}
+		last = err
+	}
+	return api.AgentRunToolCall{}, nil, last
+}
+
+func (c *ApidAgentTools) admitOnce(ctx context.Context, body []byte) (api.AgentRunToolCall, *api.Problem, error) {
+	ctx, cancel := context.WithTimeout(ctx, api.RequestBudgetApidDefault+time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+api.AgentRunToolCallsPath, bytes.NewReader(body))
+	if err != nil {
+		return api.AgentRunToolCall{}, nil, fmt.Errorf("build run tool call: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		// A *url.Error names the URL, which holds no secret; the body is
+		// never part of it.
+		return api.AgentRunToolCall{}, nil, fmt.Errorf("call apid: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, apidAgentToolBodyMax))
+	if err != nil {
+		return api.AgentRunToolCall{}, nil, fmt.Errorf("read apid's answer: %w", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		var call api.AgentRunToolCall
+		if err := json.Unmarshal(raw, &call); err != nil || call.SandboxID == "" {
+			return api.AgentRunToolCall{}, nil, errors.New("apid's admission names no session")
+		}
+		return call, nil, nil
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return api.AgentRunToolCall{}, nil, fmt.Errorf("apid answered %d", resp.StatusCode)
+	case resp.StatusCode == http.StatusNotFound:
+		// apid answers a run that is not running under this lease like an
+		// unknown route.
+		return api.AgentRunToolCall{}, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Run not running",
+			"this agent run is no longer running under its lease"), nil
+	}
+	problem := &api.Problem{}
+	if json.Unmarshal(raw, problem) != nil || problem.Title == "" && problem.Detail == "" {
+		problem = api.NewProblem(resp.StatusCode, "", http.StatusText(resp.StatusCode), "")
+	}
+	problem.Status = resp.StatusCode
+	return api.AgentRunToolCall{}, problem, nil
+}
+
+var _ AgentToolAdmitter = (*ApidAgentTools)(nil)

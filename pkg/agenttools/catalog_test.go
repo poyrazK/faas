@@ -217,7 +217,7 @@ func TestCatalogGatewayDescriptions(t *testing.T) {
 			}
 		}
 	}
-	if len(offered) != 0 {
+	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse}) {
 		t.Fatalf("the gateway is offered %v", offered)
 	}
 }

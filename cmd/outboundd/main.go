@@ -239,7 +239,11 @@ func run(ctx context.Context, log *slog.Logger) error {
 		if err != nil {
 			return fmt.Errorf("outboundd: register capability metrics: %w", err)
 		}
-		capabilities, err := outbound.NewCapabilityGateway(agentRuns, capabilityTools(log), capabilityMetrics)
+		tools, err := capabilityTools(os.Getenv, pool, log)
+		if err != nil {
+			return err
+		}
+		capabilities, err := outbound.NewCapabilityGateway(agentRuns, tools, capabilityMetrics)
 		if err != nil {
 			return err
 		}

@@ -205,6 +205,11 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// AgentCapabilityBrowse is the capability gateway's gregale_browse tool
+// (ADR-20261027090016 amendment 4): the agent tool catalog's browse, which
+// apid admits as a browser sandbox task for the run.
+const AgentCapabilityBrowse = "gregale_browse"
+
 // AgentRunToolCallsPath is apid's route that admits a run's catalog tool
 // call for the capability gateway (ADR-20261027090016 amendment 4). It is
 // host-to-host: the run's lease authenticates it.
@@ -213,7 +218,7 @@ const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
-var AgentCapabilityTools = []string{AgentCapabilityWebFetch}
+var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
 // §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
