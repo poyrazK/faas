@@ -628,7 +628,10 @@ func TestBucketBackupRecoveryContinuesAfterAbortingWriteConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := plan.Entries[0]
-	state := t.TempDir()
+	state := filepath.Join(t.TempDir(), "state")
+	if err := os.Mkdir(state, 0700); err != nil {
+		t.Fatal(err)
+	}
 	digest := strings.Repeat("a", 64)
 	if _, err := startBackupRecoveryCheckpoint(filepath.Join(state, "backup-recovery.json"), digest, false); err != nil {
 		t.Fatal(err)

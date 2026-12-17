@@ -356,7 +356,7 @@ func TestBucketCopyDoesNotReuseAnotherRunsMultipartSession(t *testing.T) {
 		t.Fatalf("plan setup: %+v %v", plan, err)
 	}
 	digest := strings.Repeat("a", 64)
-	options := bucketBackupRecoveryOptions{State: t.TempDir(), Scratch: t.TempDir(), MaxStagingBytes: 16 << 20, Timeout: time.Minute}
+	options := bucketBackupRecoveryOptions{State: filepath.Join(t.TempDir(), "state"), Scratch: t.TempDir(), MaxStagingBytes: 16 << 20, Timeout: time.Minute}
 	first, err := applyBucketCopy(ctx, client, plan, digest, options)
 	if err != nil || first.Results[0].Status != "pending" {
 		t.Fatalf("first copy did not leave an incomplete upload: %+v %v", first, err)
@@ -364,7 +364,7 @@ func TestBucketCopyDoesNotReuseAnotherRunsMultipartSession(t *testing.T) {
 
 	// Even the same plan started in another state directory is a different run.
 	other := options
-	other.State = t.TempDir()
+	other.State = filepath.Join(t.TempDir(), "state")
 	second, err := applyBucketCopy(ctx, client, plan, digest, other)
 	if err != nil || second.Results[0].Status != "conflict" || client.initiations != 1 ||
 		client.partPuts[1] != 1 || client.partPuts[2] != 0 {
