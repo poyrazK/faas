@@ -121,6 +121,16 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				op.CheckedRequest().GuardRegressions != guarded || op.CheckedRequest().UndoOnLatencyFailure != latencyUndo {
 				t.Fatalf("admit %+v %v", op, err)
 			}
+			// Claims are fleet-wide. Keep verification work queued by this
+			// case out of the gateway-barrier assertions in later cases.
+			t.Cleanup(func() {
+				cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if _, err := pool.Exec(cleanup, `UPDATE deployment_rollback_operations
+					SET rollback_health_after=NULL WHERE id=$1 AND rollback_health_after IS NOT NULL`, op.ID); err != nil {
+					t.Error(err)
+				}
+			})
 			if latencyUndo {
 				_, err := pool.Exec(ctx, "UPDATE deployment_rollback_operations SET receipt=receipt-'undo_on_latency_failure' WHERE id=$1", op.ID)
 				var check *pgconn.PgError
