@@ -51,6 +51,10 @@ RULES = [
     (r"image-run|interactive-run", "Image runs"),
     (r"wake-page", "Browser wake page"),
     (r"session-affinity", "Session affinity"),
+    # Batch C beta guides: broader keywords would file these under sign-in,
+    # SDKs and source deploys.
+    (r"^account-release-webhooks$|^webhook-receiver-verification$", "Outbound webhooks"),
+    (r"^deploy-scans$", "Deploy-time vulnerability scan"),
     (r"^/v1/apps/protection$|protection[-_]baseline|app[-_]protection|^production-protection$", "Production protection by default"),
     (r"synthetic", "Synthetic checks"),
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),

@@ -349,7 +349,7 @@ event_triggers:
 Each event carries the sandbox ID and the session's labels (from `--label`
 or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
 labels. Events never carry logs, commands, or messages. See
-[account webhooks](account-release-webhooks.md#sandbox-events) for every type
+[account webhooks](account-webhooks-preview-events.md#sandbox-events) for every type
 and field.
 
 ## Keep API keys out of the sandbox

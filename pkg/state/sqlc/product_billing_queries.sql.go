@@ -391,7 +391,7 @@ func (q *Queries) ProductBillingLockReceipts(ctx context.Context, db DBTX, arg P
 }
 
 const productBillingReceipt = `-- name: ProductBillingReceipt :one
-SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,w.reason AS waiver_reason,w.created_at AS waived_at
+SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents, r.customer_key_id,w.reason AS waiver_reason,w.created_at AS waived_at
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
 WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4 AND r.operation_id=$5
 `
@@ -429,6 +429,7 @@ type ProductBillingReceiptRow struct {
 	UnitsReported         bool
 	UnitsCapped           bool
 	UsageAmountMillicents int64
+	CustomerKeyID         pgtype.UUID
 	WaiverReason          pgtype.Text
 	WaivedAt              pgtype.Timestamptz
 }
@@ -467,6 +468,7 @@ func (q *Queries) ProductBillingReceipt(ctx context.Context, db DBTX, arg Produc
 		&i.UnitsReported,
 		&i.UnitsCapped,
 		&i.UsageAmountMillicents,
+		&i.CustomerKeyID,
 		&i.WaiverReason,
 		&i.WaivedAt,
 	)
@@ -474,7 +476,7 @@ func (q *Queries) ProductBillingReceipt(ctx context.Context, db DBTX, arg Produc
 }
 
 const productBillingReceipts = `-- name: ProductBillingReceipts :many
-SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents,w.reason AS waiver_reason,w.created_at AS waived_at
+SELECT r.operation_id, r.account_id, r.app_id, r.tenant_id, r.revision, r.feature, r.plan, r.currency, r.period, r.unit_price_millicents, r.admitted_at, r.succeeded_at, r.admission_evidence, r.resolved_state, r.resolved_at, r.max_units, r.usage_unit, r.usage_result_field, r.usage_price_millicents, r.included_units, r.units, r.units_reported, r.units_capped, r.usage_amount_millicents, r.customer_key_id,w.reason AS waiver_reason,w.created_at AS waived_at
 FROM product_control_receipts r LEFT JOIN product_control_waivers w USING(operation_id)
 WHERE r.account_id=$1 AND r.app_id=$2 AND r.tenant_id=$3 AND r.period=$4
  AND r.operation_id::text>$5::text
@@ -515,6 +517,7 @@ type ProductBillingReceiptsRow struct {
 	UnitsReported         bool
 	UnitsCapped           bool
 	UsageAmountMillicents int64
+	CustomerKeyID         pgtype.UUID
 	WaiverReason          pgtype.Text
 	WaivedAt              pgtype.Timestamptz
 }
@@ -560,6 +563,7 @@ func (q *Queries) ProductBillingReceipts(ctx context.Context, db DBTX, arg Produ
 			&i.UnitsReported,
 			&i.UnitsCapped,
 			&i.UsageAmountMillicents,
+			&i.CustomerKeyID,
 			&i.WaiverReason,
 			&i.WaivedAt,
 		); err != nil {

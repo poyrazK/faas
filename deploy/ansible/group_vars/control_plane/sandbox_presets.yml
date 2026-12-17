@@ -35,7 +35,28 @@ faas_sandbox_ubuntu_image: "ghcr.io/poyrazk/sandbox-ubuntu@sha256:0b1894e4f6a99f
 # places desktop sessions on the agent-run nodes only
 # (FAAS_SCHEDD_SANDBOX_BASES=desktop, FAAS_SCHEDD_SANDBOX_BASE_NODES) and apid
 # admits the preset (FAAS_SANDBOX_DESKTOP_BASE=1).
-faas_sandbox_desktop: false
+#
+# On since 2026-12-17: both agent-run nodes (bhs-2, bhs-3) staged the desktop
+# base pinned in agent_base.yml at the 2026-12-16 converge. Sessions stay
+# behind the internal agents capability flag, released to one internal
+# account, so this reaches no customer until that flag widens.
+faas_sandbox_desktop: true
+
+# ADR-20261124075005 amendment 27, rendered only while faas_sandbox_desktop
+# is on: apid's FAAS_AGENT_DESKTOP_HELP offers a desktop agent request_help
+# (email + bound channels, the agent's input waits while a person is on the
+# live view), and FAAS_AGENT_DESKTOP_TYPE_SECRET accepts typed, site-bound
+# credentials that vmmd types without the agent seeing them. Both need the
+# desktop image with gregale-desktop request-help and type-secret, which the
+# pin in agent_base.yml (built 2026-12-14, after #8741) carries, and rc.405
+# or later on schedd, agentd, meterd and vmmd.
+#
+# Typed credentials are brokered credentials too: apid refuses any
+# credentials (sandbox_unsupported) until FAAS_SANDBOX_CREDENTIALS=1, which
+# needs agentproxyd on the agent-run nodes and its own switch-on
+# (ADR-20261208174206). Neither is on in production, so type_secret stays off.
+faas_agent_desktop_help: true
+faas_agent_desktop_type_secret: false
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).
