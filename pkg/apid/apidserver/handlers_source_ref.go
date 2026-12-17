@@ -41,6 +41,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -368,6 +369,49 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
+	// A replay must never stage the old manifest over newer app settings.
+	// Enqueue invokes admission only for the owner of a new operation.
+	var stagedManifest sourceRefManifestStaged
+	undo := func(ctx context.Context) {
+		if sourceRefManifestNeedsRollback(stagedManifest) {
+			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); err != nil {
+				s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", err)
+			}
+		}
+	}
+	stage := func(ctx context.Context) (context.Context, *api.Problem) {
+		staged, problem := s.stageSourceDeploymentManifest(sched.stageRequest(r.WithContext(ctx)), acct, app, manifest, rollout, !req.NoTriggers)
+		stagedManifest = staged
+		if staged.cronIntent != nil {
+			ctx = state.ContextWithDeploymentSubmission(ctx, staged.cronIntent.SessionID)
+		}
+		if staged.eventSubscriptionIntent != nil {
+			ctx = state.ContextWithDeploymentEventSubscriptionConfig(ctx, staged.eventSubscriptionIntent)
+		}
+		return staged.buildContext(ctx), problem
+	}
+	// Ordinary source deployments stage before annotation validation and
+	// compensate every later refusal. Requests with a possible operation
+	// identity must wait for verification and exclusive admission.
+	_, key, _ := authmw.AccountFromContext(r)
+	stageOnAdmission := rebuild != nil || reviewedFirstGit != nil || key != nil && key.GitHubPush.Valid()
+	operationID := ""
+	manifestCommitted := false
+	defer func() {
+		// Enqueue owns compensation under the claim for durable operations.
+		if operationID == "" && !manifestCommitted {
+			undo(r.Context())
+		}
+	}()
+	if !stageOnAdmission {
+		stagedCtx, problem := stage(r.Context())
+		if problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+		r = r.WithContext(stagedCtx)
+	}
+
 	// Issue #977 / ADR-116: validate annotation fields carried on
 	// the JSON body. The source-ref path uses the JSON wire (vs the
 	// tarball path's multipart), so the values arrive on req.Reason /
@@ -406,7 +450,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	checkBranch, operationID := branchRef, ""
+	checkBranch := branchRef
 	if rebuild == nil {
 		var problem *api.Problem
 		operationID, problem = s.githubPushRunOperation(r, acct, app, req, rollout.Scope, installID, branchRef, resolvedSHA)
@@ -451,51 +495,18 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, app, renewFor, limits)
 		}
 	}
-	// A replay must never stage the old manifest over newer app settings.
-	// Enqueue invokes admission only for the owner of a new operation.
-	var stagedManifest sourceRefManifestStaged
-	undo := func(ctx context.Context) {
-		if sourceRefManifestNeedsRollback(stagedManifest) {
-			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); err != nil {
-				s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", err)
-			}
-		}
-	}
-	stage := func(ctx context.Context) (context.Context, *api.Problem) {
-		staged, problem := s.stageSourceDeploymentManifest(sched.stageRequest(r.WithContext(ctx)), acct, app, manifest, rollout, !req.NoTriggers)
-		stagedManifest = staged
-		if staged.cronIntent != nil {
-			ctx = state.ContextWithDeploymentSubmission(ctx, staged.cronIntent.SessionID)
-		}
-		if staged.eventSubscriptionIntent != nil {
-			ctx = state.ContextWithDeploymentEventSubscriptionConfig(ctx, staged.eventSubscriptionIntent)
-		}
-		return staged.buildContext(ctx), problem
-	}
 	admit := s.admitSourceDeploy(w.Header(), acct)
-	var prepareBuild func(context.Context, state.Deployment) error
-	if operationID == "" {
-		deployCtx, manifestProblem = stage(deployCtx)
-		if manifestProblem != nil {
-			undo(deployCtx)
-			api.WriteProblem(w, manifestProblem)
-			return
-		}
-		prepareBuild = s.stagePostgresChangesForBuild(acct, app, stagedManifest)
-	} else {
+	prepareBuild := s.stagePostgresChangesForBuild(acct, app, stagedManifest)
+	if stageOnAdmission {
 		charge := admit
 		admit = func(ctx context.Context, submission *apidsource.EnqueueParams) (context.Context, error) {
-			ctx, err := charge(ctx, submission)
-			if err != nil {
-				return nil, err
-			}
 			submission.UndoDelivery = undo
 			ctx, problem := stage(ctx)
 			if problem != nil {
 				return nil, problem
 			}
 			submission.PrepareBuild = s.stagePostgresChangesForBuild(acct, app, stagedManifest)
-			return ctx, nil
+			return charge(ctx, submission)
 		}
 		// A committed deployment with a missing build skips admission but
 		// still needs its deployment-specific capture intent before queueing.
@@ -591,9 +602,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		if req.ExpectedSource != nil && !res.SourceRejected && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
-		if operationID == "" {
-			undo(deployCtx)
-		} else if res.DeploymentID != "" || res.DeploymentAcceptanceUncertain {
+		if operationID != "" && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {
 			// A committed operation can resume its build. Preserve its
 			// settings and any spool referenced by that deployment.
 			id, _ := apidsource.OperationIDs(operationID, app.ID)
@@ -623,6 +632,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		s.writeDeploymentCreateError(w, err)
 		return
 	}
+	manifestCommitted = true
 	sourceAccepted = true
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
 	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)
