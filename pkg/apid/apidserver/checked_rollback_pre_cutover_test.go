@@ -34,11 +34,11 @@ func TestCheckedRollbackSweepReservesTimeForProbeAndWrite(t *testing.T) {
 
 func TestCheckedRollbackProbesLeaveOtherOperationsRunnable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	probes := checkedRollbackPool{ctx: ctx, timeout: checkedRollbackSweepTimeout()}
+	probes := checkedRollbackPool{timeout: checkedRollbackSweepTimeout()}
 	defer probes.workers.Wait()
 	defer cancel()
 	slowStarted := make(chan struct{})
-	probes.start(api.RollbackOperation{ID: "slow"}, func(ctx context.Context, _ api.RollbackOperation) {
+	probes.start(ctx, api.RollbackOperation{ID: "slow"}, func(_ context.Context, ctx context.Context, _ api.RollbackOperation) {
 		close(slowStarted)
 		<-ctx.Done()
 	})
@@ -49,10 +49,10 @@ func TestCheckedRollbackProbesLeaveOtherOperationsRunnable(t *testing.T) {
 	}
 
 	fastDone := make(chan struct{})
-	probes.start(api.RollbackOperation{ID: "slow"}, func(context.Context, api.RollbackOperation) {
+	probes.start(ctx, api.RollbackOperation{ID: "slow"}, func(context.Context, context.Context, api.RollbackOperation) {
 		t.Error("started a second probe for the same operation")
 	})
-	probes.start(api.RollbackOperation{ID: "fast"}, func(context.Context, api.RollbackOperation) {
+	probes.start(ctx, api.RollbackOperation{ID: "fast"}, func(context.Context, context.Context, api.RollbackOperation) {
 		close(fastDone)
 	})
 	select {
@@ -166,13 +166,13 @@ func TestCodeRollbackHealthPrepared(t *testing.T) {
 				}
 				assertPromotionWeights(t, e, target, current, 100)
 				work, cancel := context.WithTimeout(ctx, 5*time.Second)
-				workers := newCheckedRollbackWorkers(work)
+				workers := newCheckedRollbackWorkers()
 				defer workers.wait()
 				defer cancel()
-				workers.probes.start(api.RollbackOperation{ID: "other app"}, func(ctx context.Context, _ api.RollbackOperation) {
+				workers.probes.start(work, api.RollbackOperation{ID: "other app"}, func(_ context.Context, ctx context.Context, _ api.RollbackOperation) {
 					<-ctx.Done()
 				})
-				if err := e.s.sweepCheckedRollbacks(work, workers); err != nil || work.Err() != nil {
+				if err := e.s.sweepCheckedRollbacks(work, work, workers); err != nil || work.Err() != nil {
 					t.Fatalf("passed operation waited on an unrelated probe: %v (%v)", err, work.Err())
 				}
 				got := read()

@@ -205,7 +205,7 @@ func pollRollbackOperation(ctx context.Context, client rollbackOperationClient, 
 					return last, fmt.Errorf("server returned a different or missing rollback verification attempt")
 				}
 				trafficPending := run.Status == "passed" && got.LiveTraffic != nil && got.LiveTraffic.Status == "checking"
-				if run.Status != "checking" && !trafficPending && !(wait && run.Status == "failed" && got.AutoUndoStatus == "pending") {
+				if run.Status != "checking" && !trafficPending && (!wait || run.Status != "failed" || got.AutoUndoStatus != "pending") {
 					return last, checkedHealthResult(slug, got)
 				}
 			} else if !wait || !rollbackVerificationPending(got) {

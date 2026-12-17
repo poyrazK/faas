@@ -86,8 +86,9 @@ func (r *rollbackRecoveryReport) followUndo(ctx context.Context, client rollback
 	if err != nil || id == uuid.Nil || sameBindingDeployment(source.ID, id.String()) ||
 		source.Status != "complete" || source.CompletedAt == nil || source.AuditID == "" ||
 		run == nil || run.ID != source.ID || run.Status != "failed" || run.FinishedAt == nil ||
-		!(source.UndoOnLiveTrafficFailure && run.Code == "live_traffic_violated" || source.UndoOnHealthFailure && run.Code == "health_http_error" ||
-			source.UndoOnLatencyFailure && source.Progressive && source.GuardRegressions && run.Code == "live_latency_violated") {
+		((!source.UndoOnLiveTrafficFailure || run.Code != "live_traffic_violated") &&
+			(!source.UndoOnHealthFailure || run.Code != "health_http_error") &&
+			(!source.UndoOnLatencyFailure || !source.Progressive || !source.GuardRegressions || run.Code != "live_latency_violated")) {
 		return errors.New("missing or inconsistent automatic undo decision")
 	}
 	pin, err := readRollbackOperation(ctx, client, slug, id.String(), true, interval)

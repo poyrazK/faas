@@ -140,11 +140,11 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	}
 
 	work, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(work)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 	for i := range promotionCheckBatch {
-		workers.probes.start(api.RollbackOperation{ID: strconv.Itoa(i)}, func(ctx context.Context, _ api.RollbackOperation) {
+		workers.probes.start(work, api.RollbackOperation{ID: strconv.Itoa(i)}, func(_ context.Context, ctx context.Context, _ api.RollbackOperation) {
 			<-ctx.Done()
 		})
 	}
@@ -158,7 +158,7 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	} {
 		op.Status, op.Code, op.Stages[0].Traffic.Deadline = tc.status, tc.code, &tc.deadline
 		store.pending, store.restored = []api.RollbackOperation{op}, api.RollbackOperation{}
-		if err := e.s.sweepCheckedRollbacks(work, workers); err != nil || work.Err() != nil {
+		if err := e.s.sweepCheckedRollbacks(work, work, workers); err != nil || work.Err() != nil {
 			t.Fatalf("restoration waited on a probe slot: %v (%v)", err, work.Err())
 		}
 		workers.restorations.workers.Wait()
@@ -167,7 +167,7 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 				t.Fatalf("expired split was not stopped: %+v", store.restored)
 			}
 			store.pending = []api.RollbackOperation{store.restored}
-			if err := e.s.sweepCheckedRollbacks(work, workers); err != nil {
+			if err := e.s.sweepCheckedRollbacks(work, work, workers); err != nil {
 				t.Fatal(err)
 			}
 			workers.restorations.workers.Wait()
@@ -182,7 +182,7 @@ func TestCheckedRollbackRestorationsMakeIndependentProgress(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	current := deploy()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 
@@ -219,7 +219,7 @@ func TestCheckedRollbackRestorationsMakeIndependentProgress(t *testing.T) {
 		},
 	}
 	e.s.store = store
-	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -260,7 +260,7 @@ func TestCheckedRollbackRestoreReachesLaterPendingPage(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	current := deploy()
 	ctx := t.Context()
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	store := &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
 		appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
 	}}
@@ -288,7 +288,7 @@ func TestCheckedRollbackRestoreReachesLaterPendingPage(t *testing.T) {
 			<-release
 			return context.DeadlineExceeded
 		}
-		err := e.s.sweepCheckedRollbacks(ctx, workers)
+		err := e.s.sweepCheckedRollbacks(ctx, ctx, workers)
 		close(release)
 		workers.wait()
 		if err != nil {
@@ -307,7 +307,7 @@ func TestCheckedRollbackProbesBypassRestorationBacklog(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	target, current := deploy(), deploy()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 
@@ -351,7 +351,7 @@ func TestCheckedRollbackProbesBypassRestorationBacklog(t *testing.T) {
 	store.rows = append(store.rows, state.PendingCheckedRollback{Operation: ready,
 		Cursor: state.PendingCheckedRollbackCursor{ID: ready.ID, UpdatedAt: start.Add(time.Second)}})
 
-	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -375,11 +375,11 @@ func TestCheckedRollbackExpiryBypassesProbeBacklog(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	target, current := deploy(), deploy()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 	for i := range promotionCheckBatch {
-		workers.probes.start(api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(work context.Context, _ api.RollbackOperation) {
+		workers.probes.start(ctx, api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(_ context.Context, work context.Context, _ api.RollbackOperation) {
 			<-work.Done()
 		})
 	}
@@ -417,7 +417,7 @@ func TestCheckedRollbackExpiryBypassesProbeBacklog(t *testing.T) {
 		stop.Status, stop.Code = "blocked", stop.ActiveRollbackStage().TimeoutCode()
 	}
 
-	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -434,7 +434,7 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	current := deploy()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 
@@ -467,7 +467,7 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 			Cursor: state.PendingCheckedRollbackCursor{ID: id, UpdatedAt: start.Add(time.Duration(i) * time.Millisecond)}})
 	}
 	store.stopExpired = func() {}
-	err := e.s.sweepCheckedRollbacks(ctx, workers)
+	err := e.s.sweepCheckedRollbacks(ctx, ctx, workers)
 	close(release)
 	workers.wait()
 	if err != nil {
@@ -486,7 +486,7 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 		store.rows = append(store.rows, state.PendingCheckedRollback{Operation: op,
 			Cursor: state.PendingCheckedRollbackCursor{ID: op.ID, UpdatedAt: time.Now()}})
 	}
-	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -530,11 +530,11 @@ func TestCheckedRollbackClaimsOnlyAvailableRestorationSlots(t *testing.T) {
 	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
 	current := deploy()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	workers := newCheckedRollbackWorkers(ctx)
+	workers := newCheckedRollbackWorkers()
 	defer workers.wait()
 	defer cancel()
 	for i := range promotionCheckBatch - 1 {
-		workers.restorations.start(api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(work context.Context, _ api.RollbackOperation) {
+		workers.restorations.start(ctx, api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(_ context.Context, work context.Context, _ api.RollbackOperation) {
 			<-work.Done()
 		})
 	}
@@ -565,7 +565,7 @@ func TestCheckedRollbackClaimsOnlyAvailableRestorationSlots(t *testing.T) {
 		},
 	}
 	e.s.store = store
-	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+	if err := e.s.sweepCheckedRollbacks(ctx, ctx, workers); err != nil {
 		t.Fatal(err)
 	}
 	select {
