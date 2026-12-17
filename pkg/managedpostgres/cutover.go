@@ -3,8 +3,13 @@ package managedpostgres
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"time"
 )
+
+// ErrDatabaseSwitchReleaseStillServing keeps the catalog fenced until the
+// pre-switch release is restored or the live release otherwise changes.
+var ErrDatabaseSwitchReleaseStillServing = fmt.Errorf("%w: database switch release still serves", ErrConflict)
 
 type CutoverState string
 
