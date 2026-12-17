@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,6 +16,18 @@ type stagedRollbackStore struct {
 	*appRollbackTrafficStore
 	target, current string
 	got             []api.DatabaseSwitchProbe
+	pending         []api.RollbackOperation
+	restored        api.RollbackOperation
+}
+
+func (s *stagedRollbackStore) ListPendingCheckedRollbacks(context.Context) ([]api.RollbackOperation, error) {
+	return s.pending, nil
+}
+
+func (s *stagedRollbackStore) UpdateCheckedRollback(_ context.Context, op api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
+	op.Status, op.Code, op.Blockers = status, code, blockers
+	s.restored = op
+	return nil
 }
 
 func (s *stagedRollbackStore) DeploymentByID(ctx context.Context, id string) (state.Deployment, error) {
@@ -96,5 +109,32 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	op.Stages[0].RegressionGuard = &api.RollbackRegressionGuard{Status: "checking", Reason: "insufficient_requests"}
 	if st, code, _, err := e.s.checkedRollbackCheck(t.Context(), op); err != nil || st != "failed" || code != "rollback_stage_regression_timeout" {
 		t.Fatalf("comparison timeout: %s %s %v", st, code, err)
+	}
+
+	work, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	pool := checkedRollbackProbes{ctx: work, inFlight: make(map[string]bool)}
+	defer pool.workers.Wait()
+	defer cancel()
+	for i := range promotionCheckBatch {
+		pool.start(api.RollbackOperation{ID: strconv.Itoa(i)}, func(ctx context.Context, _ api.RollbackOperation) {
+			<-ctx.Done()
+		})
+	}
+	for _, tc := range []struct {
+		status   string
+		deadline time.Time
+		code     string
+	}{
+		{"ready", time.Now().Add(-time.Second), "rollback_stage_regression_timeout"},
+		{"blocked", time.Now().Add(time.Minute), "rollback_stage_health_failed"},
+	} {
+		op.Status, op.Code, op.Stages[0].Traffic.Deadline = tc.status, tc.code, &tc.deadline
+		store.pending, store.restored = []api.RollbackOperation{op}, api.RollbackOperation{}
+		if err := e.s.sweepCheckedRollbacks(work, &pool); err != nil || work.Err() != nil {
+			t.Fatalf("restoration waited on a probe slot: %v (%v)", err, work.Err())
+		}
+		if store.restored.ID != op.ID || store.restored.Status != "failed" || store.restored.Code != tc.code {
+			t.Fatalf("%s split did not reach restoration: %+v", tc.status, store.restored)
+		}
 	}
 }

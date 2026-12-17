@@ -166,10 +166,10 @@ func advanceHealthRound(run *api.DatabaseSwitchVerificationRun, policy api.Datab
 	return "checking", run.Code
 }
 
-// AdvanceRollbackHealth evaluates a single leased production observation.
-// The caller persists the result with the operation and schedules the next round.
-func AdvanceRollbackHealth(run api.DatabaseSwitchVerificationRun, policy api.DatabaseSwitchHealthPolicy, report HealthReport, now time.Time) api.DatabaseSwitchVerificationRun {
-	if !now.Before(run.StartedAt.Add(time.Duration(policy.TimeoutSeconds) * time.Second)) {
+// AdvanceRollbackHealth evaluates a leased production observation using the same
+// deadline as the probe. At expiry the last completed round remains authoritative.
+func AdvanceRollbackHealth(run api.DatabaseSwitchVerificationRun, policy api.DatabaseSwitchHealthPolicy, report HealthReport, now, deadline time.Time) api.DatabaseSwitchVerificationRun {
+	if !now.Before(deadline) {
 		run.Status = "failed"
 	} else {
 		run.Status, run.Code = advanceHealthRound(&run, policy, report, now, false)

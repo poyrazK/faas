@@ -34,10 +34,13 @@ func hasRollbackLatencyBreach(g *api.RollbackLiveTraffic) bool {
 }
 
 func rollbackLatencyUndoEvidence(r api.RollbackOperation) bool {
-	g := r.LiveTraffic
+	g, run := r.LiveTraffic, r.Verification.Current
+	// A new acknowledgement can move the traffic anchor beyond the initial
+	// routing receipt. The writer and undo admission lock the current anchor.
 	return r.UndoOnLatencyFailure && r.GuardRegressions && r.PassedRollbackStages() && r.Routing.Confirmed() &&
 		hasRollbackLatencyBreach(g) && g.RouteGeneration == r.Routing.Generation &&
-		g.ObserveAfter.Equal(rollbackTrafficAnchor(r.Verification.Current.StartedAt, *r.Routing.AppliedAt))
+		!g.ObserveAfter.Before(rollbackTrafficAnchor(run.StartedAt, *r.Routing.AppliedAt)) &&
+		run.StableSince != nil && !run.StableSince.Before(*g.ObserveAfter)
 }
 
 func rollbackTrafficAnchor(start, applied time.Time) time.Time {

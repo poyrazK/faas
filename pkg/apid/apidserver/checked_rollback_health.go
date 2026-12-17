@@ -164,7 +164,7 @@ func (s *server) runRollbackHealthRound(ctx context.Context, store state.Rollbac
 	if ctx.Err() != nil {
 		return
 	}
-	run := databaseswitch.AdvanceRollbackHealth(*v.Current, v.Policy, report, time.Now().UTC())
+	run := databaseswitch.AdvanceRollbackHealth(*v.Current, v.Policy, report, time.Now().UTC(), deadline)
 	saved, err := store.FinishRollbackHealth(ctx, claim, run)
 	s.recordRollbackHealthResult(ctx, claim, saved, err)
 }

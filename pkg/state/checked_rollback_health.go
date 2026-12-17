@@ -316,7 +316,12 @@ func (w rollbackHealthWrite) apply(r *api.RollbackOperation, due *time.Time, liv
 			run.Status, run.Code, run.FinishedAt = "failed", "rollback_gateway_timeout", &now
 		}
 	} else if !now.Before(deadline) && (run.Status == "checking" || run.Status == "passed") {
-		run.Status, run.Code, run.FinishedAt = "failed", "health_timeout", &now
+		run.Status, run.FinishedAt = "failed", &now
+		// The deadline may have elapsed between evaluating a real round
+		// and saving it. Keep an attributed failure eligible for recovery.
+		if run.Code != "health_http_error" {
+			run.Code = "health_timeout"
+		}
 	}
 	v.Current = &run
 	r.UpdatedAt = now

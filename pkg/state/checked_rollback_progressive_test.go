@@ -45,7 +45,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 	}
 	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
-		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart",
+		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -820,9 +820,26 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 	exec("update project_rollback_http_recovery set routing_committed_at=$2,gateways_applied_at=$2 where rollback_id=$1", source.ID, applied)
 	exec("update deployment_rollback_operations set receipt=$2 where id=$1", source.ID, source)
 	probeClaim := claim()
+	if scenario == "guard_latency_undo_reack_during_probes" {
+		// Advance the valid acknowledgement while the first GET lease is open.
+		// Use a settled timestamp so the next lease can supply fresh telemetry.
+		newAck := applied.Add(time.Second)
+		exec("update project_rollback_http_recovery set gateways_applied_at=$2 where rollback_id=$1", source.ID, newAck)
+		paused, err := s.FinishRollbackHealth(ctx, probeClaim, *probeClaim.Operation.Verification.Current)
+		if err != nil || paused.Verification.Current.Code != "awaiting_gateways" {
+			t.Fatalf("accepted probes across a changed acknowledgement: %+v %v", paused, err)
+		}
+		exec("update deployment_rollback_operations set rollback_health_after=clock_timestamp() where id=$1", source.ID)
+		probeClaim = claim()
+		if probeClaim.GatewayAppliedAt == nil || !probeClaim.GatewayAppliedAt.Equal(newAck) ||
+			!probeClaim.Operation.Routing.AppliedAt.Equal(applied) {
+			t.Fatalf("expected a new gateway anchor and the original routing receipt: %+v", probeClaim)
+		}
+	}
 	run := *probeClaim.Operation.Verification.Current
 	now := time.Now().UTC()
-	run.Status, run.Rounds, run.Successes, run.StableSince, run.FinishedAt = "passed", 3, 3, &run.StartedAt, &now
+	stable := *probeClaim.GatewayAppliedAt
+	run.Status, run.Rounds, run.Successes, run.StableSince, run.FinishedAt = "passed", 3, 3, &stable, &now
 	run.Probes = []api.DatabaseSwitchProbe{{Path: "/", HTTPStatus: 204, Status: api.PromotionServingVerified, CheckedAt: now, ObservedDeploymentID: source.TargetDeploymentID}}
 	if _, err := s.FinishRollbackHealth(ctx, probeClaim, run); err != nil {
 		t.Fatal(err)
@@ -851,7 +868,7 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 		reopened, err := s.FinishRollbackTraffic(ctx, trafficClaim, fresh)
 		reset := reopened.Verification
 		if err != nil || reset == nil || reset.Current == nil || reset.Current.Status != "checking" || reset.Current.ID != run.ID ||
-			reset.Current.StartedAt.Before(*fresh.Report.ObservationAnchor) || reset.Current.Successes != 0 || len(reset.Current.Probes) != 0 ||
+			!reset.Current.StartedAt.Equal(*fresh.Report.ObservationAnchor) || reset.Current.Successes != 0 || len(reset.Current.Probes) != 0 ||
 			reopened.LiveTraffic.Status != "pending" || !reopened.LiveTraffic.Deadline.Equal(*paused.LiveTraffic.Deadline) {
 			t.Fatalf("kept pre-restart health verification: %+v %v", reopened, err)
 		}
@@ -895,6 +912,10 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 		t.Fatalf("missing recovery decision: %s %s", got.AutoUndoStatus, got.AutoUndoCode)
 	}
 	g := got.LiveTraffic
+	if scenario == "guard_latency_undo_reack_during_probes" &&
+		(!g.ObserveAfter.Equal(*probeClaim.GatewayAppliedAt) || !g.ObserveAfter.After(*got.Routing.AppliedAt)) {
+		t.Fatalf("latency undo did not use the newer acknowledgement: %+v", g)
+	}
 	var due time.Time
 	deadline := state.RollbackAutoUndoDeadline(got)
 	if err := pool.QueryRow(ctx, "select rollback_health_after from deployment_rollback_operations where id=$1", got.ID).Scan(&due); err != nil ||

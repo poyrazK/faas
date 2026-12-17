@@ -22,6 +22,10 @@ func checkedRollbackSweepTimeout() time.Duration {
 	return 2*checkedRollbackCheckTimeout + api.RollbackProbeRoundTimeout(api.ReleaseProbePathsMax)
 }
 
+func rollbackStageExpired(stage *api.RollbackStage, now time.Time) bool {
+	return stage.Traffic.Deadline == nil || !now.Before(*stage.Traffic.Deadline)
+}
+
 func (s *server) checkedRollbackCheck(ctx context.Context, operation api.RollbackOperation) (string, string, []api.BindingCheckFinding, error) {
 	if operation.CutoverExpired(time.Now()) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
@@ -32,7 +36,7 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		if operation.Status == "blocked" {
 			return "failed", operation.Code, operation.Blockers, nil
 		}
-		if stage.Traffic.Deadline == nil || !time.Now().Before(*stage.Traffic.Deadline) {
+		if rollbackStageExpired(stage, time.Now()) {
 			return "failed", stage.TimeoutCode(), nil, nil
 		}
 		if stage.LastHealthyAt != nil && time.Since(*stage.LastHealthyAt) < api.DatabaseSwitchCheckInterval {
@@ -383,10 +387,15 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, probes *checkedRollb
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if h := operation.PreCutoverHealth; h != nil && (h.Status == "pending" || operation.ActiveRollbackStage() != nil) && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(time.Now()) {
-			probes.start(operation, check)
-			continue
+		now := time.Now()
+		if h := operation.PreCutoverHealth; h != nil && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(now) {
+			stage := operation.ActiveRollbackStage()
+			if stage == nil && h.Status == "pending" || stage != nil && operation.Status == "ready" && !rollbackStageExpired(stage, now) {
+				probes.start(operation, check)
+				continue
+			}
 		}
+		// An expired or blocked split needs restoration even when all probe slots are occupied.
 		check(ctx, operation)
 	}
 	return ctx.Err()
