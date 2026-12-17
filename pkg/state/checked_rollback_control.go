@@ -104,6 +104,12 @@ func checkedRollbackTransition(ctx context.Context, r *api.RollbackOperation, sn
 		}
 		return status, api.CodeRollbackCancelled, blockers, nil
 	}
+	if !cancelling && r.Status == "blocked" && r.ActiveRollbackStage() != nil {
+		if r.Status != snapshot.Status || !r.UpdatedAt.Equal(snapshot.UpdatedAt) || (status != "failed" && status != "blocked") {
+			return "", "", nil, ErrCheckedRollbackChanged
+		}
+		return status, r.Code, r.Blockers, nil
+	}
 	now := time.Now().UTC()
 	expired := r.CutoverExpired(now)
 	if cancelling || expired {

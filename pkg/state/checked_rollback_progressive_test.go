@@ -69,6 +69,90 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	}
 }
 
+func TestStopExpiredCheckedRollbackStages(t *testing.T) {
+	s, pool, ctx := pgStoreWithPool(t)
+	acct, app, target, current := checkedRollbackFixture(t, s, false)
+	now := time.Now().UTC()
+	seed := func(op api.RollbackOperation, updatedAt time.Time) string {
+		t.Helper()
+		op.ID, op.AppID, op.Scope = uuid.NewString(), app.ID, uuid.NewString()
+		op.TargetDeploymentID, op.CurrentDeploymentID = target.ID, current.ID
+		op.CreatedAt, op.UpdatedAt = updatedAt, updatedAt
+		_, err := pool.Exec(ctx, `INSERT INTO deployment_rollback_operations
+			(id, app_id, scope, target_deployment_id, current_deployment_id, status, receipt, updated_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, op.ID, app.ID, op.Scope, target.ID, current.ID, op.Status, op, updatedAt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return op.ID
+	}
+	stage := func(deadline *time.Time) api.RollbackOperation {
+		return api.RollbackOperation{Status: "ready", Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 50, Traffic: api.RollbackLiveTraffic{Deadline: deadline}}}}
+	}
+	expect := func(id, status, code string) {
+		t.Helper()
+		op, err := s.GetCheckedRollback(ctx, acct.ID, app.ID, id)
+		if err != nil || op.Status != status || op.Code != code || op.Restoration != nil {
+			t.Fatalf("rollback %s: got %s/%s, want %s/%s, restoration=%v, err=%v", id, op.Status, op.Code, status, code, op.Restoration, err)
+		}
+	}
+
+	olderUpdate := now.Add(-2 * time.Hour)
+	for range 3 * api.ServiceBindingCheckBatchSize {
+		seed(api.RollbackOperation{Status: "ready", PreCutoverHealth: &api.RollbackPreCutoverHealth{Status: "pending"}}, olderUpdate)
+	}
+	locked := seed(stage(new(now.Add(-time.Hour))), now)
+	later := seed(stage(new(now.Add(-time.Minute))), olderUpdate)
+	future := seed(stage(new(now.Add(time.Hour))), olderUpdate)
+	noSplit := seed(api.RollbackOperation{Status: "ready", Progressive: true, CutoverDeadline: new(now.Add(-time.Hour))}, olderUpdate)
+	expiredCutover := stage(new(now.Add(time.Hour)))
+	expiredCutover.CutoverDeadline = new(now.Add(-time.Hour))
+	cutover := seed(expiredCutover, now)
+	stopped := expiredCutover
+	stopped.Status, stopped.Code = "blocked", state.CodeRollbackStageHealthFailed
+	blocked := seed(stopped, olderUpdate)
+	due := []string{seed(stage(nil), now)}
+	for range api.ServiceBindingCheckBatchSize - 2 {
+		due = append(due, seed(stage(new(now.Add(-10*time.Minute))), now))
+	}
+
+	hold, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(context.WithoutCancel(ctx)) }()
+	if _, err = hold.Exec(ctx, "SELECT id FROM deployment_rollback_operations WHERE id=$1 FOR UPDATE", locked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = hold.Exec(ctx, "SELECT id FROM apps WHERE id=$1 FOR UPDATE", app.ID); err != nil {
+		t.Fatal(err)
+	}
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.StopExpiredCheckedRollbackStages(bounded); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range due {
+		expect(id, "blocked", "rollback_stage_gateway_timeout")
+	}
+	expect(cutover, "blocked", api.CodeRollbackCutoverExpired)
+	expect(blocked, "blocked", state.CodeRollbackStageHealthFailed)
+	for _, id := range []string{locked, later, future, noSplit} {
+		expect(id, "ready", "")
+	}
+
+	if err = hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StopExpiredCheckedRollbackStages(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{locked, later} {
+		expect(id, "blocked", "rollback_stage_gateway_timeout")
+	}
+}
+
 func TestCheckedRollbackProgressive(t *testing.T) {
 	s, pool, _ := pgStoreWithPool(t)
 	ctx := t.Context()
@@ -92,7 +176,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "late_recovery_deadline", "expiry_scan", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -111,6 +195,9 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				policy.TimeoutSeconds = 600
 			}
 			admit := state.WithProgressiveRollback(state.WithRollbackHealth(ctx, policy, []string{"/"}))
+			if scenario == "late_recovery_deadline" {
+				admit = state.WithRollbackCutoverWithin(admit, 120)
+			}
 			rev, budget := int64(0), int64(500)
 			guarded := strings.HasPrefix(scenario, "guard_")
 			long := strings.HasPrefix(scenario, "guard_long_")
@@ -435,6 +522,49 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				}
 			}
 			switch scenario {
+			case "expiry_scan":
+				exec("UPDATE deployment_rollback_operations SET receipt=jsonb_set(receipt, '{stages,0,traffic,deadline}', to_jsonb($2::timestamptz)) WHERE id=$1", op.ID, time.Now().Add(-time.Second))
+				if err := s.StopExpiredCheckedRollbackStages(ctx); err != nil {
+					t.Fatal(err)
+				}
+				held := read()
+				if held.Status != "blocked" || held.Code != "rollback_stage_timeout" || held.Restoration != nil {
+					t.Fatalf("expected a durable stage timeout after gateway acknowledgement: %+v", held)
+				}
+				weights(10)
+				if err := s.UpdateCheckedRollback(ctx, held, "failed", held.Code, held.Blockers); err != nil {
+					t.Fatal(err)
+				}
+				stop("rollback_stage_timeout")
+				return
+			case "late_recovery_deadline":
+				before := read()
+				if before.CutoverDeadline == nil || before.CutoverExpired(time.Now()) {
+					t.Fatalf("expected a future cutover deadline: %v", before.CutoverDeadline)
+				}
+				blockers := []api.BindingCheckFinding{{Code: state.CodeRollbackStageHealthFailed, DeploymentID: target.ID}}
+				if err := state.DeferRollbackStageRestore(ctx, s, before, state.CodeRollbackStageHealthFailed, blockers); err != nil {
+					t.Fatal(err)
+				}
+				held := read()
+				if held.Status != "blocked" || held.Code != state.CodeRollbackStageHealthFailed || len(held.Blockers) != 1 {
+					t.Fatalf("missing initial stop: %+v", held)
+				}
+				weights(10)
+				exec("UPDATE deployment_rollback_operations SET receipt=jsonb_set(receipt, '{cutover_deadline}', to_jsonb($2::timestamptz)) WHERE id=$1", op.ID, time.Now().Add(-time.Second))
+				if err := s.StopExpiredCheckedRollbackStages(ctx); err != nil {
+					t.Fatal(err)
+				}
+				held = read()
+				// An older worker may still request an expiry transition.
+				if err := s.UpdateCheckedRollback(ctx, held, "failed", api.CodeRollbackCutoverExpired, nil); err != nil {
+					t.Fatal(err)
+				}
+				stop(state.CodeRollbackStageHealthFailed)
+				if got := read(); !slices.Equal(got.Blockers, blockers) {
+					t.Fatalf("restoration discarded the original blockers: %+v", got.Blockers)
+				}
+				return
 			case "late_stage_failure":
 				failedProbe := read()
 				fresh := check()

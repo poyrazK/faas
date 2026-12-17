@@ -116,6 +116,7 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	if stopped.Status != "blocked" || stopped.Code != "rollback_stage_health_failed" {
 		t.Fatalf("failed probe did not durably stop the split: %+v", stopped)
 	}
+	stopped.CutoverDeadline = new(time.Now().Add(-time.Minute))
 	store.pending = []api.RollbackOperation{stopped}
 	store.restore = func(_ context.Context, restore api.RollbackOperation) error {
 		if restore.Status != "failed" || restore.Code != stopped.Code {
@@ -357,5 +358,74 @@ func TestCheckedRollbackProbesBypassRestorationBacklog(t *testing.T) {
 	case <-probed:
 	case <-ctx.Done():
 		t.Fatal("restoration backlog hid a probe with a free slot")
+	}
+}
+
+type expiringPagedRollbackStore struct {
+	*pagedStagedRollbackStore
+	stopExpired func()
+}
+
+func (s *expiringPagedRollbackStore) StopExpiredCheckedRollbackStages(context.Context) error {
+	s.stopExpired()
+	return nil
+}
+
+func TestCheckedRollbackExpiryBypassesProbeBacklog(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	target, current := deploy(), deploy()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	defer cancel()
+	for i := range promotionCheckBatch {
+		workers.probes.start(api.RollbackOperation{ID: "busy-" + strconv.Itoa(i)}, func(work context.Context, _ api.RollbackOperation) {
+			<-work.Done()
+		})
+	}
+
+	restored := make(chan api.RollbackOperation, 1)
+	store := &expiringPagedRollbackStore{pagedStagedRollbackStore: &pagedStagedRollbackStore{
+		stagedRollbackStore: &stagedRollbackStore{
+			appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+			target:                  target.ID,
+			current:                 current.ID,
+			restore: func(_ context.Context, op api.RollbackOperation) error {
+				restored <- op
+				return nil
+			},
+		},
+	}}
+	e.s.store = store
+	older := time.Now().Add(-time.Minute)
+	for i := range 3 * api.ServiceBindingCheckBatchSize {
+		id := strconv.Itoa(i)
+		store.rows = append(store.rows, state.PendingCheckedRollback{
+			Operation: api.RollbackOperation{ID: id, Status: "ready", PreCutoverHealth: &api.RollbackPreCutoverHealth{Status: "pending"}},
+			Cursor:    state.PendingCheckedRollbackCursor{ID: id, UpdatedAt: older.Add(time.Duration(i) * time.Millisecond)},
+		})
+	}
+	expired := api.RollbackOperation{ID: "expired", Status: "ready", Progressive: true, AppID: app.ID,
+		TargetDeploymentID: target.ID, CurrentDeploymentID: current.ID,
+		Stages: []api.RollbackStage{{TrafficPercent: 50, Traffic: api.RollbackLiveTraffic{Deadline: &older}}}}
+	store.rows = append(store.rows, state.PendingCheckedRollback{Operation: expired,
+		Cursor: state.PendingCheckedRollbackCursor{ID: expired.ID, UpdatedAt: older.Add(time.Second)}})
+	store.stopExpired = func() {
+		// The PostgreSQL integration test covers how the scan selects and
+		// durably stops this row without touching the earlier probe rows.
+		stop := &store.rows[len(store.rows)-1].Operation
+		stop.Status, stop.Code = "blocked", stop.ActiveRollbackStage().TimeoutCode()
+	}
+
+	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case op := <-restored:
+		if op.ID != expired.ID || op.Status != "failed" || op.Code != expired.ActiveRollbackStage().TimeoutCode() {
+			t.Fatalf("unexpected restoration: %+v", op)
+		}
+	case <-ctx.Done():
+		t.Fatal("saturated probes hid the expired split")
 	}
 }

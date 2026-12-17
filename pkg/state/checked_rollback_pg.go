@@ -27,7 +27,7 @@ func (s *PgStore) GetCheckedRollback(ctx context.Context, acct, app, id string) 
 	if err != nil {
 		return r, err
 	}
-	if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+	if err := refreshRollbackRouting(ctx, s.pool, &r); err != nil {
 		return r, err
 	}
 	attachRollbackStageComparisons(&r, comparisons)
@@ -47,7 +47,7 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 		if err != nil {
 			return nil, err
 		}
-		if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+		if err := refreshRollbackRouting(ctx, s.pool, &r); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -84,12 +84,66 @@ func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after Pend
 		if err != nil {
 			return nil, err
 		}
-		if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+		if err := refreshRollbackRouting(ctx, s.pool, &r); err != nil {
 			return nil, err
 		}
 		out = append(out, PendingCheckedRollback{Operation: r, Cursor: PendingCheckedRollbackCursor{UpdatedAt: row.UpdatedAt, ID: row.ID}})
 	}
 	return out, nil
+}
+
+// StopExpiredCheckedRollbackStages records due stops independently of probe
+// capacity. It locks only the receipts and skips those another worker holds.
+func (s *PgStore) StopExpiredCheckedRollbackStages(ctx context.Context) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	now := time.Now().UTC()
+	rows, err := tx.Query(ctx, `
+		SELECT r.receipt
+		FROM deployment_rollback_operations r
+		CROSS JOIN LATERAL (SELECT LEAST(
+			CASE WHEN COALESCE(r.receipt->>'audit_id', '') = ''
+			     THEN (r.receipt->>'cutover_deadline')::timestamptz END,
+			COALESCE((r.receipt->'stages'->-1->'traffic'->>'deadline')::timestamptz, '-infinity')
+		) AS due_at) deadline
+		WHERE r.status = 'ready'
+		  AND r.receipt->'progressive' = 'true'::jsonb
+		  AND r.receipt->'stages'->-1 IS NOT NULL
+		  AND deadline.due_at <= $1
+		ORDER BY deadline.due_at, r.id
+		LIMIT $2 FOR UPDATE OF r SKIP LOCKED`, now, api.ServiceBindingCheckBatchSize)
+	if err != nil {
+		return err
+	}
+	receipts, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return err
+	}
+	for _, raw := range receipts {
+		r, err := decodeCheckedRollback(raw, nil)
+		if err != nil {
+			return err
+		}
+		stage := r.ActiveRollbackStage()
+		if stage == nil {
+			continue
+		}
+		code := api.CodeRollbackCutoverExpired
+		if !r.CutoverExpired(now) {
+			if err := refreshRollbackRouting(ctx, tx, &r); err != nil {
+				return err
+			}
+			code = stage.TimeoutCode()
+		}
+		if err := saveCheckedRollback(ctx, tx, blockedRollback(r, "blocked", code, nil)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func saveCheckedRollback(ctx context.Context, tx pgx.Tx, r api.RollbackOperation) error {

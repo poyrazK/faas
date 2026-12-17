@@ -42,6 +42,10 @@ type PendingCheckedRollbackPageStore interface {
 	ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, restore bool) ([]PendingCheckedRollback, error)
 }
 
+type CheckedRollbackExpiryStore interface {
+	StopExpiredCheckedRollbackStages(context.Context) error
+}
+
 type checkedRollbackKey struct{}
 
 func withCheckedRollback(ctx context.Context, id string) context.Context {

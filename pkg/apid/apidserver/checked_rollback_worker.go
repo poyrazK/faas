@@ -31,14 +31,14 @@ func rollbackStageExpired(stage *api.RollbackStage, now time.Time) bool {
 
 func (s *server) checkedRollbackCheck(ctx context.Context, operation api.RollbackOperation) (string, string, []api.BindingCheckFinding, error) {
 	stage := operation.ActiveRollbackStage()
-	if operation.CutoverExpired(time.Now()) && !state.RollbackCancellationPending(operation) {
+	if checkedRollbackNeedsRestore(operation) {
+		return "failed", operation.Code, operation.Blockers, nil
+	}
+	if operation.CutoverExpired(time.Now()) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
 	}
 	expectedCurrent := 100
 	if stage != nil {
-		if operation.Status == "blocked" {
-			return "failed", operation.Code, operation.Blockers, nil
-		}
 		if rollbackStageExpired(stage, time.Now()) {
 			return "failed", stage.TimeoutCode(), nil, nil
 		}
@@ -455,6 +455,12 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
+	expiryStore, hasExpiryScan := store.(state.CheckedRollbackExpiryStore)
+	var sweepErr error
+	if hasExpiryScan {
+		sweepErr = expiryStore.StopExpiredCheckedRollbackStages(ctx)
+	}
+
 	// Both queues can schedule work before synchronous checks take app locks.
 	now := time.Now()
 	var inline []api.RollbackOperation
@@ -462,22 +468,22 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 		stage := operation.ActiveRollbackStage()
 		h := operation.PreCutoverHealth
 		expired := operation.CutoverExpired(now) || (stage != nil && rollbackStageExpired(stage, now))
+		if hasExpiryScan && stage != nil && expired {
+			return true
+		}
 		if h != nil && (operation.Status == "ready" || operation.Status == "blocked") &&
 			!expired && (stage != nil || h.Status == "pending") {
 			return workers.probes.start(operation, check)
 		}
-		// Expiry only records a stop here. The restoration scan picks up
-		// the durable stop even when all probe slots are in use.
 		inline = append(inline, operation)
 		return true
 	}
 	restore := func(operation api.RollbackOperation) bool {
 		return workers.restorations.start(operation, check)
 	}
-	var sweepErr error
 	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
 		restoreErr := workers.recovery.sweep(ctx, pager, true, restore)
-		sweepErr = errors.Join(restoreErr, workers.progress.sweep(ctx, pager, false, progress))
+		sweepErr = errors.Join(sweepErr, restoreErr, workers.progress.sweep(ctx, pager, false, progress))
 	} else {
 		operations, err := store.ListPendingCheckedRollbacks(ctx)
 		if err != nil {

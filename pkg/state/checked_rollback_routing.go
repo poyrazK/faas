@@ -114,11 +114,11 @@ func readProgressiveRollbackRouting(ctx context.Context, q sqlc.DBTX, id string,
 
 // Refresh only the current generation. Historical stages already carry the
 // acknowledgement timestamp that authorized their next shift.
-func (s *PgStore) refreshRollbackRouting(ctx context.Context, op *api.RollbackOperation) error {
+func refreshRollbackRouting(ctx context.Context, q sqlc.DBTX, op *api.RollbackOperation) error {
 	stage := op.ActiveRollbackStage()
 	if stage == nil && op.Restoration == nil {
 		if op.Progressive && op.Status == "complete" && op.Routing == nil {
-			full, err := readProgressiveRollbackRouting(ctx, s.pool, op.ID, 0)
+			full, err := readProgressiveRollbackRouting(ctx, q, op.ID, 0)
 			if !errors.Is(err, ErrNotFound) {
 				op.Routing = full
 				return err
@@ -133,7 +133,7 @@ func (s *PgStore) refreshRollbackRouting(ctx context.Context, op *api.RollbackOp
 	if *progress == nil {
 		return nil
 	}
-	got, err := readProgressiveRollbackRouting(ctx, s.pool, op.ID, (*progress).Generation)
+	got, err := readProgressiveRollbackRouting(ctx, q, op.ID, (*progress).Generation)
 	if errors.Is(err, ErrNotFound) {
 		return nil // The operation advanced between the receipt and progress reads.
 	}
