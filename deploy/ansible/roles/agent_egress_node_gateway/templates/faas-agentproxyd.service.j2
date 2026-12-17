@@ -30,7 +30,7 @@ ExecStart=/opt/faas/current/bin/agentproxyd \
   -tls-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_tls_port }} \
   -registration-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_registration_port }} \
   -metrics-listen {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473 \
-  -blocklist /etc/faas/agentproxyd/blocklist.txt
+  -blocklist /etc/faas-agentproxyd/blocklist.txt
 ExecReload=/bin/kill -HUP $MAINPID
 # The connection log (ADR-20261117185346 §5): read it with
 # journalctl --namespace=agentproxyd.

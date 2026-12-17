@@ -266,3 +266,32 @@ The switch is apid's hot runtime config `sandbox_running_billing_mode`
 
 - The financial model (`ex44_faas_financial_model.xlsx`) needs a sandbox row
   at k = 1 before `live`; CLAUDE.md says code never contradicts it.
+
+## Amendment 2: the disk read after a call, on idle-ladder nodes (2026-12-17)
+
+**Finding.** On production (rc.408, bhs-3, idle ladder on) a session that
+wrote 64 MiB to `/workspace` kept showing the disk use from before the
+write. Session VMs quiet-pause between calls (`QuietPauseAfter`,
+ADR-20261027090013 §5), and with the idle ladder on vmmd pauses them
+`IdleLadderQuietPauseAfterMillis` (1 s) after a call. §2's read after a call
+waited a sample interval (5 s) of quiet and skips a quiet-paused VM, so it
+never ran; the next interval read found the VM paused too. The journey
+`TestSandboxes/usage_and_live_stats` caught it.
+
+**Change.** vmmd reads the disk as soon as the last call in flight ends,
+no longer a sample interval later. The call's end raises a quiet-pause fence
+in vmmd's activity tracker, while the call itself still holds the VM awake,
+and wakes the sampler, which reads only if no reading has seen that call
+yet and then drops the fence. The quiet pause waits for the fence (a few
+milliseconds; at most the read's 2 s timeout). The fence is not a request:
+it does not add to the request count schedd scales on, and it moves neither
+the last-request time nor the quiet time, so the idle clock still runs from
+the call's end. It never brings back the tracker entry of a VM that went,
+and a call that ends as its session closes reads nothing. The read still
+takes the hold that fences a pause capture, marks no session activity and
+thaws nothing. The interval read and the quiet-for-a-sample rule stay for
+nodes without the ladder.
+
+**Cost.** One `fs_usage` round trip over vsock per call that leaves the
+session quiet. A session with calls in flight back to back is read once its
+last one ends, and at the interval.

@@ -174,6 +174,9 @@ func previewQuotaProblem(qe *state.QuotaError, plan api.Plan) *api.Problem {
 	case state.QuotaErrorKindPreviewApps:
 		limits.PreviewApps = qe.Limit
 		return api.ErrPlanLimitPreviewEnvironments(limits, qe.Observed)
+	case state.QuotaErrorKindDeveloperApps:
+		limits.DeveloperApps = qe.Limit
+		return api.ErrPlanLimitDeveloperApps(limits, qe.Observed)
 	case state.QuotaErrorKindPreviewWorkloads:
 		limits.DeployedApps = qe.Limit
 		return api.ErrPlanLimitPreviewWorkloads(limits, qe.Observed)
