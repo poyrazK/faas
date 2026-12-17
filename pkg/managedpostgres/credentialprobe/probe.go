@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"time"
@@ -48,12 +49,8 @@ func ConnectCredentialSQL(ctx context.Context, dsn string) (*pgx.Conn, error) {
 // VerifyCredentialSQL authenticates without writing customer data. ACL evidence
 // cannot establish data correctness or connectivity from an application VM.
 func VerifyCredentialSQL(ctx context.Context, dsn string, access Access, major int) error {
-	replicaOnly := access == ReplicaOnly
-	if replicaOnly {
-		access = ReadOnly
-	}
 	config, err := CredentialSQLConfig(dsn)
-	if err != nil || major < 1 || (access != ReadWrite && access != ReadOnly && access != Migration) {
+	if err != nil || !probeable(access, major) {
 		return pgerrors.ErrInvalid
 	}
 	conn, err := pgx.ConnectConfig(ctx, config)
@@ -65,35 +62,80 @@ func VerifyCredentialSQL(ctx context.Context, dsn string, access Access, major i
 		defer cancel()
 		_ = conn.Close(cleanup)
 	}()
+	return VerifyCredentialConn(ctx, conn, access, major)
+}
+
+// VerifyCredentialConn runs VerifyCredentialSQL's checks on a connection that
+// is already open as the credential's login, to the credential's database, and
+// not inside a transaction. It rolls back the read-only transaction it opens,
+// so it writes nothing. A refusal wraps
+// pgerrors.ErrConflict with the name of the check that failed; refusals never
+// carry the login, the database or a driver error.
+func VerifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, major int) error {
+	if !probeable(access, major) {
+		return pgerrors.ErrInvalid
+	}
+	replicaOnly := access == ReplicaOnly
+	if replicaOnly {
+		access = ReadOnly
+	}
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return pgerrors.ErrUnavailable
 	}
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = tx.Rollback(cleanup)
+	}()
 	if replicaOnly {
 		var inRecovery bool
 		if err := tx.QueryRow(ctx, "SELECT pg_catalog.pg_is_in_recovery()").Scan(&inRecovery); err != nil {
 			return pgerrors.ErrUnavailable
 		}
 		if !inRecovery {
-			return pgerrors.ErrConflict
+			return refused("primary, not a replica")
 		}
 	}
-	// Closing the private connection also rolls back this read-only transaction.
 	row, err := sqlc.New().ProbeManagedPostgresCredential(ctx, tx, string(access))
 	if err != nil {
 		return pgerrors.ErrUnavailable
 	}
-	if row.Login != config.User || row.DatabaseName != config.Database || int(row.VersionNum)/10000 != major || !row.ReadOnly || !row.RowSecurity || !row.SchemaUsage || !row.DataAccess.Valid || !row.DataAccess.Bool || !row.UnsafeRole.Valid || row.UnsafeRole.Bool || !row.ElevatedRuntime.Valid || row.ElevatedRuntime.Bool {
-		return pgerrors.ErrConflict
-	}
-	if access == Migration {
-		if !row.SchemaCreate {
-			return pgerrors.ErrConflict
-		}
-	} else if row.EffectiveUser != row.Login || row.SchemaCreate {
-		return pgerrors.ErrConflict
+	config := conn.Config()
+	switch {
+	case row.Login != config.User || row.DatabaseName != config.Database:
+		return refused("login or database identity")
+	case int(row.VersionNum)/10000 != major:
+		return refused("server major version")
+	case !row.ReadOnly:
+		return refused("read-only transaction")
+	case !row.RowSecurity:
+		return refused("row security")
+	case !row.SchemaUsage:
+		return refused("schema public usage")
+	case !row.DataAccess.Valid || !row.DataAccess.Bool:
+		return refused("table and sequence privileges")
+	case !row.UnsafeRole.Valid || row.UnsafeRole.Bool:
+		return refused("role attributes")
+	case !row.ElevatedRuntime.Valid || row.ElevatedRuntime.Bool:
+		return refused("database privileges or role memberships")
+	case access == Migration && !row.SchemaCreate:
+		return refused("schema public create")
+	case access != Migration && row.EffectiveUser != row.Login:
+		return refused("effective role")
+	case access != Migration && row.SchemaCreate:
+		return refused("schema public create")
 	}
 	return nil
+}
+
+func probeable(access Access, major int) bool {
+	return major >= 1 && (access == ReadWrite || access == ReadOnly || access == ReplicaOnly || access == Migration)
+}
+
+// refused names the failed check. Check names are fixed text, safe to log.
+func refused(check string) error {
+	return fmt.Errorf("%w: credential failed the %s check", pgerrors.ErrConflict, check)
 }
 
 // CredentialSQLConfig returns a TLS-only driver configuration suitable for

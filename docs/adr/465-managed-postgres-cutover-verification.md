@@ -2,6 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-10-01
+- **Amended:** 2026-12-17 (migration logins may hold the schema owner's database `TEMPORARY`)
 - **Decision:** Add durable control-plane SQL verification of every staged
   credential and expose preparation, status, verification, and cancellation
   through the account API and CLI.
@@ -78,3 +79,28 @@ application compatibility, ongoing availability, or permission to activate.
 Validation covers native TLS SQL probes, ACL drift, unsafe roles, durable partial
 progress, crash recovery, exact-envelope and expired-worker fencing, cancellation,
 tenant boundaries, and API/CLI projections.
+
+## Amendment 2026-12-17 · Migration logins and database `TEMPORARY`
+
+ADR-20261116213000 amendment 1 granted the Neon schema owner `TEMPORARY` on the
+database, because migrations define `pg_temp` helpers. A migration login works
+as that owner, so the probe saw `TEMPORARY` and refused the login. Every switch
+of a database that had a migration login stopped at `verifying` with
+`credential_verification_failed`. That included a database rollback with
+`--restore-databases` (production, 2026-12-17). Native Firecracker databases
+were refused the same way: their schema owner owns the database, so it holds
+`TEMPORARY` implicitly.
+
+The probe now accepts database `CREATE` and `TEMPORARY` for migration logins,
+both through the schema owner they work as. The code already accepted
+`CREATE`; this text above still forbade it. All other migration checks stay the
+same: only membership in the current schema owner is accepted, and unsafe role
+attributes still fail. Runtime, read-only and replica logins are still refused
+for database `CREATE` or `TEMPORARY`.
+
+A regression test now runs the probe on the logins `Ensure` creates, so a grant
+change in one place cannot silently break the probe in the other. The probe
+names the check that failed, using fixed text. secretd logs each refusal of a
+cutover verification with that check, because apid reports every refusal as
+"managed postgres unavailable".
+

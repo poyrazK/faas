@@ -135,6 +135,15 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE CREATE ON DATABASE %q FROM %s", cfg.Database, quoted)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("GRANT TEMPORARY ON DATABASE %q TO %s", cfg.Database, quoted)); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialReadWrite, version); err == nil {
+		t.Fatal("runtime database TEMPORARY accepted")
+	}
+	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %q FROM %s", cfg.Database, quoted)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := pool.Exec(ctx, "GRANT TRUNCATE ON public.probe_existing TO "+quoted); err != nil {
 		t.Fatal(err)
 	}
@@ -184,8 +193,10 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 	if _, err := pool.Exec(ctx, fmt.Sprintf("GRANT TEMPORARY ON DATABASE %q TO %s", cfg.Database, owner)); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err == nil {
-		t.Fatal("migration temporary-object privilege drift accepted")
+	// The schema owner holds TEMPORARY: migrations define pg_temp helpers
+	// (ADR-20261116213000 amendment 1, ADR-465 amendment 2026-12-17).
+	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialMigration, version); err != nil {
+		t.Fatal("migration with the schema owner's TEMPORARY rejected", err)
 	}
 	if _, err := pool.Exec(ctx, fmt.Sprintf("REVOKE TEMPORARY ON DATABASE %q FROM %s", cfg.Database, owner)); err != nil {
 		t.Fatal(err)
