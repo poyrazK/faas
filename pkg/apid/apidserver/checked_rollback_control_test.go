@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func TestCheckedRollbackControlAPI(t *testing.T) {
@@ -89,5 +91,78 @@ func TestCheckedRollbackControlAPI(t *testing.T) {
 			}
 			assertPromotionWeights(t, e, current, target, 0)
 		})
+	}
+}
+
+type leasedRollbackCancellationStore struct {
+	*leasedStagedRollbackStore
+	op api.RollbackOperation
+}
+
+func (s *leasedRollbackCancellationStore) GetCheckedRollback(context.Context, string, string, string) (api.RollbackOperation, error) {
+	return s.op, nil
+}
+
+func TestCheckedRollbackCancellationUsesRestorationLease(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	target, current := deploy(), deploy()
+	op := api.RollbackOperation{
+		ID: uuid.NewString(), AppID: app.ID, TargetDeploymentID: target.ID, CurrentDeploymentID: current.ID,
+		Status: "blocked", Code: api.CodeRollbackCancelled, CancelledBy: e.acct.ID, StoppedAt: new(time.Now()),
+		Progressive: true, Stages: []api.RollbackStage{{TrafficPercent: 10}},
+	}
+	// Another replica already took the lease. Later the endpoint acquires it,
+	// and its failed attempt leaves the split cooling down.
+	due, attempts, finishes := false, 0, 0
+	claim := state.CheckedRollbackRestorationClaim{Operation: op, LeaseUntil: time.Now().Add(time.Minute)}
+	e.s.store = &leasedRollbackCancellationStore{
+		op: op,
+		leasedStagedRollbackStore: &leasedStagedRollbackStore{
+			pagedStagedRollbackStore: &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
+				appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+				restore: func(ctx context.Context, op api.RollbackOperation) error {
+					attempts++
+					if deadline, ok := ctx.Deadline(); !ok || !deadline.Equal(claim.LeaseUntil.Add(-checkedRollbackRestorationFinishTimeout)) {
+						t.Errorf("restoration deadline %v, want the lease deadline less the finish budget", deadline)
+					}
+					return context.DeadlineExceeded
+				},
+			}},
+			claimOne: func(id string) (state.CheckedRollbackRestorationClaim, error) {
+				if id != op.ID {
+					t.Fatalf("attempted to claim another split: %s", id)
+				}
+				if !due {
+					return state.CheckedRollbackRestorationClaim{}, state.ErrCheckedRollbackChanged
+				}
+				due = false
+				return claim, nil
+			},
+			finish: func(got state.CheckedRollbackRestorationClaim) {
+				finishes++
+				if got.Operation.ID != op.ID || !got.LeaseUntil.Equal(claim.LeaseUntil) {
+					t.Errorf("finished a different restoration lease: %+v", got)
+				}
+			},
+		},
+	}
+	cancel := func() {
+		t.Helper()
+		result := e.do(t, http.MethodPost, "/v1/apps/"+app.Slug+"/rollbacks/"+op.ID+"/cancel", nil, nil)
+		var got api.RollbackOperation
+		if result.Code != http.StatusOK || json.Unmarshal(result.Body.Bytes(), &got) != nil ||
+			got.ID != op.ID || got.Status != "blocked" || got.Code != api.CodeRollbackCancelled {
+			t.Fatalf("cancel should return the durable stop: %d %s", result.Code, result.Body)
+		}
+	}
+	cancel()
+	if attempts != 0 || finishes != 0 {
+		t.Fatalf("cancellation bypassed another worker's lease: %d attempts, %d finishes", attempts, finishes)
+	}
+	due = true
+	cancel()
+	cancel()
+	if attempts != 1 || finishes != 1 {
+		t.Fatalf("cancellation bypassed the retry delay: %d attempts, %d finishes", attempts, finishes)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -52,9 +53,7 @@ func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, a
 	if state.RollbackCancellationPending(op) {
 		// The stop is already durable. Leave a blocked restoration for the
 		// worker if the predecessor cannot receive traffic right now.
-		restoreErr := s.withRollbackRestore(ctx, op, func(writeCtx context.Context) error {
-			return store.UpdateCheckedRollback(writeCtx, op, "failed", op.Code, op.Blockers)
-		})
+		restoreErr := s.restoreCancelledCheckedRollback(ctx, store, op)
 		if restoreErr == nil || errors.Is(restoreErr, state.ErrCheckedRollbackChanged) {
 			latest, readErr := store.GetCheckedRollback(ctx, app.AccountID, app.ID, op.ID)
 			if readErr == nil {
@@ -68,6 +67,25 @@ func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	writeJSON(w, http.StatusOK, op)
+}
+
+func (s *server) restoreCancelledCheckedRollback(ctx context.Context, store state.CheckedRollbackStore, op api.RollbackOperation) error {
+	if restoration, ok := store.(state.CheckedRollbackRestorationStore); ok {
+		claim, err := restoration.ClaimCheckedRollbackRestoration(ctx, op.ID)
+		if err != nil {
+			return err
+		}
+		// A disconnected HTTP client still leaves the attempt on the shared retry schedule.
+		finishParent := context.WithoutCancel(ctx)
+		defer s.finishCheckedRollbackRestoration(finishParent, restoration, claim)
+		work, cancel := context.WithDeadline(ctx, claim.LeaseUntil.Add(-checkedRollbackRestorationFinishTimeout))
+		defer cancel()
+		ctx = state.WithCheckedRollbackRestorationClaim(work, claim)
+		op = claim.Operation
+	}
+	return s.withRollbackRestore(ctx, op, func(writeCtx context.Context) error {
+		return store.UpdateCheckedRollback(writeCtx, op, "failed", op.Code, op.Blockers)
+	})
 }
 
 func (s *server) rollbackRestoreObservations(r *http.Request, acct state.Account, app state.App, op api.RollbackOperation) ([]bindingPromotionObservation, *api.Problem, error) {

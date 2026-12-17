@@ -114,6 +114,32 @@ CREATE OR REPLACE TRIGGER guard_database_switch_cutover_release
     BEFORE UPDATE OF state ON managed_postgres_cutovers
     FOR EACH ROW EXECUTE FUNCTION guard_database_switch_cutover_release();
 
+-- These trigger definitions hold write locks on the two tables through
+-- commit. If legacy traffic is already published, roll back the migration
+-- and let the running worker finish activation or compensation before retry.
+-- A legacy release_switched_at checkpoint does not identify its publisher.
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT FROM release_database_switches sw
+        JOIN managed_postgres_cutovers c ON c.id = sw.cutover_id AND c.app_id = sw.app_id
+        JOIN apps a ON a.id = sw.app_id AND a.managed_postgres_admission_cutover_id = c.id
+        JOIN deployments d ON d.id = sw.target_deployment_id AND d.app_id = a.id
+        WHERE sw.phase IN ('switching', 'aborting') AND cardinality(sw.undone_deployment_ids) > 0
+          AND c.state NOT IN ('activated', 'cancelled') AND a.status <> 'deleted'
+          AND d.deleted_at IS NULL AND d.status = 'live' AND d.traffic_percent > 0
+          AND (greatest(d.promoted_at, d.rollout_completed_at) < a.managed_postgres_admission_fenced_at) IS NOT TRUE
+          AND NOT database_switch_owns_release(sw.id)
+    ) THEN
+        RAISE object_not_in_prerequisite_state USING CONSTRAINT = 'legacy_database_switch_release_pending',
+            MESSAGE = 'a legacy database rollback is still publishing its release',
+            HINT = 'Keep the existing rollback workers running and retry the migration after the database rollback finishes activation or compensation.';
+    END IF;
+END;
+$$;
+-- +goose StatementEnd
+
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
 

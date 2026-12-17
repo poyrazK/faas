@@ -501,8 +501,13 @@ func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
 
 type leasedStagedRollbackStore struct {
 	*pagedStagedRollbackStore
-	claim  func(int) ([]state.CheckedRollbackRestorationClaim, error)
-	finish func(state.CheckedRollbackRestorationClaim)
+	claim    func(int) ([]state.CheckedRollbackRestorationClaim, error)
+	claimOne func(string) (state.CheckedRollbackRestorationClaim, error)
+	finish   func(state.CheckedRollbackRestorationClaim)
+}
+
+func (s *leasedStagedRollbackStore) ClaimCheckedRollbackRestoration(_ context.Context, id string) (state.CheckedRollbackRestorationClaim, error) {
+	return s.claimOne(id)
 }
 
 func (s *leasedStagedRollbackStore) ClaimCheckedRollbackRestorations(_ context.Context, limit int) ([]state.CheckedRollbackRestorationClaim, error) {

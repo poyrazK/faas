@@ -106,6 +106,24 @@ func TestClaimCheckedRollbackRestorations(t *testing.T) {
 	}
 	stages := []api.RollbackStage{{TrafficPercent: 50}}
 	ordinary := seed("blocked", state.CodeRollbackStageHealthFailed, now.Add(-time.Minute), stages)
+	stopped := seed("blocked", api.CodeRollbackCancelled, now, stages)
+	if _, err := s.ClaimCheckedRollbackRestoration(ctx, "invalid"); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("an invalid operation ID must not claim an unrelated split: %v", err)
+	}
+	// The HTTP path requests an exact operation and shares the worker queue.
+	inline, err := s.ClaimCheckedRollbackRestoration(ctx, stopped)
+	if err != nil || inline.Operation.ID != stopped {
+		t.Fatalf("could not claim cancelled split without consuming the other one: %+v %v", inline, err)
+	}
+	if _, err = other.ClaimCheckedRollbackRestoration(ctx, stopped); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+		t.Fatalf("a second inline attempt claimed a worker's split: %v", err)
+	}
+	if err = s.FinishCheckedRollbackRestoration(ctx, inline); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.ClaimCheckedRollbackRestoration(ctx, stopped); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+		t.Fatalf("an inline retry skipped the cooldown: %v", err)
+	}
 	seed("blocked", api.CodeRollbackCutoverExpired, now, nil)
 	complete := seed("complete", "", now, stages)
 	if _, err := pool.Exec(ctx, `UPDATE deployment_rollback_operations SET rollback_health_after=$2 WHERE id=$1`, complete, now.Add(-time.Second)); err != nil {
@@ -129,6 +147,9 @@ func TestClaimCheckedRollbackRestorations(t *testing.T) {
 		t.Fatalf("second replica should claim only the available ordinary stop: %+v %v", next, err)
 	}
 	retry := claims[0]
+	if _, err = other.ClaimCheckedRollbackRestoration(ctx, retry.Operation.ID); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+		t.Fatalf("an inline attempt bypassed the sweep's lease: %v", err)
+	}
 	if err := s.FinishCheckedRollbackRestoration(ctx, retry); err != nil {
 		t.Fatal(err)
 	}

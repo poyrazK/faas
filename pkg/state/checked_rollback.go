@@ -72,6 +72,7 @@ type CheckedRollbackRestorationClaim struct {
 }
 
 type CheckedRollbackRestorationStore interface {
+	ClaimCheckedRollbackRestoration(context.Context, string) (CheckedRollbackRestorationClaim, error)
 	ClaimCheckedRollbackRestorations(context.Context, int) ([]CheckedRollbackRestorationClaim, error)
 	FinishCheckedRollbackRestoration(context.Context, CheckedRollbackRestorationClaim) error
 }

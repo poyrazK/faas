@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	checkedRollbackCheckTimeout      = 15 * time.Second
-	rollbackProgressiveScopeMismatch = "rollback_progressive_scope_mismatch"
+	checkedRollbackCheckTimeout             = 15 * time.Second
+	checkedRollbackRestorationFinishTimeout = 5 * time.Second
+	rollbackProgressiveScopeMismatch        = "rollback_progressive_scope_mismatch"
 )
 
 func checkedRollbackSweepTimeout() time.Duration {
@@ -443,18 +444,21 @@ func (s *server) startCheckedRollbackRestorations(ctx context.Context, workers *
 	}
 	for _, claim := range claims {
 		workers.restorations.start(claim.Operation, func(work context.Context, operation api.RollbackOperation) {
-			work, cancel := context.WithDeadline(work, claim.LeaseUntil.Add(-5*time.Second))
-			check(state.WithCheckedRollbackRestorationClaim(work, claim), operation)
-			cancel()
-
-			finish, cancel := context.WithTimeout(workers.ctx, 5*time.Second)
+			defer s.finishCheckedRollbackRestoration(workers.ctx, store, claim)
+			work, cancel := context.WithDeadline(work, claim.LeaseUntil.Add(-checkedRollbackRestorationFinishTimeout))
 			defer cancel()
-			if err := store.FinishCheckedRollbackRestoration(finish, claim); err != nil && workers.ctx.Err() == nil {
-				s.log.Warn("schedule checked rollback restoration retry", "request_id", operation.ID, "err", err)
-			}
+			check(state.WithCheckedRollbackRestorationClaim(work, claim), operation)
 		})
 	}
 	return nil
+}
+
+func (s *server) finishCheckedRollbackRestoration(ctx context.Context, store state.CheckedRollbackRestorationStore, claim state.CheckedRollbackRestorationClaim) {
+	finish, cancel := context.WithTimeout(ctx, checkedRollbackRestorationFinishTimeout)
+	defer cancel()
+	if err := store.FinishCheckedRollbackRestoration(finish, claim); err != nil && ctx.Err() == nil {
+		s.log.Warn("schedule checked rollback restoration retry", "request_id", claim.Operation.ID, "err", err)
+	}
 }
 
 func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRollbackWorkers) error {

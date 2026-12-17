@@ -186,11 +186,16 @@ gregale release rollback status my-api <switch-id> --cancel
 
 You can cancel before the switch starts moving the release and bindings.
 If the switch fails before activation, Gregale unwinds the change and the
-app resumes on the original database. During a worker upgrade, an
-interrupted release publication can leave the switch in `aborting` with
+app resumes on the original database. If Gregale cannot identify which
+operation published the target, the switch stays in `aborting` with
 `release_reconciliation_required`. Gregale keeps the database bindings and
 admission fence in place until the pre-switch release is restored. Check
 the release history when reconciling the live deployment.
+
+During a control-plane upgrade, the schema migrator waits up to three
+minutes for an older worker that already published a rollback target to
+activate the switch or restore the previous release. If the wait expires,
+the running workers can finish the switch and the migration can be retried.
 
 ## Verify the restored app
 

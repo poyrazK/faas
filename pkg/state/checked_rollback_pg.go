@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -94,9 +95,30 @@ func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after Pend
 	return out, nil
 }
 
+// ClaimCheckedRollbackRestoration lets cancellation attempt the exact split
+// immediately if it is due and no worker has already reserved it.
+func (s *PgStore) ClaimCheckedRollbackRestoration(ctx context.Context, id string) (CheckedRollbackRestorationClaim, error) {
+	operationID := mustPgUUID(id)
+	if !operationID.Valid {
+		return CheckedRollbackRestorationClaim{}, ErrInvalidArgument
+	}
+	claims, err := s.claimCheckedRollbackRestorations(ctx, 1, operationID)
+	if err != nil {
+		return CheckedRollbackRestorationClaim{}, err
+	}
+	if len(claims) == 0 {
+		return CheckedRollbackRestorationClaim{}, ErrCheckedRollbackChanged
+	}
+	return claims[0], nil
+}
+
+func (s *PgStore) ClaimCheckedRollbackRestorations(ctx context.Context, limit int) ([]CheckedRollbackRestorationClaim, error) {
+	return s.claimCheckedRollbackRestorations(ctx, limit, pgtype.UUID{})
+}
+
 // Restoration uses rollback_health_after on blocked splits. Production health
 // verification claims the same column only on completed rollbacks.
-func (s *PgStore) ClaimCheckedRollbackRestorations(ctx context.Context, limit int) ([]CheckedRollbackRestorationClaim, error) {
+func (s *PgStore) claimCheckedRollbackRestorations(ctx context.Context, limit int, id pgtype.UUID) ([]CheckedRollbackRestorationClaim, error) {
 	rows, err := s.pool.Query(ctx, `
 		WITH due AS (
 			SELECT r.id, CASE WHEN r.rollback_health_after IS NULL AND r.receipt->>'code' = ANY($2::text[])
@@ -104,6 +126,7 @@ func (s *PgStore) ClaimCheckedRollbackRestorations(ctx context.Context, limit in
 			FROM deployment_rollback_operations r
 			WHERE r.status = 'blocked' AND r.receipt->'progressive' = 'true'::jsonb
 			  AND r.receipt->'stages'->-1 IS NOT NULL
+			  AND ($3::uuid IS NULL OR r.id = $3)
 			  AND (r.rollback_health_after IS NULL OR r.rollback_health_after <= statement_timestamp())
 			ORDER BY priority, ready_at, r.id
 			LIMIT $1 FOR UPDATE OF r SKIP LOCKED
@@ -114,7 +137,7 @@ func (s *PgStore) ClaimCheckedRollbackRestorations(ctx context.Context, limit in
 			RETURNING r.id, r.receipt, r.rollback_health_after, due.priority, due.ready_at
 		)
 		SELECT receipt, rollback_health_after FROM claimed
-		ORDER BY priority, ready_at, id`, limit, rollbackDeadlineStopCodes)
+		ORDER BY priority, ready_at, id`, limit, rollbackDeadlineStopCodes, id)
 	if err != nil {
 		return nil, err
 	}

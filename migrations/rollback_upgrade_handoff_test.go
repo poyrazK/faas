@@ -23,14 +23,18 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 		}
 		return tag
 	}
-	apply := func(name string) {
+	migrationSQL := func(name string) string {
 		t.Helper()
 		raw, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		up, _, _ := strings.Cut(string(raw), "-- +goose Down")
-		exec(up)
+		return up
+	}
+	apply := func(name string) {
+		t.Helper()
+		exec(migrationSQL(name))
 	}
 	expectGuard := func(sql, name string) {
 		t.Helper()
@@ -92,10 +96,22 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 				managed_postgres_admission_fenced_at,'00000000-0000-0000-0000-000000000030',
 				ARRAY['00000000-0000-0000-0000-000000000040'::uuid],NULL,NULL,'old',now()+interval '1 hour'
 			FROM apps WHERE status='active';
-		-- An older worker observed the independently published target and saved a checkpoint.
+		-- An old worker published under the admission fence and saved its progress.
 		UPDATE release_database_switches SET release_switched_at=now();
 	`)
-	apply("20261217093213180_isolate_rollback_upgrade_work.sql")
+	const isolation = "20261217093213180_isolate_rollback_upgrade_work.sql"
+	up := migrationSQL(isolation)
+	expectGuard(up, "legacy_database_switch_release_pending")
+	exec("UPDATE release_database_switches SET release_switched_at=NULL")
+	// The traffic write can also commit before the old worker saves progress.
+	expectGuard(up, "legacy_database_switch_release_pending")
+	// A failed migration releases its locks and leaves the legacy activation
+	// path available. The same migration can proceed once this switch commits.
+	exec(`UPDATE managed_postgres_cutovers SET state='activated'
+		WHERE id IN (SELECT cutover_id FROM release_database_switches)`)
+	apply(isolation)
+	exec(`UPDATE managed_postgres_cutovers SET state='verified'
+		WHERE id IN (SELECT cutover_id FROM release_database_switches)`)
 
 	exec(`INSERT INTO compute_nodes (name, role, lifecycle, gateway_target_url)
 		VALUES ('inactive-gateway','compute-only','inactive','tcp://127.0.0.1:8080')`)
