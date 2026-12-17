@@ -50,6 +50,7 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 	s.configureAgentCallbacks(h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
+	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
 }
 

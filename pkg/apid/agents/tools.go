@@ -46,7 +46,7 @@ const (
 	ToolsetPath = "/v1/agent-tools"
 	toolSleep   = "gregale_sleep"
 	// sleepSchedulePrefix names the inbox schedules that are sleeps.
-	sleepSchedulePrefix = "agent-sleep-"
+	sleepSchedulePrefix = agentinbox.SleepPrefix
 	// A wake-up that fails to publish is retried, so a database blip does
 	// not lose it.
 	sleepMaxAttempts = 5
@@ -75,7 +75,8 @@ type rapInvocation struct {
 // durable tool commits a change. PostgreSQL text cannot contain NUL.
 func (inv rapInvocation) validToolCallIDs() bool {
 	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	return len(ids) <= 512 && !strings.ContainsRune(inv.ID, 0)
+	return len(ids) <= 512 && !strings.ContainsRune(inv.ID, 0) &&
+		(inv.CallID == nil || !strings.ContainsRune(*inv.CallID, 0))
 }
 
 // The original call owns its inbox key, even while its result is pending.

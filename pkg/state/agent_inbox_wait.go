@@ -68,6 +68,14 @@ func guardAgentInboxBatch(ctx context.Context, tx pgx.Tx, endpoint string, items
 	return nil
 }
 
+// IsAgentSleep identifies one-shot RAP results, including schedules created
+// before the inbox reservation table existed. Recurring ticks use a separate
+// metadata format and must keep their occurrence-specific message IDs.
+func (row ManagedRealtimeSchedule) IsAgentSleep() bool {
+	return row.Channel == api.AgentInboxChannel && strings.HasPrefix(row.ID, agentinbox.SleepPrefix) &&
+		strings.HasPrefix(row.Metadata["message_id"], agentinbox.ResultPrefix)
+}
+
 // Only the scheduler knows which persisted one-shot schedule it is delivering.
 type agentSleepKey struct{}
 
@@ -84,9 +92,12 @@ var ErrAgentDispatchBusy = errors.New("agent call is already being dispatched")
 type AgentDeferredReply struct {
 	Grant                                           AgentInboxGrant
 	EndpointID, ThreadID, CallID, Operation, Digest string
-	Pending, Answered                               bool
-	dispatchUntil                                   pgtype.Timestamptz
-	subscriptionIssuedAt                            pgtype.Timestamptz
+	// LegacyDigest is only for matching the exact request on older replicas.
+	// New reservations always store the canonical Digest.
+	LegacyDigest         string
+	Pending, Answered    bool
+	dispatchUntil        pgtype.Timestamptz
+	subscriptionIssuedAt pgtype.Timestamptz
 }
 
 func WithAgentDeferredReply(ctx context.Context, r AgentDeferredReply) context.Context {
@@ -120,7 +131,7 @@ func (s *PgStore) ReserveAgentDeferredReply(ctx context.Context, r AgentDeferred
 		}
 		if existing.Operation != "" {
 			old := deferredReply(existing, r.ThreadID)
-			if old.CallID != r.CallID || old.Operation != r.Operation || old.Digest != r.Digest ||
+			if old.CallID != r.CallID || old.Operation != r.Operation || (old.Digest != r.Digest && old.Digest != r.LegacyDigest) ||
 				old.Grant.AccountID != r.Grant.AccountID || old.Grant.IssuerOrg != r.Grant.IssuerOrg ||
 				old.Grant.IssuerAccount != r.Grant.IssuerAccount || old.Grant.IssuerRevision != r.Grant.IssuerRevision {
 				return ErrAgentQueueCall
@@ -282,16 +293,24 @@ func guardAgentInboxReply(ctx context.Context, tx pgx.Tx, endpoint, key string, 
 		if admitting {
 			return ErrAgentQueueCall
 		}
-		sleep, _ := ctx.Value(agentSleepKey{}).(string)
-		if row.Operation != "gregale_sleep" || sleep != agentinbox.SleepID(thread, row.ToolCallID) {
-			owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply)
-			if !ok || owner.Operation != row.Operation || owner.CallID != row.ToolCallID || owner.Digest != row.RequestDigest ||
-				owner.EndpointID != endpoint || owner.ThreadID != thread {
-				return ErrConflict
-			}
+		// The callback acknowledgment is a separate write. After history
+		// eviction the durable answer is the only remaining replay guard.
+		if row.AnsweredAt.Valid {
+			return ErrConflict
+		}
+		owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply)
+		if !ok || owner.Operation != row.Operation || owner.CallID != row.ToolCallID || owner.Digest != row.RequestDigest ||
+			owner.EndpointID != endpoint || owner.ThreadID != thread {
+			return ErrConflict
+		}
+		// A schedule ID proves which wake is due, not that its issuer still
+		// has access. Require the worker's checked reservation above as well.
+		if sleep, scheduled := ctx.Value(agentSleepKey{}).(string); scheduled &&
+			(row.Operation != "gregale_sleep" || sleep != agentinbox.SleepID(thread, row.ToolCallID)) {
+			return ErrConflict
 		}
 		// A stale dispatch cannot publish after a successor took its lease.
-		if owner, ok := ctx.Value(deferredReplyKey{}).(AgentDeferredReply); ok && owner.dispatchUntil.Valid && !owner.dispatchUntil.Time.Equal(row.DispatchUntil.Time) {
+		if owner.dispatchUntil.Valid && !owner.dispatchUntil.Time.Equal(row.DispatchUntil.Time) {
 			return ErrConflict
 		}
 		// The append transaction rolls this back on every failed publication.

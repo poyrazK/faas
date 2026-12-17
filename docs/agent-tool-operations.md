@@ -69,9 +69,14 @@ message ID before dispatch. Queue and worker pool writes check the same ID
 before committing. A conflicting call returns HTTP 409. A conflicting
 batch fails as a whole.
 
-For a transport retry, reuse the original tool call ID, operation,
-arguments and issuer. If the call has a pending callback or an answer,
-the API acknowledges the retry without starting work again. If another
+For a transport retry, reuse the original tool call ID, provider call ID,
+operation, arguments and issuer. New inbox reservations ignore JSON object
+key order and preserve array order. For calls made before this upgrade,
+resend the original argument encoding. An invalid ID returns HTTP 400
+before reservation, so you can correct it and retry.
+
+If the call has a pending callback or an answer, the API acknowledges
+the retry without starting work again. If another
 request is still dispatching the call, the API returns HTTP 503. Retry
 with backoff. Dispatch has a two-minute timeout. After a crash the lease
 expires within 135 seconds. The lease only covers dispatch, so a longer
@@ -80,17 +85,23 @@ run can still complete normally.
 Reservations retain a request fingerprint and the original grant for at
 least 32 days. They contain neither callback URLs nor arguments. A pending
 callback keeps its reservation until delivery settles. The inbox records
-the answer in the same transaction as publication, so a refusal stays
-terminal after message history expires. A delayed answer keeps its record
-for at least 48 hours after publication.
+the answer in the same transaction as publication. A worker that loses
+its delivery acknowledgment can settle the call after history expires
+without publishing a second result. A delayed answer keeps its record for
+at least 48 hours after publication.
 
 Delivery and private resolution check the original issuer's membership.
+Upgrade every schedule worker to enforce this check for one-shot sleeps.
+A revoked grant cancels the pending wake. A temporary lookup failure uses
+the schedule's retry policy.
+
 The upgrade protects pending callbacks and one-shot sleeps from competing
 inbox posts. Retrying a GitHub subscription from an older host preserves
 its original issue time even when the registration reply has expired.
 Legacy callbacks without a reservation can drain for up to 32 days from
-issuance. Drain them before relying on issuer revalidation, since the
-upgrade cannot reconstruct issuer details that were never saved.
+issuance. For legacy sleeps the window starts at schedule creation.
+Drain them before relying on issuer revalidation, since the upgrade cannot
+reconstruct issuer details that were never saved.
 
 For a private tool result or event, the decoded inbox data contains only
 `{"gregale_inbox_payload":"<uuid>"}`. The consumer group and trigger

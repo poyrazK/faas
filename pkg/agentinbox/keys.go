@@ -9,7 +9,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const ResultPrefix = "rap-tool-result-"
+const (
+	ResultPrefix = "rap-tool-result-"
+	SleepPrefix  = "agent-sleep-"
+)
 
 // ValidID reports whether id is a thread or message ID: 1 to max
 // bytes of ASCII letters, digits, '.', '_', ':' and '-'.
@@ -70,5 +73,5 @@ func SplitReplyKey(key string) (thread, suffix string, digest bool) {
 // SleepID identifies the persisted one-shot wake for an admitted call.
 func SleepID(threadID, callID string) string {
 	sum := sha256.Sum256([]byte(threadID + "\x00" + callID))
-	return "agent-sleep-" + hex.EncodeToString(sum[:16])
+	return SleepPrefix + hex.EncodeToString(sum[:16])
 }

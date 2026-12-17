@@ -187,7 +187,11 @@ func TestAgentInboxSleepAcrossUpgrade(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("due schedules: %d %v", len(rows), err)
 	}
-	if _, err := pg.PublishManagedRealtimeSchedule(t.Context(), rows[0]); err != nil {
+	proof, err := f.h.AuthorizeAgentSleep(t.Context(), rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pg.PublishManagedRealtimeSchedule(state.WithAgentDeferredReply(t.Context(), proof), rows[0]); err != nil {
 		t.Fatalf("legacy wake: %v", err)
 	}
 }

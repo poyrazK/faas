@@ -345,6 +345,11 @@ func TestDeferredReplyAllowsOnlyOriginalSleep(t *testing.T) {
 	if err != nil || len(rows) != 1 {
 		t.Fatalf("due schedules = %d, %v", len(rows), err)
 	}
+	proof, err := f.h.AuthorizeAgentSleep(ctx, rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = state.WithAgentDeferredReply(ctx, proof)
 	other := rows[0]
 	other.ID = "other"
 	if _, err := pg.PublishManagedRealtimeSchedule(ctx, other); !errors.Is(err, state.ErrConflict) {
