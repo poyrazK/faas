@@ -394,6 +394,48 @@ and nearest-rank p95 for ready deployments by build cache outcome. Each
 interval has its own sample size. Older receipts contribute any recorded
 stage durations and verification timestamps.
 
+### Explain a rebuild
+
+Deployment details and the current deployment in a summary can include
+`build_cache` alongside `build_cache_status` and `cache_key_sha256`.
+
+```json
+{
+  "build_cache": {
+    "status": "miss",
+    "reason": "source_changed",
+    "previous_deployment": "63ea27d9-705a-467a-810d-d9e4a3655554",
+    "dependencies_restored": true
+  }
+}
+```
+
+In this example the source archive changed from the older live deployment
+in the same app and scope. The builder imported a dependency cache. BuildKit
+checks each step against its inputs and can still run an install step.
+The previous deployment identifies the comparison only.
+
+| Reason | What happened |
+| --- | --- |
+| `exact_match` | The builder used a verified cached image and skipped the build VM. |
+| `clean_rebuild` | The deployment explicitly bypassed the cache. |
+| `source_changed` | The source archive digest differs from the live revision. |
+| `recipe_changed` | Same archive, different build key. Check build settings, runtime and builder versions. |
+| `entry_missing` | The worker found no matching local image and could not establish an input change. |
+| `cache_unavailable`, `builder_unavailable`, `lease_failed`, `reuse_unavailable` | The worker could not use the cache, identify its build environment, reserve the artifact or enable the requested reuse. |
+| `entry_invalid`, `source_maps_invalid`, `builder_changed`, `origin_unverified` | The worker rebuilt after a validation failure or builder change. |
+
+`dependencies_restored: false` means an eligible build started without
+a staged dependency cache. An absent field means no restore was reported.
+Older builds may only have the original status. The timing report groups
+ready deployments with known results by `by_cache_reason` and
+`by_dependency_cache` so you can compare restored and cold builds.
+
+When a service keeps an unchanged BuildKit cache imported from an eligible
+sibling, the builder can retain it under the service's own key. Changing
+another service's dependencies then leaves that cache available. Files
+are hard-linked on the builder node and remain subject to cache eviction.
+
 ## Deploy from GitHub
 
 Connect GitHub once, bind an app to a repository, and every push to the app's

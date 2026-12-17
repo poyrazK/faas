@@ -14,6 +14,29 @@ INTERVALS = ("time_to_ready_ms", "build_queue_ms", "build_execution_ms",
              "post_build_image_ms", "hosting_verification_ms")
 STAGES = ("source_download", "image_build", "security_scan", "snapshot_prepare", "readiness")
 CACHE = ("hit", "miss", "invalidated", "bypassed")
+REASONS = {
+    "hit": ("exact_match",),
+    "bypassed": ("clean_rebuild",),
+    "miss": ("entry_missing", "source_changed", "recipe_changed", "builder_unavailable",
+             "cache_unavailable", "lease_failed", "reuse_unavailable"),
+    "invalidated": ("entry_invalid", "source_maps_invalid", "builder_changed", "origin_unverified"),
+}
+
+
+def cache_evidence(dep):
+    # Only closed, non-identifying labels enter the report.
+    evidence = dep.get("build_cache")
+    if not isinstance(evidence, dict):
+        evidence = {}
+    status = dep.get("build_cache_status", evidence.get("status"))
+    status = status if status in CACHE else "unknown"
+    reason = evidence.get("reason")
+    if evidence.get("status") != status or reason not in REASONS.get(status, ()):
+        return status, "unknown", "unknown"
+    restored = evidence.get("dependencies_restored")
+    if status in ("miss", "invalidated") and type(restored) is bool:
+        return status, reason, "restored" if restored else "cold"
+    return status, reason, "unknown"
 
 
 def elapsed(start, end):
@@ -78,20 +101,25 @@ def report(records):
         if not all(isinstance(v, str) and v for v in identity):
             raise ValueError("missing deployment identity")
         values = measurements(dep)
-        cache = dep.get("build_cache_status")
-        cache = cache if cache in CACHE else "unknown"
+        cache, reason, dependencies = cache_evidence(dep)
         status = dep.get("status")
         rank = ("time_to_ready_ms" in values, status in ("failed", "cancelled"),
-                len(values), cache != "unknown")
+                len(values), cache != "unknown", reason != "unknown", dependencies != "unknown")
         if identity not in observations or rank >= observations[identity][0]:
-            observations[identity] = (rank, status, cache, values)
+            observations[identity] = (rank, status, cache, reason, dependencies, values)
     groups = {}
+    reasons = {}
+    restores = {}
     ready = []
     outcomes = {"ready": 0, "failed": 0, "cancelled": 0, "other_or_incomplete": 0}
-    for _, status, cache, values in observations.values():
+    for _, status, cache, reason, dependencies, values in observations.values():
         if "time_to_ready_ms" in values:
             ready.append(values)
             groups.setdefault(cache, []).append(values)
+            if reason != "unknown":
+                reasons.setdefault(reason, []).append(values)
+            if dependencies != "unknown":
+                restores.setdefault(dependencies, []).append(values)
             outcomes["ready"] += 1
         elif status in ("failed", "cancelled"):
             outcomes[status] += 1
@@ -99,6 +127,8 @@ def report(records):
             outcomes["other_or_incomplete"] += 1
     return {"deployments": len(observations), "outcomes": outcomes,
             "ready_intervals_ms": distribution(ready),
+            "by_cache_reason": {key: distribution(rows) for key, rows in sorted(reasons.items())},
+            "by_dependency_cache": {key: distribution(rows) for key, rows in sorted(restores.items())},
             "by_build_cache": {key: distribution(rows) for key, rows in sorted(groups.items())}}
 
 

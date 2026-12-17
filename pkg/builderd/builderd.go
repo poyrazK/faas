@@ -1187,12 +1187,20 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	if cacheKeyErr != nil {
 		cacheKeySHA256 = ""
 	}
-	cached, cacheOutcome, cacheHit := b.lookupCurrentCacheEntry(recipe, buildEnvironment, cacheAvailable, dep.ID)
+	cached, decision := b.lookupCurrentCacheEntry(recipe, buildEnvironment, cacheAvailable, dep.ID)
+	if reuseOptedIn && (reuseScope == "" || b.buildPublisher == nil) {
+		decision.Reason = api.CacheReasonReuseUnavailable
+	}
+	cacheHit := decision.Status == cacheOutcomeHit
 	if cacheHit && reuseOptedIn {
 		trusted, ok := b.trustedGitOpsCacheEntry(ctx, app, dep, recipe, buildEnvironment, cached)
 		if !ok || !b.buildEnvironmentStillCurrent(buildEnvironment) {
 			b.cache.ReleaseLease(cached.Path)
-			cached, cacheOutcome, cacheHit = CacheEntry{}, cacheOutcomeInvalidated, false
+			cached, cacheHit = CacheEntry{}, false
+			decision = api.DeploymentBuildCache{Status: cacheOutcomeInvalidated, Reason: api.CacheReasonOriginUnverified}
+			if ok {
+				decision.Reason = api.CacheReasonBuilderChanged
+			}
 			b.emitBuildLog(ctx, build.ID, "[gitops] unchanged build reuse unavailable: origin is not a current same-app signed retained producer with matching inputs; building afresh\n")
 		} else {
 			cached.Toolchain = trusted
@@ -1203,9 +1211,9 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			b.markFailed(ctx, build, state.FailureInfra, "could not record clean build", buildStart)
 			return BuildResult{}, err
 		}
-		cacheOutcome = api.BuildCacheBypassed
+		decision = api.DeploymentBuildCache{Status: api.BuildCacheBypassed, Reason: api.CacheReasonCleanRebuild}
 	} else {
-		b.observeCacheOutcome(ctx, build.ID, cacheOutcome, cacheKeySHA256)
+		b.observeCacheOutcome(ctx, build.ID, decision.Status, cacheKeySHA256)
 	}
 	if cacheHit {
 		if b.stopIfBuildCancelled(ctx, build) {
@@ -1248,7 +1256,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 		return completed, completeErr
 
 	}
-	b.emitBuildLog(ctx, build.ID, "[build] cache "+cacheOutcome+", scheduling vm\n")
+	b.emitBuildLog(ctx, build.ID, "[build] cache "+decision.Status+", scheduling vm\n")
 	if b.deferBehindIdenticalBuild(ctx, build, cacheAvailable && !reuseOptedIn, cacheKeySHA256) {
 		return BuildResult{}, ErrCoalesced
 	}
@@ -1487,6 +1495,7 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 	}
 	defer b.unregisterActiveVM(build.ID)
 	phases.vmReady = time.Now()
+	b.recordCacheDecision(ctx, build, dep, decision, srcHash, cacheKeySHA256, handle)
 	if handle.DependencyCacheKey != "" {
 		if handle.DependencyCacheRestored {
 			b.emitBuildLog(ctx, build.ID, "dependency cache restored — reusing matching install layers\n")
@@ -1841,22 +1850,27 @@ func (b *Builderd) buildEnvironmentStillCurrent(want BuildEnvironment) bool {
 	return true
 }
 
-func (b *Builderd) lookupCurrentCacheEntry(recipe BuildCacheRecipe, environment BuildEnvironment, available bool, deploymentID string) (CacheEntry, string, bool) {
+func (b *Builderd) lookupCurrentCacheEntry(recipe BuildCacheRecipe, environment BuildEnvironment, available bool, deploymentID string) (CacheEntry, api.DeploymentBuildCache) {
 	if !available {
-		return CacheEntry{}, cacheOutcomeMiss, false
+		return CacheEntry{}, api.DeploymentBuildCache{Status: cacheOutcomeMiss, Reason: api.CacheReasonBuilderUnavailable}
 	}
-	outcome := b.cache.ClassifyBuild(recipe)
-	cached, ok, err := b.cache.LeaseBuild(recipe, deploymentID)
+	if b.cache == nil || b.cache.root == "" {
+		return CacheEntry{}, api.DeploymentBuildCache{Status: cacheOutcomeMiss, Reason: api.CacheReasonCacheUnavailable}
+	}
+	cached, outcome, err := b.cache.leaseBuild(recipe, deploymentID)
 	if err != nil {
 		b.log.Warn("builderd: build cache lease failed; rebuilding", "deployment", deploymentID, "err", err)
-		return CacheEntry{}, cacheOutcomeMiss, false
+		return CacheEntry{}, api.DeploymentBuildCache{Status: cacheOutcomeMiss, Reason: api.CacheReasonLeaseFailed}
 	}
-	if !ok {
-		return CacheEntry{}, outcome, false
+	if outcome == cacheOutcomeInvalidated {
+		return CacheEntry{}, api.DeploymentBuildCache{Status: outcome, Reason: api.CacheReasonEntryInvalid}
+	}
+	if outcome == cacheOutcomeMiss {
+		return CacheEntry{}, api.DeploymentBuildCache{Status: outcome, Reason: api.CacheReasonEntryMissing}
 	}
 	if recipe.IssueSourceMapsDirectory != "" && !validCachedIssueSourceMaps(cached, recipe.IssueSourceMapsDirectory) {
 		b.cache.ReleaseLease(cached.Path)
-		return CacheEntry{}, cacheOutcomeInvalidated, false
+		return CacheEntry{}, api.DeploymentBuildCache{Status: cacheOutcomeInvalidated, Reason: api.CacheReasonSourceMapsInvalid}
 	}
 	if recipe.IssueSourceMapsDirectory == "" {
 		cached.Toolchain.IssueSourceMaps = nil
@@ -1864,9 +1878,9 @@ func (b *Builderd) lookupCurrentCacheEntry(recipe BuildCacheRecipe, environment 
 	}
 	if !b.buildEnvironmentStillCurrent(environment) {
 		b.cache.ReleaseLease(cached.Path)
-		return CacheEntry{}, cacheOutcomeInvalidated, false
+		return CacheEntry{}, api.DeploymentBuildCache{Status: cacheOutcomeInvalidated, Reason: api.CacheReasonBuilderChanged}
 	}
-	return cached, cacheOutcomeHit, true
+	return cached, api.DeploymentBuildCache{Status: cacheOutcomeHit, Reason: api.CacheReasonExactMatch}
 }
 
 type buildCacheOutcomeWriter interface {

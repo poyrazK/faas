@@ -5,6 +5,24 @@ from deployment_timings import report
 
 
 class DeploymentTimingsTest(unittest.TestCase):
+    def test_cache_evidence_is_bounded_and_distinguishes_false_from_unknown(self):
+        def receipt(i, reason, restored):
+            return {"app_id": "app", "id": str(i), "timings": {"time_to_ready_ms": i},
+                    "build_cache": {"status": "miss", "reason": reason,
+                                    "dependencies_restored": restored, "previous_deployment": "private-id"}}
+
+        rows = [receipt(20, "source_changed", True), receipt(30, "recipe_changed", False),
+                receipt(40, "entry_missing", None), receipt(50, "private-message", True),
+                receipt(60, "entry_invalid", True), receipt(70, "entry_missing", "false")]
+        rows.append({**rows[0], "build_cache": {}, "build_cache_status": "miss"})
+        result = report(rows)
+        self.assertEqual(result["by_dependency_cache"]["restored"]["time_to_ready_ms"]["n"], 1)
+        self.assertEqual(result["by_dependency_cache"]["cold"]["time_to_ready_ms"]["p50"], 30)
+        self.assertEqual(result["by_cache_reason"]["source_changed"]["time_to_ready_ms"]["p50"], 20)
+        self.assertEqual(result["by_cache_reason"]["entry_missing"]["time_to_ready_ms"]["n"], 2)
+        self.assertNotIn("private", json.dumps(result))
+        self.assertNotIn("entry_invalid", json.dumps(result))
+
     def test_deduplicate_and_group_only_measured_intervals(self):
         first = {"app_id": "app-one", "id": "first", "build_cache_status": "hit",
                  "timings": {"time_to_ready_ms": 20, "build_queue_ms": 0,

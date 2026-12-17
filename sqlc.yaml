@@ -341,6 +341,7 @@ sql:
       - "pkg/state/stored_workflow_live_queries.sql"
       - "pkg/state/billing_run_product_queries.sql"
       - "pkg/state/binding_verification_run_queries.sql"
+      - "pkg/state/build_cache_queries.sql"
       - "pkg/state/build_coalescing_queries.sql"
       - "pkg/state/build_preemption_queries.sql"
       - "pkg/state/build_dependency_queries.sql"

@@ -8920,6 +8920,9 @@ type Querier interface {
 	RecordApplicationStandardLogInventory(ctx context.Context, db DBTX, arg RecordApplicationStandardLogInventoryParams) ([]byte, error)
 	RecordApplicationStandardSnapshotCapture(ctx context.Context, db DBTX, arg RecordApplicationStandardSnapshotCaptureParams) (int64, error)
 	RecordBindingVerificationRunStep(ctx context.Context, db DBTX, arg RecordBindingVerificationRunStepParams) error
+	// The detail is advisory. Update only this attempt's field and preserve
+	// concurrent stage progress, dependency gates and verification evidence.
+	RecordBuildCacheEvidence(ctx context.Context, db DBTX, arg RecordBuildCacheEvidenceParams) (int64, error)
 	// A build-only deployment ends here as built (ADR-20261209221722 amendment
 	// 2): nothing lists it for imaging and it never takes traffic.
 	RecordBuildDeploymentArtifact(ctx context.Context, db DBTX, arg RecordBuildDeploymentArtifactParams) error

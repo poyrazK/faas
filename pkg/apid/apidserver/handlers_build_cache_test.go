@@ -3,6 +3,7 @@ package apidserver_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -41,6 +42,60 @@ func TestDeploymentResponseWithBuildSurfacesCacheDecision(t *testing.T) {
 	resp := srv.DeploymentResponseWithBuild(ctx, dep, app)
 	if resp.BuildCacheStatus != "hit" || resp.CacheKeySHA256 != key {
 		t.Fatalf("deployment cache fields = (%q, %q), want hit + key", resp.BuildCacheStatus, resp.CacheKeySHA256)
+	}
+	if c := resp.BuildCache; c == nil || c.Reason != api.CacheReasonExactMatch || c.DependenciesRestored != nil {
+		t.Fatalf("whole image hit: %+v", c)
+	}
+}
+
+func TestDeploymentCacheDetailAndSummary(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	appID := apidserver.MustSeedApp(t, e, "cache-detail")
+	store := *e.Store()
+	ctx := t.Context()
+	d, err := store.CreateDeployment(ctx, state.Deployment{AppID: appID, Kind: state.DeploymentKindTarball})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := store.CreateBuild(ctx, d.ID, d.Kind, 12, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := store.ClaimQueuedBuild(ctx, b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetBuildCacheOutcome(ctx, b.ID, "miss", ""); err != nil {
+		t.Fatal(err)
+	}
+	decision := api.DeploymentBuildCache{Status: "miss", Reason: api.CacheReasonEntryMissing, DependenciesRestored: new(false)}
+	if err := store.RecordBuildCacheEvidence(ctx, claim, decision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendDeploymentStage(ctx, d.ID, state.StageSourceDownload, state.StageImageBuild, claim.StartedAt, ""); err != nil {
+		t.Fatal(err)
+	}
+	var detail api.DeploymentResponse
+	var summary api.DeploymentSummaryResponse
+	for path, out := range map[string]any{
+		"/v1/deployments/" + d.ID:                                &detail,
+		"/v1/apps/cache-detail/deployments/" + d.ID + "/summary": &summary,
+	} {
+		rec := e.Do(t, http.MethodGet, path, nil, nil)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), out) != nil {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	for _, resp := range []api.DeploymentResponse{detail, summary.Deployment} {
+		var stages map[string]json.RawMessage
+		if json.Unmarshal(resp.StageState, &stages) != nil || len(stages) == 0 || stages["build_cache"] != nil {
+			t.Fatalf("unexpected public stages: %s", resp.StageState)
+		}
+		c := resp.BuildCache
+		if resp.BuildCacheStatus != "miss" || c == nil || c.Status != "miss" || c.Reason != decision.Reason ||
+			c.DependenciesRestored == nil || *c.DependenciesRestored || c.PreviousDeployment != "" {
+			t.Fatalf("missing or incorrect cache explanation: %+v", c)
+		}
 	}
 }
 

@@ -130201,6 +130201,23 @@ components:
         path: { type: string, maxLength: 256, example: /readyz }
         http_status: { type: integer, minimum: 100, maximum: 599, example: 503 }
 
+    DeploymentBuildCache:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          enum: [hit, miss, invalidated, bypassed]
+        reason:
+          type: string
+          enum: [exact_match, clean_rebuild, entry_missing, source_changed, recipe_changed, builder_unavailable, cache_unavailable, lease_failed, reuse_unavailable, entry_invalid, source_maps_invalid, builder_changed, origin_unverified]
+          description: "Observed lookup result or a verified input difference from the older live deployment in the same app and scope."
+        dependencies_restored:
+          type: boolean
+          description: "True when the builder received a prior BuildKit cache. Individual steps can still miss. Omitted when no restore was attempted or reported."
+        previous_deployment:
+          type: string
+          description: "Deployment compared for source_changed or recipe_changed. It need not have produced a cached image."
     DeploymentTimings:
       type: object
       description: Recorded wall-clock intervals in milliseconds. Intervals can overlap. Unavailable or unfinished intervals are omitted.
@@ -130288,6 +130305,9 @@ components:
           type: string
           enum: [hit, miss, invalidated, bypassed]
           description: "Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup."
+        build_cache:
+          $ref: '#/components/schemas/DeploymentBuildCache'
+          description: "Optional cache evidence on deployment detail reads and the current deployment in a summary."
         timings:
           $ref: '#/components/schemas/DeploymentTimings'
           description: Available on deployment detail reads and the current deployment in a summary.
