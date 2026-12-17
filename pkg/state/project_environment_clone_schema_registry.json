@@ -53,6 +53,20 @@
     "kind": "account_identity"
   },
   {
+    "table": "first_git_preview_repositories",
+    "columns": [
+      "account_id",
+      "base_branch",
+      "check_path",
+      "installation_id",
+      "parent_app_id",
+      "repo_full_name",
+      "repository_id",
+      "source_root"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -3742,11 +3756,13 @@
       "owner_home_node_id",
       "park_transition_id",
       "platform_tenant_required",
+      "preview_close_revision",
       "preview_destroy_commented_at",
       "preview_expires_at",
       "preview_of_slug",
       "preview_pr_number",
       "preview_pr_state",
+      "preview_private",
       "project_id",
       "public_auth_basic",
       "public_auth_ip_allowlist",
@@ -17433,6 +17449,8 @@
       "closed_at",
       "commit_sha",
       "configuration_preflight",
+      "first_preview_check_path",
+      "first_preview_repository_id",
       "installation_id",
       "member_app_ids",
       "member_pins",
