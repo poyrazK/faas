@@ -25,6 +25,8 @@ class AppRollbackTargets:
     current_revision: int
     targets: list[AppRollbackTarget]
     last_healthy_deployment_id: UUID | Unset = UNSET
+    next_before_revision: int | Unset = UNSET
+    """Cursor for the next page of rollback candidates. Omitted when the list is exhausted."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -43,6 +45,8 @@ class AppRollbackTargets:
         if not isinstance(self.last_healthy_deployment_id, Unset):
             last_healthy_deployment_id = str(self.last_healthy_deployment_id)
 
+        next_before_revision = self.next_before_revision
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -55,6 +59,8 @@ class AppRollbackTargets:
         )
         if last_healthy_deployment_id is not UNSET:
             field_dict["last_healthy_deployment_id"] = last_healthy_deployment_id
+        if next_before_revision is not UNSET:
+            field_dict["next_before_revision"] = next_before_revision
 
         return field_dict
 
@@ -83,12 +89,15 @@ class AppRollbackTargets:
         else:
             last_healthy_deployment_id = UUID(_last_healthy_deployment_id)
 
+        next_before_revision = d.pop("next_before_revision", UNSET)
+
         app_rollback_targets = cls(
             app_id=app_id,
             current_deployment_id=current_deployment_id,
             current_revision=current_revision,
             targets=targets,
             last_healthy_deployment_id=last_healthy_deployment_id,
+            next_before_revision=next_before_revision,
         )
 
         app_rollback_targets.additional_properties = d

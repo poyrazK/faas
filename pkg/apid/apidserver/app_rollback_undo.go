@@ -114,19 +114,16 @@ func (s *server) inspectRollbackUndo(r *http.Request, app state.App, source api.
 		return p, nil, rollbackUndoConflict("Production changed after this rollback. Review a new checked rollback.")
 	}
 	p.CurrentRevision = current.Revision
-	list, problem := s.rollbackCandidates(ctx, app)
-	if problem != nil {
-		return p, nil, problem
+	live, err := s.soleProductionDeployment(ctx, app.ID)
+	if err != nil {
+		return p, nil, api.ErrCapacity("could not read production traffic")
 	}
-	if list.CurrentDeploymentID != current.ID {
+	if live != current.ID {
 		return p, nil, rollbackUndoConflict("The original rollback must still serve all production traffic.")
 	}
-	var t api.AppRollbackTarget
-	for _, candidate := range list.Targets {
-		if candidate.DeploymentID == p.TargetDeploymentID {
-			t = candidate
-			break
-		}
+	t, err := s.store.(state.AppRollbackTargetStore).AppRollbackUndoTarget(ctx, app.AccountID, app.ID, p.TargetDeploymentID)
+	if err != nil && !errors.Is(err, state.ErrNotFound) {
+		return p, nil, api.ErrCapacity("could not read rollback undo protection")
 	}
 	p.TargetRevision = t.Revision
 	if t.UndoUntil == nil || t.UndoUntil.Before(*source.UndoUntil) {

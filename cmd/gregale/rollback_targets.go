@@ -19,11 +19,15 @@ func cmdRollbackTargets(action string, args []string) int {
 	fs := newFlagSet("rollback "+action, flag.ContinueOnError)
 	app := fs.String("app", "", "app slug")
 	var to string
+	var before int
 	var ttl time.Duration
 	if protect {
 		usage += " --to <deployment_id|vN> [--ttl 168h]"
 		fs.StringVar(&to, "to", "", "revision to protect")
 		fs.DurationVar(&ttl, "ttl", 168*time.Hour, "protection duration")
+	} else {
+		usage += " [--before-revision N]"
+		fs.IntVar(&before, "before-revision", 0, "cursor from the previous page of targets")
 	}
 	usage += " [--json]"
 	if hasHelpFlag(args) {
@@ -37,6 +41,9 @@ func cmdRollbackTargets(action string, args []string) int {
 	if err != nil || len(positional) > 1 || protect && !validDeploymentRef(to) {
 		PrintUsage(osStderr, usage, "rollback")
 		return 1
+	}
+	if before < 0 {
+		return printErr("Invalid page cursor", errors.New("--before-revision must be positive"))
 	}
 	if protect && (ttl < time.Second || ttl > time.Duration(api.AppRollbackProtectionMaxSeconds)*time.Second || ttl%time.Second != 0) {
 		return printErr("Invalid protection duration", errors.New("--ttl must be whole seconds between 1s and 168h"))
@@ -69,7 +76,7 @@ func cmdRollbackTargets(action string, args []string) int {
 		_, _ = fmt.Fprintf(osStdout, "Protected %s (%s) through %s UTC, %d layer bytes\n", slug, hold.DeploymentID, hold.ManualUntil.UTC().Format("2006-01-02 15:04:05"), hold.LayerBytes)
 		return 0
 	}
-	list, err := client.AppRollbackTargets(ctx, slug)
+	list, err := client.AppRollbackTargetsPage(ctx, slug, before)
 	if err != nil {
 		return printErr("Could not list rollback targets", err)
 	}
@@ -78,7 +85,11 @@ func cmdRollbackTargets(action string, args []string) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "%s is serving v%d (%s)\n", slug, list.CurrentRevision, list.CurrentDeploymentID)
 	if len(list.Targets) == 0 {
-		_, _ = fmt.Fprintln(osStdout, "No previous production releases.")
+		if before > 0 {
+			_, _ = fmt.Fprintln(osStdout, "No more rollback targets.")
+		} else {
+			_, _ = fmt.Fprintln(osStdout, "No previous production releases.")
+		}
 	}
 	for _, t := range list.Targets {
 		health := t.Health
@@ -105,6 +116,9 @@ func cmdRollbackTargets(action string, args []string) int {
 		for _, warning := range t.Warnings {
 			_, _ = fmt.Fprintln(osStdout, " ", warning.Message)
 		}
+	}
+	if list.NextBeforeRevision != 0 {
+		_, _ = fmt.Fprintf(osStdout, "More targets: gregale rollback targets %s --before-revision %d\n", slug, list.NextBeforeRevision)
 	}
 	return 0
 }

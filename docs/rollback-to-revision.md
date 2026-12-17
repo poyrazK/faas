@@ -18,6 +18,11 @@ bytes and active protection deadlines. Use `--json` for the deployment IDs
 and timestamps. A release can have passed its health checks and still be
 blocked by a migration or a missing artifact.
 
+Each page shows up to ten targets. The first includes the last healthy
+revision when available. Use the printed `--before-revision` command to
+see older targets. In JSON, pass `next_before_revision` as the next
+request's `before_revision` query parameter or CLI flag value.
+
 `protect` retains the deployment record, root filesystem, sidecars and
 signatures for 1 second to 168 hours. The default is 168 hours. Renewing a
 hold never shortens it. A manual hold does not certify health, retain a

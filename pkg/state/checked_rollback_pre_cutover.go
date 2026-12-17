@@ -11,7 +11,7 @@ import (
 
 // A prepared check owns one short window. A lost worker cannot leave a
 // permanent hold, and an old success cannot authorize a later deployment.
-const RollbackPreCutoverWindow = 30 * time.Second
+const RollbackPreCutoverWindow = api.RollbackPreparedEvidenceWindow
 
 var ErrRollbackPreCutoverRequired = errors.New("state: fresh prepared rollback health evidence required")
 

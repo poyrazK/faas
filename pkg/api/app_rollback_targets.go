@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -39,12 +40,23 @@ type AppRollbackTargets struct {
 	CurrentDeploymentID     string              `json:"current_deployment_id"`
 	CurrentRevision         int                 `json:"current_revision"`
 	LastHealthyDeploymentID string              `json:"last_healthy_deployment_id,omitempty"`
+	NextBeforeRevision      int                 `json:"next_before_revision,omitempty"`
 	Targets                 []AppRollbackTarget `json:"targets"`
 }
 
 func (c *Client) AppRollbackTargets(ctx context.Context, slug string) (AppRollbackTargets, error) {
+	return c.AppRollbackTargetsPage(ctx, slug, 0)
+}
+
+// AppRollbackTargetsPage returns a page before the supplied revision. Zero
+// selects the first page, including the most recently verified target.
+func (c *Client) AppRollbackTargetsPage(ctx context.Context, slug string, beforeRevision int) (AppRollbackTargets, error) {
+	path := "/v1/apps/" + url.PathEscape(slug) + "/rollbacks/targets"
+	if beforeRevision != 0 {
+		path += "?" + url.Values{"before_revision": {strconv.Itoa(beforeRevision)}}.Encode()
+	}
 	var out AppRollbackTargets
-	err := c.doWithoutIdempotencyKey(ctx, http.MethodGet, "/v1/apps/"+url.PathEscape(slug)+"/rollbacks/targets", nil, &out)
+	err := c.doWithoutIdempotencyKey(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }
 

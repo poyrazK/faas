@@ -90,7 +90,7 @@ func (r RollbackOperation) ValidStageProbes(probes []DatabaseSwitchProbe, now ti
 	if s == nil {
 		return false
 	}
-	start := maxTime(s.StartedAt, now.Add(-30*time.Second))
+	start := maxTime(s.StartedAt, now.Add(-RollbackPreparedEvidenceWindow))
 	if s.Routing != nil {
 		if !s.Routing.Confirmed() {
 			return false

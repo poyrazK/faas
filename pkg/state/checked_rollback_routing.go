@@ -85,7 +85,7 @@ func readProgressiveRollbackRouting(ctx context.Context, q sqlc.DBTX, id string,
 		           CASE WHEN r.target_percent=0 AND r.gateways_applied_at IS NOT NULL THEN r.acknowledged_gateways
 		                ELSE `+projectRollbackValidGatewayAcks+` END AS acknowledged_gateways,
 		           r.expires_at <= clock_timestamp() AS expired, `+rollbackHTTPRouteCurrent+` AS current,
-		           CASE WHEN r.gateways_applied_at IS NULL OR r.target_percent>0 THEN `+projectRollbackPendingGateways+`
+		           CASE WHEN `+projectRollbackTracksRoster+` THEN `+projectRollbackPendingGateways+`
 		                ELSE r.expected_gateways END AS expected
 		    FROM project_rollback_http_recovery r WHERE r.rollback_id=$1 AND
 		        (r.generation=nullif($2::bigint,0) OR ($2=0 AND r.generation IS NOT NULL AND r.target_percent IS NULL))
@@ -95,7 +95,7 @@ func readProgressiveRollbackRouting(ctx context.Context, q sqlc.DBTX, id string,
 		    FROM route
 		)
 		SELECT generation,total, acknowledged,
-		       CASE WHEN (target_percent=0 OR target_percent IS NULL) AND gateways_applied_at IS NOT NULL THEN 'applied'
+		       CASE WHEN target_percent=0 AND gateways_applied_at IS NOT NULL THEN 'applied'
 		            WHEN NOT current THEN 'superseded'
 		            WHEN total>0 AND total=acknowledged AND gateways_applied_at IS NOT NULL THEN 'applied'
 		            WHEN expired THEN 'expired' ELSE 'awaiting_gateways' END,
@@ -112,7 +112,7 @@ func readProgressiveRollbackRouting(ctx context.Context, q sqlc.DBTX, id string,
 func (s *PgStore) refreshRollbackRouting(ctx context.Context, op *api.RollbackOperation) error {
 	stage := op.ActiveRollbackStage()
 	if stage == nil && op.Restoration == nil {
-		if op.Progressive && op.Status == "complete" {
+		if op.Progressive && op.Status == "complete" && op.Routing == nil {
 			full, err := readProgressiveRollbackRouting(ctx, s.pool, op.ID, 0)
 			if !errors.Is(err, ErrNotFound) {
 				op.Routing = full

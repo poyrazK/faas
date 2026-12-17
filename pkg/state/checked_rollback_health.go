@@ -166,13 +166,20 @@ func (s *PgStore) ClaimRollbackHealth(ctx context.Context, limit int) ([]Rollbac
    select op.id, gate.waiting and route.gateways_applied_at is null as gateway_timeout,
           case when gate.waiting and route.gateways_applied_at is not null then
             jsonb_build_object('generation',route.generation,'status','applied','applied_at',route.gateways_applied_at,
-              'expected_gateways',cardinality(route.expected_gateways),'acknowledged_gateways',cardinality(route.acknowledged_gateways))
+              'expected_gateways',route.gateway_count,'acknowledged_gateways',route.gateway_count)
           end as routing, greatest(gate.started_at,route.gateways_applied_at) as verification_started_at
    from deployment_rollback_operations op
-   left join project_rollback_http_recovery route on route.rollback_id=op.id and route.target_percent is null
    cross join lateral (select coalesce(op.receipt->'stages'->1->'routing' is not null and not (op.receipt ? 'routing')
        and op.receipt->'verification'->'current'->>'status'='checking',false) as waiting,
        (op.receipt#>>'{verification,current,started_at}')::timestamptz as started_at) gate
+   left join lateral (
+     select r.generation,r.gateways_applied_at, cardinality(gateways.expected) as gateway_count
+     from project_rollback_http_recovery r
+     cross join lateral (select `+projectRollbackPendingGateways+` as expected) gateways
+     where r.rollback_id=op.id and r.target_percent is null and r.gateways_applied_at is not null
+       and cardinality(gateways.expected)>0 and gateways.expected <@ `+projectRollbackValidGatewayAcks+`
+       and `+projectRollbackRouteCurrent+`
+   ) route on gate.waiting
    where op.status='complete' and op.rollback_health_after<=now()
      and (op.receipt->'verification'->'current'->>'status'='checking' or op.receipt->>'auto_undo_status'='pending'
           or op.receipt->'live_traffic'->>'status'='checking')

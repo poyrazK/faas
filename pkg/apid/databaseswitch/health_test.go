@@ -47,8 +47,12 @@ func TestDatabaseSwitchHealthSurvivesRestart(t *testing.T) {
 		t.Fatalf("pending check lost the migration guard: %v, %v", undone, err)
 	}
 	h.worker.CheckHealth = func(ctx context.Context, sw state.DatabaseSwitch) databaseswitch.HealthReport {
-		if _, ok := ctx.Deadline(); !ok || sw.ID != h.sw.ID {
+		deadline, ok := ctx.Deadline()
+		if !ok || sw.ID != h.sw.ID {
 			t.Fatal("unbounded or unrelated probe")
+		}
+		if time.Until(deadline) <= 2*api.RouteHealthProbeRequestTimeout {
+			t.Fatal("database switch worker cut the configured multi-path round short")
 		}
 		return databaseswitch.HealthReport{Result: databaseswitch.HealthHTTPError}
 	}

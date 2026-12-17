@@ -100,8 +100,10 @@ func (s *server) databaseSwitchHealth(ctx context.Context, sw state.DatabaseSwit
 	if api.ValidateReleaseProbePaths(paths) != nil {
 		return report
 	}
+	probeCtx, cancel := context.WithTimeout(ctx, api.RollbackProbeRoundTimeout(len(paths)))
+	defer cancel()
 	checkBinding := func() bool {
-		bound, err := s.switchBindingCurrent(ctx, app, sw)
+		bound, err := s.switchBindingCurrent(probeCtx, app, sw)
 		if err != nil {
 			report.Result = databaseswitch.HealthUnavailable
 			return false
@@ -114,7 +116,7 @@ func (s *server) databaseSwitchHealth(ctx context.Context, sw state.DatabaseSwit
 	if !checkBinding() {
 		return report
 	}
-	return s.observeRollbackPaths(ctx, app, sw.TargetDeploymentID, paths, func() databaseswitch.HealthResult {
+	return s.observeRollbackPaths(probeCtx, app, sw.TargetDeploymentID, paths, func() databaseswitch.HealthResult {
 		if checkBinding() {
 			return databaseswitch.HealthPassed
 		}

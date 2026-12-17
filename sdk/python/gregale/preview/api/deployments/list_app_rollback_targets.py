@@ -7,18 +7,27 @@ import httpx
 from ...client import AuthenticatedClient, Client
 from ...models.app_rollback_targets import AppRollbackTargets
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
+    *,
+    before_revision: int | Unset = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    params["before_revision"] = before_revision
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "get",
         "url": "/v1/apps/{slug}/rollbacks/targets".format(
             slug=quote(str(slug), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -85,14 +94,17 @@ def sync_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    before_revision: int | Unset = UNSET,
 ) -> Response[AppRollbackTargets | Problem]:
     """List recent and protected production rollback targets.
 
-     Reports known blockers for a code rollback. Health is historical and a manual hold does not provide
-    health evidence. The most recently verified target may be blocked.
+     Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold
+    does not provide health evidence. The first page includes the most recently verified target when
+    available, even if it is blocked.
 
     Args:
         slug (str):
+        before_revision (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -104,6 +116,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        before_revision=before_revision,
     )
 
     response = client.get_httpx_client().request(
@@ -117,14 +130,17 @@ def sync(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    before_revision: int | Unset = UNSET,
 ) -> AppRollbackTargets | Problem | None:
     """List recent and protected production rollback targets.
 
-     Reports known blockers for a code rollback. Health is historical and a manual hold does not provide
-    health evidence. The most recently verified target may be blocked.
+     Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold
+    does not provide health evidence. The first page includes the most recently verified target when
+    available, even if it is blocked.
 
     Args:
         slug (str):
+        before_revision (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -137,6 +153,7 @@ def sync(
     return sync_detailed(
         slug=slug,
         client=client,
+        before_revision=before_revision,
     ).parsed
 
 
@@ -144,14 +161,17 @@ async def asyncio_detailed(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    before_revision: int | Unset = UNSET,
 ) -> Response[AppRollbackTargets | Problem]:
     """List recent and protected production rollback targets.
 
-     Reports known blockers for a code rollback. Health is historical and a manual hold does not provide
-    health evidence. The most recently verified target may be blocked.
+     Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold
+    does not provide health evidence. The first page includes the most recently verified target when
+    available, even if it is blocked.
 
     Args:
         slug (str):
+        before_revision (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -163,6 +183,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         slug=slug,
+        before_revision=before_revision,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -174,14 +195,17 @@ async def asyncio(
     slug: str,
     *,
     client: AuthenticatedClient | Client,
+    before_revision: int | Unset = UNSET,
 ) -> AppRollbackTargets | Problem | None:
     """List recent and protected production rollback targets.
 
-     Reports known blockers for a code rollback. Health is historical and a manual hold does not provide
-    health evidence. The most recently verified target may be blocked.
+     Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold
+    does not provide health evidence. The first page includes the most recently verified target when
+    available, even if it is blocked.
 
     Args:
         slug (str):
+        before_revision (int | Unset):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -195,5 +219,6 @@ async def asyncio(
         await asyncio_detailed(
             slug=slug,
             client=client,
+            before_revision=before_revision,
         )
     ).parsed

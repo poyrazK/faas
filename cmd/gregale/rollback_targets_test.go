@@ -22,7 +22,15 @@ func TestRollbackTargetsCLI(t *testing.T) {
 		write := json.NewEncoder(w).Encode
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/apps/shop/rollbacks/targets":
-			_ = write(list)
+			page := list
+			if before := r.URL.Query().Get("before_revision"); before != "" {
+				if before != "42" {
+					t.Errorf("before_revision = %q", before)
+				}
+				page.Targets = []api.AppRollbackTarget{}
+				page.NextBeforeRevision = 0
+			}
+			_ = write(page)
 		case "GET /v1/apps/shop":
 			_ = write(api.AppResponse{ID: "app", Slug: "shop"})
 		case "POST /v1/apps/shop/rollbacks/protect":
@@ -53,6 +61,10 @@ func TestRollbackTargetsCLI(t *testing.T) {
 	}
 	run(true, "last healthy", "targets", "shop")
 	run(true, "automatic_until", "targets", "--app", "shop", "--json")
+	list.NextBeforeRevision = 42
+	run(true, "--before-revision 42", "targets", "shop")
+	run(true, "No more rollback targets", "targets", "shop", "--before-revision", "42")
+	list.NextBeforeRevision = 0
 	run(true, "Code rollback: passed", "check", "shop", "--last-healthy", "--expected-current", "v43")
 	run(false, "expected", "shop", "--last-healthy", "--expected-current=v42")
 	run(false, "--last-healthy", "shop", "--last-healthy", "--acknowledge-releases")

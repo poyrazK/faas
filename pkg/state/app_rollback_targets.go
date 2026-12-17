@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -16,10 +17,14 @@ import (
 // Only internal production observers can record health.
 type AppRollbackTargetStore interface {
 	AppRollbackTargets(context.Context, string, string, string) (api.AppRollbackTargets, error)
+	AppRollbackTargetsPage(context.Context, string, string, string, int) (api.AppRollbackTargets, error)
+	AppRollbackUndoTarget(context.Context, string, string, string) (api.AppRollbackTarget, error)
 	AppRollbackArtifacts(context.Context, string, string, string) ([]ProjectRollbackProtectionArtifact, error)
 	ProtectAppRollback(context.Context, string, string, string, int, []ProjectRollbackProtectionArtifact) (api.AppRollbackProtection, error)
 	RecordAppRollbackHealth(context.Context, string, string, string, string, bool, time.Time) error
 }
+
+const appRollbackTargetPageSize = 10
 
 const autoRollbackWindow = time.Duration(api.AppRollbackProtectionMaxSeconds) * time.Second
 
@@ -78,22 +83,64 @@ func summarizeAppTargets(app, current string, rows []api.AppRollbackTarget, now 
 	return out
 }
 
-func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current string) (api.AppRollbackTargets, error) {
+// Include a last-healthy candidate on the first page even when its revision
+// is older than the page. The cursor covers the other candidates in order.
+func paginateAppTargets(out api.AppRollbackTargets, before int) api.AppRollbackTargets {
+	page := make([]api.AppRollbackTarget, 0, appRollbackTargetPageSize)
+	if before == 0 && out.LastHealthyDeploymentID != "" {
+		for _, target := range out.Targets {
+			if target.DeploymentID == out.LastHealthyDeploymentID {
+				page = append(page, target)
+				break
+			}
+		}
+	}
+	for _, target := range out.Targets {
+		if target.DeploymentID == out.LastHealthyDeploymentID || before != 0 && target.Revision >= before {
+			continue
+		}
+		if len(page) == appRollbackTargetPageSize {
+			out.NextBeforeRevision = page[len(page)-1].Revision
+			break
+		}
+		page = append(page, target)
+	}
+	slices.SortFunc(page, func(a, b api.AppRollbackTarget) int { return b.Revision - a.Revision })
+	out.Targets = page
+	return out
+}
+
+func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current string, before int) (api.AppRollbackTargets, error) {
 	rows, err := db.Query(ctx, `
  with recent as (
   select d.id from deployments d where d.app_id=$2 and d.scope='default' and d.deleted_at is null
     and d.status in ('live','superseded') order by d.revision desc limit 11
- ), candidates as (
-  select id from recent union select $3::uuid union
-  select deployment_id from app_rollback_protections where app_id=$2 and greatest(automatic_until,manual_until,undo_until)>clock_timestamp()
+ ), last_healthy as (
+  select d.id from app_rollback_protections p join deployments d on d.id=p.deployment_id
+  where p.app_id=$2 and d.app_id=$2 and d.scope='default' and d.id<>$3
+    and p.health='healthy' and p.automatic_until>statement_timestamp() and p.observed_at<=statement_timestamp()
+    and (p.observed_at<greatest(d.promoted_at,d.rollout_completed_at)) is not true
+  order by p.observed_at desc,d.id desc limit 1
+ ), page as (
+  select d.id from deployments d
+  where d.app_id=$2 and d.scope='default' and d.id<>$3
+    and d.id is distinct from (select id from last_healthy)
+    and ($4::int=0 or d.revision<$4)
+    and (d.id in (select id from recent) or exists (
+      select 1 from app_rollback_protections p where p.deployment_id=d.id and p.app_id=$2
+        and greatest(p.automatic_until,p.manual_until,p.undo_until)>statement_timestamp()
+    ))
+  order by d.revision desc,d.id desc limit $5
+ ), selected as (
+  select id from page union select $3::uuid union select id from last_healthy
  )
  select d.id::text,d.revision,
     case when p.observed_at < greatest(d.promoted_at,d.rollout_completed_at) then 'stale' else coalesce(p.health,'unknown') end,
     p.observed_at,coalesce(p.source,''),p.automatic_until,p.manual_until,p.undo_until,coalesce(p.layer_bytes,0)
- from candidates c join deployments d on d.id=c.id join apps a on a.id=d.app_id
+ from selected c join deployments d on d.id=c.id join apps a on a.id=d.app_id
  left join app_rollback_protections p on p.deployment_id=d.id and p.app_id=a.id
  where a.account_id=$1 and a.id=$2 and a.status<>'deleted' and d.scope='default'
- order by d.revision desc,d.id desc`, account, app, current)
+ order by d.revision desc,d.id desc`, account, app, current, before, appRollbackTargetPageSize+1)
 	if err != nil {
 		return api.AppRollbackTargets{}, err
 	}
@@ -110,7 +157,12 @@ func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current str
 }
 
 func (s *PgStore) AppRollbackTargets(ctx context.Context, account, app, current string) (api.AppRollbackTargets, error) {
-	return readAppTargets(ctx, s.pool, account, app, current)
+	return s.AppRollbackTargetsPage(ctx, account, app, current, 0)
+}
+
+func (s *PgStore) AppRollbackTargetsPage(ctx context.Context, account, app, current string, before int) (api.AppRollbackTargets, error) {
+	out, err := readAppTargets(ctx, s.pool, account, app, current, before)
+	return paginateAppTargets(out, before), err
 }
 
 func (m *MemStore) appRollbackTargetsLocked(account, app, current string) (api.AppRollbackTargets, error) {
@@ -144,10 +196,40 @@ func (m *MemStore) appRollbackTargetsLocked(account, app, current string) (api.A
 	return summarizeAppTargets(app, current, list, now), nil
 }
 
-func (m *MemStore) AppRollbackTargets(_ context.Context, account, app, current string) (api.AppRollbackTargets, error) {
+func (m *MemStore) AppRollbackTargets(ctx context.Context, account, app, current string) (api.AppRollbackTargets, error) {
+	return m.AppRollbackTargetsPage(ctx, account, app, current, 0)
+}
+
+func (m *MemStore) AppRollbackTargetsPage(_ context.Context, account, app, current string, before int) (api.AppRollbackTargets, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.appRollbackTargetsLocked(account, app, current)
+	out, err := m.appRollbackTargetsLocked(account, app, current)
+	return paginateAppTargets(out, before), err
+}
+
+// Read the exact displaced release independently of the target list cursor.
+func (s *PgStore) AppRollbackUndoTarget(ctx context.Context, account, app, dep string) (api.AppRollbackTarget, error) {
+	t := api.AppRollbackTarget{AppRollbackProtection: api.AppRollbackProtection{DeploymentID: dep}}
+	err := s.pool.QueryRow(ctx, `
+ select d.revision,p.undo_until from deployments d join apps a on a.id=d.app_id
+ left join app_rollback_protections p on p.deployment_id=d.id and p.app_id=a.id
+ where a.account_id=$1 and a.id=$2 and a.status<>'deleted' and d.id=$3 and d.scope='default'`, account, app, dep).Scan(&t.Revision, &t.UndoUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
+func (m *MemStore) AppRollbackUndoTarget(_ context.Context, account, app, dep string) (api.AppRollbackTarget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a, d := m.apps[app], m.deployments[dep]
+	if a.AccountID != account || a.Status == AppDeleted || d.AppID != app || normalizedDeploymentScope(d.Scope) != DefaultEnvScope {
+		return api.AppRollbackTarget{}, ErrNotFound
+	}
+	t := m.appRollbackProtections[dep].AppRollbackTarget
+	t.DeploymentID, t.Revision = d.ID, d.Revision
+	return t, nil
 }
 
 func readAppArtifacts(ctx context.Context, db sqlc.DBTX, account, app, dep string) ([]ProjectRollbackProtectionArtifact, error) {
@@ -454,7 +536,7 @@ func checkLastHealthy(ctx context.Context, db sqlc.DBTX, account, app, target, c
 	if !ok {
 		return nil
 	}
-	list, err := readAppTargets(ctx, db, account, app, current)
+	list, err := readAppTargets(ctx, db, account, app, current, 0)
 	if err != nil {
 		return err
 	}

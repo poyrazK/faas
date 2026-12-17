@@ -33,17 +33,18 @@ func observeProjectRollbackRoute(ctx context.Context, pool *pgxpool.Pool, inv in
 	ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var expires time.Time
-	if route.TargetPercent != nil {
-		if session == nil {
-			return
-		}
-		epoch, lost := session.current()
-		if lost || epoch.Generation == 0 {
-			return
-		}
-		expires, err = store.AcknowledgeProjectRollbackSplit(ackCtx, route, epoch)
-	} else {
+	watchResponses := route.TargetPercent == nil
+	var epoch state.GatewayTrafficEpoch
+	var lost bool
+	if session != nil {
+		epoch, lost = session.current()
+	}
+	if !lost && epoch.Generation != 0 {
+		expires, watchResponses, err = store.AcknowledgeProjectRollbackRouteForBoot(ackCtx, route, epoch)
+	} else if route.TargetPercent == nil {
 		expires, err = store.AcknowledgeProjectRollbackHTTPRoute(ackCtx, route, node)
+	} else {
+		return
 	}
 	if err != nil {
 		if !errors.Is(err, state.ErrNotFound) {
@@ -51,7 +52,7 @@ func observeProjectRollbackRoute(ctx context.Context, pool *pgxpool.Pool, inv in
 		}
 		return
 	}
-	if route.TargetPercent != nil {
+	if !watchResponses {
 		return
 	}
 	backend.WatchProjectRollbackRoute(route.AppID, route.DeploymentID, route.Generation, expires,

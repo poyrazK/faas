@@ -39086,7 +39086,15 @@ paths:
       tags: [deployments]
       operationId: listAppRollbackTargets
       summary: List recent and protected production rollback targets.
-      description: Reports known blockers for a code rollback. Health is historical and a manual hold does not provide health evidence. The most recently verified target may be blocked.
+      description: Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
+      parameters:
+        - name: before_revision
+          in: query
+          description: Resume listing at revisions older than the cursor returned by the preceding page.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
       responses:
         '200':
           description: Current release, previous revisions, health and protection.
@@ -131661,6 +131669,11 @@ components:
         current_deployment_id: { type: string, format: uuid }
         current_revision: { type: integer }
         last_healthy_deployment_id: { type: string, format: uuid }
+        next_before_revision:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Cursor for the next page of rollback candidates. Omitted when the list is exhausted.
         targets:
           type: array
           items: { $ref: '#/components/schemas/AppRollbackTarget' }

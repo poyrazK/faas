@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -93,9 +94,15 @@ func TestDatabaseSwitchHealthChecksServingRevision(t *testing.T) {
 			}
 			s := server{store: store, notif: switchHealthNotify{}}
 			var calls []string
-			s.servingPromotionProbe = func(_ context.Context, slug, token, path string) (routeprobe.ServingResult, error) {
+			s.servingPromotionProbe = func(ctx context.Context, slug, token, path string) (routeprobe.ServingResult, error) {
 				if slug != app.Slug || token == "" {
 					t.Fatalf("missing gateway challenge for app %s", slug)
+				}
+				if tc.name == "all paths" && len(calls) == 0 {
+					deadline, ok := ctx.Deadline()
+					if !ok || time.Until(deadline) <= api.RouteHealthProbeRequestTimeout+2*time.Second {
+						t.Fatal("two paths received only a single probe budget")
+					}
 				}
 				calls = append(calls, path)
 				r := routeprobe.ServingResult{DeploymentID: d.ID, HTTPStatus: 204}

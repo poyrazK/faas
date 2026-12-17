@@ -2301,24 +2301,32 @@ export class DeploymentsService {
   }
   /**
    * List recent and protected production rollback targets.
-   * Reports known blockers for a code rollback. Health is historical and a manual hold does not provide health evidence. The most recently verified target may be blocked.
+   * Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
    * @returns AppRollbackTargets Current release, previous revisions, health and protection.
    * @returns Problem The rollback target request failed.
    * @throws ApiError
    */
   public static listAppRollbackTargets({
     slug,
+    beforeRevision,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * Resume listing at revisions older than the cursor returned by the preceding page.
+     */
+    beforeRevision?: number,
   }): CancelablePromise<AppRollbackTargets | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/rollbacks/targets',
       path: {
         'slug': slug,
+      },
+      query: {
+        'before_revision': beforeRevision,
       },
       errors: {
         400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,

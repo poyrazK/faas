@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) rollbackCandidates(ctx context.Context, app state.App) (api.AppRollbackTargets, *api.Problem) {
+func (s *server) rollbackCandidates(ctx context.Context, app state.App, before int) (api.AppRollbackTargets, *api.Problem) {
 	var empty api.AppRollbackTargets
 	store, ok := s.store.(state.AppRollbackTargetStore)
 	if !ok {
@@ -23,7 +24,7 @@ func (s *server) rollbackCandidates(ctx context.Context, app state.App) (api.App
 	if current == "" {
 		return empty, rollbackPreflightProblem(state.ErrCheckedRollbackChanged)
 	}
-	list, err := store.AppRollbackTargets(ctx, app.AccountID, app.ID, current)
+	list, err := store.AppRollbackTargetsPage(ctx, app.AccountID, app.ID, current, before)
 	if err != nil {
 		return empty, api.ErrCapacity("could not read rollback targets")
 	}
@@ -36,7 +37,16 @@ func (s *server) appRollbackTargets(w http.ResponseWriter, r *http.Request, acct
 	if !ok {
 		return
 	}
-	list, problem := s.rollbackCandidates(r.Context(), app)
+	before := 0
+	if raw := r.URL.Query().Get("before_revision"); raw != "" {
+		revision, err := strconv.ParseInt(raw, 10, 32)
+		if err != nil || revision <= 0 {
+			api.WriteProblem(w, api.ErrValidation("before_revision must be a positive revision number"))
+			return
+		}
+		before = int(revision)
+	}
+	list, problem := s.rollbackCandidates(r.Context(), app, before)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
@@ -154,7 +164,7 @@ func (s *server) pinLastHealthy(r *http.Request, app state.App, req *api.Rollbac
 	if req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil || req.AcknowledgeReleases || req.RestoreDatabases || req.PromotionAttemptID != "" || req.ComparisonID != "" || req.RestoreLastPassing || req.AlertRuleID != nil {
 		return r, api.ErrValidation("last_healthy requires an exact deployment pair without release acknowledgement, database restore or other selectors")
 	}
-	list, problem := s.rollbackCandidates(r.Context(), app)
+	list, problem := s.rollbackCandidates(r.Context(), app, 0)
 	if problem != nil {
 		return r, problem
 	}

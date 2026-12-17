@@ -201,11 +201,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 					PredecessorID: current.ID, TargetPercent: &percent, Generation: route.Generation}
 			}
 			ack := func(route db.DeploymentRouteChangedPayload, node string) error {
-				if route.TargetPercent == nil {
-					_, err := s.AcknowledgeProjectRollbackHTTPRoute(ctx, route, node)
-					return err
-				}
-				_, err := s.AcknowledgeProjectRollbackSplit(ctx, route, epochs[node])
+				_, _, err := s.AcknowledgeProjectRollbackRouteForBoot(ctx, route, epochs[node])
 				return err
 			}
 			confirm := func(route db.DeploymentRouteChangedPayload) {
@@ -299,7 +295,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				if stage := read().ActiveRollbackStage(); stage.Routing.Confirmed() || stage.Routing.AcknowledgedGateways != 1 {
 					t.Fatalf("replacement inherited its predecessor's acknowledgement: %+v", stage.Routing)
 				}
-				if _, err := s.AcknowledgeProjectRollbackSplit(ctx, firstRoute, previous); !errors.Is(err, state.ErrNotFound) {
+				if _, _, err := s.AcknowledgeProjectRollbackRouteForBoot(ctx, firstRoute, previous); !errors.Is(err, state.ErrNotFound) {
 					t.Fatalf("previous boot could acknowledge the split: %v", err)
 				}
 				if err := ack(firstRoute, replaced); err != nil {
@@ -699,7 +695,33 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			if claims, err := s.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) != 0 {
 				t.Fatalf("final probes started before gateways acknowledged: %+v %v", claims, err)
 			}
-			confirm(db.DeploymentRouteChangedPayload{AppID: app.ID, DeploymentID: target.ID, Generation: final.Generation})
+			full := db.DeploymentRouteChangedPayload{AppID: app.ID, DeploymentID: target.ID, Generation: final.Generation}
+			confirm(full)
+			if scenario == "pass" {
+				const node = "rollback-ack-b"
+				previous := epochs[node]
+				restarted, err := s.RegisterGatewayTrafficEpoch(ctx, node, uuid.NewString(), previous.Generation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				epochs[node] = restarted
+				reportGateway(t, restarted)
+				if got := read().Routing; got.Confirmed() || got.AcknowledgedGateways != 1 {
+					t.Fatalf("replacement inherited the final acknowledgement: %+v", got)
+				}
+				if claims, err := s.ClaimRollbackHealth(ctx, 1); err != nil || len(claims) != 0 {
+					t.Fatalf("final probes started after a gateway restart without a new acknowledgement: %+v %v", claims, err)
+				}
+				if _, err := s.AcknowledgeProjectRollbackHTTPRoute(ctx, full, node); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("accepted a node-only acknowledgement at 100 percent: %v", err)
+				}
+				if _, _, err := s.AcknowledgeProjectRollbackRouteForBoot(ctx, full, previous); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("accepted an acknowledgement from the previous boot: %v", err)
+				}
+				if err := ack(full, node); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if final = read().Routing; !final.Confirmed() {
 				t.Fatalf("final cutover not acknowledged: %+v", final)
 			}

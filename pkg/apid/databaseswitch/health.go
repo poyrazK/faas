@@ -44,7 +44,7 @@ func (w *Worker) checkHealth(ctx context.Context, sw state.DatabaseSwitch) state
 	if remaining <= 0 {
 		return w.healthFailure(sw, run.Code)
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, min(remaining, api.RouteHealthProbeRequestTimeout+2*time.Second))
+	probeCtx, cancel := context.WithTimeout(ctx, min(remaining, api.RollbackProbeRoundTimeout(api.ReleaseProbePathsMax)))
 	defer cancel()
 	var report HealthReport
 	if w.CheckHealth != nil {

@@ -25,12 +25,14 @@ const projectRollbackPendingGateways = `ARRAY(
 	ORDER BY n.name
 )`
 
-// Split acknowledgements belong to the process that installed the weights.
-// Full-route receipts retain their existing node-name protocol.
-const projectRollbackValidGatewayAcks = `(CASE WHEN r.target_percent IS NULL THEN r.acknowledged_gateways ELSE ARRAY(
+// A non-null boot map keeps the process fence when a progressive rollback reaches 100%.
+const projectRollbackUsesBootAcks = `(r.target_percent IS NOT NULL OR r.gateway_boot_acks IS NOT NULL)`
+const projectRollbackTracksRoster = `(r.gateways_applied_at IS NULL OR r.target_percent > 0 OR r.gateway_boot_acks IS NOT NULL AND r.target_percent IS NULL)`
+
+const projectRollbackValidGatewayAcks = `(CASE WHEN NOT ` + projectRollbackUsesBootAcks + ` THEN r.acknowledged_gateways ELSE ARRAY(
 	SELECT g FROM unnest(r.acknowledged_gateways) AS g
 	JOIN gateway_traffic_runtime_observations o ON o.node_name=g
-	WHERE r.gateway_boot_acks->>g = o.boot_id::text
+	WHERE r.gateway_boot_acks->>g = o.boot_id::text AND o.progressive_rollback_boot=o.boot_id
 ) END)`
 
 // A later serving period of the same deployment is a different cutover.
@@ -112,7 +114,8 @@ func startProjectRollbackHTTPRecovery(ctx context.Context, tx pgx.Tx, id string)
 	err := tx.QueryRow(ctx, `
 		UPDATE project_rollback_http_recovery r
 		SET generation = nextval('deployment_route_generation_seq'),
-		    target_percent = NULL, predecessor_id = NULL, gateway_boot_acks = NULL,
+		    target_percent = NULL, predecessor_id = NULL,
+		    gateway_boot_acks = CASE WHEN r.target_percent > 0 THEN '{}'::jsonb END,
 		    acknowledged_gateways = '{}', gateways_applied_at = NULL,
 		    routing_committed_at = CASE WHEN r.service THEN clock_timestamp() ELSE d.rollout_completed_at END,
 		    expected_gateways = ARRAY(SELECT n.name FROM compute_nodes n
@@ -173,7 +176,7 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 			SELECT r.generation, `+projectRollbackPendingGateways+` AS gateways,
 			       `+projectRollbackValidGatewayAcks+` AS valid_acks
 			FROM project_rollback_http_recovery r JOIN due USING (generation)
-			WHERE due.watching AND (r.gateways_applied_at IS NULL OR r.target_percent > 0)
+			WHERE due.watching AND `+projectRollbackTracksRoster+`
 		), scheduled AS (
 			UPDATE project_rollback_http_recovery r
 			SET next_notify_at = CASE WHEN due.watching AND (r.target_percent IS DISTINCT FROM 0 OR r.gateways_applied_at IS NULL)
@@ -185,12 +188,13 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 			        WHEN cardinality(pending.gateways) > 0 AND pending.gateways <@ pending.valid_acks
 			        THEN coalesce(r.gateways_applied_at, clock_timestamp()) END
 			FROM due LEFT JOIN pending USING (generation) WHERE r.generation = due.generation
-			RETURNING r.app_id, r.target_id, r.generation, r.next_notify_at, r.predecessor_id, r.target_percent, r.gateways_applied_at
+			RETURNING r.app_id, r.target_id, r.generation, r.next_notify_at, r.predecessor_id, r.target_percent, r.gateways_applied_at,
+			          r.gateway_boot_acks IS NOT NULL AS boot_fenced
 		)
 		SELECT pg_notify($2, jsonb_strip_nulls(jsonb_build_object(
 		    'app_id', app_id, 'deployment_id', target_id, 'generation', generation,
 		    'predecessor_id', predecessor_id, 'target_percent', target_percent))::text)
-		FROM scheduled WHERE next_notify_at IS NOT NULL AND (target_percent IS NULL OR gateways_applied_at IS NULL)`,
+		FROM scheduled WHERE next_notify_at IS NOT NULL AND (target_percent IS NULL AND NOT boot_fenced OR gateways_applied_at IS NULL)`,
 		generations, db.NotifyProjectRollbackRouteChanged)
 	if err != nil {
 		return err
@@ -202,21 +206,23 @@ func (s *PgStore) ReplayProjectRollbackRoutes(ctx context.Context) error {
 // the exact target in its routing caches. Old notification-only ACKs cannot
 // advance this receipt.
 func (s *PgStore) AcknowledgeProjectRollbackHTTPRoute(ctx context.Context, route db.DeploymentRouteChangedPayload, node string) (time.Time, error) {
-	return s.acknowledgeProjectRollbackHTTPRoute(ctx, route, node, "")
+	expires, _, err := s.acknowledgeProjectRollbackHTTPRoute(ctx, route, node, "")
+	return expires, err
 }
 
-// AcknowledgeProjectRollbackSplit records installation by a specific boot.
-func (s *PgStore) AcknowledgeProjectRollbackSplit(ctx context.Context, route db.DeploymentRouteChangedPayload, epoch GatewayTrafficEpoch) (time.Time, error) {
-	if route.TargetPercent == nil || epoch.BootID == "" || epoch.NodeName == "" {
-		return time.Time{}, ErrInvalidArgument
+// AcknowledgeProjectRollbackRouteForBoot records installation by a specific gateway process.
+// Its boolean indicates whether the gateway should watch for a successful response.
+func (s *PgStore) AcknowledgeProjectRollbackRouteForBoot(ctx context.Context, route db.DeploymentRouteChangedPayload, epoch GatewayTrafficEpoch) (time.Time, bool, error) {
+	if epoch.BootID == "" || epoch.NodeName == "" {
+		return time.Time{}, false, ErrInvalidArgument
 	}
 	return s.acknowledgeProjectRollbackHTTPRoute(ctx, route, epoch.NodeName, epoch.BootID)
 }
 
-func (s *PgStore) acknowledgeProjectRollbackHTTPRoute(ctx context.Context, route db.DeploymentRouteChangedPayload, node, boot string) (time.Time, error) {
+func (s *PgStore) acknowledgeProjectRollbackHTTPRoute(ctx context.Context, route db.DeploymentRouteChangedPayload, node, boot string) (time.Time, bool, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return time.Time{}, err
+		return time.Time{}, false, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
@@ -231,20 +237,21 @@ func (s *PgStore) acknowledgeProjectRollbackHTTPRoute(ctx context.Context, route
 		  AND first_success_at IS NULL AND expires_at > clock_timestamp()
 		FOR UPDATE`, route.Generation, route.AppID, route.DeploymentID, route.TargetPercent, route.PredecessorID).Scan(&rollbackID)
 	if err != nil {
-		return time.Time{}, mapErr(err)
+		return time.Time{}, false, mapErr(err)
 	}
 
 	var expires time.Time
+	var watchResponses bool
 	err = tx.QueryRow(ctx, `
 		WITH matched AS (
 			SELECT r.rollback_id, `+projectRollbackValidGatewayAcks+` AS valid_acks,
-			       CASE WHEN r.gateways_applied_at IS NULL OR r.target_percent > 0 THEN `+projectRollbackPendingGateways+`
+			       CASE WHEN `+projectRollbackTracksRoster+` THEN `+projectRollbackPendingGateways+`
 			            ELSE r.expected_gateways END AS expected
 			FROM project_rollback_http_recovery r
 			WHERE r.rollback_id = $1
 			  AND EXISTS (SELECT 1 FROM compute_nodes WHERE name = $2 AND lifecycle <> 'retired')
 			  AND NOT EXISTS (SELECT 1 FROM compute_node_db_logins WHERE login = session_user AND node_name <> $2)
-			  AND (r.target_percent IS NULL OR EXISTS (
+			  AND (NOT `+projectRollbackUsesBootAcks+` OR EXISTS (
 			          SELECT FROM gateway_traffic_runtime_observations o WHERE o.node_name=$2
 			            AND o.boot_id=nullif($3,'')::uuid AND o.progressive_rollback_boot=o.boot_id))
 			  AND r.expires_at > clock_timestamp() AND `+rollbackHTTPRouteCurrent+`
@@ -256,17 +263,17 @@ func (s *PgStore) acknowledgeProjectRollbackHTTPRoute(ctx context.Context, route
 		)
 		UPDATE project_rollback_http_recovery r
 		SET expected_gateways = accepted.expected, acknowledged_gateways = accepted.acknowledged,
-		    gateway_boot_acks = CASE WHEN r.target_percent IS NOT NULL THEN
+		    gateway_boot_acks = CASE WHEN `+projectRollbackUsesBootAcks+` THEN
 		        coalesce(r.gateway_boot_acks, '{}'::jsonb) || jsonb_build_object($2::text, $3::text) END,
 		    gateways_applied_at = CASE WHEN accepted.expected <@ accepted.acknowledged
 		        THEN CASE WHEN accepted.expected <@ accepted.valid_acks
 		             THEN coalesce(r.gateways_applied_at, clock_timestamp()) ELSE clock_timestamp() END END
 		FROM accepted WHERE r.rollback_id = accepted.rollback_id
-		RETURNING r.expires_at`, rollbackID, node, boot).Scan(&expires)
+		RETURNING r.expires_at, NOT `+projectRollbackUsesBootAcks+``, rollbackID, node, boot).Scan(&expires, &watchResponses)
 	if err != nil {
-		return time.Time{}, mapErr(err)
+		return time.Time{}, false, mapErr(err)
 	}
-	return expires, mapErr(tx.Commit(ctx))
+	return expires, watchResponses, mapErr(tx.Commit(ctx))
 }
 
 func (s *PgStore) RecordProjectRollbackHTTPResponse(ctx context.Context, route db.DeploymentRouteChangedPayload, node string, startedAt, succeededAt time.Time) (bool, error) {
@@ -275,7 +282,7 @@ func (s *PgStore) RecordProjectRollbackHTTPResponse(ctx context.Context, route d
 		SET first_success_at = coalesce(r.first_success_at, least($6, clock_timestamp())), next_notify_at = NULL
 		WHERE r.generation = $1 AND r.app_id = $2 AND r.target_id = $3
 		  AND r.target_percent IS NULL
-		  AND $4 = ANY(r.acknowledged_gateways)
+		  AND r.gateway_boot_acks IS NULL AND $4 = ANY(r.acknowledged_gateways)
 		  AND NOT EXISTS (SELECT 1 FROM compute_node_db_logins WHERE login = session_user AND node_name <> $4)
 		  AND r.gateways_applied_at <= $5 AND $5 <= $6
 		  AND $6 <= clock_timestamp() + interval '5 seconds' AND $6 <= r.expires_at

@@ -32,7 +32,11 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 		}
 		expectedCurrent -= stage.TrafficPercent
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	timeout := 15 * time.Second
+	if h := operation.PreCutoverHealth; h != nil && h.Status == "pending" || stage != nil && stage.Routing.Confirmed() {
+		timeout += api.RollbackProbeRoundTimeout(len(operation.VerificationPaths))
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	store := s.store.(state.CheckedRollbackStore)
 	target, err := s.store.DeploymentByID(ctx, operation.TargetDeploymentID)

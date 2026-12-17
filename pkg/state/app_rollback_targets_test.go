@@ -89,6 +89,30 @@ func TestAppRollbackTargets(t *testing.T) {
 		for i := 0; i < 12; i++ {
 			current = deploy()
 		}
+		page, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, 0)
+		if err != nil || len(page.Targets) != 10 || page.NextBeforeRevision <= 0 || page.LastHealthyDeploymentID != next.ID {
+			t.Fatalf("first page: %+v %v", page, err)
+		}
+		seen := make(map[string]bool)
+		for _, target := range page.Targets {
+			seen[target.DeploymentID] = true
+		}
+		if !seen[next.ID] {
+			t.Fatal("first page skipped the older last-healthy target")
+		}
+		more, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision)
+		if err != nil || more.NextBeforeRevision != 0 || more.CurrentDeploymentID != current.ID || more.LastHealthyDeploymentID != next.ID {
+			t.Fatalf("second page: %+v %v", more, err)
+		}
+		for _, target := range more.Targets {
+			if seen[target.DeploymentID] || target.Revision >= page.NextBeforeRevision {
+				t.Fatalf("unexpected second-page target: %+v", target)
+			}
+			seen[target.DeploymentID] = true
+		}
+		if !seen[old.ID] {
+			t.Fatal("paging lost the manually protected target")
+		}
 		if _, err := s.ClearObsoleteDeployments(ctx, app.ID, time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}

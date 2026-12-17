@@ -2,6 +2,15 @@ package api
 
 import "time"
 
+const rollbackProbePathBudget = RouteHealthProbeRequestTimeout + 2*time.Second
+
+// RollbackProbeRoundTimeout reserves a request budget for each configured path.
+func RollbackProbeRoundTimeout(paths int) time.Duration {
+	return time.Duration(min(ReleaseProbePathsMax, max(1, paths))) * rollbackProbePathBudget
+}
+
+const RollbackPreparedEvidenceWindow = ReleaseProbePathsMax*rollbackProbePathBudget + 10*time.Second
+
 // RollbackPreCutoverHealth records the check of a prepared deployment before
 // customer traffic moves. It is independent of the subsequent production run.
 type RollbackPreCutoverHealth struct {

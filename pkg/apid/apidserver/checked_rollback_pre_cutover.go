@@ -59,7 +59,7 @@ func (s *server) checkPreparedRollback(ctx context.Context, store state.CheckedR
 	if err != nil {
 		return err
 	}
-	probeCtx, cancel := context.WithTimeout(ctx, api.RouteHealthProbeRequestTimeout+2*time.Second)
+	probeCtx, cancel := context.WithTimeout(ctx, api.RollbackProbeRoundTimeout(len(claimed.VerificationPaths)))
 	probes, code := s.probePreparedRollback(probeCtx, app, claimed)
 	if probeCtx.Err() != nil {
 		code = "rollback_pre_cutover_timeout"
