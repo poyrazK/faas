@@ -52993,6 +52993,7 @@ components:
         path: {type: string, maxLength: 256, example: /readyz}
         http_status: {type: integer, minimum: 100, maximum: 599, example: 503}
     DeploymentBuildCache:
+      description: Builder cache lookup result and optional dependency restore details for this build attempt.
       type: object
       required: [status, reason]
       properties:

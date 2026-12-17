@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * Builder cache lookup result and optional dependency restore details for this build attempt.
+ */
 export type DeploymentBuildCache = {
   status: 'hit' | 'miss' | 'invalidated' | 'bypassed';
   /**

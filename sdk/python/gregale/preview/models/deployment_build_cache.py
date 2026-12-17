@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DeploymentBuildCache")
 
 @_attrs_define
 class DeploymentBuildCache:
+    """Builder cache lookup result and optional dependency restore details for this build attempt."""
+
     status: DeploymentBuildCacheStatus
     reason: DeploymentBuildCacheReason
     """Observed lookup result or a verified input difference from the older live deployment in the same app and

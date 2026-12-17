@@ -75,9 +75,11 @@ func TestDeploymentCacheDetailAndSummary(t *testing.T) {
 	if _, err := store.AppendDeploymentStage(ctx, d.ID, state.StageSourceDownload, state.StageImageBuild, claim.StartedAt, ""); err != nil {
 		t.Fatal(err)
 	}
+	var publicStages json.RawMessage
 	var detail api.DeploymentResponse
 	var summary api.DeploymentSummaryResponse
 	for path, out := range map[string]any{
+		"/v1/deployments/" + d.ID + "/stages":                    &publicStages,
 		"/v1/deployments/" + d.ID:                                &detail,
 		"/v1/apps/cache-detail/deployments/" + d.ID + "/summary": &summary,
 	} {
@@ -86,11 +88,13 @@ func TestDeploymentCacheDetailAndSummary(t *testing.T) {
 			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
-	for _, resp := range []api.DeploymentResponse{detail, summary.Deployment} {
+	for _, raw := range []json.RawMessage{publicStages, detail.StageState, summary.Deployment.StageState} {
 		var stages map[string]json.RawMessage
-		if json.Unmarshal(resp.StageState, &stages) != nil || len(stages) == 0 || stages["build_cache"] != nil {
-			t.Fatalf("unexpected public stages: %s", resp.StageState)
+		if json.Unmarshal(raw, &stages) != nil || stages["current"] == nil || stages["history"] == nil || stages["build_cache"] != nil {
+			t.Fatalf("unexpected public stages: %s", raw)
 		}
+	}
+	for _, resp := range []api.DeploymentResponse{detail, summary.Deployment} {
 		c := resp.BuildCache
 		if resp.BuildCacheStatus != "miss" || c == nil || c.Status != "miss" || c.Reason != decision.Reason ||
 			c.DependenciesRestored == nil || *c.DependenciesRestored || c.PreviousDeployment != "" {

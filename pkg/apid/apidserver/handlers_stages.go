@@ -20,9 +20,8 @@
 //	  ]
 //	}
 //
-// The body is the same `state.StageState` JSON shape already stored on
-// `deployments.stage_state` (ADR-117, migration 00302). The handler
-// does NOT add a typed API DTO — the column's jsonb is the wire. The
+// The body contains the public fields of state.StageState (ADR-117,
+// migration 00302). Per-attempt cache evidence stays internal. The
 // closed-vocabulary CHECK (`deployments_stage_state_current_check`)
 // guarantees `current` is one of the 6 customer-visible stages; the
 // typed StageName const on pkg/state is the Go-side mirror.
@@ -85,21 +84,16 @@ func (s *server) getDeploymentStages(w http.ResponseWriter, r *http.Request, acc
 	// unreachable in practice, but we render it as an empty
 	// summary rather than a 404 so a future schema change (e.g.
 	// dropping the column) doesn't break the endpoint.
-	if len(d.StageState) == 0 {
+	stages := deploymentResponseStages(d.StageState)
+	if len(stages) == 0 {
 		writeJSON(w, http.StatusOK, &state.StageState{
 			Current: state.StageSourceDownload,
 			History: []state.StageStateItem{},
 		})
 		return
 	}
-	// Re-emit the raw jsonb bytes — the column IS the wire. This
-	// avoids a Go-side round-trip json.Unmarshal → json.Marshal
-	// that would silently rename fields if the typed struct ever
-	// drifts from the jsonb shape. A 500 here would mean the
-	// jsonb is corrupt; the migration's CHECK guard plus the
-	// TestMigrations_00302_DeploymentsStageState pin both keep
-	// that from happening.
+	// Preserve unknown public fields without decoding into a version-specific struct.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(d.StageState)
+	_, _ = w.Write(stages)
 }

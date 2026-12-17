@@ -2,9 +2,8 @@ package speccompliance
 
 // deployment_stage_state_test.go pins components.schemas.DeploymentStageState
 // and its sub-schemas to the Go structs that produce `deployments.stage_state`
-// (ADR-117). GET /v1/deployments/{id}/stages writes that jsonb verbatim and
-// DeploymentResponse.stage_state embeds it, so the struct tags are the wire
-// contract. The /stages schema once lacked dependency_gate,
+// (ADR-117). GET /v1/deployments/{id}/stages and DeploymentResponse.stage_state
+// share the public projection of that JSON. The /stages schema once lacked dependency_gate,
 // hosting_verification, the retry fields and the `cancelled` history status;
 // this check makes a new field, a dropped field, a required/optional flip or a
 // new stage/status constant fail CI until the spec is updated.
@@ -89,6 +88,11 @@ func testStageStateFields(t *testing.T, root string, spec *specDoc) {
 		props, _ := s["properties"].(map[string]any)
 		var goNames, goRequired []string
 		for _, f := range fields {
+			// deploymentResponseStages strips claim-specific evidence from
+			// both surfaces. A checked decision belongs on DeploymentResponse.
+			if p.goType == "StageState" && f.name == "build_cache" && f.elemType == "BuildCacheEvidence" {
+				continue
+			}
 			goNames = append(goNames, f.name)
 			if f.required() {
 				goRequired = append(goRequired, f.name)
@@ -178,9 +182,15 @@ func testStageStateEnums(t *testing.T, root string, spec *specDoc) {
 // testStageStateConsumers pins both wire surfaces to the one named schema.
 func testStageStateConsumers(t *testing.T, spec *specDoc) {
 	props, _ := spec.Schemas["DeploymentResponse"]["properties"].(map[string]any)
-	prop, _ := props["stage_state"].(map[string]any)
-	if got := propertyRef(prop); got != "DeploymentStageState" {
-		t.Errorf("DeploymentResponse.stage_state must $ref DeploymentStageState, got %q", got)
+	for field, want := range map[string]string{
+		"stage_state": "DeploymentStageState",
+		"build_cache": "DeploymentBuildCache",
+		"timings":     "DeploymentTimings",
+	} {
+		prop, _ := props[field].(map[string]any)
+		if got := propertyRef(prop); got != want {
+			t.Errorf("DeploymentResponse.%s must $ref %s, got %q", field, want, got)
+		}
 	}
 	op := spec.Paths["/v1/deployments/{id}/stages"]["get"]
 	schema := digMap(op, "responses", "200", "content", "application/json", "schema")
