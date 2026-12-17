@@ -24,6 +24,19 @@ const transferPreflightTimeout = 10 * time.Second
 const multipartLeaseDuration = 12 * time.Minute
 const multipartDeadline = 10 * time.Minute
 
+func pacedTransferBudget(size int64, passes int) time.Duration {
+	if size <= 0 || size > MaxPilotObjectBytes {
+		return 0
+	}
+	rate := api.MinObjectGatewayTransferBytesPerSecond
+	seconds := (size + rate - 1) / rate
+	return time.Duration(passes)*time.Duration(seconds)*time.Second + time.Minute
+}
+
+func replicaReadTimeout(size int64) time.Duration {
+	return max(multipartDeadline, pacedTransferBudget(size, 1))
+}
+
 var (
 	ErrPolicyUnavailable = errors.New("replication policy or placement is unavailable")
 	ErrLeaseLost         = errors.New("replication worker lease was lost")

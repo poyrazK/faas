@@ -31,12 +31,15 @@ func blocked(code string) Outcome { return Outcome{State: "blocked", Code: code}
 
 func (w Worker) transfer(ctx context.Context, work Work) Outcome {
 	multipart := work.plannedMultipart()
-	if !multipart && work.UploadID == "" && !work.DeleteMarker && work.Size > 0 {
+	if !multipart && work.UploadID == "" && !work.DeleteMarker && work.Size >= 0 {
 		preflight, cancel := context.WithTimeout(ctx, transferPreflightTimeout)
 		defer cancel()
 		limit, err := w.Placement.SinglePutLimit(preflight, work.Policy)
 		if err != nil {
 			return retry("placement_unavailable")
+		}
+		if work.Size == 0 && limit == 0 {
+			return blocked("signed_put_unsupported")
 		}
 		multipart = work.Size > limit
 		if multipart {
@@ -50,13 +53,11 @@ func (w Worker) transfer(ctx context.Context, work Work) Outcome {
 		deadline, lease = multipartDeadline, multipartLeaseDuration
 	}
 	budget := deadline
-	if !work.DeleteMarker && work.Size > 0 && work.Size <= MaxPilotObjectBytes {
+	if !work.DeleteMarker {
 		// A copy reads the source, writes the destination, and reads the
 		// destination for verification. The signed transfers can all share
 		// one gateway paced at its minimum supported rate.
-		rate := api.MinObjectGatewayTransferBytesPerSecond
-		seconds := (work.Size + rate - 1) / rate
-		budget = max(deadline, 3*time.Duration(seconds)*time.Second+time.Minute)
+		budget = max(deadline, pacedTransferBudget(work.Size, 3))
 	}
 	transfer, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

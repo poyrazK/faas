@@ -177,7 +177,7 @@ UPDATE object_replication_repairs
 SET state='superseded',error_code='',finished_at=now()
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=sqlc.arg(object_key)::text
   AND source_version_id<>sqlc.arg(replacement_version)::text::uuid
-  AND state='blocked' AND error_code='multipart_unsupported' AND upload_id IS NULL
+  AND state='blocked' AND error_code IN ('multipart_unsupported','signed_put_unsupported') AND upload_id IS NULL
   AND multipart_checkpoint IS NULL AND multipart_corruption_checkpoint IS NULL;
 
 -- name: RetryBlockedReplicationRepair :execrows

@@ -224,7 +224,10 @@ func (f *fixturePlacement) serveVersion(w http.ResponseWriter, r *http.Request, 
 func (f *fixturePlacement) BaseURL() string { return f.policy.APIBase }
 
 func (f *fixturePlacement) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
-	return api.ObjectBucketList{Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: singlePutLimit}, nil
+	return api.ObjectBucketList{
+		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: singlePutLimit,
+		Items: []api.ObjectBucket{{ID: f.policy.TargetBucket, State: "ready", SignedPutChecksumSHA256: true}},
+	}, nil
 }
 
 func (f *fixturePlacement) GetObjectBucketVersioning(context.Context, string, string) (api.ObjectBucketVersioning, error) {

@@ -7,14 +7,14 @@ WITH next AS (
           SELECT 1 FROM object_replication_repairs r
           WHERE r.policy_id=w.policy_id AND r.object_key=w.object_key AND r.state IN ('pending','blocked')
             AND w.upload_id IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL
-            AND NOT (r.state='blocked' AND r.error_code='multipart_unsupported'
+            AND NOT (r.state='blocked' AND r.error_code IN ('multipart_unsupported','signed_put_unsupported')
                      AND r.source_version_id<>w.source_version_id AND r.upload_id IS NULL
                      AND r.multipart_checkpoint IS NULL AND r.multipart_corruption_checkpoint IS NULL)
       )
       AND NOT EXISTS (
           SELECT 1 FROM object_replication_work x
           WHERE x.policy_id=w.policy_id AND x.object_key=w.object_key AND x.id<>w.id
-            AND (x.state='blocked' AND (x.error_code NOT IN ('pilot_size_limit','multipart_unsupported') OR x.upload_id IS NOT NULL
+            AND (x.state='blocked' AND (x.error_code NOT IN ('pilot_size_limit','multipart_unsupported','signed_put_unsupported') OR x.upload_id IS NOT NULL
                     OR x.multipart_checkpoint IS NOT NULL OR x.delete_receipt_id IS NOT NULL)
                  OR x.state='pending'
                  AND (x.upload_id IS NOT NULL OR x.multipart_checkpoint IS NOT NULL
@@ -51,7 +51,7 @@ WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND id=sqlc.arg(id) AND state='p
 UPDATE object_replication_work
 SET state='superseded',error_code='',finished_at=now()
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=sqlc.arg(object_key)::text
-  AND id<sqlc.arg(replacement_id) AND state='blocked' AND error_code IN ('pilot_size_limit','multipart_unsupported')
+  AND id<sqlc.arg(replacement_id) AND state='blocked' AND error_code IN ('pilot_size_limit','multipart_unsupported','signed_put_unsupported')
   AND upload_id IS NULL AND multipart_checkpoint IS NULL AND delete_receipt_id IS NULL;
 
 -- name: FindReplicationMultipartAttempt :many

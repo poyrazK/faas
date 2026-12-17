@@ -15,10 +15,11 @@ available during the pilot so the scanner can resume from its saved boundary
 and the worker can recognize source history that has moved backwards. Each
 bucket can participate in one policy.
 
-The pilot supports objects up to 1 GiB. Copies use guarded signed PUT with
-a SHA-256 checksum up to 64 MiB or the destination's advertised single-PUT
-limit, whichever is lower. Larger copies require conditional multipart
-uploads and SHA-256 part checksums on the destination placement.
+The pilot supports objects up to 1 GiB. On a destination that advertises
+SHA-256 signed PUTs, copies use guarded signed PUT up to the lower of 64 MiB
+and the destination's single-PUT limit. Other nonempty copies use conditional
+multipart uploads with SHA-256 part checksums. Empty objects require a
+destination that supports SHA-256 signed PUTs.
 Both placements must return immutable public versions and verified object
 headers, metadata, and tags. The worker uses the destination bucket's
 normal write accounting, defaults, and tracked receipts.
@@ -396,8 +397,9 @@ Replay records the source audit ID in the work event ID.
 
 - **Eligible** is a version that can be enqueued at the time of preview.
 - **Enqueued** includes the work ID admitted by this batch. Replay can reuse a
-  superseded work row when its exact source version is current again, the row
-  has no saved write attempt, and the replica has no recorded head for that key.
+  superseded work row when its exact source version is current again and the
+  replica has no recorded head for that key. A saved multipart attempt can be
+  replaced after its receipt confirms an abort or expiry without completion.
 - **Existing** includes the work ID and state of a matching live, backfill,
   or replay item. Check policy status and use the ordinary work retry
   command for a blocked item after resolving its cause.
@@ -643,7 +645,9 @@ scrub worker. A completed manual or scheduled scrub satisfies the cadence.
 
 Each scheduled batch inherits the stored byte budget and the eight-head
 limit. The database admits at most one scheduled batch start per minute
-for each policy. The worker can resume when the scrub lease expires.
+for each policy. Scrub budgets time for each read based on object size and
+extends its lease for longer reads. Another worker can resume after the
+lease expires.
 Use `scrub --scheduled --once` for a single batch from an external timer.
 Use `scrub-schedule --policy POLICY_UUID --disable` to disable the cadence.
 

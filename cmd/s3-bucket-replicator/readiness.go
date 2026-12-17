@@ -27,7 +27,7 @@ func (f *readinessFlags) register(flags *flag.FlagSet) {
 	flags.Int64Var(&f.req.MaxBytes, "max-bytes", s3replication.DefaultScrubReadBudget, "maximum replica payload bytes to reserve for the drill")
 	flags.DurationVar(&f.req.MaxAuditAge, "max-audit-age", s3replication.DefaultReplicaAuditMaxAge, "maximum age of completed source audit evidence, measured from its start")
 	flags.StringVar(&f.receipt, "receipt", "", "save the JSON result to a new private file")
-	flags.DurationVar(&f.timeout, "timeout", 15*time.Minute, "deadline for readiness and selected reads")
+	flags.DurationVar(&f.timeout, "timeout", 30*time.Minute, "deadline for readiness and selected reads")
 }
 
 func (f *readinessFlags) validate(policyID string) error {

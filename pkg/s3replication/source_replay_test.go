@@ -299,3 +299,105 @@ func TestSourceReplayRearmsSupersededCurrentVersion(t *testing.T) {
 		t.Fatalf("confirmed replay did not clear coverage: %+v %v", gaps, err)
 	}
 }
+
+type smallMultipartReplayCatalog struct {
+	*qualificationFixture
+}
+
+func (f smallMultipartReplayCatalog) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	catalog, err := f.qualificationFixture.ListObjectBuckets(ctx, app)
+	catalog.MaxSinglePutBytes = 1 << 20
+	return catalog, err
+}
+
+func TestSourceReplayRearmsAbortedMultipart(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	fixture.dropAcks = true
+	placement := APIPlacement{Client: smallMultipartReplayCatalog{fixture}, ScratchDir: t.TempDir()}
+	worker := Worker{Store: store, Placement: placement}
+	if done, err := (BackfillRunner{Store: store, Placement: placement}).RunPage(ctx, policy.ID); err != nil || !done {
+		t.Fatalf("empty backfill: %t %v", done, err)
+	}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	const key = "docs/multipart-reappeared"
+	first, err := seed.put(ctx, key, "", strings.NewReader(strings.Repeat("a", 3<<20)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	if fixture.session.State != "active" {
+		t.Fatalf("multipart session should remain active after lost create acknowledgement: %+v", fixture.session)
+	}
+	second, err := seed.put(ctx, key, first.ETag, strings.NewReader("temporarily current"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeDue := "UPDATE object_replication_work SET available_at=now() WHERE policy_id=$1 AND source_version_id=$2"
+	mustExec(t, pool, makeDue, policy.ID, first.ID)
+	runRepairTestWorker(t, worker, policy.ID)
+	if fixture.session.State != "aborted" {
+		t.Fatalf("first attempt should have been aborted: %+v", fixture.session)
+	}
+	oldUpload := fixture.session.ID
+	mustExec(t, pool, "UPDATE object_storage_multipart_uploads SET state='aborted',completion_etag='',completion_version_id='' WHERE id=$1", oldUpload)
+	var proof, checkpoint []byte
+	if err := pool.QueryRow(ctx, `
+SELECT payload_proof,multipart_checkpoint FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2`,
+		policy.ID, first.ID).Scan(&proof, &checkpoint); err != nil || proof == nil || checkpoint == nil {
+		t.Fatalf("could not read the old attempt journal: %v", err)
+	}
+	mustExec(t, pool, makeDue, policy.ID, first.ID)
+	runRepairTestWorker(t, worker, policy.ID)
+	attempt, err := seed.readWork(ctx, key, first.ID)
+	if err != nil || attempt.State != "superseded" || attempt.Upload != "" {
+		t.Fatalf("terminal abort should clear its attempt journal: %+v %v", attempt, err)
+	}
+	// Older workers retained the attempt when marking the row superseded.
+	mustExec(t, pool, `
+UPDATE object_replication_work SET upload_id=$3,payload_proof=$4,multipart_checkpoint=$5
+WHERE policy_id=$1 AND source_version_id=$2`, policy.ID, first.ID, oldUpload, proof, checkpoint)
+	if _, err := fixture.CreateObjectDeletion(ctx, policy.App, policy.SourceBucket, api.ObjectDeletionRequest{
+		ID: uuid.NewString(), Key: key, VersionID: second.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	audit := SourceAuditRunner{Store: store, Placement: placement}
+	id := completedSourceReplayAudit(t, audit, policy.ID)
+	open, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(open.Findings) != 1 || open.Findings[0].SourceVersionID != first.ID {
+		t.Fatalf("restored source version should be an open gap: %+v %v", open, err)
+	}
+	replay := SourceReplayRunner{Store: store, Placement: placement}
+	req := SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}
+	mustExec(t, pool, "UPDATE object_storage_multipart_uploads SET state='active' WHERE id=$1", oldUpload)
+	report, err := replay.PlanBatch(ctx, req, true)
+	if err != nil || len(report.Items) != 1 || report.Items[0].Disposition != "existing" {
+		t.Fatalf("replay must preserve an active attempt: %+v %v", report.Items, err)
+	}
+	mustExec(t, pool, "UPDATE object_storage_multipart_uploads SET state='aborted',completion_etag='',completion_version_id='' WHERE id=$1", oldUpload)
+	preview, err := replay.PlanBatch(ctx, req, false)
+	if err != nil || len(preview.Items) != 1 || preview.Items[0].Disposition != "eligible" {
+		t.Fatalf("replay did not recognize the safely aborted attempt: %+v %v", preview.Items, err)
+	}
+	report, err = replay.PlanBatch(ctx, req, true)
+	if err != nil || len(report.Items) != 1 || report.Items[0].Disposition != "enqueued" ||
+		report.Items[0].WorkState != "pending" {
+		t.Fatalf("replay did not rearm work for the aborted upload: %+v %v", report.Items, err)
+	}
+	// The fixture caches one session, so discard the aborted in-memory view
+	// while keeping the durable receipt that the replay used.
+	fixture.session, fixture.dropAcks = api.ObjectMultipartUpload{}, false
+	fixture.parts = make(map[int32][]byte)
+	runRepairTestWorker(t, worker, policy.ID)
+	done, err := seed.readWork(ctx, key, first.ID)
+	if err != nil || done.State != "completed" || done.Upload == oldUpload || done.TargetVersion == "" {
+		t.Fatalf("replay did not verify a new multipart copy: %+v %v", done, err)
+	}
+}

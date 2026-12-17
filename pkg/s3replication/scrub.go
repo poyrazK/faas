@@ -129,7 +129,10 @@ func (r ScrubRunner) runClaimedBatch(ctx context.Context, claim workdb.ClaimRepl
 				}
 				return batch, nil
 			}
-			claimed, err := q.ClaimReplicationScrub(ctx, pool, claim)
+			readLease := claim
+			readLease.LeaseSeconds = max(claim.LeaseSeconds,
+				int32((replicaReadTimeout(head.SizeBytes)+multipartLeaseDuration-multipartDeadline)/time.Second))
+			claimed, err := q.ClaimReplicationScrub(ctx, pool, readLease)
 			if err != nil {
 				return batch, fmt.Errorf("renew replica scrub lease: %w", err)
 			}
@@ -191,7 +194,7 @@ func (n *scrubByteCounter) Write(p []byte) (int, error) {
 }
 
 func (r ScrubRunner) readReplica(ctx context.Context, policy Policy, head workdb.ListReplicationScrubHeadsRow) (string, int64) {
-	readCtx, cancel := context.WithTimeout(ctx, multipartDeadline)
+	readCtx, cancel := context.WithTimeout(ctx, replicaReadTimeout(head.SizeBytes))
 	defer cancel()
 	var bytesRead scrubByteCounter
 	digest, err := r.Placement.read(readCtx, policy.App, policy.TargetBucket, head.ObjectKey,

@@ -3,11 +3,15 @@ package s3replication
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/s3replication/workdb"
 )
 
 type scrubReadHook struct {
@@ -165,4 +169,93 @@ func TestReplicaScrubUsesProofForExactRepairedVersion(t *testing.T) {
 		unproven.Findings[0] != (ScrubFinding{Key: req.Key, TargetVersionID: repaired.TargetVersion, Code: "unproven"}) {
 		t.Fatalf("scrub reused an older version's checksum: %+v", unproven)
 	}
+}
+
+const pacedReplicaVersion = "424aed42-e2c8-4610-8c47-378a9bdfbecf"
+
+type pacedReplicaClient struct {
+	objectClient
+}
+
+func (pacedReplicaClient) SignBucketObject(_ context.Context, _, _ string,
+	_ api.ObjectSignRequest,
+) (api.ObjectSignedRequest, error) {
+	return api.ObjectSignedRequest{Method: http.MethodGet, URL: "http://127.0.0.1/fixture", ExpiresAt: time.Now().Add(time.Minute)}, nil
+}
+
+func (pacedReplicaClient) ListObjectBucketVersions(_ context.Context, _, _ string,
+	req api.ObjectVersionListRequest,
+) (api.ObjectVersionList, error) {
+	return api.ObjectVersionList{Items: []api.ObjectVersion{
+		{Key: req.Prefix, VersionID: pacedReplicaVersion, ETag: `"target"`, IsLatest: true, SizeBytes: MaxPilotObjectBytes},
+	}}, nil
+}
+
+type pacedReplicaResponse struct{}
+
+func (pacedReplicaResponse) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Etag":             []string{`"target"`},
+			"X-Amz-Version-Id": []string{pacedReplicaVersion},
+		},
+		Body:          &pacedReplicaBody{ctx: req.Context(), remaining: MaxPilotObjectBytes},
+		ContentLength: MaxPilotObjectBytes,
+		Request:       req,
+	}, nil
+}
+
+type pacedReplicaBody struct {
+	ctx       context.Context
+	remaining int64
+}
+
+func (*pacedReplicaBody) Close() error { return nil }
+
+func (b *pacedReplicaBody) Read(p []byte) (int, error) {
+	if b.remaining == 0 {
+		return 0, io.EOF
+	}
+	n := min(int64(len(p)), b.remaining)
+	delay := time.Duration(n) * time.Second / time.Duration(api.MinObjectGatewayTransferBytesPerSecond)
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-b.ctx.Done():
+		return 0, b.ctx.Err()
+	case <-timer.C:
+		clear(p[:n])
+		b.remaining -= n
+		return int(n), nil
+	}
+}
+
+func TestReplicaVerificationSupportsGatewayMinimumPace(t *testing.T) {
+	transport := http.DefaultTransport
+	http.DefaultTransport = pacedReplicaResponse{}
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	placement := APIPlacement{Client: pacedReplicaClient{}}
+	policy := Policy{App: "demo", TargetBucket: "target"}
+	head := workdb.ListReplicationScrubHeadsRow{
+		ObjectKey: "docs/large", SizeBytes: MaxPilotObjectBytes, TargetVersionID: pacedReplicaVersion,
+		TargetEtag: `"target"`, Sha256: "Sbwg3xXkEqZEckIeE/6G/xxRZeGLKvzPFg1NwZ/mihQ=",
+	}
+	t.Run("scrub", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			state, count := (ScrubRunner{Placement: placement}).readReplica(t.Context(), policy, head)
+			if state != "verified" || count != MaxPilotObjectBytes {
+				t.Fatalf("scrub did not verify the paced read: %s, %d bytes", state, count)
+			}
+		})
+	})
+	t.Run("readiness", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			remaining := int64(MaxPilotObjectBytes + 1)
+			got := (ReplicaReadinessRunner{Placement: placement}).verifyReplicaRead(t.Context(), policy, head, true, &remaining)
+			if got.Outcome != "verified" || remaining != 0 {
+				t.Fatalf("readiness did not verify the paced read: %+v, %d remaining", got, remaining)
+			}
+		})
+	})
 }

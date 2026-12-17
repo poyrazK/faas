@@ -277,7 +277,7 @@ func (r ReplicaReadinessRunner) verifyReplicaRead(ctx context.Context, target Po
 		sample.Outcome = "replica_unavailable"
 		return sample
 	}
-	readCtx, cancel := context.WithTimeout(ctx, multipartDeadline)
+	readCtx, cancel := context.WithTimeout(ctx, replicaReadTimeout(head.SizeBytes))
 	defer cancel()
 	current, err := r.Placement.Current(readCtx, target.App, target.TargetBucket, head.ObjectKey)
 	if err != nil {

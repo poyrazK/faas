@@ -250,13 +250,19 @@ ORDER BY object_key LIMIT sqlc.arg(page_size)::int;
 SELECT coalesce(w.id,0)::bigint AS work_id,coalesce(w.object_key,'')::text AS work_key,
        coalesce(w.state,'')::text AS work_state,(w.source_etag IS NOT NULL)::boolean AS work_is_copy,
        coalesce(h.source_version_id=f.source_version_id,false)::boolean AS has_head,
-       coalesce(w.state='superseded' AND w.upload_id IS NULL AND w.payload_proof IS NULL
-           AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL AND h.policy_id IS NULL,false)::boolean AS can_rearm
+       coalesce(w.state='superseded' AND w.delete_receipt_id IS NULL AND h.policy_id IS NULL AND (
+           (w.upload_id IS NULL AND w.payload_proof IS NULL AND w.multipart_checkpoint IS NULL)
+           OR (w.multipart_checkpoint IS NOT NULL AND u.id IS NOT NULL)
+       ),false)::boolean AS can_rearm
 FROM object_replication_source_audit_findings f
 JOIN object_replication_source_audits a ON a.id=f.audit_id
 JOIN object_replication_policies p ON p.id=a.policy_id
 LEFT JOIN object_replication_work w ON w.policy_id=p.id AND w.source_version_id=f.source_version_id
 LEFT JOIN object_replication_heads h ON h.policy_id=p.id AND h.object_key=f.object_key
+LEFT JOIN object_storage_multipart_uploads u ON u.id=w.upload_id AND u.bucket_id=p.target_bucket_id
+    AND u.account_id=p.account_id AND u.app_id=p.app_id AND u.object_key=w.object_key AND u.size_bytes=w.size_bytes
+    AND u.fixed_admission AND u.state IN ('aborted','expired')
+    AND u.completion_version_id='' AND u.completion_etag=''
 WHERE p.id=sqlc.arg(policy_id)::text::uuid AND f.audit_id=sqlc.arg(audit_id)::text::uuid
   AND a.completed_at IS NOT NULL AND f.code='gap' AND starts_with(f.object_key,p.prefix)
   AND f.object_key=sqlc.arg(object_key)::text AND f.source_version_id=sqlc.arg(source_version_id)::text::uuid;
@@ -279,10 +285,21 @@ WHERE p.id=sqlc.arg(policy_id)::text::uuid AND f.audit_id=sqlc.arg(audit_id)::te
   )
 ON CONFLICT (policy_id,source_version_id) DO UPDATE
 SET state='pending', event_id=EXCLUDED.event_id, enqueued_at=now(), available_at=now(),
-    finished_at=NULL, attempts=0, confirmed_failures=0, retry_streak=0, error_code=''
+    finished_at=NULL, attempts=0, confirmed_failures=0, retry_streak=0, error_code='',
+    upload_id=NULL, payload_proof=NULL, multipart_checkpoint=NULL
 WHERE w.state='superseded' AND w.object_key=EXCLUDED.object_key
   AND w.source_etag=EXCLUDED.source_etag AND w.size_bytes=EXCLUDED.size_bytes
-  AND w.upload_id IS NULL AND w.payload_proof IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL
+  AND w.delete_receipt_id IS NULL
+  AND (
+      (w.upload_id IS NULL AND w.payload_proof IS NULL AND w.multipart_checkpoint IS NULL)
+      OR (w.multipart_checkpoint IS NOT NULL AND EXISTS (
+          SELECT 1 FROM object_replication_policies p
+          JOIN object_storage_multipart_uploads u ON u.id=w.upload_id AND u.bucket_id=p.target_bucket_id
+              AND u.account_id=p.account_id AND u.app_id=p.app_id AND u.object_key=w.object_key AND u.size_bytes=w.size_bytes
+          WHERE p.id=w.policy_id AND u.fixed_admission AND u.state IN ('aborted','expired')
+            AND u.completion_version_id='' AND u.completion_etag=''
+      ))
+  )
   AND NOT EXISTS (
       SELECT 1 FROM object_replication_heads h WHERE h.policy_id=w.policy_id AND h.object_key=w.object_key
   )

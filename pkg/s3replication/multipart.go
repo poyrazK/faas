@@ -77,7 +77,7 @@ func (w Worker) resumeMultipart(ctx context.Context, work Work, staged *StagedPa
 			return outcome
 		}
 		if !current {
-			return Outcome{State: "superseded"}
+			return Outcome{State: "superseded", ClearAttempt: true}
 		}
 		if outcome := w.checkTarget(ctx, work); outcome.State != "" {
 			return outcome

@@ -51,6 +51,7 @@ func (p APIPlacement) CheckVersioning(ctx context.Context, policy Policy) error 
 	return nil
 }
 
+// SinglePutLimit returns zero when the target lacks checksummed signed PUTs.
 func (p APIPlacement) SinglePutLimit(ctx context.Context, policy Policy) (int64, error) {
 	if p.Client.BaseURL() != policy.APIBase {
 		return 0, errors.New("worker API endpoint differs from the enrolled endpoint")
@@ -62,7 +63,15 @@ func (p APIPlacement) SinglePutLimit(ctx context.Context, policy Policy) (int64,
 	if catalog.MaxSinglePutBytes <= 0 {
 		return 0, errors.New("placement did not report its single PUT limit")
 	}
-	return catalog.MaxSinglePutBytes, nil
+	for _, bucket := range catalog.Items {
+		if bucket.ID == policy.TargetBucket && bucket.State == "ready" {
+			if !bucket.SignedPutChecksumSHA256 {
+				return 0, nil
+			}
+			return catalog.MaxSinglePutBytes, nil
+		}
+	}
+	return 0, errors.New("replication target is missing from the ready bucket catalog")
 }
 
 func (p APIPlacement) CheckAuditTarget(ctx context.Context, policy Policy) error {

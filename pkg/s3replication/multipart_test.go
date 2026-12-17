@@ -82,7 +82,7 @@ func (m *multipartFixture) ListObjectBuckets(context.Context, string) (api.Objec
 	}
 	return api.ObjectBucketList{
 		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: MaxPilotObjectBytes, MaxPartBytes: partLimit, Items: []api.ObjectBucket{
-			{ID: m.policy.TargetBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true},
+			{ID: m.policy.TargetBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true, SignedPutChecksumSHA256: true},
 		},
 	}, nil
 }
@@ -761,5 +761,65 @@ func TestPacedReplicationAllowsFullCopyWithRenewedLease(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+type multipartOnlyTarget struct {
+	*limitedSinglePutFixture
+	signRejections int
+}
+
+func (f *multipartOnlyTarget) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	catalog, err := f.limitedSinglePutFixture.ListObjectBuckets(ctx, app)
+	for i := range catalog.Items {
+		if catalog.Items[i].ID == f.policy.TargetBucket {
+			catalog.Items[i].SignedPutChecksumSHA256 = false
+		}
+	}
+	return catalog, err
+}
+
+func (f *multipartOnlyTarget) SignBucketObject(ctx context.Context, app, bucket string,
+	req api.ObjectSignRequest,
+) (api.ObjectSignedRequest, error) {
+	if bucket == f.policy.TargetBucket && req.Method == http.MethodPut && req.ChecksumSHA256 != "" {
+		f.signRejections++
+		return api.ObjectSignedRequest{}, &api.APIError{Problem: api.Problem{
+			Status: http.StatusNotImplemented, Code: "object_storage_unsupported",
+		}}
+	}
+	return f.limitedSinglePutFixture.SignBucketObject(ctx, app, bucket, req)
+}
+
+func TestSmallCopyToMultipartOnlyTarget(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newFixturePlacement(t, pool, policy, account, app)
+	m := newMultipartFixture(t, f)
+	m.dropAcks = false
+	client := &multipartOnlyTarget{limitedSinglePutFixture: &limitedSinglePutFixture{multipartFixture: m, limit: singlePutLimit}}
+	placement := APIPlacement{Client: client, ScratchDir: t.TempDir()}
+	payload := bytes.Repeat([]byte("x"), 3<<20)
+	source := f.publishBytes(ctx, t, "multipart-only-replica", true, payload)
+	worker := Worker{Store: store, Placement: placement}
+	runRepairTestWorker(t, worker, policy.ID)
+	var state, code string
+	if err := pool.QueryRow(ctx, "SELECT state,error_code FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2",
+		policy.ID, source.version.ID).Scan(&state, &code); err != nil || state != "completed" ||
+		m.creates != 1 || client.signRejections != 0 || !bytes.Equal(f.dst[m.session.VersionID].data, payload) {
+		t.Fatalf("small object should use multipart on this target: state=%s code=%s creates=%d sign rejections=%d err=%v",
+			state, code, m.creates, client.signRejections, err)
+	}
+
+	empty := f.publishBytes(ctx, t, "empty-source", true, nil)
+	runRepairTestWorker(t, worker, policy.ID)
+	if err := pool.QueryRow(ctx, "SELECT state,error_code FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2",
+		policy.ID, empty.version.ID).Scan(&state, &code); err != nil || state != "blocked" ||
+		code != "signed_put_unsupported" || m.creates != 1 || client.signRejections != 0 {
+		t.Fatalf("empty object should report missing signed PUT support without an upload: state=%s code=%s err=%v", state, code, err)
 	}
 }
