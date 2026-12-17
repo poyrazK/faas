@@ -3,6 +3,7 @@ package mcpmanagement
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -144,11 +145,12 @@ func TestLogDrainHealthRechecksAfterAnalytics(t *testing.T) {
 			}
 			f.lmu.Unlock()
 			out, err := m.getLogDrainHealth(t.Context(), args)
+			var e *inputError
 			if tc.change == nil {
 				if out == nil || err != nil {
 					t.Fatalf("stable drain: %v", err)
 				}
-			} else if e, ok := err.(*inputError); !ok || e.code != "log_drain_changed" || strings.Contains(e.message, "SECRET") || out != nil {
+			} else if !errors.As(err, &e) || e.code != "log_drain_changed" || strings.Contains(e.message, "SECRET") || out != nil {
 				t.Fatalf("expected a safe drain change error without metrics, got %v", err)
 			}
 		})

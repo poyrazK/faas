@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -148,7 +149,7 @@ func TestDeploymentHistoryFilters(t *testing.T) {
 	if _, err := c.ListFilteredAppDeploymentHistory(t.Context(), "alpha", f, "", "start", 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ListFilteredAppDeploymentHistory(t.Context(), "alpha", f, utc, "start", 2); err != ErrDeploymentFiltersUnsupported {
+	if _, err := c.ListFilteredAppDeploymentHistory(t.Context(), "alpha", f, utc, "start", 2); !errors.Is(err, ErrDeploymentFiltersUnsupported) {
 		t.Fatalf("silent downgrade: %v", err)
 	}
 }

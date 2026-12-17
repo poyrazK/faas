@@ -90,7 +90,7 @@ func (s *server) deploymentHistory(w http.ResponseWriter, r *http.Request, accou
 		if 4+base64.RawURLEncoding.EncodedLen(len(cut)+aead.Overhead()) > api.MaxDeploymentSnapshotBytes {
 			return unavailable()
 		}
-		token = "ds1." + base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, []byte(cut), binding))
+		token = "ds1." + base64.RawURLEncoding.EncodeToString(aead.Seal(nil, nil, []byte(cut), binding)) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends a fresh nonce.
 	}
 	return reader, token, true
 }

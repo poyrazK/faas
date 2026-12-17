@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -98,7 +99,7 @@ func (m *management) readDeploymentPage(ctx context.Context, app, before string,
 	var err error
 	if filter != (api.DeploymentHistoryFilter{}) {
 		page, err = m.client.ListFilteredAppDeploymentHistory(ctx, app, filter, before, snapshot, limit)
-		if err == api.ErrDeploymentFiltersUnsupported {
+		if errors.Is(err, api.ErrDeploymentFiltersUnsupported) {
 			return page, invalid("native_upgrade_required", "upgrade the deployment API to filter by status, environment or creation time")
 		}
 	} else {
@@ -129,7 +130,7 @@ func (m *management) readDeploymentPage(ctx context.Context, app, before string,
 		return page, invalid("invalid_response", "deployment cursor did not advance or match the last row. History is incomplete")
 	}
 	if page.NextCursor != "" {
-		blob := m.deploymentCursors.Seal(nil, nil, []byte(next+"\x00"+page.Snapshot), binding)
+		blob := m.deploymentCursors.Seal(nil, nil, []byte(next+"\x00"+page.Snapshot), binding) //nolint:gosec // G407: NewGCMWithRandomNonce generates and prepends a fresh nonce.
 		page.NextBefore = deploymentCursorPrefix + base64.RawURLEncoding.EncodeToString(blob)
 		if !m.validDeploymentCursor(page.NextBefore) {
 			return page, invalid("invalid_response", "unsafe deployment continuation")
