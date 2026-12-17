@@ -851,7 +851,9 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 	refused := make(map[string]bool, len(toEnqueue))
 	var siblingAddresses map[string]map[string]string
 	if deployProject {
-		s.holdPushOverDeployRate(ctx, project, toEnqueue, held)
+		if err := s.holdPushOverDeployRate(ctx, project, toEnqueue, held); err != nil {
+			return result, err
+		}
 		siblingAddresses = s.pushSiblingAddresses(ctx, tree.FS(), project, scan)
 		s.reportReviewedOnlyProjectSettings(ctx, tree.FS(), changedFiles, filterMode, install.InstallationID, ev.Repository.FullName, ev.After, project, deploymentScope)
 	}

@@ -273,3 +273,80 @@ func TestProjectRefusalsBeforeRateReservation(t *testing.T) {
 		t.Fatalf("only worker should consume quota, refusals = %v", refused)
 	}
 }
+
+func TestBuildSecretAdmissionUsesEnvironmentWorkload(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	for _, tc := range []struct {
+		name                      string
+		production, staging, push bool
+	}{
+		{"source inherits staging", false, true, false},
+		{"source clears production", true, false, false},
+		{"push inherits staging", false, true, true},
+		{"push clears production", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := state.NewMemStore()
+			acct, err := store.CreateAccount(ctx, "stage@example.test", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project, err := store.CreateProject(ctx, state.Project{AccountID: acct.ID, Slug: "spec-app"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}}}
+			app := state.App{AccountID: acct.ID, ProjectID: project.ID, Slug: "spec-server", Type: state.AppTypeApp,
+				Status: state.AppActive, WorkloadClass: state.WorkloadClassHTTP, RAMMB: 256, MaxConcurrency: 4}
+			if tc.production {
+				app.Manifest.DockerfileBuild = options
+			}
+			app, err = store.CreateApp(ctx, app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const scope = "staging"
+			if _, err = store.CreateProjectEnvironment(ctx, state.ProjectEnvironment{AccountID: acct.ID, ProjectID: project.ID, Slug: scope}); err != nil {
+				t.Fatal(err)
+			}
+			settings, err := state.WorkloadSettingsFromApp(app)
+			if err != nil {
+				t.Fatal(err)
+			}
+			settings.Manifest.DockerfileBuild = nil
+			if tc.staging {
+				settings.Manifest.DockerfileBuild = options
+			}
+			if _, err = store.PutProjectEnvironmentWorkloadSpec(ctx, acct.ID, project.ID, scope, app.ID, 0, settings); err != nil {
+				t.Fatal(err)
+			}
+			notif := &bridgeStubNotifier{}
+			bridge := newBridge(t, store, notif)
+			path, _ := stageFixtureFile(t, bridge.stagingRoot, "repo", []byte("x"))
+			size := writeBridgeSourceArchive(t, path, map[string]string{"Dockerfile": "FROM alpine\nCMD [\"sleep\", \"10\"]\n"})
+			if tc.push {
+				_, err = bridge.EnqueueBuild(ctx, &githubdpb.EnqueueBuildRequest{
+					AccountId: acct.ID, AppId: app.ID, DeploymentScope: scope, CommitSha: strings.Repeat("a", 40),
+					SourcePath: path, SourceBytes: size, SourceUrl: "github://octo/repo@main", Branch: scope,
+					EventKind: githubdpb.EnqueueBuildEventKind_EVENT_KIND_PUSH,
+				})
+				if tc.staging && (status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "required build secret")) {
+					t.Fatalf("expected secret refusal: %v", err)
+				}
+			} else {
+				_, err = apidsource.Enqueue(ctx, store, notif, apidsource.EnqueueParams{AppID: app.ID, Scope: scope,
+					Kind: state.DeploymentKindTarball, SourcePath: path, SourceBytes: size, Log: discLog(), LogSpool: t.TempDir()})
+				if p := api.AsProblem(err); tc.staging && (p == nil || p.Code != "build_secret_unavailable") {
+					t.Fatalf("expected secret refusal: %v", err)
+				}
+			}
+			if !tc.staging && err != nil {
+				t.Fatalf("staging should clear the production secret: %v", err)
+			}
+			if _, err = store.LatestDeployment(ctx, app.ID); tc.staging && !errors.Is(err, state.ErrNotFound) || !tc.staging && err != nil {
+				t.Fatalf("unexpected deployment result: %v", err)
+			}
+		})
+	}
+}

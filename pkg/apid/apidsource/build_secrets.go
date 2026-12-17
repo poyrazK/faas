@@ -160,6 +160,18 @@ func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams, profil
 	if err != nil {
 		return unknown
 	}
+	// With no frozen build options the worker uses the workload pinned
+	// to this deployment. An empty environment manifest is also an override.
+	if profile.DockerfileBuild == nil {
+		if p.ReviewedSettings != nil {
+			app, err = p.ReviewedSettings.ApplyTo(app)
+		} else {
+			app, err = state.ResolveAppForEnvironment(ctx, store, app, p.Scope)
+		}
+		if err != nil {
+			return unknown
+		}
+	}
 	_, problem := AdmitBuildSecrets(ctx, store, app, p.Scope, profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild))
 	return problem
 }

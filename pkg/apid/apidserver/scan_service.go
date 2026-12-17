@@ -1081,7 +1081,15 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	// part-way left the project on mixed releases.
 	admissions, refused := s.projectBuildSecretAdmissions(ctx, r, touched, environment, scanDir, cronPlans)
 	propagateProjectRefusals(touched, selected, refused)
-	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched)-len(refused), timeNow().UTC())
+	// Reattaching a pending cron deployment still satisfies dependencies
+	// but never creates a deployment or consumes another slot.
+	need := 0
+	for _, app := range touched {
+		if refused[app.ID] == "" && cronPlans[app.ID].plan.Reuse == nil {
+			need++
+		}
+	}
+	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, need, timeNow().UTC())
 	// service:<name> build contexts wait for the build of the service whose
 	// image they read (ADR-20261209221722).
 	imagePins := buildimagepins.New(s.store, acct.ID, project.ID, environment, touched)
@@ -1134,12 +1142,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			}
 		}
 		cronPlan, managedCrons := cronPlans[app.ID]
-		if managedCrons && cronPlan.err != nil {
-			res.Error = "cron planning failed (server logs carry the detail)"
-			s.log.Warn("apid: project cron planning failed", "app_id", app.ID, "err", cronPlan.err)
-			out = append(out, res)
-			continue
-		}
 		if managedCrons && cronPlan.plan.Reuse != nil {
 			if tracker != nil {
 				_, err := s.store.(state.DeploymentSubmissionStore).AttachDeploymentSubmission(ctx, app.ID, state.ProjectWorkloadAttempt(tracker.Receipt.AttemptID, app.ID), cronPlan.plan.Reuse.ID)
@@ -1422,8 +1424,8 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			SourceBytes:               bytes,
 			SourceRoot:                sourceApp.RootDir,
 			Scope:                     environment,
-			DockerfilePath:            app.Manifest.BuildDockerfile,
-			DockerfileBuild:           app.Manifest.DockerfileBuild,
+			DockerfilePath:            sourceApp.Manifest.BuildDockerfile,
+			DockerfileBuild:           sourceApp.Manifest.DockerfileBuild,
 			FunctionRuntime:           functionRuntimeForApp(app),
 			LogSpool:                  spoolRoot(),
 			Log:                       s.log,
@@ -1592,13 +1594,16 @@ func propagateProjectRefusals(apps []state.App, selected map[string]bool, refuse
 // rejected builds from that reservation and keep independent services eligible.
 // A single service is charged by Enqueue after its normal preflight.
 func (s *server) projectBuildSecretAdmissions(ctx context.Context, r *http.Request, apps []state.App, scope, scanDir string, plans map[string]projectDeploymentCronPlan) (map[string]*apidsource.BuildSecretAdmission, map[string]string) {
-	if len(apps) < 2 {
-		return nil, nil
-	}
 	admissions := make(map[string]*apidsource.BuildSecretAdmission)
 	refused := make(map[string]string)
 	for _, app := range apps {
-		if plan, ok := plans[app.ID]; ok && plan.plan.Reuse != nil {
+		plan := plans[app.ID]
+		if plan.err != nil {
+			refused[app.ID] = "cron planning failed (server logs carry the detail)"
+			s.log.Warn("apid: project cron planning failed", "app_id", app.ID, "err", plan.err)
+			continue
+		}
+		if len(apps) < 2 || plan.plan.Reuse != nil {
 			continue
 		}
 		if !reconcileProductionEnvironment(scope) {

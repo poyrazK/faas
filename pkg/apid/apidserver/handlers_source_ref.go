@@ -368,30 +368,6 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
-	stagedManifest := sourceRefManifestStaged{accountID: acct.ID, appID: app.ID}
-	manifestCommitted := false
-	defer func(ctx context.Context) {
-		if manifestCommitted || !sourceRefManifestNeedsRollback(stagedManifest) {
-			return
-		}
-		if rollbackErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); rollbackErr != nil {
-			s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", rollbackErr)
-		}
-	}(r.Context())
-	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(sched.stageRequest(r), acct, app, manifest, rollout, !req.NoTriggers)
-	if stagedManifest.cronIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
-	}
-	// Guarded like the cron intent above: contextcheck follows the request
-	// through the branch, not through an unconditional WithContext.
-	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
-	}
-	if manifestProblem != nil {
-		api.WriteProblem(w, manifestProblem)
-		return
-	}
-
 	// Issue #977 / ADR-116: validate annotation fields carried on
 	// the JSON body. The source-ref path uses the JSON wire (vs the
 	// tarball path's multipart), so the values arrive on req.Reason /
@@ -475,12 +451,74 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, app, renewFor, limits)
 		}
 	}
-	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
-		AdmitDelivery:               s.admitSourceDeploy(w.Header(), acct),
+	// A replay must never stage the old manifest over newer app settings.
+	// Enqueue invokes admission only for the owner of a new operation.
+	var stagedManifest sourceRefManifestStaged
+	undo := func(ctx context.Context) {
+		if sourceRefManifestNeedsRollback(stagedManifest) {
+			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); err != nil {
+				s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", err)
+			}
+		}
+	}
+	stage := func(ctx context.Context) (context.Context, *api.Problem) {
+		staged, problem := s.stageSourceDeploymentManifest(sched.stageRequest(r.WithContext(ctx)), acct, app, manifest, rollout, !req.NoTriggers)
+		stagedManifest = staged
+		if staged.cronIntent != nil {
+			ctx = state.ContextWithDeploymentSubmission(ctx, staged.cronIntent.SessionID)
+		}
+		if staged.eventSubscriptionIntent != nil {
+			ctx = state.ContextWithDeploymentEventSubscriptionConfig(ctx, staged.eventSubscriptionIntent)
+		}
+		return staged.buildContext(ctx), problem
+	}
+	admit := s.admitSourceDeploy(w.Header(), acct)
+	var prepareBuild func(context.Context, state.Deployment) error
+	if operationID == "" {
+		deployCtx, manifestProblem = stage(deployCtx)
+		if manifestProblem != nil {
+			undo(deployCtx)
+			api.WriteProblem(w, manifestProblem)
+			return
+		}
+		prepareBuild = s.stagePostgresChangesForBuild(acct, app, stagedManifest)
+	} else {
+		charge := admit
+		admit = func(ctx context.Context, submission *apidsource.EnqueueParams) (context.Context, error) {
+			ctx, err := charge(ctx, submission)
+			if err != nil {
+				return nil, err
+			}
+			submission.UndoDelivery = undo
+			ctx, problem := stage(ctx)
+			if problem != nil {
+				return nil, problem
+			}
+			submission.PrepareBuild = s.stagePostgresChangesForBuild(acct, app, stagedManifest)
+			return ctx, nil
+		}
+		// A committed deployment with a missing build skips admission but
+		// still needs its deployment-specific capture intent before queueing.
+		dark := rollout.TrafficPercentExplicit && rollout.TrafficPercent == 0 && rollout.CanaryTotalSteps == 0
+		if !req.NoTriggers && !dark {
+			prepareBuild = func(ctx context.Context, d state.Deployment) error {
+				prepare, problem := s.prepareBridgePostgresChanges(ctx, acct, app, manifest, d.Scope)
+				if problem != nil {
+					return problem
+				}
+				if prepare != nil {
+					return prepare(ctx, d)
+				}
+				return nil
+			}
+		}
+	}
+	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery:               admit,
 		OperationID:                 operationID,
 		DeliveryRate:                operationDeployRate(acct, operationID),
 		Rebuild:                     rebuildSource,
-		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+		PrepareBuild:                prepareBuild,
 		ExpectedReview:              rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:         req.NativeRollout,
 		ReviewedSettings:            reviewedSettings,
@@ -553,7 +591,9 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		if req.ExpectedSource != nil && !res.SourceRejected && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
-		if reviewedFirstGit != nil && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {
+		if operationID == "" {
+			undo(deployCtx)
+		} else if res.DeploymentID != "" || res.DeploymentAcceptanceUncertain {
 			// A committed operation can resume its build. Preserve its
 			// settings and any spool referenced by that deployment.
 			id, _ := apidsource.OperationIDs(operationID, app.ID)
@@ -562,12 +602,11 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			stop()
 			switch {
 			case readErr == nil:
-				manifestCommitted = accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA
-				sourceAccepted = manifestCommitted && accepted.SourcePath == spoolPath
+				sourceAccepted = accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA && accepted.SourcePath == spoolPath
 			case !errors.Is(readErr, state.ErrNotFound):
 				// The submission may have committed. A replay uses its saved
 				// source and does not reapply manifest settings.
-				manifestCommitted, sourceAccepted = true, true
+				sourceAccepted = true
 			}
 		}
 		if firstPreview != nil && firstPreview.PR > 0 {
@@ -584,7 +623,6 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		s.writeDeploymentCreateError(w, err)
 		return
 	}
-	manifestCommitted = true
 	sourceAccepted = true
 	s.auditSourceRefManifestScaling(r.Context(), acct, app, stagedManifest)
 	s.auditSourceRefDeploy(r, acct, app, res, prev, req, resolvedSHA, access, ann)

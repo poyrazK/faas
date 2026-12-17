@@ -1183,13 +1183,9 @@ func finishSourceEnqueue(ctx context.Context, store Store, notif Notifier, p Enq
 	return EnqueueResult{DeploymentID: d.ID, BuildID: build.ID, StagedReview: d.StagedReview}, nil
 }
 
-var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
-
 // GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
 func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
-	key := deliveryID + "\x00" + appID
-	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
-		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
+	return state.GitHubDeliveryIDs(deliveryID, appID)
 }
 
 // IntentIDs lets an orchestrator recover the exact deployment/build before

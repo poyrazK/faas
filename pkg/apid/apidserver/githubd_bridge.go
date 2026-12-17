@@ -408,14 +408,20 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		}
 		return nil, status.Error(code, "EnqueueBuild: "+standardFailure.Detail)
 	}
-	if err := bridgeSourcePolicy(g.log, req.SourcePath, app, resource.Plan); err != nil {
+	// Resolve the target before freezing Compose options in the build
+	// profile. Otherwise a push to staging can capture production secrets.
+	buildApp, err := state.ResolveAppForEnvironment(ctx, g.store, app, req.DeploymentScope)
+	if err != nil {
+		return nil, status.Error(codes.Unavailable, "EnqueueBuild: could not read environment workload settings")
+	}
+	if err := bridgeSourcePolicy(g.log, req.SourcePath, buildApp, resource.Plan); err != nil {
 		return nil, err
 	}
 	function, manifest, manifestProblem := bridgeSourceManifest(req.SourcePath, app, resource.Plan, g.agentSteps != nil && g.agentSteps(acct))
 	if manifestProblem != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: source manifest: %s", manifestProblem.Detail)
 	}
-	dockerfilePath, dockerfileBuild, buildErr := bridgeDockerfileBuild(req.SourcePath, app, manifest)
+	dockerfilePath, dockerfileBuild, buildErr := bridgeDockerfileBuild(req.SourcePath, buildApp, manifest)
 	if buildErr != nil {
 		return nil, buildErr
 	}
@@ -654,11 +660,11 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			return nil, grpcerr.ToStatus(problem)
 		}
 	}
-	spooled, narrowedBytes, err := g.spoolBuildSource(req.SourcePath, app)
+	spooled, narrowedBytes, err := g.spoolBuildSource(req.SourcePath, buildApp)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: %v", err)
 	}
-	if detail := stagedContextsOverLimit(app, narrowedBytes, resource.Plan); detail != "" {
+	if detail := stagedContextsOverLimit(buildApp, narrowedBytes, resource.Plan); detail != "" {
 		_ = os.Remove(spooled)
 		return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: %s", detail)
 	}

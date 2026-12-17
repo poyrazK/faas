@@ -32,6 +32,7 @@ func TestDeliveryCreateRejection(t *testing.T) {
 
 type deliveryRateStore interface {
 	state.DeliveryAdmissionStore
+	GitHubDeliveryStarted(context.Context, []string) (bool, error)
 	BuildByID(context.Context, string) (state.Build, error)
 	ConsumeAccountDeployRate(context.Context, string, int, time.Time) (state.AccountDeployRateSnapshot, error)
 	CreateDeployment(context.Context, state.Deployment) (state.Deployment, error)
@@ -82,6 +83,22 @@ func testDeliveryRate(t *testing.T, ctx context.Context, store deliveryRateStore
 		return err
 	}
 	id := uuid.NewString()
+	checkStarted := func(want bool) {
+		t.Helper()
+		if got, err := store.GitHubDeliveryStarted(ctx, []string{uuid.NewString(), id}); err != nil || got != want {
+			t.Fatalf("delivery started=%v, %v, want %v", got, err, want)
+		}
+	}
+	checkStarted(false)
+	claim, err := store.BeginDelivery(ctx, id, uuid.NewSHA1(uuid.NameSpaceOID, []byte(id)).String(), &state.DeliveryRate{AccountID: app.AccountID, Limit: 1, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkStarted(true)
+	if err := store.ReleaseDelivery(ctx, claim.WithSource()); err != nil {
+		t.Fatal(err)
+	}
+	checkStarted(false)
 	start, results := make(chan struct{}), make(chan error, 2)
 	for range 2 {
 		go func() {
@@ -91,6 +108,7 @@ func testDeliveryRate(t *testing.T, ctx context.Context, store deliveryRateStore
 	}
 	close(start)
 	first, second := <-results, <-results
+	checkStarted(true)
 	if first != nil {
 		first, second = second, first
 	}

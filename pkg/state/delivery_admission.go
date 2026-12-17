@@ -13,6 +13,39 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
+var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
+
+// GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
+func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
+	key := deliveryID + "\x00" + appID
+	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
+		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
+}
+
+// GitHubDeliveryStarted checks a whole push in one snapshot. Either an
+// outstanding writer or a committed deployment needs recovery at the bridge.
+// A released source-retention receipt alone does not own a quota slot.
+func (m *MemStore) GitHubDeliveryStarted(ctx context.Context, ids []string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		if _, ok := m.deployments[id]; ok || m.deliveryClaims[id].token != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (s *PgStore) GitHubDeliveryStarted(ctx context.Context, ids []string) (bool, error) {
+	var started bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE id=ANY($1::uuid[]))
+		OR EXISTS (SELECT 1 FROM github_delivery_admissions WHERE deployment_id=ANY($1::uuid[]) AND token IS NOT NULL)`, ids).Scan(&started)
+	return started, mapErr(err)
+}
+
 // DeliveryRate specifies the owner's fixed window. A nil rate still requires
 // exclusive publication for an unmetered idempotent submission.
 type DeliveryRate struct {
