@@ -24730,6 +24730,7 @@
   {
     "table": "agent_worker_pool_calls",
     "columns": [
+      "answered_at",
       "created_at",
       "endpoint_id",
       "pool_id",
@@ -24840,6 +24841,7 @@
     "table": "agent_result_calls",
     "columns": [
       "account_id",
+      "answered_at",
       "created_at",
       "endpoint_id",
       "id",
@@ -24859,6 +24861,7 @@
     "table": "agent_queue_calls",
     "columns": [
       "account_id",
+      "answered_at",
       "app_id",
       "binding_id",
       "created_at",
