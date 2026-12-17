@@ -2942,6 +2942,12 @@ HTTP 402 Payment Required · Alert rules unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_api_consumer_quota_reached`
+
+HTTP 403 Forbidden · API consumer limit reached
+
+See [Plans and pricing](plans.md).
+
 ### `plan_app_errors_not_allowed`
 
 HTTP 402 Payment Required · App error grouping unavailable on this plan
