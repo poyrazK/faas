@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -38,8 +39,27 @@ type PendingCheckedRollback struct {
 	Cursor    PendingCheckedRollbackCursor
 }
 
+type PendingCheckedRollbackQueue string
+
+const (
+	PendingRollbackProgress            PendingCheckedRollbackQueue = "progress"
+	PendingRollbackRestoration         PendingCheckedRollbackQueue = "restoration"
+	PendingRollbackDeadlineRestoration PendingCheckedRollbackQueue = "deadline_restoration"
+)
+
+var rollbackDeadlineStopCodes = []string{
+	api.CodeRollbackCutoverExpired,
+	"rollback_stage_gateway_timeout",
+	"rollback_stage_regression_timeout",
+	"rollback_stage_timeout",
+}
+
+func RollbackDeadlineStop(code string) bool {
+	return slices.Contains(rollbackDeadlineStopCodes, code)
+}
+
 type PendingCheckedRollbackPageStore interface {
-	ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, restore bool) ([]PendingCheckedRollback, error)
+	ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, queue PendingCheckedRollbackQueue) ([]PendingCheckedRollback, error)
 }
 
 type CheckedRollbackExpiryStore interface {

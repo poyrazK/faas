@@ -357,6 +357,7 @@ type checkedRollbackWorkers struct {
 	ctx                  context.Context
 	probes, restorations checkedRollbackPool
 	progress, recovery   checkedRollbackScan
+	deadlineRecovery     checkedRollbackScan
 }
 
 func newCheckedRollbackWorkers(ctx context.Context) *checkedRollbackWorkers {
@@ -383,12 +384,12 @@ type checkedRollbackScan struct {
 	through time.Time
 }
 
-func (q *checkedRollbackScan) sweep(ctx context.Context, pager state.PendingCheckedRollbackPageStore, restore bool, schedule func(api.RollbackOperation) bool) error {
+func (q *checkedRollbackScan) sweep(ctx context.Context, pager state.PendingCheckedRollbackPageStore, queue state.PendingCheckedRollbackQueue, schedule func(api.RollbackOperation) bool) error {
 	if q.through.IsZero() {
 		// Bound the scan so it wraps even when more work is requeued.
 		q.through = time.Now()
 	}
-	rows, err := pager.ListPendingCheckedRollbackPage(ctx, q.after, q.through, restore)
+	rows, err := pager.ListPendingCheckedRollbackPage(ctx, q.after, q.through, queue)
 	if err != nil {
 		return err
 	}
@@ -413,6 +414,16 @@ func (q *checkedRollbackScan) sweep(ctx context.Context, pager state.PendingChec
 
 func checkedRollbackNeedsRestore(operation api.RollbackOperation) bool {
 	return operation.Status == "blocked" && operation.ActiveRollbackStage() != nil
+}
+
+func checkedRollbackQueue(operation api.RollbackOperation) state.PendingCheckedRollbackQueue {
+	if !checkedRollbackNeedsRestore(operation) {
+		return state.PendingRollbackProgress
+	}
+	if state.RollbackDeadlineStop(operation.Code) {
+		return state.PendingRollbackDeadlineRestoration
+	}
+	return state.PendingRollbackRestoration
 }
 
 func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRollbackWorkers) error {
@@ -482,21 +493,44 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRoll
 		return workers.restorations.start(operation, check)
 	}
 	if pager, ok := store.(state.PendingCheckedRollbackPageStore); ok {
-		restoreErr := workers.recovery.sweep(ctx, pager, true, restore)
-		sweepErr = errors.Join(sweepErr, restoreErr, workers.progress.sweep(ctx, pager, false, progress))
+		deadline := &workers.deadlineRecovery
+		continuing := !deadline.through.IsZero()
+		deadlineErr := deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
+		if deadlineErr == nil && continuing && deadline.through.IsZero() {
+			// An expiry can be recorded after the previous scan's boundary.
+			// Check the new priority work before handing slots to retries.
+			deadlineErr = deadline.sweep(ctx, pager, state.PendingRollbackDeadlineRestoration, restore)
+		}
+		sweepErr = errors.Join(sweepErr, deadlineErr)
+		if deadline.through.IsZero() || deadlineErr != nil {
+			sweepErr = errors.Join(sweepErr, workers.recovery.sweep(ctx, pager, state.PendingRollbackRestoration, restore))
+		}
+		sweepErr = errors.Join(sweepErr, workers.progress.sweep(ctx, pager, state.PendingRollbackProgress, progress))
 	} else {
 		operations, err := store.ListPendingCheckedRollbacks(ctx)
 		if err != nil {
-			return err
+			return errors.Join(sweepErr, err)
 		}
+		var retries []api.RollbackOperation
+		waitingForDeadline := false
 		for _, operation := range operations {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if checkedRollbackNeedsRestore(operation) {
-				restore(operation)
-			} else {
+			switch checkedRollbackQueue(operation) {
+			case state.PendingRollbackDeadlineRestoration:
+				if !restore(operation) {
+					waitingForDeadline = true
+				}
+			case state.PendingRollbackRestoration:
+				retries = append(retries, operation)
+			case state.PendingRollbackProgress:
 				progress(operation)
+			}
+		}
+		if !waitingForDeadline {
+			for _, operation := range retries {
+				restore(operation)
 			}
 		}
 	}

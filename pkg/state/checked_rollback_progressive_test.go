@@ -28,21 +28,25 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	// operation arrived after the scan started and belongs to the next scan.
 	if _, err := pool.Exec(ctx, `
 		WITH pending AS (
-		  SELECT gen_random_uuid() AS id, 'work-' || n || '-' || restore AS scope, n, restore
-		  FROM generate_series(0, $4::int + 1) n CROSS JOIN (VALUES (true), (false)) lanes(restore)
+		  SELECT gen_random_uuid() AS id, 'work-' || n || '-' || queue AS scope, n, queue
+		  FROM generate_series(0, $4::int + 1) n
+		  CROSS JOIN (VALUES ('progress'), ('restoration'), ('deadline_restoration')) lanes(queue)
 		)
 		INSERT INTO deployment_rollback_operations
 		  (id, app_id, scope, target_deployment_id, current_deployment_id, status, receipt, updated_at)
 		SELECT id, $1::uuid, scope, $2::uuid, $3::uuid, 'blocked',
 		  jsonb_build_object('id', id, 'app_id', $1::uuid, 'scope', scope, 'target_deployment_id', $2::uuid,
-		    'current_deployment_id', $3::uuid, 'status', 'blocked', 'progressive', restore, 'stages',
-		    CASE WHEN restore THEN '[{"traffic_percent":10}]'::jsonb ELSE '[]'::jsonb END),
-		  CASE WHEN restore THEN $5::timestamptz - interval '1 second'
+		    'current_deployment_id', $3::uuid, 'status', 'blocked', 'progressive', queue <> 'progress', 'stages',
+		    CASE WHEN queue = 'progress' THEN '[]'::jsonb ELSE '[{"traffic_percent":10}]'::jsonb END,
+		    'code', CASE WHEN queue = 'deadline_restoration' THEN (ARRAY['rollback_cutover_expired',
+		      'rollback_stage_gateway_timeout', 'rollback_stage_regression_timeout', 'rollback_stage_timeout'])[1 + n % 4] ELSE '' END),
+		  CASE WHEN queue = 'deadline_restoration' THEN $5::timestamptz - interval '2 seconds'
+		    WHEN queue = 'restoration' THEN $5::timestamptz - interval '1 second'
 		    WHEN n <= $4 THEN $5::timestamptz ELSE $5::timestamptz + interval '1 second' END
 		FROM pending`, app.ID, target.ID, current.ID, api.ServiceBindingCheckBatchSize, stamp); err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, false)
+	page, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, state.PendingRollbackProgress)
 	if err != nil || len(page) != api.ServiceBindingCheckBatchSize {
 		t.Fatalf("first page returned %d rows: %v", len(page), err)
 	}
@@ -50,22 +54,36 @@ func TestPendingCheckedRollbackPageUsesQueueOrderAndScanBoundary(t *testing.T) {
 	if !last.UpdatedAt.Equal(stamp) || last.ID == "" {
 		t.Fatalf("cursor did not use the database queue key: %+v", last)
 	}
-	tail, err := s.ListPendingCheckedRollbackPage(ctx, last, stamp, false)
+	tail, err := s.ListPendingCheckedRollbackPage(ctx, last, stamp, state.PendingRollbackProgress)
 	if err != nil || len(tail) != 1 || tail[0].Cursor.ID <= last.ID {
 		t.Fatalf("second page did not continue through the tied timestamp: %+v %v", tail, err)
 	}
-	next, err := s.ListPendingCheckedRollbackPage(ctx, tail[0].Cursor, stamp.Add(time.Second), false)
+	next, err := s.ListPendingCheckedRollbackPage(ctx, tail[0].Cursor, stamp.Add(time.Second), state.PendingRollbackProgress)
 	if err != nil || len(next) != 1 || !next[0].Cursor.UpdatedAt.After(stamp) {
 		t.Fatalf("the following scan cannot see the new row: %+v %v", next, err)
 	}
-	restores, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, true)
+	restores, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, state.PendingRollbackRestoration)
 	if err != nil || len(restores) != api.ServiceBindingCheckBatchSize {
 		t.Fatalf("restore page returned %d rows: %v", len(restores), err)
 	}
 	for _, row := range restores {
-		if row.Operation.ActiveRollbackStage() == nil || !row.Cursor.UpdatedAt.Before(stamp) {
-			t.Fatalf("restoration scan selected progress work: %+v", row)
+		if row.Operation.ActiveRollbackStage() == nil || state.RollbackDeadlineStop(row.Operation.Code) || !row.Cursor.UpdatedAt.Before(stamp) {
+			t.Fatalf("restoration scan selected a row from another queue: %+v", row)
 		}
+	}
+	deadlines, err := s.ListPendingCheckedRollbackPage(ctx, state.PendingCheckedRollbackCursor{}, stamp, state.PendingRollbackDeadlineRestoration)
+	if err != nil || len(deadlines) != api.ServiceBindingCheckBatchSize {
+		t.Fatalf("deadline restoration page returned %d rows: %v", len(deadlines), err)
+	}
+	codes := make(map[string]bool)
+	for _, row := range deadlines {
+		if row.Operation.ActiveRollbackStage() == nil || !state.RollbackDeadlineStop(row.Operation.Code) {
+			t.Fatalf("deadline restoration scan selected a row from another queue: %+v", row)
+		}
+		codes[row.Operation.Code] = true
+	}
+	if len(codes) != 4 {
+		t.Fatalf("wrong deadline restoration codes: %v", codes)
 	}
 }
 
@@ -90,12 +108,13 @@ func TestStopExpiredCheckedRollbackStages(t *testing.T) {
 		return api.RollbackOperation{Status: "ready", Progressive: true,
 			Stages: []api.RollbackStage{{TrafficPercent: 50, Traffic: api.RollbackLiveTraffic{Deadline: deadline}}}}
 	}
-	expect := func(id, status, code string) {
+	expect := func(id, status, code string) api.RollbackOperation {
 		t.Helper()
 		op, err := s.GetCheckedRollback(ctx, acct.ID, app.ID, id)
 		if err != nil || op.Status != status || op.Code != code || op.Restoration != nil {
 			t.Fatalf("rollback %s: got %s/%s, want %s/%s, restoration=%v, err=%v", id, op.Status, op.Code, status, code, op.Restoration, err)
 		}
+		return op
 	}
 
 	olderUpdate := now.Add(-2 * time.Hour)
@@ -136,7 +155,10 @@ func TestStopExpiredCheckedRollbackStages(t *testing.T) {
 	for _, id := range due {
 		expect(id, "blocked", "rollback_stage_gateway_timeout")
 	}
-	expect(cutover, "blocked", api.CodeRollbackCutoverExpired)
+	stoppedAt := expect(cutover, "blocked", api.CodeRollbackCutoverExpired).StoppedAt
+	if stoppedAt == nil || stoppedAt.Before(now) || stoppedAt.After(time.Now()) {
+		t.Fatalf("cutover expiry omitted its stop timestamp: %v", stoppedAt)
+	}
 	expect(blocked, "blocked", state.CodeRollbackStageHealthFailed)
 	for _, id := range []string{locked, later, future, noSplit} {
 		expect(id, "ready", "")
@@ -150,6 +172,9 @@ func TestStopExpiredCheckedRollbackStages(t *testing.T) {
 	}
 	for _, id := range []string{locked, later} {
 		expect(id, "blocked", "rollback_stage_gateway_timeout")
+	}
+	if again := expect(cutover, "blocked", api.CodeRollbackCutoverExpired).StoppedAt; again == nil || !again.Equal(*stoppedAt) {
+		t.Fatalf("expiry scan moved the recorded stop time: %v", again)
 	}
 }
 
@@ -176,7 +201,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "late_recovery_deadline", "expiry_scan", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "health_pending", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "late_stage_failure", "late_recovery_deadline", "expiry_scan", "expiry_cutover_scan", "expiry_cutover_latch", "expiry_cutover_legacy", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -536,6 +561,36 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 					t.Fatal(err)
 				}
 				stop("rollback_stage_timeout")
+				return
+			case "expiry_cutover_scan", "expiry_cutover_latch", "expiry_cutover_legacy":
+				expiredAt := time.Now().UTC()
+				exec("UPDATE deployment_rollback_operations SET receipt=jsonb_set(receipt, '{cutover_deadline}', to_jsonb($2::timestamptz)) WHERE id=$1", op.ID, expiredAt.Add(-time.Second))
+				if scenario == "expiry_cutover_latch" {
+					if err := state.DeferRollbackStageRestore(ctx, s, read(), api.CodeRollbackCutoverExpired, nil); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := s.StopExpiredCheckedRollbackStages(ctx); err != nil {
+					t.Fatal(err)
+				}
+				held := read()
+				if held.Status != "blocked" || held.Code != api.CodeRollbackCutoverExpired ||
+					held.StoppedAt == nil || held.StoppedAt.Before(expiredAt) || held.Restoration != nil {
+					t.Fatalf("expiry did not record its stop before restoration: %+v", held)
+				}
+				stoppedAt := *held.StoppedAt
+				if scenario == "expiry_cutover_legacy" {
+					exec("UPDATE deployment_rollback_operations SET receipt=receipt-'stopped_at' WHERE id=$1", op.ID)
+					held = read()
+					stoppedAt = held.UpdatedAt
+				}
+				weights(10)
+				if err := s.UpdateCheckedRollback(ctx, held, "failed", held.Code, held.Blockers); err != nil {
+					t.Fatal(err)
+				}
+				stop(api.CodeRollbackCutoverExpired)
+				if final := read(); final.StoppedAt == nil || !final.StoppedAt.Equal(stoppedAt) {
+					t.Fatalf("restoration lost the recorded stop time: got %v, want %v", final.StoppedAt, stoppedAt)
+				}
 				return
 			case "late_recovery_deadline":
 				before := read()

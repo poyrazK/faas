@@ -242,10 +242,10 @@ type pagedStagedRollbackStore struct {
 	rows []state.PendingCheckedRollback
 }
 
-func (s *pagedStagedRollbackStore) ListPendingCheckedRollbackPage(_ context.Context, after state.PendingCheckedRollbackCursor, through time.Time, restore bool) ([]state.PendingCheckedRollback, error) {
+func (s *pagedStagedRollbackStore) ListPendingCheckedRollbackPage(_ context.Context, after state.PendingCheckedRollbackCursor, through time.Time, queue state.PendingCheckedRollbackQueue) ([]state.PendingCheckedRollback, error) {
 	var batch []state.PendingCheckedRollback
 	for _, row := range s.rows {
-		if checkedRollbackNeedsRestore(row.Operation) != restore || !row.Cursor.UpdatedAt.After(after.UpdatedAt) || row.Cursor.UpdatedAt.After(through) {
+		if checkedRollbackQueue(row.Operation) != queue || !row.Cursor.UpdatedAt.After(after.UpdatedAt) || row.Cursor.UpdatedAt.After(through) {
 			continue
 		}
 		batch = append(batch, row)
@@ -427,5 +427,74 @@ func TestCheckedRollbackExpiryBypassesProbeBacklog(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("saturated probes hid the expired split")
+	}
+}
+
+func TestCheckedRollbackDeadlineRestorationBypassesOlderRetries(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	current := deploy()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	defer cancel()
+
+	restored := make(chan api.RollbackOperation, 1)
+	release := make(chan struct{})
+	store := &expiringPagedRollbackStore{pagedStagedRollbackStore: &pagedStagedRollbackStore{
+		stagedRollbackStore: &stagedRollbackStore{
+			appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+			restore: func(work context.Context, op api.RollbackOperation) error {
+				if op.ID == "expired" {
+					restored <- op
+					return nil
+				}
+				select {
+				case <-release:
+				case <-work.Done():
+				}
+				return context.DeadlineExceeded
+			},
+		},
+	}}
+	e.s.store = store
+	start := time.Now().Add(-time.Minute)
+	for i := range 3 * api.ServiceBindingCheckBatchSize {
+		id := strconv.Itoa(i)
+		op := api.RollbackOperation{ID: id, AppID: app.ID, CurrentDeploymentID: current.ID,
+			Status: "blocked", Code: state.CodeRollbackStageHealthFailed, Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 10}}}
+		store.rows = append(store.rows, state.PendingCheckedRollback{Operation: op,
+			Cursor: state.PendingCheckedRollbackCursor{ID: id, UpdatedAt: start.Add(time.Duration(i) * time.Millisecond)}})
+	}
+	store.stopExpired = func() {}
+	err := e.s.sweepCheckedRollbacks(ctx, workers)
+	close(release)
+	workers.wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if workers.recovery.through.IsZero() {
+		t.Fatal("fixture did not leave work waiting in the older restoration scan")
+	}
+
+	release = make(chan struct{})
+	defer close(release)
+	store.stopExpired = func() {
+		op := api.RollbackOperation{ID: "expired", AppID: app.ID, CurrentDeploymentID: current.ID,
+			Status: "blocked", Code: api.CodeRollbackCutoverExpired, Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 50}}}
+		store.rows = append(store.rows, state.PendingCheckedRollback{Operation: op,
+			Cursor: state.PendingCheckedRollbackCursor{ID: op.ID, UpdatedAt: time.Now()}})
+	}
+	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case op := <-restored:
+		if op.Status != "failed" || op.Code != api.CodeRollbackCutoverExpired {
+			t.Fatalf("unexpected deadline restoration: %+v", op)
+		}
+	case <-ctx.Done():
+		t.Fatal("older restoration retries took every available slot")
 	}
 }

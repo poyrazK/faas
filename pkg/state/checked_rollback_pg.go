@@ -54,7 +54,7 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 	}
 	return out, nil
 }
-func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, restore bool) ([]PendingCheckedRollback, error) {
+func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time, queue PendingCheckedRollbackQueue) ([]PendingCheckedRollback, error) {
 	type pendingRow struct {
 		Receipt   []byte
 		UpdatedAt time.Time
@@ -66,11 +66,13 @@ func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after Pend
 		WHERE status NOT IN ('complete', 'failed')
 		  AND (NULLIF($2::text, '') IS NULL OR (updated_at, id) > ($1, NULLIF($2::text, '')::uuid))
 		  AND updated_at <= $3
-		  AND COALESCE(status = 'blocked'
-		    AND receipt->'progressive' = 'true'::jsonb
-		    AND receipt->'stages'->-1 IS NOT NULL, false) = $4
+		  AND CASE
+		    WHEN status = 'blocked' AND receipt->'progressive' = 'true'::jsonb AND receipt->'stages'->-1 IS NOT NULL
+		      THEN CASE WHEN receipt->>'code' = ANY($5::text[]) THEN 'deadline_restoration' ELSE 'restoration' END
+		    ELSE 'progress'
+		  END = $4
 		ORDER BY updated_at, id
-		LIMIT $5`, after.UpdatedAt, after.ID, through, restore, api.ServiceBindingCheckBatchSize)
+		LIMIT $6`, after.UpdatedAt, after.ID, through, queue, rollbackDeadlineStopCodes, api.ServiceBindingCheckBatchSize)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +135,9 @@ func (s *PgStore) StopExpiredCheckedRollbackStages(ctx context.Context) error {
 			continue
 		}
 		code := api.CodeRollbackCutoverExpired
-		if !r.CutoverExpired(now) {
+		if r.CutoverExpired(now) {
+			r.StoppedAt = &now
+		} else {
 			if err := refreshRollbackRouting(ctx, tx, &r); err != nil {
 				return err
 			}
@@ -752,9 +756,6 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		if cancel.deferRestore || latchOnly {
 			if !cancelling && !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
 				return ErrCheckedRollbackChanged
-			}
-			if r.CancelledBy == "" {
-				r.StoppedAt = nil
 			}
 			r = blockedRollback(r, "blocked", code, blockers)
 			if err = saveCheckedRollback(ctx, tx, r); err != nil {
