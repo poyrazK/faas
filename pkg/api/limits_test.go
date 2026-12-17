@@ -375,11 +375,9 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			LogArchiveEnabled: true, LogArchiveRetentionDaysMax: 1, LogBytesPerInstanceHour: 16 << 20,
 			// ADR-096: Free = 1 day retention, 50 fingerprints, 25 request rows.
 			AppErrorsRetentionDays: 1, AppErrorsMaxFingerprintsPerApp: 50, AppErrorsMaxRequestRowsPerFingerprint: 25,
-			// ADR-120 / issue #975 item #5: consumer keys — Free gated
-			// to 0 (the abuse-floor tier cannot host multi-tenant
-			// consumer surfaces — mirrors CronLimitPerApp/OrgMembersMax
-			// 0/0 posture). Handler returns 402 CodeConsumerKeysNotAllowed.
-			ConsumerKeysPerApp: 0, ConsumerKeysPerAccount: 0,
+			// ADR-20261210122852 am. 3: Free registers flag customers
+			// within 10/10 consumer keys; API products stay closed.
+			ConsumerKeysPerApp: 10, ConsumerKeysPerAccount: 10, APIProductsAllowed: false, APIConsumersPerAccount: 50,
 			// ADR-122 / issue #975 item #1: endpoint discovery — Free
 			// is gated to 0/0/0 (same fail-closed posture as consumer keys).
 			// apid GET / PATCH return 402 CodePlanOpenAPIDocsNotAllowed.
@@ -550,7 +548,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// is the same one-app-many-keys demand that Pro addresses
 			// at higher concurrency). Account ceiling is the abuse
 			// floor; Hobby's typical 5-app footprint stays well under.
-			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 250,
+			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 250, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Hobby is the entry paid
 			// tier — 1/dep, 100/acct, 128 KiB/doc.
 			OpenAPIDocsPerDeployment: 1, OpenAPIDocMaxBytes: 131072, OpenAPIDocsPerAccount: 100, OpenAPIImportsPerAccount: 1000,
@@ -715,7 +713,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// (the per-app ceiling × DeployedApps fits inside the per-
 			// account envelope, so neither side trips first on the
 			// typical Pro customer).
-			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 2500,
+			ConsumerKeysPerApp: 100, ConsumerKeysPerAccount: 2500, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Pro keeps 1/dep
 			// (PK constraint), 1000/acct (10× Hobby).
 			OpenAPIDocsPerDeployment: 1, OpenAPIDocMaxBytes: 131072, OpenAPIDocsPerAccount: 1000, OpenAPIImportsPerAccount: 10000,
@@ -883,7 +881,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			// is the abuse-floor — the typical Scale customer
 			// (multi-tenant SaaS broker) uses 25-30% of the budget per
 			// app, well under 100/app and 25000/acct envelopes.
-			ConsumerKeysPerApp: 1000, ConsumerKeysPerAccount: 25000,
+			ConsumerKeysPerApp: 1000, ConsumerKeysPerAccount: 25000, APIProductsAllowed: true,
 			// ADR-122 / issue #975 item #1: Scale keeps 1/dep,
 			// 10000/acct (10× Pro). Byte cap stays at 128 KiB
 			// (global cap is the binding constraint).
@@ -3234,7 +3232,7 @@ func TestPlanConsumerKeysLimits(t *testing.T) {
 		wantPerApp  int
 		wantPerAcct int
 	}{
-		{PlanFree, 0, 0},
+		{PlanFree, 10, 10},
 		{PlanHobby, 100, 250},
 		{PlanPro, 100, 2500},
 		{PlanScale, 1000, 25000},
@@ -3246,6 +3244,10 @@ func TestPlanConsumerKeysLimits(t *testing.T) {
 		}
 		if got := c.plan.ConsumerKeysPerAccount(); got != c.wantPerAcct {
 			t.Errorf("%s.ConsumerKeysPerAccount() = %d, want %d", c.plan, got, c.wantPerAcct)
+		}
+		wantProducts := c.plan == PlanHobby || c.plan == PlanPro || c.plan == PlanScale
+		if got := c.plan.APIProductsAllowed(); got != wantProducts {
+			t.Errorf("%s.APIProductsAllowed() = %t, want %t", c.plan, got, wantProducts)
 		}
 	}
 }

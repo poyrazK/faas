@@ -18,6 +18,8 @@ container or CI, put a scoped key in Claude Code's environment as
 `GREGALE_TOKEN` instead; see
 [Give the agent its own key](agents.md#give-the-agent-its-own-key).
 
+Moving a static frontend first? [Try a Cloudflare Workers site on a Gregale URL](https://gregale.dev/docs/migrate-cloudflare-workers-static-site) before changing DNS.
+
 ## Tell Claude Code how the project deploys
 
 Projects made with `gregale init` include an `AGENTS.md` with Gregale's
