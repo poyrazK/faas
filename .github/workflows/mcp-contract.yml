@@ -149,9 +149,8 @@ jobs:
   management-client:
     if: ${{ !(github.event.action == 'labeled' && github.event.label.name != 'run-mcp-contract') }}
     runs-on: ubuntu-latest
-    # Its contract and build steps took 891-1043 s through 11-24 and 1203-1215 s
-    # on the 11-24/25 nightlies, which cancelled the last (real Codex) step.
-    timeout-minutes: 30
+    # Allow for a cold build, the race-enabled suite and the real Codex checks.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Restoring main's Go cache can fill the hosted runner before tests
@@ -191,7 +190,7 @@ jobs:
       - name: Management MCP contracts and agent evaluations
         id: management-contracts
         run: >-
-          go test -race -p=1 -count=1 ./pkg/mcpmanagement
+          go test -race -p=1 -count=1 -timeout=20m ./pkg/mcpmanagement
           -args -gregale-eval-report "$RUNNER_TEMP/management-mcp-agent-evals.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() && steps.management-contracts.outcome != 'skipped' }}

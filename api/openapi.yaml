@@ -43730,11 +43730,11 @@ paths:
         - name: before
           in: query
           schema: { type: string, maxLength: 256 }
-          description: Opaque next_cursor or a legacy RFC3339Nano timestamp.
+          description: Pass next_cursor from the previous account page to include tied deployments, or a legacy RFC3339Nano timestamp to exclude ties.
         - name: snapshot
           in: query
           schema: { type: string, maxLength: 4096 }
-          description: Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
+          description: Send start on the first account page, then reuse its snapshot to exclude later inserts. App visibility is checked on every page.
       responses:
         '200':
           description: A paginated list of deployments.

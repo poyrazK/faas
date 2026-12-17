@@ -2881,11 +2881,11 @@ export class DeploymentsService {
      */
     limit?: number,
     /**
-     * Opaque next_cursor or a legacy RFC3339Nano timestamp.
+     * Pass next_cursor from the previous account page to include tied deployments, or a legacy RFC3339Nano timestamp to exclude ties.
      */
     before?: string,
     /**
-     * Send start to exclude later inserts, then echo the returned snapshot on this endpoint with each next_cursor.
+     * Send start on the first account page, then reuse its snapshot to exclude later inserts. App visibility is checked on every page.
      */
     snapshot?: string,
   }): CancelablePromise<DeploymentListResponse> {
