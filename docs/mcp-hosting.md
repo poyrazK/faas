@@ -7,6 +7,9 @@ when nobody calls it, and checks every new version before it takes traffic.
 
 MCP hosting is available on the Hobby, Pro and Scale plans.
 
+New to MCP? [What is an MCP server?](https://gregale.dev/articles/what-is-an-mcp-server) explains
+the protocol, local and remote servers, and the 2026-07-28 specification.
+
 To let an agent manage your Gregale account instead, see
 [Use Gregale from coding agents](agents.md).
 
