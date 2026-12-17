@@ -27,14 +27,21 @@ WHERE i.app_id=sqlc.arg(app_id)::uuid AND i.source='queue' AND i.environment_id 
 -- name: QueueLeaseCandidates :many
 -- The binding's own messages and legacy messages under its name, each read in
 -- due order from its own index (invocations_queue_lease_binding_idx and
--- _name_idx), so a lease reads about candidate_limit rows whatever the
--- backlog, its own or another app's (ADR-20261022105723 amendment
--- 2026-10-24). The due bound uses statement_timestamp(): it is stable, so it
+-- _name_idx). Hosted claims advance both scans past the last candidate
+-- examined when the exact wire size rules out an entire page. Only hosted
+-- callers need the payload for that check. The due bound uses
+-- statement_timestamp(): it is stable, so it
 -- bounds the index range, where volatile clock_timestamp() left only a filter
 -- and the planner walked the global due index instead.
-SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit FROM (
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit FROM production_invocation_work w
+SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit,
+       c.due_at, c.created_at, c.hosted_payload FROM (
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
+            CASE WHEN sqlc.arg(hosted)::bool THEN w.payload END::jsonb AS hosted_payload
+     FROM production_invocation_work w
      WHERE w.app_id=sqlc.arg(app_id)::uuid AND w.source='queue' AND w.state='pending'
+         AND (w.due_at,w.created_at,w.id) >
+             (coalesce(sqlc.narg(after_due)::timestamptz,'-infinity'::timestamptz),
+              sqlc.narg(after_created)::timestamptz,sqlc.narg(after_id)::uuid)
          AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
          AND NOT w.quota_reserved
          -- A work-policy row is a candidate only as its lane's head
@@ -58,8 +65,13 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
              WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
     UNION ALL
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit FROM production_invocation_work w
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
+            CASE WHEN sqlc.arg(hosted)::bool THEN w.payload END::jsonb AS hosted_payload
+     FROM production_invocation_work w
      WHERE w.app_id=sqlc.arg(app_id)::uuid AND w.source='queue' AND w.state='pending'
+         AND (w.due_at,w.created_at,w.id) >
+             (coalesce(sqlc.narg(after_due)::timestamptz,'-infinity'::timestamptz),
+              sqlc.narg(after_created)::timestamptz,sqlc.narg(after_id)::uuid)
          AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
          AND w.work_policy_name IS NULL AND NOT w.quota_reserved
          AND w.queue_binding_id IS NULL AND w.queue_name=sqlc.arg(queue_name)::text
@@ -461,7 +473,7 @@ SELECT w.message_id,w.position_index,w.result_data,w.artifact_ids,w.finished_at,
  WHERE c.account_id=sqlc.arg(account_id)::uuid AND c.app_id=sqlc.arg(app_id)::uuid
  AND c.org_id IS NOT DISTINCT FROM sqlc.narg(org_id)::uuid AND c.binding_id=sqlc.arg(binding_id)::uuid
  AND c.endpoint_id=sqlc.arg(endpoint_id)::uuid AND c.thread_id=sqlc.arg(thread_id)::text
- AND c.queue_name=sqlc.arg(queue_name)::text AND c.operation='enqueue'
+ AND c.operation='enqueue'
  AND (NOT sqlc.arg(require_live)::bool OR (c.created_at+interval '48 hours'>statement_timestamp()
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations v WHERE v.endpoint_id=c.endpoint_id
    AND v.thread_id=c.thread_id AND v.revoked_at>=c.issued_at)))

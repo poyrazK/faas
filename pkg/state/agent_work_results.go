@@ -177,7 +177,7 @@ func finishAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sql
 
 func workSelector(in AgentQueueRequest, r sqlc.AgentQueueRouteRow) (sqlc.AgentWorkRowsParams, error) {
 	p := sqlc.AgentWorkRowsParams{AccountID: mustPgUUID(in.AccountID), AppID: r.AppID, OrgID: r.OrgID,
-		BindingID: r.BindingID, QueueName: in.Queue, EndpointID: mustPgUUID(in.EndpointID), ThreadID: in.ThreadID}
+		BindingID: r.BindingID, EndpointID: mustPgUUID(in.EndpointID), ThreadID: in.ThreadID}
 	if (in.BatchID == "") == (len(in.MessageIDs) == 0) || in.After < 0 || in.After > api.AgentWorkBatchSize {
 		return p, ErrInvalidArgument
 	}

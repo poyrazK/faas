@@ -226,6 +226,12 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 		return false, nil
 	}
 	text := queueToolError(err)
+	// Only the resume path replays the stored request. If that name now
+	// resolves to a different binding, finish the old waiter through the
+	// guarded inbox append. Client-side call conflicts still return 409.
+	if errors.Is(err, state.ErrAgentQueueCall) {
+		text = "The original queue is no longer available under this name."
+	}
 	if err != nil && text == "" {
 		return false, err
 	}
