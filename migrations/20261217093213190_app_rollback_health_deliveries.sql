@@ -4,7 +4,7 @@
 -- Delivery can outlive the receipt worker or a subsequent recheck. The
 -- consumer validates the target again. Enqueuing under a receipt lock must
 -- not take an owning app or deployment lock through foreign keys.
-CREATE TABLE app_rollback_health_deliveries (
+CREATE TABLE IF NOT EXISTS app_rollback_health_deliveries (
     id uuid PRIMARY KEY,
     account_id uuid NOT NULL,
     app_id uuid NOT NULL,
@@ -15,7 +15,7 @@ CREATE TABLE app_rollback_health_deliveries (
     available_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX app_rollback_health_deliveries_due_idx ON app_rollback_health_deliveries (available_at, id);
+CREATE INDEX IF NOT EXISTS app_rollback_health_deliveries_due_idx ON app_rollback_health_deliveries (available_at, id);
 
 -- +goose Down
-DROP TABLE app_rollback_health_deliveries;
+DROP TABLE IF EXISTS app_rollback_health_deliveries;

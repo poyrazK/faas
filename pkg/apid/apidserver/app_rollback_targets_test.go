@@ -84,7 +84,11 @@ func TestAppRollbackTargetsAndLastHealthy(t *testing.T) {
 func TestDatabaseSwitchProofRequiresAttributedFailure(t *testing.T) {
 	e, app, target, current := promotionFixture(t)
 	ctx := t.Context()
-	start := time.Now().UTC().Truncate(time.Microsecond)
+	finished := time.Now().UTC().Truncate(time.Microsecond)
+	start := finished.Add(-time.Second)
+	if _, err := e.store.SafedeployStampRollout(ctx, target.ID, "complete", nil, &start, nil, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.store.RecordAppRollbackHealth(ctx, app.AccountID, app.ID, target.ID, "promotion", true, start); err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +104,6 @@ func TestDatabaseSwitchProofRequiresAttributedFailure(t *testing.T) {
 	if initial.LastHealthyDeploymentID != target.ID || initial.Targets[0].AutomaticUntil == nil {
 		t.Fatalf("missing original hold: %+v", initial)
 	}
-	finished := time.Now().UTC().Truncate(time.Microsecond)
 	failure := api.DatabaseSwitchProbe{
 		Path: "/ready", Status: api.PromotionServingFailed, HTTPStatus: 503,
 		ObservedDeploymentID: uuid.MustParse(target.ID).String(), CheckedAt: finished.Add(-time.Microsecond),
