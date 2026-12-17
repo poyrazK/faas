@@ -158,19 +158,27 @@ func (h *HostedMCP) saveProposal(ctx context.Context, key mcpdb.ReplayParams, p 
 	return row, err
 }
 
-func (h *HostedMCP) replay(ctx context.Context, row mcpdb.AgentMcpAction, t agentmcp.Thread, hash string) (actionReceipt, error) {
+func (h *HostedMCP) proposalForThread(ctx context.Context, row mcpdb.AgentMcpAction, t agentmcp.Thread, hash string) (proposal, error) {
 	p, err := h.decode(ctx, row)
 	if err != nil || p.Thread.Endpoint != t.Endpoint || p.Thread.ThreadID != t.ThreadID || p.Thread.Account != t.Account {
-		return actionReceipt{}, state.ErrNotFound
+		return proposal{}, state.ErrNotFound
 	}
 	if hash != "" && p.CallDigest != hash {
-		return actionReceipt{}, state.ErrConflict
+		return proposal{}, state.ErrConflict
 	}
 	// A renewed callback can read a receipt only while the original thread
 	// remains live. It cannot extend the proposal's approval window.
 	p.Thread.ExpiresAt = t.ExpiresAt
 	if !h.live(ctx, p.Thread) {
-		return actionReceipt{}, state.ErrNotFound
+		return proposal{}, state.ErrNotFound
+	}
+	return p, nil
+}
+
+func (h *HostedMCP) replay(ctx context.Context, row mcpdb.AgentMcpAction, t agentmcp.Thread) (actionReceipt, error) {
+	p, err := h.proposalForThread(ctx, row, t, "")
+	if err != nil {
+		return actionReceipt{}, err
 	}
 	out := actionReceipt{ID: p.ID, Status: actionStatus(row), Digest: row.RequestSha256, ExpiresAt: p.ExpiresAt}
 	if out.Status == "pending" {
@@ -207,7 +215,7 @@ func (h *HostedMCP) receipt(ctx context.Context, t agentmcp.Thread, id string) (
 	if err != nil {
 		return nil, state.ErrNotFound
 	}
-	return h.replay(ctx, row, t, "")
+	return h.replay(ctx, row, t)
 }
 
 func (h *HostedMCP) audit(ctx context.Context, row mcpdb.AgentMcpAction, event string) {

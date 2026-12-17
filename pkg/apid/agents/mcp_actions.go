@@ -105,6 +105,9 @@ func (h *Handler) mcpAction(ctx context.Context, g CallbackToken, inv rapInvocat
 	if _, p := toolResultPost(g, inv, string(raw)); p != nil {
 		return h.answerTool(ctx, g, inv, "MCP response exceeds the inbox limit.")
 	}
+	if req.Operation == agentmcp.Status || req.Operation == agentmcp.ListActions {
+		ctx = privateInbox(ctx, g)
+	}
 	return h.answerTool(ctx, g, inv, string(raw))
 }
 

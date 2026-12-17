@@ -50,6 +50,8 @@ statement timeout and its existing provider limits. Reading a sleeping
 database can wake it. The tool drops whole trailing rows if needed to fit
 the inbox. Narrow the projection if `columns_too_large` is returned.
 The audit records a digest and counts. It excludes SQL text and rows.
+The agent runtime retrieves query results through a
+[private inbox reference](agent-tool-operations.md#deliver-private-inbox-messages).
 
 ## Export a query to CSV
 

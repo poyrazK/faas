@@ -2,6 +2,7 @@ package agents_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -357,5 +360,64 @@ func TestDeferredReplyAllowsOnlyOriginalSleep(t *testing.T) {
 	}
 	if _, err := pg.PublishManagedRealtimeSchedule(ctx, rows[0]); err != nil {
 		t.Fatalf("wake: %v", err)
+	}
+}
+
+func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
+	f := newEventFixture(t, "")
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.Inbox = pg
+	f.h.Observations = &agents.Observations{Store: pg, PostgresEnabled: true}
+	caller := keyCaller(callbackAccount)
+	caller.Observe = func(context.Context, state.App, string) bool { return true }
+	const secret = "sensitive-hosted-result"
+	const databaseID = "orders-db"
+	caller.Postgres = &agents.PostgresAccess{
+		Bindings: func(context.Context, state.App) ([]agents.PostgresBinding, error) {
+			return []agents.PostgresBinding{{ID: databaseID, BindingID: uuid.NameSpaceOID.String()}}, nil
+		},
+		Query: func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+			value := secret
+			return api.ManagedPostgresQueryResponse{DatabaseID: databaseID,
+				Columns: []api.ManagedPostgresQueryColumn{{Name: "value"}}, Rows: [][]*string{{&value}}, RowCount: 1}, nil
+		},
+	}
+	f.h.InvokeMCP = func(context.Context, agentmcp.Thread, agentmcp.Request) (any, error) {
+		return map[string]string{"result": secret}, nil
+	}
+	const thread = "private-results"
+	token, code := f.issueAs(t, caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+	if code != 201 {
+		t.Fatal("issue callback", code)
+	}
+	for _, tt := range []struct {
+		operation string
+		args      map[string]string
+	}{
+		{"gregale_query_postgres", map[string]string{"database_id": databaseID, "sql": "select value"}},
+		{agentmcp.Status, map[string]string{"action_id": uuid.NewString()}},
+	} {
+		inv := invocation(token, thread, tt.operation, tt.args)
+		inv["operation"] = tt.operation
+		if code := f.invokeAs(t, inv, &caller); code != 200 {
+			t.Fatal(tt.operation, code)
+		}
+	}
+	history, err := pg.ReadManagedRealtimeChannelHistory(t.Context(), eventEndpoint, api.AgentInboxChannel, 0, 10)
+	if err != nil || len(history.Messages) != 2 {
+		t.Fatal("read receipts", err)
+	}
+	for _, msg := range history.Messages {
+		var ref map[string]string
+		if err := json.Unmarshal(msg.Data, &ref); err != nil || len(ref) != 1 || ref["gregale_inbox_payload"] == "" {
+			t.Fatal("results must be sealed before entering realtime history", err)
+		}
+		payload, err := pg.AgentInboxPayload(t.Context(), state.AgentInboxAddress{
+			AccountID: callbackAccount, AppID: eventApp, EndpointID: eventEndpoint, ThreadID: thread,
+			MessageID: msg.Metadata["message_id"], Kind: api.AgentCallbackKindToolResult,
+		}, ref["gregale_inbox_payload"])
+		if err != nil || !bytes.Contains(payload.Data, []byte(secret)) {
+			t.Fatal("private payload failed to resolve", err)
+		}
 	}
 }

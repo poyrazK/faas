@@ -11,33 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activateHostedApprovalWatch = `-- name: ActivateHostedApprovalWatch :execrows
-UPDATE hosted_agent_approval_threads AS t
-   SET watch_due_at = coalesce(t.watch_due_at, $1::timestamptz)
- WHERE t.scope_sha256 = $2::bytea AND t.approval_id = $3::uuid
-   AND t.watch_call_id = $4::text
-`
-
-type ActivateHostedApprovalWatchParams struct {
-	NowAt       pgtype.Timestamptz
-	ScopeSha256 []byte
-	ApprovalID  pgtype.UUID
-	CallID      string
-}
-
-func (q *Queries) ActivateHostedApprovalWatch(ctx context.Context, db DBTX, arg ActivateHostedApprovalWatchParams) (int64, error) {
-	result, err := db.Exec(ctx, activateHostedApprovalWatch,
-		arg.NowAt,
-		arg.ScopeSha256,
-		arg.ApprovalID,
-		arg.CallID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const claimHostedApprovalWatches = `-- name: ClaimHostedApprovalWatches :many
 WITH due AS (
     SELECT t.approval_id
@@ -222,38 +195,30 @@ func (q *Queries) ListHostedApprovalInbox(ctx context.Context, db DBTX, arg List
 	return items, nil
 }
 
-const releaseHostedApprovalWatch = `-- name: ReleaseHostedApprovalWatch :exec
-UPDATE hosted_agent_approval_threads AS t SET watch_call_id = NULL
- WHERE t.scope_sha256 = $1::bytea AND t.approval_id = $2::uuid
-   AND t.watch_call_id = $3::text AND t.watch_due_at IS NULL
-`
-
-type ReleaseHostedApprovalWatchParams struct {
-	ScopeSha256 []byte
-	ApprovalID  pgtype.UUID
-	CallID      string
-}
-
-func (q *Queries) ReleaseHostedApprovalWatch(ctx context.Context, db DBTX, arg ReleaseHostedApprovalWatchParams) error {
-	_, err := db.Exec(ctx, releaseHostedApprovalWatch, arg.ScopeSha256, arg.ApprovalID, arg.CallID)
-	return err
-}
-
-const reserveHostedApprovalWatch = `-- name: ReserveHostedApprovalWatch :one
+const registerHostedApprovalWatch = `-- name: RegisterHostedApprovalWatch :one
 UPDATE hosted_agent_approval_threads AS t
-   SET watch_call_id = coalesce(t.watch_call_id, $1::text)
- WHERE t.scope_sha256 = $2::bytea AND t.approval_id = $3::uuid
+   SET watch_call_id = CASE WHEN t.watch_due_at IS NULL THEN $1::text ELSE t.watch_call_id END,
+       watch_due_at = coalesce(t.watch_due_at, $2::timestamptz)
+ WHERE t.scope_sha256 = $3::bytea AND t.approval_id = $4::uuid
 RETURNING coalesce(t.watch_call_id, '')::text AS call_id
 `
 
-type ReserveHostedApprovalWatchParams struct {
+type RegisterHostedApprovalWatchParams struct {
 	CallID      string
+	NowAt       pgtype.Timestamptz
 	ScopeSha256 []byte
 	ApprovalID  pgtype.UUID
 }
 
-func (q *Queries) ReserveHostedApprovalWatch(ctx context.Context, db DBTX, arg ReserveHostedApprovalWatchParams) (string, error) {
-	row := db.QueryRow(ctx, reserveHostedApprovalWatch, arg.CallID, arg.ScopeSha256, arg.ApprovalID)
+// The first committed receipt owns delivery. An unarmed legacy reservation
+// can be replaced and an active watch keeps its original call and lease.
+func (q *Queries) RegisterHostedApprovalWatch(ctx context.Context, db DBTX, arg RegisterHostedApprovalWatchParams) (string, error) {
+	row := db.QueryRow(ctx, registerHostedApprovalWatch,
+		arg.CallID,
+		arg.NowAt,
+		arg.ScopeSha256,
+		arg.ApprovalID,
+	)
 	var call_id string
 	err := row.Scan(&call_id)
 	return call_id, err

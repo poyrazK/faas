@@ -17,6 +17,8 @@ import (
 
 	"filippo.io/age"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -238,6 +240,9 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if result := status(first.ID); result.Status != "completed" || !bytes.Contains(result.Result, []byte("done")) || transport.calls.Load() != 1 {
 		t.Fatal("execution", result.Status)
 	}
+	if got := propose("one"); got.ID != first.ID || got.Status != "pending" || len(got.Result) != 0 {
+		t.Fatal("result-only proposal replay changed the initial receipt", got)
+	}
 	denied := propose("two")
 	if review(denied)("deny", denied.Digest) != 303 || status(denied.ID).Status != "denied" {
 		t.Fatal("denial")
@@ -274,13 +279,35 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}
 	replay := start()
 	again, _ := json.Marshal(replay.Receipt)
-	if !bytes.Equal(again, initial) || replay.Register(ctx) != nil {
+	if !bytes.Equal(again, initial) {
 		t.Fatal("receipt replay")
+	}
+	md := map[string]string{"thread_id": thread.ThreadID, "message_id": agentinbox.MessageID(agentinbox.ResultPrefix, withEvent.ID), "kind": api.AgentCallbackKindToolResult}
+	key := agentinbox.ReplyKey(thread.ThreadID, withEvent.ID)
+	abort := errors.New("registration interrupted")
+	_, err = store.AppendAgentInboxSubscription(ctx, ep.ID, again, key, md, func(ctx context.Context, tx pgx.Tx) error {
+		if err := replay.Register(ctx, tx); err != nil {
+			return err
+		}
+		return abort
+	})
+	if !errors.Is(err, abort) {
+		t.Fatal("expected receipt and notification registration to roll back", err)
+	}
+	history, err := store.ReadManagedRealtimeChannelHistory(ctx, ep.ID, api.AgentInboxChannel, 0, 10)
+	if err != nil || len(history.Messages) != 0 || h.DeliverNotifications(ctx, send) != nil || events != 0 {
+		t.Fatal("failed registration left a visible receipt or event", err)
+	}
+	if _, err := store.AppendAgentInboxSubscription(ctx, ep.ID, again, key, md, replay.Register); err != nil {
+		t.Fatal("publish subscription receipt", err)
 	}
 	if err := h.DeliverNotifications(ctx, send); err != nil || events != 1 {
 		t.Fatal("delivery", events, err)
 	}
-	if sub.Register(ctx) != nil || h.DeliverNotifications(ctx, send) != nil || events != 1 {
+	if _, err := store.AppendAgentInboxSubscription(ctx, ep.ID, initial, key, md, sub.Register); err != nil {
+		t.Fatal("retry subscription receipt", err)
+	}
+	if h.DeliverNotifications(ctx, send) != nil || events != 1 {
 		t.Fatal("duplicate notification")
 	}
 	changed := propose("three")

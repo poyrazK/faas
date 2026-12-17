@@ -24,22 +24,14 @@ SELECT a.id, t.kind, a.status, a.created_at, a.decided_at, a.expires_at
   FROM hosted_agent_approval_threads t JOIN agent_approval_requests a ON a.id = t.approval_id
  WHERE t.scope_sha256 = sqlc.arg(scope_sha256)::bytea AND t.approval_id = sqlc.arg(approval_id)::uuid;
 
--- name: ReserveHostedApprovalWatch :one
+-- name: RegisterHostedApprovalWatch :one
+-- The first committed receipt owns delivery. An unarmed legacy reservation
+-- can be replaced and an active watch keeps its original call and lease.
 UPDATE hosted_agent_approval_threads AS t
-   SET watch_call_id = coalesce(t.watch_call_id, sqlc.arg(call_id)::text)
+   SET watch_call_id = CASE WHEN t.watch_due_at IS NULL THEN sqlc.arg(call_id)::text ELSE t.watch_call_id END,
+       watch_due_at = coalesce(t.watch_due_at, sqlc.arg(now_at)::timestamptz)
  WHERE t.scope_sha256 = sqlc.arg(scope_sha256)::bytea AND t.approval_id = sqlc.arg(approval_id)::uuid
 RETURNING coalesce(t.watch_call_id, '')::text AS call_id;
-
--- name: ActivateHostedApprovalWatch :execrows
-UPDATE hosted_agent_approval_threads AS t
-   SET watch_due_at = coalesce(t.watch_due_at, sqlc.arg(now_at)::timestamptz)
- WHERE t.scope_sha256 = sqlc.arg(scope_sha256)::bytea AND t.approval_id = sqlc.arg(approval_id)::uuid
-   AND t.watch_call_id = sqlc.arg(call_id)::text;
-
--- name: ReleaseHostedApprovalWatch :exec
-UPDATE hosted_agent_approval_threads AS t SET watch_call_id = NULL
- WHERE t.scope_sha256 = sqlc.arg(scope_sha256)::bytea AND t.approval_id = sqlc.arg(approval_id)::uuid
-   AND t.watch_call_id = sqlc.arg(call_id)::text AND t.watch_due_at IS NULL;
 
 -- name: ClaimHostedApprovalWatches :many
 WITH due AS (

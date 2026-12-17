@@ -91,6 +91,19 @@ func (s *PgStore) AppendManagedRealtimeChannelMetadata(ctx context.Context, endp
 func (s *PgStore) AppendManagedRealtimeChannelConditional(ctx context.Context, endpointID, channel string, data []byte, binary bool, idempotencyKey string, metadata map[string]string, expected *int64) (ManagedRealtimeChannelMessage, error) {
 	return s.appendManagedRealtimeChannel(ctx, endpointID, channel, data, binary, idempotencyKey, metadata, expected, nil, nil)
 }
+
+type agentInboxRegistrationKey struct{}
+
+// AppendAgentInboxSubscription publishes the receipt and activates its delivery
+// in the same transaction. The registrar uses only that transaction.
+func (s *PgStore) AppendAgentInboxSubscription(ctx context.Context, endpointID string, data []byte, key string, metadata map[string]string, register func(context.Context, pgx.Tx) error) (ManagedRealtimeChannelMessage, error) {
+	if register == nil || metadata["kind"] != api.AgentCallbackKindToolResult {
+		return ManagedRealtimeChannelMessage{}, ErrInvalidArgument
+	}
+	ctx = context.WithValue(ctx, agentInboxRegistrationKey{}, register)
+	return s.AppendManagedRealtimeChannelMetadata(ctx, endpointID, api.AgentInboxChannel, data, false, key, metadata)
+}
+
 func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, channel string, data []byte, binary bool, idempotencyKey string, metadata map[string]string, expected *int64, expiration *ManagedRealtimeEntityExpiration, schedule *ManagedRealtimeSchedule, commits ...*ManagedRealtimeCommit) (ManagedRealtimeChannelMessage, error) {
 	if expected != nil && *expected < 0 {
 		return ManagedRealtimeChannelMessage{}, ErrManagedRealtimeHistoryInvalid
@@ -115,6 +128,14 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 		return ManagedRealtimeChannelMessage{}, fmt.Errorf("state: begin realtime history append: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	commitAppend := func() error {
+		if register, ok := ctx.Value(agentInboxRegistrationKey{}).(func(context.Context, pgx.Tx) error); ok {
+			if err := register(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return tx.Commit(ctx)
+	}
 	if channel == api.AgentInboxChannel {
 		if schedule != nil {
 			ctx = context.WithValue(ctx, agentSleepKey{}, schedule.ID)
@@ -258,7 +279,7 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 					return ManagedRealtimeChannelMessage{}, err
 				}
 			}
-			if err := tx.Commit(ctx); err != nil {
+			if err := commitAppend(); err != nil {
 				return ManagedRealtimeChannelMessage{}, fmt.Errorf("state: commit idempotent realtime history append: %w", err)
 			}
 			return existing, nil
@@ -399,7 +420,7 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 			return ManagedRealtimeChannelMessage{}, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
+	if err := commitAppend(); err != nil {
 		return ManagedRealtimeChannelMessage{}, fmt.Errorf("state: commit realtime history append: %w", err)
 	}
 	return message, nil

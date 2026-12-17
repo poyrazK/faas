@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -15,13 +17,16 @@ import (
 // Only successful inbox delivery arms the notification. Re-registration
 // cannot reset a lease or a completed delivery.
 func (h *HostedMCP) proposalReceipt(ctx context.Context, row mcpdb.AgentMcpAction, t agentmcp.Thread, hash string, notify bool) (any, error) {
-	receipt, err := h.replay(ctx, row, t, hash)
-	if err != nil || !notify {
-		return receipt, err
+	p, err := h.proposalForThread(ctx, row, t, hash)
+	if err != nil {
+		return nil, err
 	}
-	initial := actionReceipt{ID: receipt.ID, Status: "pending", Review: agentmcp.ReviewPath + "/" + receipt.ID, Digest: receipt.Digest, ExpiresAt: receipt.ExpiresAt}
-	return agentmcp.Subscription{Receipt: initial, Register: func(ctx context.Context) error {
-		return h.q.RegisterNotification(ctx, h.pool, mcpdb.RegisterNotificationParams{AccountID: row.AccountID, ID: row.ID})
+	initial := actionReceipt{ID: p.ID, Status: "pending", Review: agentmcp.ReviewPath + "/" + p.ID, Digest: row.RequestSha256, ExpiresAt: p.ExpiresAt}
+	if !notify {
+		return initial, nil
+	}
+	return agentmcp.Subscription{Receipt: initial, Register: func(ctx context.Context, tx pgx.Tx) error {
+		return h.q.RegisterNotification(ctx, tx, mcpdb.RegisterNotificationParams{AccountID: row.AccountID, ID: row.ID})
 	}}, nil
 }
 

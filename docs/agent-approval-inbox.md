@@ -11,7 +11,8 @@ appear in the personal inbox thread that requested them.
 - `gregale_watch_approval` takes `approval_id` and delivers one
   decision event tied to the watch's call ID. Request both
   `tool_result` and `event` when issuing the original callback.
-  If registration is interrupted, retry with the same call ID.
+  The receipt and watch registration commit together. If delivery is
+  interrupted, retry with the same call ID.
 
 The decision can already be available when the watch starts.
 The event reports the status captured at delivery admission.

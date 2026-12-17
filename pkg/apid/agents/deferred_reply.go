@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -39,7 +40,7 @@ func (h *Handler) deferredStore() deferredStore {
 func deferredTool(tool string) bool {
 	switch tool {
 	case toolRun, toolTask, toolPipeline, toolSleep, toolGitHubSubscribe, toolBrowse, toolBrowser, toolDesktop, toolSandbox,
-		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact:
+		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact, importObject:
 		return true
 	}
 	return false
@@ -54,7 +55,11 @@ func needsInboxReservation(tool string) bool {
 		toolCreateWebhook, toolSubscribeEvent, toolCancelSubscription,
 		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff,
 		toolAskHuman, toolCancelInput, toolAcquireLock, toolRenewLock, toolReleaseLock,
-		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact:
+		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact,
+		requestRollback, requestDeployment, requestScaling, requestEnv, requestResponse, requestPromotion,
+		pgRequest, pgExport, jobRequest, storedWorkflowAsk,
+		requestObjectUpload, requestArtifactUpload, requestObjectDeletion, importObjects,
+		agentmcp.Propose, watchHostedApproval:
 		return true
 	}
 	return deferredTool(tool)
@@ -193,7 +198,7 @@ func (h *Handler) AuthorizeAgentSleep(ctx context.Context, row state.ManagedReal
 // An artifact transfer is delivered by the sandbox action worker.
 func matchingDeferredTool(reserved, delivering string) bool {
 	return reserved == delivering || delivering == toolSandbox &&
-		(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact)
+		(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact || reserved == importObject)
 }
 
 // The original grant travels with the durable call, independently of the

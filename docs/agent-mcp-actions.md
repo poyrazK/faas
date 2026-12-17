@@ -117,10 +117,10 @@ reports `unknown` after one minute. Large results return a digest with
 When the callback allows both `tool_result` and `event`, the pending
 receipt subscribes the original call to a terminal event. The event
 contains only `action_id`, `status` and `request_sha256`. Use
-`gregale_get_mcp_action` to fetch retained output. The server registers
-delivery after publishing the receipt, so an early decision still reaches
-the thread in order. A delivery retry uses the same event message ID and
-never repeats the provider call. Delivery stops when the callback expires
+`gregale_get_mcp_action` to fetch retained output through a private inbox
+reference. The receipt and delivery registration commit together, so an
+early decision reaches the thread in order. A delivery retry uses the same
+event message ID and never repeats the provider call. Delivery stops when the callback expires
 or the thread is revoked. With a result-only callback, or if an event is
 missing, use the status tool while the thread remains authorized.
 

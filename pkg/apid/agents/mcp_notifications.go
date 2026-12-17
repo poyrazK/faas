@@ -19,13 +19,8 @@ func (h *Handler) publishMCPSubscription(ctx context.Context, g CallbackToken, i
 	if problem != nil {
 		return problem
 	}
-	if _, problem = h.publish(ctx, g, post); problem != nil {
-		return problem
-	}
-	if err := sub.Register(ctx); err != nil {
-		return api.ErrCapacity("Retry this MCP request with the same call ID to register the event.")
-	}
-	return nil
+	_, problem = h.publishCallback(ctx, g, post, sub.Register)
+	return problem
 }
 
 func (h *Handler) DeliverMCPNotifications(ctx context.Context) error {

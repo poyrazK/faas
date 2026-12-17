@@ -18,7 +18,8 @@ import (
 
 func TestAgentHostedApprovalInbox(t *testing.T) {
 	ctx := t.Context()
-	s := state.NewPgStore(eventDB(t))
+	f := newEventFixture(t, "")
+	s := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
 	account, err := s.CreateAccount(ctx, "inbox-"+uuid.NewString()+"@example.test", api.PlanPro)
 	if err != nil {
 		t.Fatal(err)
@@ -44,14 +45,21 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, _ := newToolFixture(t)
-	f.now = time.Now().UTC()
+	endpoint, err := s.CreateManagedRealtimeEndpointIfUnderQuota(ctx, state.ManagedRealtimeEndpoint{
+		ID: uuid.NewString(), AccountID: owner, AppID: app.ID, Enabled: true,
+		CallbackURL: "https://example.test/inbox", CallbackAuthTokenSealed: []byte("sealed"), AuthTokenSealed: []byte{},
+		ConnectPath: "/connect", MessagePath: "/message", DisconnectPath: "/disconnect",
+		MaxConnections: 5, MaxMessageBytes: 4096, MaxConnectionAgeSeconds: 3600,
+	}, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = time.Now().UTC().Truncate(time.Microsecond)
 	f.enabled[owner] = true
-	f.inbox.endpoints[eventEndpoint] = state.ManagedRealtimeEndpoint{ID: eventEndpoint, AppID: app.ID, AccountID: owner, Enabled: true}
-	f.h.Access = s
+	f.h.Inbox, f.h.WorkQueues, f.h.Access = s, s, s
 	f.h.ApprovalInbox = s
 	f.h.HostedApprovalActive = func(_ context.Context, scope state.HostedApprovalScope) (bool, error) {
-		if scope.KeyID != key.ID || scope.EndpointID != eventEndpoint || scope.AppID != app.ID || scope.AccountID != owner {
+		if scope.KeyID != key.ID || scope.EndpointID != endpoint.ID || scope.AppID != app.ID || scope.AccountID != owner {
 			t.Fatal(scope)
 		}
 		return true, nil
@@ -69,9 +77,17 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 			return state.JobRun{}, nil
 		},
 	}
+	messages := func() []state.ManagedRealtimeChannelMessage {
+		t.Helper()
+		history, err := s.ReadManagedRealtimeChannelHistory(ctx, endpoint.ID, api.AgentInboxChannel, 0, 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return history.Messages
+	}
 	issue := func(thread string, events bool) string {
 		t.Helper()
-		req := api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread}
+		req := api.CreateAgentCallbackRequest{EndpointID: endpoint.ID, ThreadID: thread}
 		if events {
 			req.Kinds = []string{api.AgentCallbackKindToolResult, api.AgentCallbackKindEvent}
 		}
@@ -88,7 +104,8 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 		if code := f.invokeAs(t, inv, &c); code != 200 {
 			t.Fatal(op, code)
 		}
-		return f.inbox.messages[len(f.inbox.messages)-1]
+		rows := messages()
+		return rows[len(rows)-1]
 	}
 	const thread = "review"
 	token := issue(thread, true)
@@ -142,8 +159,8 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	if out := call("watch_approval", args); out["status"] != "already_watching" || out["watch_call_id"] != watchID {
 		t.Fatal(out)
 	}
-	n := len(f.inbox.messages)
-	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(f.inbox.messages) != n {
+	n := len(messages())
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n {
 		t.Fatal("pending watch delivered", err)
 	}
 	if err := s.DecideAgentApproval(ctx, id, true, owner, ""); err != nil {
@@ -165,7 +182,7 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 		t.Fatal(used, err)
 	}
 	f.now = f.now.Add(time.Minute)
-	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(f.inbox.messages) != n+1 {
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n+1 {
 		t.Fatal("decision did not reach the inbox", err)
 	}
 	var event struct {
@@ -174,15 +191,62 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 		Text string `json:"text"`
 	}
 	var receipt map[string]any
-	data := f.inbox.messages[n].Data
+	msg := messages()[n]
+	var ref struct {
+		ID string `json:"gregale_inbox_payload"`
+	}
+	if err := json.Unmarshal(msg.Data, &ref); err != nil || ref.ID == "" {
+		t.Fatal("missing private event reference", err)
+	}
+	payload, err := s.AgentInboxPayload(ctx, state.AgentInboxAddress{
+		AccountID: owner, AppID: app.ID, EndpointID: endpoint.ID, ThreadID: thread,
+		MessageID: msg.Metadata["message_id"], Kind: api.AgentCallbackKindEvent,
+	}, ref.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := payload.Data
 	if json.Unmarshal(data, &event) != nil || json.Unmarshal([]byte(event.Text), &receipt) != nil ||
 		event.Type != "subscription_event" || event.Call != watchID || receipt["status"] != "approved" || receipt["approval_id"] != id {
 		t.Fatal(string(data))
 	}
-	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(f.inbox.messages) != n+1 {
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n+1 {
 		t.Fatal("duplicate decision", err)
 	}
 	if out := call("get_approval", args); out["status"] != "consumed" {
 		t.Fatal(out)
+	}
+
+	// Admission must reject reuse before spending a different approval.
+	otherApproval := call("request_job_run", req)["approval_id"].(string)
+	if err := s.DecideAgentApproval(ctx, otherApproval, true, owner, ""); err != nil {
+		t.Fatal(err)
+	}
+	resume := invocation(token, thread, reusedCall, map[string]any{
+		"job_id": job.ID, "review_id": plan["review_id"], "approval_id": otherApproval,
+	})
+	resume["operation"] = "gregale_request_job_run"
+	if code := f.invokeAs(t, resume, &c); code != 409 {
+		t.Fatal("reused call was not rejected before dispatch", code)
+	}
+	untouched, err := s.AgentApproval(ctx, otherApproval)
+	if err != nil || untouched.Status != api.AgentApprovalApproved {
+		t.Fatal("call conflict spent approval", untouched.Status, err)
+	}
+
+	started := 0
+	c.Jobs.Start = func(_ context.Context, _ state.App, jobID, _, runID string, intent agents.HostedJobIntent) (state.JobRun, error) {
+		started++
+		return state.JobRun{ID: runID, JobID: jobID, AccountID: owner, Tasks: intent.Tasks, AggregateStatus: "pending"}, nil
+	}
+	resume["id"] = uuid.NewString()
+	for range 2 {
+		if code := f.invokeAs(t, resume, &c); code != 200 {
+			t.Fatal("approved call or exact retry failed", code)
+		}
+	}
+	used, err := s.AgentApproval(ctx, otherApproval)
+	if err != nil || used.Status != api.AgentApprovalConsumed || started != 1 {
+		t.Fatal("exact retry dispatched again or lost its receipt", used.Status, started, err)
 	}
 }

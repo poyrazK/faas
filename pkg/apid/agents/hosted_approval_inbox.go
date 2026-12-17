@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -126,31 +128,28 @@ func hostedApprovalEvidence(r state.HostedApprovalReceipt, status string) map[st
 }
 
 func (h *Handler) watchApproval(ctx context.Context, g CallbackToken, inv rapInvocation, scope state.HostedApprovalScope, row state.HostedApprovalReceipt) *api.Problem {
-	call, err := h.ApprovalInbox.ReserveHostedApprovalWatch(ctx, scope, row.ID, inv.ID)
-	if err != nil {
-		return h.reportEvidence(ctx, g, inv, nil, err)
-	}
-	if call != inv.ID {
-		return h.reportEvidence(ctx, g, inv, map[string]string{"status": "already_watching", "approval_id": row.ID, "watch_call_id": call}, nil)
-	}
-	body, _ := json.Marshal(map[string]string{"status": "watching", "approval_id": row.ID, "watch_call_id": call})
+	body, _ := json.Marshal(map[string]string{"status": "watching", "approval_id": row.ID, "watch_call_id": inv.ID})
 	post, problem := subscriptionResultPost(g, inv, string(body))
 	if problem != nil {
 		return problem
 	}
-	if _, problem = h.publish(ctx, g, post); problem != nil {
-		if problem.Status == http.StatusConflict && problem.Code == api.CodeConflict {
-			// The inbox confirms the call ID belongs to a different result.
-			if err := h.ApprovalInbox.ReleaseHostedApprovalWatch(ctx, scope, row.ID, call); err != nil {
-				return api.ErrCapacity("Retry this watch with the same call ID to clear the failed registration.")
-			}
+	var priorCall string
+	register := func(ctx context.Context, tx pgx.Tx) error {
+		call, err := h.ApprovalInbox.RegisterHostedApprovalWatch(ctx, tx, scope, row.ID, inv.ID, h.now())
+		if err != nil {
+			return err
 		}
-		return problem
+		if call != inv.ID {
+			priorCall = call
+			return state.ErrConflict
+		}
+		return nil
 	}
-	if err := h.ApprovalInbox.ActivateHostedApprovalWatch(ctx, scope, row.ID, call, h.now()); err != nil {
-		return api.ErrCapacity("Retry this approval watch with the same call ID to finish registration.")
+	_, problem = h.publishCallback(ctx, g, post, register)
+	if priorCall != "" {
+		return h.reportEvidence(ctx, g, inv, map[string]string{"status": "already_watching", "approval_id": row.ID, "watch_call_id": priorCall}, nil)
 	}
-	return nil
+	return problem
 }
 
 // DeliverHostedApprovalWatches appends one decision per watch. The store

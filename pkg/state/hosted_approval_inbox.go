@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -53,9 +54,7 @@ type HostedApprovalInboxStore interface {
 	BindHostedApproval(context.Context, AgentApproval) error
 	ListHostedApprovalInbox(context.Context, HostedApprovalScope, int, int) ([]HostedApprovalReceipt, error)
 	GetHostedApprovalInbox(context.Context, HostedApprovalScope, string) (HostedApprovalReceipt, error)
-	ReserveHostedApprovalWatch(context.Context, HostedApprovalScope, string, string) (string, error)
-	ActivateHostedApprovalWatch(context.Context, HostedApprovalScope, string, string, time.Time) error
-	ReleaseHostedApprovalWatch(context.Context, HostedApprovalScope, string, string) error
+	RegisterHostedApprovalWatch(context.Context, pgx.Tx, HostedApprovalScope, string, string, time.Time) (string, error)
 	ClaimHostedApprovalWatches(context.Context, time.Time, int) ([]HostedApprovalNotice, error)
 	FinishHostedApprovalWatch(context.Context, HostedApprovalNotice, time.Time) error
 }
@@ -120,30 +119,11 @@ func (s *PgStore) GetHostedApprovalInbox(ctx context.Context, scope HostedApprov
 	return hostedApprovalReceipt(row.ID, row.Kind, row.Status, row.CreatedAt, row.DecidedAt, row.ExpiresAt), nil
 }
 
-func (s *PgStore) ReserveHostedApprovalWatch(ctx context.Context, scope HostedApprovalScope, id, call string) (string, error) {
-	got, err := sqlc.New().ReserveHostedApprovalWatch(ctx, s.pool, sqlc.ReserveHostedApprovalWatchParams{
-		ScopeSha256: scope.digest(), ApprovalID: mustPgUUID(id), CallID: call,
-	})
-	return got, mapErr(err)
-}
-
-func (s *PgStore) ActivateHostedApprovalWatch(ctx context.Context, scope HostedApprovalScope, id, call string, now time.Time) error {
-	n, err := sqlc.New().ActivateHostedApprovalWatch(ctx, s.pool, sqlc.ActivateHostedApprovalWatchParams{
+func (s *PgStore) RegisterHostedApprovalWatch(ctx context.Context, tx pgx.Tx, scope HostedApprovalScope, id, call string, now time.Time) (string, error) {
+	got, err := sqlc.New().RegisterHostedApprovalWatch(ctx, tx, sqlc.RegisterHostedApprovalWatchParams{
 		ScopeSha256: scope.digest(), ApprovalID: mustPgUUID(id), CallID: call, NowAt: pgTime(now),
 	})
-	if err != nil {
-		return mapErr(err)
-	}
-	if n != 1 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-func (s *PgStore) ReleaseHostedApprovalWatch(ctx context.Context, scope HostedApprovalScope, id, call string) error {
-	return mapErr(sqlc.New().ReleaseHostedApprovalWatch(ctx, s.pool, sqlc.ReleaseHostedApprovalWatchParams{
-		ScopeSha256: scope.digest(), ApprovalID: mustPgUUID(id), CallID: call,
-	}))
+	return got, mapErr(err)
 }
 
 func (s *PgStore) ClaimHostedApprovalWatches(ctx context.Context, now time.Time, limit int) ([]HostedApprovalNotice, error) {

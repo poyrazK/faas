@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -31,7 +33,7 @@ type Invoke func(context.Context, Thread, Request) (any, error)
 
 type Subscription struct {
 	Receipt  any
-	Register func(context.Context) error
+	Register func(context.Context, pgx.Tx) error
 }
 
 // Notice excludes arguments, credentials and provider results.

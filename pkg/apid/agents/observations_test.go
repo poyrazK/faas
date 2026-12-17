@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
@@ -158,9 +159,19 @@ func TestAgentObservations(t *testing.T) {
 	}
 }
 
+type testMCPInbox struct{ *fakeInbox }
+
+func (inbox testMCPInbox) AppendAgentInboxSubscription(ctx context.Context, endpoint string, data []byte, key string, metadata map[string]string, register func(context.Context, pgx.Tx) error) (state.ManagedRealtimeChannelMessage, error) {
+	if err := register(ctx, nil); err != nil {
+		return state.ManagedRealtimeChannelMessage{}, err
+	}
+	return inbox.AppendManagedRealtimeChannelMetadata(ctx, endpoint, api.AgentInboxChannel, data, false, key, metadata)
+}
+
 func TestAgentMCPSubscription(t *testing.T) {
 	for _, events := range []bool{true, false} {
 		f, _ := newToolFixture(t)
+		f.h.Inbox = testMCPInbox{f.inbox}
 		ep := f.inbox.endpoints["ep-1"]
 		ep.Enabled = true
 		f.inbox.endpoints[ep.ID] = ep
@@ -183,9 +194,9 @@ func TestAgentMCPSubscription(t *testing.T) {
 			if !events {
 				return initial, nil
 			}
-			return agentmcp.Subscription{Receipt: initial, Register: func(context.Context) error {
-				if len(f.inbox.messages) != 1 {
-					t.Fatal("registered before receipt")
+			return agentmcp.Subscription{Receipt: initial, Register: func(context.Context, pgx.Tx) error {
+				if len(f.inbox.messages) != 0 {
+					t.Fatal("receipt became visible before registration")
 				}
 				registered = true
 				return nil

@@ -186,5 +186,5 @@ func (h *Handler) postgres(ctx context.Context, g CallbackToken, inv rapInvocati
 	if err != nil {
 		return unavailable()
 	}
-	return h.reportEvidence(ctx, g, inv, result, nil)
+	return h.reportEvidence(privateInbox(ctx, g), g, inv, result, nil)
 }

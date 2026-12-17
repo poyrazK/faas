@@ -252,7 +252,7 @@ func pendingOperationMatches(tool, op string, publishing bool) bool {
 	case op == api.SandboxExecActionArtifactSave:
 		return tool == "gregale_save_artifact"
 	case op == api.SandboxExecActionArtifactImport:
-		return tool == "gregale_get_artifact" || tool == "gregale_import_dependency_artifact"
+		return tool == "gregale_get_artifact" || tool == "gregale_import_dependency_artifact" || tool == "gregale_import_object"
 	case api.IsSandboxExecActionKind(op):
 		return tool == "gregale_sandbox"
 	case slices.Contains(api.SandboxDesktopActionKinds, op):
