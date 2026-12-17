@@ -1216,6 +1216,7 @@ delivers it. Enforced by `pkg/daemonunitspec/envcontract_test.go` (ADR-143).
 | `FAAS_SNAPSHOT_MEMORY_PEER_SHARING` | vmmd | `default` |  |  | `` | ADR-956 amendment 2026-10-31: snapshot memory pages also shared with other memory files on the node; on by default, `off` disables it (FAAS_SNAPSHOT_MEMORY_SHARING=off disables all memory sharing) |
 | `FAAS_SNAPSHOT_MEMORY_SHARING` | vmmd | `default` |  |  | `` | ADR-956 snapshot memory page sharing with cached image blocks; on by default, `off` disables it |
 | `FAAS_SOURCE_APP_SHARED_RUNTIME` | builderd, shared | `default` |  |  | `` | on by default (ADR-20261029103512): Node 24 and Python 3.12/3.13 source container apps build on the shared runner base so drive1 holds only /app (docs/adr/1500-shared-runtime-source-apps.md); 0 turns it off |
+| `FAAS_SPARSE_INIT_SNAPSHOTS` | vmmd | `default` |  |  | `` | Overrides sparse_init_snapshots in vmmd.toml. Off by default. Enables sparse first captures on eligible cold boots with Firecracker 1.14 or newer. |
 | `FAAS_SPOOL_ROOT` | apid, builderd | `default` |  |  | `` |  |
 | `FAAS_STANDBY_WARMUP_ENABLED` | gatewayd-public | `default` |  |  | `` |  |
 | `FAAS_STANDBY_WARMUP_INTERVAL_MS` | gatewayd-public | `default` |  |  | `` |  |
