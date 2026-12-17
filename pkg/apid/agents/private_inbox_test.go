@@ -147,6 +147,57 @@ func TestPrivateAgentInboxEventRequiresLiveCallback(t *testing.T) {
 	}
 }
 
+func TestHostedApprovalInboxEventRequiresLiveKey(t *testing.T) {
+	f := newInputFixture(t)
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	ctx := t.Context()
+	owner := callbackAccount
+	org, err := pg.CreateOrg(ctx, state.Org{
+		Slug: state.PersonalOrgSlug(owner), Personal: true, PersonalOwnerAccountID: &owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := pg.CreateAPIKey(ctx, callbackAccount, hash, "approval-agent", []string{api.ScopeAgent, api.ScopeAppsRead, api.ScopeDeployWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	scope := state.HostedApprovalScope{
+		AccountID: callbackAccount, OrgID: org.ID, KeyID: key.ID, AppID: eventApp,
+		EndpointID: eventEndpoint, ThreadID: "approval-notice", IssuedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	ctx = state.WithPrivateAgentInbox(ctx, state.AgentInboxGrant{AccountID: scope.AccountID, IssuedAt: scope.IssuedAt})
+	ctx = state.WithHostedApprovalInboxEvent(ctx, scope)
+	appendEvent := func(id string) error {
+		md := map[string]string{"thread_id": scope.ThreadID, "message_id": id, "kind": api.AgentCallbackKindEvent}
+		_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, scope.EndpointID, api.AgentInboxChannel,
+			[]byte(`{"status":"approved"}`), false, id, md)
+		return err
+	}
+	if err := appendEvent("evt-current"); err != nil {
+		t.Fatal("publish event with current key", err)
+	}
+	f.sql(t, "UPDATE api_keys SET expires_at=$2 WHERE id=$1", key.ID, now.Add(-time.Minute))
+	if err := appendEvent("evt-expired-key"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("publish event with expired key", err)
+	}
+	f.sql(t, "UPDATE api_keys SET expires_at=NULL, status='revoked', revoked_at=clock_timestamp() WHERE id=$1", key.ID)
+	if err := appendEvent("evt-revoked-key"); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("publish event with revoked key", err)
+	}
+	var messages, payloads int
+	err = f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
+		(SELECT count(*) FROM agent_inbox_payloads)`).Scan(&messages, &payloads)
+	if err != nil || messages != 1 || payloads != 1 {
+		t.Fatalf("expected one published event and payload, got %d and %d: %v", messages, payloads, err)
+	}
+}
+
 func TestPrivateAgentInboxToolResults(t *testing.T) {
 	f, pg := newAgentQueueFixture(t)
 	id := handoffID(t, f.call(t, "source", "handoff", "send", map[string]string{

@@ -555,8 +555,10 @@ const hostedApprovalDispatchAllowed = `-- name: HostedApprovalDispatchAllowed :o
 SELECT EXISTS (
     SELECT 1
     FROM managed_realtime_endpoints e
+    JOIN accounts owner ON owner.id = e.account_id
     JOIN api_keys k ON k.account_id = e.account_id
     WHERE e.id = $1::uuid AND e.account_id = $2::uuid
+      AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
       AND e.app_id = $3::uuid AND e.enabled
       AND k.id = $4::uuid AND (k.org_id IS NULL OR k.org_id = $5::uuid)
       AND k.status IN ('active', 'grace') AND k.revoked_at IS NULL

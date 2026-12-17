@@ -193,7 +193,10 @@ func (h *Handler) deliverHostedApprovalWatch(ctx context.Context, n state.Hosted
 				}
 			} else {
 				body, _ := json.Marshal(hostedApprovalEvidence(n.Receipt, n.Receipt.Status))
-				if problem := h.publishSubscriptionEvent(ctx, g, "approval-"+n.Receipt.ID, n.CallID, "decision", body); problem != nil {
+				publication, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
+				defer cancel()
+				publication = state.WithHostedApprovalInboxEvent(publication, sc)
+				if problem := h.publishSubscriptionEvent(publication, g, "approval-"+n.Receipt.ID, n.CallID, "decision", body); problem != nil {
 					return errors.New(problem.Title)
 				}
 			}

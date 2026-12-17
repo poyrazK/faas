@@ -337,6 +337,19 @@ func TestPgHostedApprovalDispatchAllowed(t *testing.T) {
 	}
 
 	check("current authority", true)
+	exec(`UPDATE accounts SET status='past_due' WHERE id=$1`, account)
+	check("past due owner", true)
+	exec(`UPDATE accounts SET status='suspended' WHERE id=$1`, account)
+	check("suspended owner", false)
+	exec(`UPDATE accounts SET status='active' WHERE id=$1`, account)
+	if _, err := store.SetAccountAbuseHold(ctx, account, state.AccountAbuseHoldOperator, now); err != nil {
+		t.Fatal(err)
+	}
+	check("owner on abuse hold", false)
+	if _, err := store.ReleaseAccountAbuseHold(ctx, account); err != nil {
+		t.Fatal(err)
+	}
+	check("released hold", true)
 	exec(`UPDATE managed_realtime_endpoints SET enabled=false WHERE id=$1`, endpoint)
 	check("disabled inbox", false)
 	exec(`UPDATE managed_realtime_endpoints SET enabled=true WHERE id=$1`, endpoint)

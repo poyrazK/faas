@@ -36,17 +36,37 @@ func WithPrivateAgentInbox(ctx context.Context, grant AgentInboxGrant) context.C
 	return context.WithValue(ctx, agentInboxKey{}, grant)
 }
 
-type agentInboxEventDeadlineKey struct{}
+type agentInboxEventGuardKey struct{}
+
+type agentInboxEventGuard struct {
+	expiresAt time.Time
+	approval  *HostedApprovalScope
+}
 
 // WithAgentInboxEventDeadline requires the private inbox append to verify the
 // original callback's revocation and deadline in its publication transaction.
 func WithAgentInboxEventDeadline(ctx context.Context, expiresAt time.Time) context.Context {
-	return context.WithValue(ctx, agentInboxEventDeadlineKey{}, expiresAt)
+	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: expiresAt})
+}
+
+// WithHostedApprovalInboxEvent also requires a live originating key through
+// the decision event's publication transaction.
+func WithHostedApprovalInboxEvent(ctx context.Context, scope HostedApprovalScope) context.Context {
+	return context.WithValue(ctx, agentInboxEventGuardKey{}, agentInboxEventGuard{expiresAt: scope.ExpiresAt, approval: &scope})
 }
 
 var errAgentInboxCallbackBusy = errors.New("agent inbox callback is busy")
 
-func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAddress, issuedAt, expiresAt time.Time) error {
+func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAddress, issuedAt time.Time, guard agentInboxEventGuard) error {
+	var keyID, orgID any
+	if scope := guard.approval; scope != nil {
+		if scope.AccountID != a.AccountID || scope.AppID != a.AppID || scope.EndpointID != a.EndpointID ||
+			scope.ThreadID != a.ThreadID || !scope.IssuedAt.Equal(issuedAt) ||
+			!canonicalStateUUID(scope.KeyID) || !canonicalStateUUID(scope.OrgID) {
+			return ErrNotFound
+		}
+		keyID, orgID = scope.KeyID, scope.OrgID
+	}
 	// Publication already holds the channel lock. Retry if a revocation or
 	// another writer holds the callback lock, avoiding a lock-order cycle.
 	var locked bool
@@ -60,12 +80,24 @@ func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAd
 	// Start a new statement so a revocation committed before acquiring the
 	// lock is visible. The lock stays held through publication.
 	var live bool
-	err = tx.QueryRow(ctx, `SELECT $6::timestamptz > clock_timestamp()
+	// Lock the watch key without waiting while holding the channel and
+	// callback locks. The status and expiry checks run after the key lock.
+	err = tx.QueryRow(ctx, `WITH watch_key AS MATERIALIZED (
+		SELECT status, revoked_at, expires_at FROM api_keys
+		WHERE id=$7::uuid AND account_id=$2::uuid AND (org_id IS NULL OR org_id=$8::uuid)
+		FOR SHARE NOWAIT
+	)
+	SELECT $6::timestamptz > clock_timestamp()
 		AND EXISTS (SELECT 1 FROM managed_realtime_endpoints
 			WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled)
 		AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
-			WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz)`,
-		a.EndpointID, a.AccountID, a.AppID, a.ThreadID, issuedAt, expiresAt).Scan(&live)
+			WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz)
+		AND ($7::uuid IS NULL OR EXISTS (
+			SELECT 1 FROM watch_key
+			WHERE status IN ('active','grace') AND revoked_at IS NULL
+				AND (expires_at IS NULL OR expires_at > clock_timestamp())
+		))`,
+		a.EndpointID, a.AccountID, a.AppID, a.ThreadID, issuedAt, guard.expiresAt, keyID, orgID).Scan(&live)
 	if err != nil {
 		return mapErr(err)
 	}

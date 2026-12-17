@@ -71,8 +71,10 @@ SELECT id FROM locked WHERE status IN ('active','grace') AND revoked_at IS NULL
 SELECT EXISTS (
     SELECT 1
     FROM managed_realtime_endpoints e
+    JOIN accounts owner ON owner.id = e.account_id
     JOIN api_keys k ON k.account_id = e.account_id
     WHERE e.id = sqlc.arg(endpoint_id)::uuid AND e.account_id = sqlc.arg(account_id)::uuid
+      AND owner.status IN ('active', 'past_due') AND owner.abuse_hold_at IS NULL
       AND e.app_id = sqlc.arg(app_id)::uuid AND e.enabled
       AND k.id = sqlc.arg(key_id)::uuid AND (k.org_id IS NULL OR k.org_id = sqlc.arg(org_id)::uuid)
       AND k.status IN ('active', 'grace') AND k.revoked_at IS NULL

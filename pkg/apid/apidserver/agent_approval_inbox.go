@@ -29,7 +29,7 @@ func (s *server) hostedApprovalActive(ctx context.Context, scope state.HostedApp
 	if err != nil {
 		return false, hostedApprovalLookupError(err)
 	}
-	if key.OrgID != scope.OrgID || (key.Status != "active" && key.Status != "grace") || key.RevokedAt != nil ||
+	if key.OrgID != "" && key.OrgID != scope.OrgID || (key.Status != "active" && key.Status != "grace") || key.RevokedAt != nil ||
 		key.ExpiresAt != nil && !time.Now().Before(*key.ExpiresAt) || agentconnections.Kind(key) == "" ||
 		!httpkit.APIKeyCarriesScope(key, api.ScopeAppsRead) || !httpkit.APIKeyCarriesScope(key, api.ScopeDeployWrite) {
 		return false, nil
