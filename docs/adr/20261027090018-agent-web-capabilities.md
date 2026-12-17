@@ -201,9 +201,10 @@ Its only route is POST to the adapter's path. Brave uses
 `/res/v1/web/search`. Other providers use `/search`. The account owns the
 key and pays the provider. No app binding or agent environment secret is
 created. Rerun setup with a valid key after a failed upload to finish it.
-The CLI checks the size of the complete authorization value before creating
-an integration. For a matching integration with a stored key, omit the key
-flags to print the policy without a local key. This also retains authenticated
+Before creating an integration the CLI checks both the complete authorization
+value and the 10 KiB limit on the encoded credential request. For an existing
+integration with a stored key, omit the key flags to print the policy without
+a local key. This also retains authenticated
 SearXNG. An explicit key flag rotates the key. An ambient variable keeps the
 stored key. Use a different name for another origin or daily budget.
 
@@ -257,6 +258,9 @@ provider, omit `fallback`.
   across all users of that integration. Use separate integrations for
   independent agent quotas. Default CLI limit is 500 per day, subject to
   plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
+  The admission lease starts after lock waits. Its remaining lifetime bounds
+  dispatch and reading the response. An expired grant cannot start a request.
+  Older policy revisions cannot clear or overwrite a newer cooldown.
   For HTTP 429 and 503 the gateway honors a valid `Retry-After` in seconds
   or HTTP-date form, up to the shared one-hour cooldown ceiling. The tool
   returns a JSON error for rate limits, daily quota, concurrency, cooldown,
@@ -268,6 +272,9 @@ provider, omit `fallback`.
 - Only an explicit HTTP 429 or 5xx response can send the query to the one
   configured fallback. The gateway checks the lease again. Local limits,
   revocation, redirects, invalid bodies and transport errors do not trigger it.
+  If both providers fail, retry guidance describes the primary because
+  each call starts there. An optional `fallback_reason` records the second
+  failure. Authorization and audit failures take precedence.
   No automatic retries, result cache or model-provider fallback.
 - The model supplies only `query` (1–512 Unicode code points, nonblank with
   no control characters) and optional `limit` (1–10, default 5). The gateway
@@ -276,15 +283,21 @@ provider, omit `fallback`.
   fallback provider. The version may lower the result cap.
 - Each attempt has a 10-second deadline including up to 500 ms for cleanup.
   A malformed or oversized response (over 1 MiB) counts as a circuit failure.
-  A null result item or missing URL is malformed. An empty list or a list
-  entirely removed by domain filters is valid. Titles, URLs and snippets are bounded at
-  256, 2048 and 768 bytes respectively. Up to 32 combined domain rules filter
+  A null item or a missing, relative or malformed URL invalidates the
+  response, including entries beyond the result cap. An empty list or a
+  list entirely removed by domain filters is valid.
+  Titles, URLs and snippets are bounded at 256, 2048 and 768 bytes
+  respectively. Up to 32 combined domain rules filter
   returned citations including subdomains. Deny takes precedence. These rules
   neither limit the provider's underlying crawl nor authorize subsequent fetches.
 - The MCP text result contains JSON with a `provider:<adapter>` source, the
-  provider, result_count, untrusted, optional truncated and ranked results. Treat all titles, links and snippets
-  as untrusted. Send only public queries. The selected services receive the
-  query, and approval mode retains the existing argument digest and bounded
+  provider, result_count, untrusted, optional truncated and ranked results.
+  If SearXNG reports unresponsive engines, even an empty result carries
+  `"partial":true`. The gateway records a `partial` outcome, omits engine
+  diagnostics and treats the result as neutral for circuit health.
+  Treat all titles, links and snippets as untrusted. Send only public queries.
+  The selected services receive the query, and approval mode retains the
+  existing argument digest and bounded
   summary for operator review. Search latency metrics record adapter and outcome only.
   Use `outbound_agent_web_search_seconds_count` and the histogram buckets to
   track volume, rejection and latency. Integration usage reports admissions.

@@ -74,10 +74,9 @@ func TestSearchAdapters(t *testing.T) {
 				t.Fatalf("bad provider request %v %s", r.URL, data)
 			}
 			policy := Policy{Binding: b}
-			text, count, err := policy.Normalize(tc.provider, 2, []byte(tc.wire), "Bearer secret-key")
-			var out Response
-			if err != nil || count != 1 || json.Unmarshal([]byte(text), &out) != nil || out.Source != "provider:"+tc.provider || !out.Untrusted || out.ResultCount != 1 || out.Results[0].Snippet != "abc" || out.Results[0].Rank != 1 {
-				t.Errorf("response %s %v", text, err)
+			out, err := policy.Normalize(tc.provider, 2, []byte(tc.wire), "Bearer secret-key")
+			if err != nil || out.Source != "provider:"+tc.provider || !out.Untrusted || out.ResultCount != 1 || out.Results[0].Snippet != "abc" || out.Results[0].Rank != 1 {
+				t.Errorf("response %+v %v", out, err)
 			}
 		})
 	}
@@ -86,13 +85,13 @@ func TestSearchAdapters(t *testing.T) {
 func TestSearchBoundedResults(t *testing.T) {
 	p := Policy{AllowDomains: []string{"example.org"}}
 	input := `{"results":[{"url":"javascript:x"},{"url":"https://evil.org"},{"url":"https://user@example.org"},{"url":"https://example.org/leak","snippet":"secret-key"},{"url":"https://example.org/doc#section","title":"guide","snippet":"` + strings.Repeat("a", 3000) + `"},{"url":"https://example.org/doc"},{"url":"https://example.org/new"}]}`
-	text, _, err := p.Normalize(Custom, 1, []byte(input), "Bearer secret-key")
-	var out Response
-	if err != nil || json.Unmarshal([]byte(text), &out) != nil || out.ResultCount != 1 || !out.Truncated || out.Results[0].URL != "https://example.org/doc" || len(out.Results[0].Snippet) > api.AgentSearchMaxSnippetBytes || strings.Contains(text, "secret-key") {
+	out, err := p.Normalize(Custom, 1, []byte(input), "Bearer secret-key")
+	text, marshalErr := json.Marshal(out)
+	if err != nil || marshalErr != nil || out.ResultCount != 1 || !out.Truncated || out.Results[0].URL != "https://example.org/doc" || len(out.Results[0].Snippet) > api.AgentSearchMaxSnippetBytes || strings.Contains(string(text), "secret-key") {
 		t.Fatalf("response %s %v", text, err)
 	}
 	for _, bad := range []string{"{}", `{"error":"secret-key"}`, `{"results":[]}` + strings.Repeat(" ", api.AgentSearchMaxResponseBytes)} {
-		if _, _, err := p.Normalize(Custom, 1, []byte(bad), ""); err == nil {
+		if _, err := p.Normalize(Custom, 1, []byte(bad), ""); err == nil {
 			t.Fatal("accepted malformed or oversized response")
 		}
 	}
@@ -151,6 +150,11 @@ func TestSearchResponseShapeBeforeFiltering(t *testing.T) {
 	}{
 		{"empty", Custom, `{"results":[]}`, false},
 		{"filtered", Custom, `{"results":[{"url":"https://other.example/"}]}`, false},
+		{"relative", Custom, `{"results":[{"url":"/docs"}]}`, true},
+		{"missing host", SearXNG, `{"results":[{"url":"https:///path"}]}`, true},
+		{"invalid escape", Tavily, `{"results":[{"url":"https://other.example/%zz"}]}`, true},
+		{"broken query", Custom, `{"results":[{"url":"https://allowed.example/?q=%zz"}]}`, true},
+		{"relative after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},{"url":"/c"}]}`, true},
 		{"null hit", Custom, `{"results":[null]}`, true},
 		{"wrong field", Custom, `{"results":[{"link":"https://allowed.example/"}]}`, true},
 		{"blank URL", Tavily, `{"results":[{"url":"   "}]}`, true},
@@ -158,9 +162,9 @@ func TestSearchResponseShapeBeforeFiltering(t *testing.T) {
 		{"malformed after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},null]}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, n, err := p.Normalize(tc.provider, 1, []byte(tc.body), "")
-			if (err != nil) != tc.invalid || n != 0 {
-				t.Fatalf("count=%d err=%v, want invalid=%t", n, err, tc.invalid)
+			out, err := p.Normalize(tc.provider, 1, []byte(tc.body), "")
+			if (err != nil) != tc.invalid || out.ResultCount != 0 {
+				t.Fatalf("count=%d err=%v, want invalid=%t", out.ResultCount, err, tc.invalid)
 			}
 		})
 	}

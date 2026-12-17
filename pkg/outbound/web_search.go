@@ -188,22 +188,31 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 		// Only an explicit HTTP 429 or 5xx permits sending the query elsewhere.
 		if result.providerTransient() && p.Fallback != nil && ctx.Err() == nil {
 			fallback, err := w.prepareFallback(ctx, cr, *p.Fallback, q)
-			if errors.Is(err, ErrUnauthorized) || errors.Is(err, errCapabilityConfiguration) {
-				return capabilityFailure(w.Name(), err), true, nil
-			}
+			var secondary searchResult
 			if err != nil {
-				return capabilityFailure(w.Name(), err), true, err
+				secondary = searchDispatchFailure(err)
+			} else {
+				secondary = w.attempt(ctx, cr, p, q, fallback)
 			}
-			primaryDelay := result.retryAfter
-			result = w.attempt(ctx, cr, p, q, fallback)
-			// A subsequent call always starts at the primary.
-			result.retryAfter = max(primaryDelay, result.retryAfter)
+			// Every retry starts at the primary. A fallback's own limits have
+			// no bearing on when the primary can be tried again.
+			switch secondary.outcome {
+			case "ok", "partial", "not_authorized", "audit_error":
+				result = secondary
+			case "configuration":
+				if result.retryAfter == 0 {
+					return capabilityFailure(w.Name(), errCapabilityConfiguration), true, nil
+				}
+				return result.retryMessage(secondary.outcome), true, nil
+			default:
+				return result.retryMessage(secondary.outcome), true, nil
+			}
 		}
 		switch result.outcome {
-		case "ok":
+		case "ok", "partial":
 			return result.text, false, nil
 		case "limit", ReasonDailyLimit, ReasonConcurrency, ReasonRate, ReasonProviderCooldown, ReasonCircuitOpen, "provider_rate_limit", "transient":
-			return result.retryMessage(), true, nil
+			return result.retryMessage(""), true, nil
 		case "not_authorized":
 			return capabilityFailure(w.Name(), ErrUnauthorized), true, nil
 		case "configuration":
@@ -229,9 +238,9 @@ func (w *WebSearch) checkRun(ctx context.Context, cr capabilityRun) error {
 	return ctx.Err()
 }
 
-// checkDispatch runs after all admission waits. A removed or rotated key
-// invalidates the prepared headers even when the version grant is unchanged.
-func (w *WebSearch) checkDispatch(ctx context.Context, cr capabilityRun, r searchRequest) error {
+// A removed or rotated key invalidates the prepared headers even when the
+// version grant is unchanged.
+func (w *WebSearch) checkBinding(ctx context.Context, cr capabilityRun, r searchRequest) error {
 	rev, err := w.runs.SearchBindingRevision(ctx, cr.run, r.binding)
 	if err != nil {
 		return err
@@ -239,7 +248,7 @@ func (w *WebSearch) checkDispatch(ctx context.Context, cr capabilityRun, r searc
 	if rev != r.revision {
 		return errCapabilityConfiguration
 	}
-	return w.checkRun(ctx, cr)
+	return ctx.Err()
 }
 
 func (w *WebSearch) prepareFallback(ctx context.Context, cr capabilityRun, b agentsearch.Binding, q agentsearch.Query) (searchRequest, error) {

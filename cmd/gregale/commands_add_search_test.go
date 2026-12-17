@@ -83,6 +83,14 @@ func TestCmdAddSearch(t *testing.T) {
 	const id = "11111111-1111-1111-1111-111111111111"
 	for _, provider := range []string{"brave", "searxng"} {
 		t.Run(provider, func(t *testing.T) {
+			// Each ampersand occupies six bytes in the JSON request.
+			// Exercise a valid credential exactly at the wire limit.
+			key := "test-key" + strings.Repeat("&", 1700)
+			body, err := json.Marshal(api.PutOutboundCredentialRequest{Authorization: "Bearer " + key})
+			if err != nil {
+				t.Fatal(err)
+			}
+			key += strings.Repeat("a", api.MaxOutboundCredentialRequestBytes-len(body))
 			var puts, posts atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
@@ -99,8 +107,8 @@ func TestCmdAddSearch(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOffer{ID: id, Name: req.Name, Origin: req.Origin, AllowedMethods: req.AllowedMethods, AllowedPathPrefixes: req.AllowedPathPrefixes, Enabled: true, OwnerKind: "customer", CredentialSource: "customer_sealed", DailyRequestLimit: req.DailyRequestLimit})
 				case "PUT /v1/outbound/integrations/" + id + "/credential":
 					puts.Add(1)
-					var key api.PutOutboundCredentialRequest
-					if err := json.NewDecoder(r.Body).Decode(&key); err != nil || key.Authorization != "Bearer test-key" {
+					var req api.PutOutboundCredentialRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Authorization != "Bearer "+key || r.ContentLength != api.MaxOutboundCredentialRequestBytes {
 						t.Error("bad key upload")
 					}
 					w.WriteHeader(204)
@@ -113,7 +121,7 @@ func TestCmdAddSearch(t *testing.T) {
 			t.Setenv("FAAS_API", server.URL)
 			t.Setenv("FAAS_TOKEN", "fp_live_test")
 			t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
-			t.Setenv("BRAVE_API_KEY", "test-key")
+			t.Setenv("BRAVE_API_KEY", key)
 			out := captureAddDatadogStdout(t)
 			args := []string{"search", "--provider", provider}
 			want := int32(1)
@@ -176,7 +184,7 @@ func TestCmdAddSearchValidatesKeyBeforeCreation(t *testing.T) {
 	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
 	f := &fakeAddAIAPI{}
 	f.serve(t)
-	for _, key := range []string{"", strings.Repeat("a", outbound.ManagedAuthorizationMaxBytes-len("Bearer ")+1)} {
+	for _, key := range []string{"", strings.Repeat("&", 2000), strings.Repeat("a", outbound.ManagedAuthorizationMaxBytes-len("Bearer ")+1)} {
 		t.Setenv("TAVILY_API_KEY", key)
 		if main.CmdAdd([]string{"search", "--provider", "tavily"}) == 0 || len(f.calls) != 0 {
 			t.Fatalf("invalid key of %d bytes caused mutations %v", len(key), f.calls)

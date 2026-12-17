@@ -525,7 +525,7 @@ func (s *server) putOutboundCredential(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	var req api.PutOutboundCredentialRequest
-	if err := decodeJSONSized(r, &req, 10<<10); err != nil || !outbound.ValidManagedAuthorization(req.Authorization) {
+	if err := decodeJSONSized(r, &req, api.MaxOutboundCredentialRequestBytes); err != nil || !outbound.ValidManagedAuthorization(req.Authorization) {
 		outboundBindingProblem(w, http.StatusBadRequest, api.CodeValidation, "A valid Authorization value is required")
 		return
 	}

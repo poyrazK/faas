@@ -1,14 +1,17 @@
 package outbound
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/onebox-faas/faas/pkg/agentsearch"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -85,6 +88,8 @@ func TestPostgresWebSearchBindingAdmissionAndAudit(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	testSearchStaleCooldown(t, backend, offer.ID)
+
 	event := WebSearchAttempt{RunID: run.RunID, IntegrationID: offer.ID, Provider: binding.Provider, DurationMS: 123, ResultCount: 2, Outcome: "ok"}
 	if err := runs.RecordWebSearchAttempt(ctx, run.AccountID, event); err != nil {
 		t.Fatal(err)
@@ -96,5 +101,81 @@ func TestPostgresWebSearchBindingAdmissionAndAudit(t *testing.T) {
 	var got WebSearchAttempt
 	if err := json.Unmarshal(data, &got); err != nil || got != event {
 		t.Fatalf("audit event %s err %v", data, err)
+	}
+}
+
+type searchPostgresStore struct {
+	*fakeCapabilityStore
+	pg *PostgresAgentRuns
+}
+
+func (s *searchPostgresStore) SearchBindingRevision(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (SearchRevision, error) {
+	return s.pg.SearchBindingRevision(ctx, run, b)
+}
+
+func TestPostgresWebSearchLeaseAfterLockWait(t *testing.T) {
+	f := newAIPreviewFixture(t, okChatCompletion, state.OutboundAIPolicy{})
+	ctx := t.Context()
+	lim := int64(20)
+	offer, err := f.store.CreateOutboundIntegration(ctx, state.OutboundIntegrationOffer{
+		ID: firstSearchID, AccountID: f.account.ID, Name: "search-brave", Origin: "https://api.search.brave.com",
+		AllowedMethods: []string{http.MethodPost}, AllowedPathPrefixes: []string{"/res/v1/web/search"}, Enabled: true,
+		CredentialSource: CredentialSourceCustomerSealed, OwnerKind: IntegrationOwnerCustomer, DailyRequestLimit: &lim,
+		RequestPolicy: api.OutboundRequestPolicy{RatePerSecond: 20, Burst: 5, MaxInFlight: 1, RequestTimeoutMS: 500}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.SetOutboundCredential(ctx, f.account.ID, offer.ID, []byte("opaque-fixture")); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewPostgresBackend(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewPostgresResolver(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg, err := NewPostgresAgentRuns(f.pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := capabilityTestRun
+	run.AccountID = f.account.ID
+	sent := 0
+	tool, store, _ := searchFixture(t, false, func(_ *http.Request) (*http.Response, error) {
+		sent++
+		var active bool
+		if err := f.pool.QueryRow(ctx, `select expires_at > clock_timestamp() from outbound_admission_leases where integration_id=$1`, offer.ID).Scan(&active); err != nil {
+			t.Fatal(err)
+		}
+		d, err := b.Admit(ctx, AdmissionSpec{IntegrationID: offer.ID, AgentRun: true, RequireDailyLimit: true, RatePerSecond: 20, Burst: 5, MaxInFlight: 1, LeaseTTL: 500 * time.Millisecond, DailyRequestLimit: &lim})
+		if err != nil || !active || d.Granted || d.Reason != ReasonConcurrency {
+			t.Errorf("during provider dispatch: active=%v competing admission=%+v err=%v", active, d, err)
+		}
+		return searchReply(200, `{"web":{"results":[]}}`), nil
+	})
+	tool.handler.Resolver, tool.handler.Backend = r, b
+	tool.runs = &searchPostgresStore{store, pg}
+	// Hold the policy row for longer than the provider timeout. The lease
+	// must cover the dispatch even though the transaction began before the wait.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT id FROM outbound_integrations WHERE id=$1 FOR UPDATE", offer.ID); err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatal(err)
+	}
+	unlock := make(chan error, 1)
+	time.AfterFunc(time.Second, func() { unlock <- tx.Commit(ctx) })
+	start := time.Now()
+	reply, failed, err := tool.Call(ctx, run, []byte(`{"query":"weather"}`))
+	elapsed := time.Since(start)
+	if e := <-unlock; e != nil {
+		t.Fatal(e)
+	}
+	if err != nil || failed || sent != 1 || elapsed < 500*time.Millisecond || len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != "ok" {
+		t.Fatalf("after lock wait %s: sends=%d err=%v failed=%t result=%s audit=%v", elapsed, sent, err, failed, reply, store.search.attempts)
 	}
 }

@@ -221,6 +221,13 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	write.state.dailyRequestCount++
 	write.lease = &admissionLease{id: uuid.New(), expiresAt: now.Add(ttl), bindingAppID: bindingAppID,
 		reserve: reserve, endUser: spec.AIEndUser, customer: customer, tags: spec.AITags, traceID: spec.AITraceID}
+	var deadline time.Time
+	if spec.RequireDailyLimit {
+		// Start the search lease after lock waits. Starting the local timer
+		// before the INSERT keeps it conservative even with DB clock skew.
+		write.lease.searchTTL = ttl
+		deadline = time.Now().Add(ttl)
+	}
 	if err := writeAdmission(ctx, tx, write); err != nil {
 		return Decision{}, err
 	}
@@ -228,7 +235,8 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		return Decision{}, err
 	}
 	decision := Decision{
-		Granted: true, LeaseID: write.lease.id.String(), RequestTimeout: ttl,
+		LeaseDeadline: deadline,
+		Granted:       true, LeaseID: write.lease.id.String(), RequestTimeout: ttl,
 		CircuitBreakerFailureThreshold: spec.CircuitBreakerFailureThreshold,
 		CircuitBreakerOpenSeconds:      spec.CircuitBreakerOpenSeconds,
 		RetryBudgetPerMinute:           spec.RetryBudgetPerMinute,
@@ -594,6 +602,7 @@ func admissionRejection(utcNow, today time.Time, ttl time.Duration, spec Admissi
 type admissionLease struct {
 	id           uuid.UUID
 	expiresAt    time.Time
+	searchTTL    time.Duration
 	bindingAppID uuid.UUID
 	reserve      aiReservation
 	endUser      string
@@ -641,8 +650,10 @@ func writeAdmission(ctx context.Context, tx pgx.Tx, write admissionWrite) error 
 			INSERT INTO outbound_admission_leases
 			    (lease_id, integration_id, expires_at, binding_app_id, ai_reserved_tokens, ai_reserved_cost_millicents, ai_end_user,
 			     ai_tags, ai_trace_id, ai_platform_tenant_id)
-			VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10)`, lease.id, write.integrationID, lease.expiresAt,
-			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer)
+			VALUES ($1, $2, CASE WHEN $11::bigint > 0 THEN clock_timestamp() + $11 * interval '1 microsecond'
+			                     ELSE $3::timestamptz END,
+			        $4, $5, $6, NULLIF($7, ''), $8, NULLIF($9, ''), $10)`, lease.id, write.integrationID, lease.expiresAt,
+			leaseBindingApp, lease.reserve.tokens, lease.reserve.cost, lease.endUser, nilIfEmpty(lease.tags), lease.traceID, leaseCustomer, lease.searchTTL.Microseconds())
 		if lease.bindingAppID != uuid.Nil {
 			batch.Queue(`UPDATE outbound_app_binding_usage
 				SET daily_request_count = daily_request_count + 1, minute_request_count = minute_request_count + 1
@@ -759,6 +770,9 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 			 WHERE integration_id = $1`, integrationUUID).Scan(&now, &cooldownUntil, &storedRevision); err != nil {
 			return ProviderCooldownDecision{}, err
 		}
+		if storedRevision > policyRevision {
+			return ProviderCooldownDecision{}, errStaleCooldownPolicy
+		}
 		if storedRevision == policyRevision {
 			if cooldownUntil.Valid && cooldownUntil.Time.After(now) {
 				return ProviderCooldownDecision{RetryAfter: cooldownUntil.Time.Sub(now)}, nil
@@ -803,12 +817,12 @@ func (b *PostgresBackend) RecordProviderCooldown(ctx context.Context, integratio
 		       ELSE now() + ($3::bigint * interval '1 microsecond')
 		   END,
 		       provider_cooldown_policy_revision = $2
-		 WHERE integration_id = $1`, integrationUUID, policyRevision, delay.Microseconds())
+		 WHERE integration_id = $1 AND provider_cooldown_policy_revision <= $2`, integrationUUID, policyRevision, delay.Microseconds())
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() != 1 {
-		return fmt.Errorf("outbound admission state is missing")
+		return fmt.Errorf("outbound admission state is missing or policy has changed")
 	}
 	return nil
 }

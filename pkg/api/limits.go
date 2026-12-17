@@ -3953,6 +3953,9 @@ const (
 	PlatformFlagsMaxRampIntervalSeconds = 7 * 24 * 3600
 )
 
+// MaxOutboundCredentialRequestBytes bounds the entire JSON credential request.
+const MaxOutboundCredentialRequestBytes = 10 << 10
+
 // MaxOutboundRequestsPerDay is the structural upper bound for a
 // customer-configured daily request budget on one integration. Plan ceilings
 // below are at or below this value. See ADR-257.

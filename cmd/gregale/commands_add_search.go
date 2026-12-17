@@ -112,6 +112,11 @@ func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, string, er
 		if len(key) > outbound.ManagedAuthorizationMaxBytes {
 			return req, "", fmt.Errorf("search key exceeds %d bytes", outbound.ManagedAuthorizationMaxBytes-len("Bearer "))
 		}
+		// Match the API client's encoding before creating an integration.
+		body, err := json.Marshal(api.PutOutboundCredentialRequest{Authorization: key})
+		if err != nil || len(body) > api.MaxOutboundCredentialRequestBytes {
+			return req, "", errors.New("encoded search credential exceeds the API request limit")
+		}
 	}
 	req = api.CreateOutboundIntegrationRequest{Name: name, Origin: origin, AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{path}, DailyRequestLimit: &s.daily}
 	return req, key, nil

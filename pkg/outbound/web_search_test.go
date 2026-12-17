@@ -318,23 +318,48 @@ func TestWebSearchDiscoveryFailures(t *testing.T) {
 }
 
 func TestWebSearchAnonymousSearXNG(t *testing.T) {
-	tool, store, resolver := searchFixture(t, false, func(r *http.Request) (*http.Response, error) {
-		if r.Header.Get("Authorization") != "" || r.URL.Host != "search.example.org" {
-			t.Error("anonymous route received a credential or wrong host")
-		}
-		return searchReply(200, `{"results":[]}`), nil
-	})
-	tool.handler.CredentialResolver = nil
-	i := resolver[firstSearchID]
-	i.Name = "search-searxng"
-	i.Origin, _ = url.Parse("https://search.example.org")
-	i.AllowedPathPrefixes = []string{"/search"}
-	resolver[firstSearchID] = i
-	store.caps.Policy.Web, _ = json.Marshal(agentsearch.Web{Search: &agentsearch.Policy{Binding: agentsearch.Binding{Provider: agentsearch.SearXNG, IntegrationID: i.ID, Anonymous: true}}})
-	cs := connect(t, serveCapabilities(t, store, tool))
-	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "public"}})
-	if err != nil || res.IsError || store.calls != 1 {
-		t.Fatalf("anonymous search %v err %v calls %d", res, err, store.calls)
+	for _, tc := range []struct {
+		name, body string
+		count      int
+		partial    bool
+	}{
+		{"healthy", `{"results":[],"unresponsive_engines":[]}`, 0, false},
+		{"degraded empty", `{"results":[],"unresponsive_engines":[["private-engine","private-error"]]}`, 0, true},
+		{"degraded with hits", `{"results":[{"url":"https://example.org/doc"}],"unresponsive_engines":[["private-engine","private-error"]]}`, 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, store, resolver := searchFixture(t, false, func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get("Authorization") != "" || r.URL.Host != "search.example.org" {
+					t.Error("anonymous route received a credential or wrong host")
+				}
+				return searchReply(200, tc.body), nil
+			})
+			backend := &searchAccountingBackend{MemoryBackend: NewMemoryBackend()}
+			tool.handler.Backend = backend
+			tool.handler.CredentialResolver = nil
+			i := resolver[firstSearchID]
+			i.Name = "search-searxng"
+			i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 3, 60
+			i.Origin, _ = url.Parse("https://search.example.org")
+			i.AllowedPathPrefixes = []string{"/search"}
+			resolver[firstSearchID] = i
+			store.caps.Policy.Web, _ = json.Marshal(agentsearch.Web{Search: &agentsearch.Policy{Binding: agentsearch.Binding{Provider: agentsearch.SearXNG, IntegrationID: i.ID, Anonymous: true}}})
+			cs := connect(t, serveCapabilities(t, store, tool))
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "public"}})
+			if err != nil || res.IsError || store.calls != 1 {
+				t.Fatalf("anonymous search %v err %v calls %d", res, err, store.calls)
+			}
+			msg := res.Content[0].(*mcp.TextContent).Text
+			var out agentsearch.Response
+			want, circuit := "ok", CircuitOutcomeSuccess
+			if tc.partial {
+				want, circuit = "partial", CircuitOutcomeNeutral
+			}
+			a := store.search.attempts
+			if json.Unmarshal([]byte(msg), &out) != nil || out.Partial != tc.partial || out.ResultCount != tc.count || strings.Contains(msg, "private") || len(a) != 1 || a[0].Outcome != want || a[0].ResultCount != tc.count || !slices.Equal(backend.outcomes, []CircuitBreakerOutcome{circuit}) {
+				t.Fatalf("msg=%s audit=%v circuit=%v", msg, a, backend.outcomes)
+			}
+		})
 	}
 }
 
@@ -368,6 +393,8 @@ func TestWebSearchCircuitAndCleanup(t *testing.T) {
 	}{
 		{"valid", `{"web":{"results":[]}}`, CircuitOutcomeSuccess, false},
 		{"invalid", `{"web":`, CircuitOutcomeFailure, true},
+		{"relative URL", `{"web":{"results":[{"url":"/docs"}]}}`, CircuitOutcomeFailure, false},
+		{"malformed URL", `{"web":{"results":[{"url":"https://example.org/%zz"}]}}`, CircuitOutcomeFailure, false},
 		{"null hit", `{"web":{"results":[null]}}`, CircuitOutcomeFailure, false},
 		{"oversize", strings.Repeat(" ", api.AgentSearchMaxResponseBytes+1), CircuitOutcomeFailure, false},
 	} {

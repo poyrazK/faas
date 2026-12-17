@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -36,11 +37,15 @@ func (r searchResult) providerTransient() bool {
 
 // Return only a gateway-defined reason and a rounded delay, never raw
 // provider headers or response text. Omit the delay when none was given.
-func (r searchResult) retryMessage() string {
-	if r.retryAfter <= 0 {
-		return fmt.Sprintf(`{"error":"web_search","reason":%q}`, r.outcome)
+func (r searchResult) retryMessage(fallback string) string {
+	msg := fmt.Sprintf(`{"error":"web_search","reason":%q`, r.outcome)
+	if r.retryAfter > 0 {
+		msg += `,"retry_after_seconds":` + retryAfterSeconds(r.retryAfter)
 	}
-	return fmt.Sprintf(`{"error":"web_search","reason":%q,"retry_after_seconds":%s}`, r.outcome, retryAfterSeconds(r.retryAfter))
+	if fallback != "" {
+		msg += fmt.Sprintf(`,"fallback_reason":%q`, fallback)
+	}
+	return msg + "}"
 }
 
 func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentsearch.Policy, q agentsearch.Query, r searchRequest) searchResult {
@@ -76,19 +81,26 @@ func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentse
 
 func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest, d Decision, p *agentsearch.Policy, limit int) searchResult {
 	h, i := w.handler, r.integration
-	timeout := d.RequestTimeout
-	if timeout <= 0 {
-		timeout = i.RequestTimeout
+	// Account for commit and delivery of the grant. The memory backend may
+	// use a simulated clock, so translate its remaining lease into local time.
+	deadline := d.LeaseDeadline
+	if clock, ok := h.Backend.(interface{ leaseNow() time.Time }); ok {
+		deadline = time.Now().Add(deadline.Sub(clock.leaseNow()))
 	}
-	if timeout > 0 {
-		var stop context.CancelFunc
-		ctx, stop = context.WithTimeout(ctx, timeout)
-		defer stop()
+	if !time.Now().Before(deadline) {
+		return searchResult{outcome: "lease_expired"}
 	}
+	ctx, stop := context.WithDeadline(ctx, deadline)
+	defer stop()
 	unavailable := searchResult{outcome: "unavailable"}
 	if cooldown, ok := h.Backend.(ProviderCooldownBackend); ok {
 		gate := d.ProviderGate
 		if gate == nil {
+			// A policy change may reset the cooldown. Validate the prepared
+			// binding before touching that shared state, then again at dispatch.
+			if err := w.checkBinding(ctx, cr, r); err != nil {
+				return searchDispatchFailure(err)
+			}
 			g, err := cooldown.AllowProviderRequest(ctx, i.ID, i.PolicyRevision)
 			if err != nil {
 				return unavailable
@@ -114,15 +126,14 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 			}
 		}
 	}
-	if err := w.checkDispatch(ctx, cr, r); err != nil {
-		unavailable.circuit = CircuitOutcomeNeutral
-		switch {
-		case errors.Is(err, ErrUnauthorized):
-			unavailable.outcome = "not_authorized"
-		case errors.Is(err, errCapabilityConfiguration):
-			unavailable.outcome = "configuration"
-		}
-		return unavailable
+	if err := w.checkBinding(ctx, cr, r); err != nil {
+		return searchDispatchFailure(err)
+	}
+	if err := w.checkRun(ctx, cr); err != nil {
+		return searchDispatchFailure(err)
+	}
+	if !time.Now().Before(deadline) {
+		return searchResult{outcome: "lease_expired", circuit: CircuitOutcomeNeutral}
 	}
 	resp, err := h.Client.Do(r.req.WithContext(ctx))
 	result := searchResult{outcome: "unavailable", circuit: outboundCircuitOutcome(resp, err)}
@@ -146,16 +157,32 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 		// A 200 with a broken or unusable body isn't a successful probe.
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, api.AgentSearchMaxResponseBytes+1))
 		if readErr == nil && ctx.Err() == nil {
-			text, count, parseErr := p.Normalize(r.binding.Provider, limit, data, r.auth)
-			if parseErr == nil && ctx.Err() == nil {
-				result.outcome, result.text, result.count = "ok", text, count
-				return result
+			out, parseErr := p.Normalize(r.binding.Provider, limit, data, r.auth)
+			if parseErr == nil {
+				if text, err := json.Marshal(out); err == nil && ctx.Err() == nil {
+					result.outcome, result.text, result.count = "ok", string(text), out.ResultCount
+					if out.Partial {
+						result.outcome, result.circuit = "partial", CircuitOutcomeNeutral
+					}
+					return result
+				}
 			}
 		}
 		result.outcome, result.circuit = "invalid", CircuitOutcomeFailure
 		if errors.Is(ctx.Err(), context.Canceled) || errors.Is(readErr, context.Canceled) {
 			result.circuit = CircuitOutcomeNeutral
 		}
+	}
+	return result
+}
+
+func searchDispatchFailure(err error) searchResult {
+	result := searchResult{outcome: "unavailable", circuit: CircuitOutcomeNeutral}
+	switch {
+	case errors.Is(err, ErrUnauthorized):
+		result.outcome = "not_authorized"
+	case errors.Is(err, errCapabilityConfiguration):
+		result.outcome = "configuration"
 	}
 	return result
 }

@@ -22,6 +22,7 @@ var (
 	ErrUnauthorized        = errors.New("outbound integration token is invalid")
 	ErrAppNotAttached      = errors.New("app is not attached to outbound integration")
 	ErrInvalidIntegration  = errors.New("invalid outbound integration")
+	errStaleCooldownPolicy = errors.New("outbound provider cooldown policy has changed")
 )
 
 const (
@@ -450,8 +451,11 @@ type AdmissionSpec struct {
 // Decision describes an admission or a deterministic rejection. A granted
 // decision always has a lease ID which must be released exactly once.
 type Decision struct {
-	Granted                        bool
-	LeaseID                        string
+	Granted bool
+	LeaseID string
+	// LeaseDeadline bounds search dispatch, including time spent committing
+	// the grant. Search must never restart the full timeout after admission.
+	LeaseDeadline                  time.Time
 	RetryAfter                     time.Duration
 	Reason                         string
 	RequestTimeout                 time.Duration

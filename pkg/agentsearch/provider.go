@@ -137,6 +137,7 @@ type Response struct {
 	Provider    string   `json:"provider"`
 	Results     []Result `json:"results"`
 	ResultCount int      `json:"result_count"`
+	Partial     bool     `json:"partial,omitempty"`
 	Truncated   bool     `json:"truncated,omitempty"`
 	Untrusted   bool     `json:"untrusted"`
 }
@@ -152,18 +153,19 @@ type hit struct {
 
 // Normalize selects citation fields only. Drop hits echoing a plaintext key.
 // Result text is still untrusted, even when it comes from a fixed origin.
-func (p Policy) Normalize(provider string, limit int, data []byte, auth string) (string, int, error) {
+func (p Policy) Normalize(provider string, limit int, data []byte, auth string) (Response, error) {
 	var wire struct {
 		Results []hit `json:"results"`
 		Web     *struct {
 			Results []hit `json:"results"`
 		} `json:"web"`
-		Type  string          `json:"type"`
-		Error json.RawMessage `json:"error"`
+		UnresponsiveEngines []json.RawMessage `json:"unresponsive_engines"`
+		Type                string            `json:"type"`
+		Error               json.RawMessage   `json:"error"`
 	}
 	invalid := errors.New("unusable search response")
 	if len(data) > api.AgentSearchMaxResponseBytes || !utf8.Valid(data) || json.Unmarshal(data, &wire) != nil || len(wire.Error) != 0 {
-		return "", 0, invalid
+		return Response{}, invalid
 	}
 	hits := wire.Results
 	if provider == Brave {
@@ -172,28 +174,31 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		} else if wire.Type == "search" {
 			hits = []hit{}
 		} else {
-			return "", 0, invalid
+			return Response{}, invalid
 		}
 	}
 	if hits == nil {
-		return "", 0, invalid
-	}
-	// Validate the wire shape before deduplication, result caps or domain
-	// filtering. A null entry or missing URL signals an adapter mismatch.
-	for _, h := range hits {
-		if strings.TrimSpace(h.URL) == "" {
-			return "", 0, invalid
-		}
+		return Response{}, invalid
 	}
 	out := Response{Source: "provider:" + provider, Provider: provider, Results: []Result{}, Untrusted: true}
+	// Engine diagnostics may contain provider details. Expose only the signal.
+	out.Partial = provider == SearXNG && len(wire.UnresponsiveEngines) != 0
 	seen := map[string]bool{}
 	key := strings.TrimPrefix(auth, "Bearer ")
 	for _, h := range hits {
-		if len(h.URL) > api.AgentSearchMaxURLBytes || strings.ContainsAny(h.URL, " \\") {
+		// Check every URL, even after truncation. A broken wire format must
+		// not look like a successful query with no matching domains.
+		u, err := url.Parse(h.URL)
+		if err != nil || !u.IsAbs() {
+			return Response{}, invalid
+		}
+		if u.Scheme != "https" && u.Scheme != "http" {
 			continue
 		}
-		u, err := url.Parse(h.URL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.Port() != "" || !p.Allows(u.Hostname()) {
+		if _, err := url.QueryUnescape(u.RawQuery); err != nil || u.Hostname() == "" || strings.ContainsAny(h.URL, " \\") {
+			return Response{}, invalid
+		}
+		if out.Truncated || len(h.URL) > api.AgentSearchMaxURLBytes || u.User != nil || u.Port() != "" || !p.Allows(u.Hostname()) {
 			continue
 		}
 		u.Fragment, u.RawFragment = "", ""
@@ -216,14 +221,13 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		}
 		if len(out.Results) >= limit {
 			out.Truncated = true
-			break
+			continue
 		}
 		seen[link] = true
 		out.Results = append(out.Results, Result{Rank: len(out.Results) + 1, URL: link, Title: clean(h.Title, api.AgentSearchMaxTitleBytes), Snippet: clean(text, api.AgentSearchMaxSnippetBytes)})
 	}
 	out.ResultCount = len(out.Results)
-	encoded, err := json.Marshal(out)
-	return string(encoded), out.ResultCount, err
+	return out, nil
 }
 
 func clean(s string, maxBytes int) string {
