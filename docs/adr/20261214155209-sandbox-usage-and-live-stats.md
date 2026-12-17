@@ -235,6 +235,33 @@ The switch is apid's hot runtime config `sandbox_running_billing_mode`
 3. Journey: a session's use appears as shadow, then counts under `live`
    (test account), and `charge` matches.
 
+### Slice 2 as built
+
+- **`charge`.** apid prices the session's billed MB-seconds (whole
+  MB-seconds of `billable_mb_ms` × k) as the month's newest use: the month's
+  usage, plus the session while the mode is not `live`, goes through the
+  same billed-compute math as the usage summary (plan history,
+  ADR-20261101113742), and the part of the session past the allowance is
+  `overage` at `OverageMillicentsPerGBHour`. A session spanning two months
+  is priced at the current month's position.
+- **Usage summary.** `GET /v1/usage/summary` gains `sandboxes`
+  (`billing_mode`, `sessions`, `gb_hours` billed and already in
+  `used_gb_hours`, `shadow_gb_hours`), omitted while both are zero.
+  `GET /v1/usage` rows that are sessions carry `kind: sandbox`, so a list
+  names them instead of showing an unnamed app. The dashboard line is the
+  console's (not this repo).
+- **Notice.** A second hot key, `sandbox_running_billing_live_date`
+  (`YYYY-MM-DD`, empty by default), names the live date. While the mode is
+  `shadow` and the date is at least `SandboxRunningBillingNoticeDays` (14)
+  away, apid's sweep (at most every 10 minutes) mails each account with
+  sandbox use in the last `SandboxRunningBillingNoticeRecentDays` (30) days,
+  `SandboxRunningBillingNoticeBatch` (50) a pass, through the platform
+  mailer: send, then record in `sandbox_running_billing_notices` (one row
+  per account and date), the managed Postgres notices' pattern. An account
+  with nobody to mail is recorded without an email. Accounts that start
+  using sandboxes within the last 14 days are not mailed; the plans page
+  and `charge` tell them. Setting the date does not switch billing on.
+
 ### Open
 
 - The financial model (`ex44_faas_financial_model.xlsx`) needs a sandbox row

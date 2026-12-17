@@ -6015,6 +6015,7 @@ func (s *server) getUsage(w http.ResponseWriter, r *http.Request, acct state.Acc
 			ColdBootCount: u.ColdBootCount,
 		})
 	}
+	s.labelSandboxUsageRows(r.Context(), acct.ID, out)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -7966,7 +7967,12 @@ func (s *server) buildUsageSummary(ctx context.Context, acct state.Account, mont
 			Cancelled:    usage.Cancelled,
 		}
 	}
+	sandboxes, err := s.sandboxUsageSummary(ctx, acct, month)
+	if err != nil {
+		return api.UsageSummaryResponse{}, err
+	}
 	return api.UsageSummaryResponse{
+		Sandboxes:             sandboxes,
 		Month:                 monthStr,
 		UsedGBHours:           usedGB,
 		IncludedGBHours:       included,

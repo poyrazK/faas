@@ -11,7 +11,8 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off.
+desktops are still off. Desktops (with request_help) switched on
+2026-12-17, still for the one internal account; see section 6.
 
 ## 0. Prerequisites
 
@@ -204,6 +205,41 @@ internal-maturity flag.
 - The black-box journey `TestSandboxes` (`tests/journeys`,
   `scripts/e2e-journeys.sh`) passes against the deployment.
 
+## 6. Desktops
+
+`faas_sandbox_desktop` in `group_vars/control_plane/sandbox_presets.yml` (Pro
+and Scale; needs `faas_sandbox_previews`, since the live view is a preview).
+Every compute node's imaged stages the desktop base from
+`imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
+at its next join. Before the switch, check each agent-run node:
+`journalctl -u faas-imaged` logs `imaged agent base ready` twice (the agent
+and the desktop base) after its last start, or `imaged: a sandbox base is
+staged` with `base=desktop` when a first attempt failed and a retry staged
+it. Then turn the switch on and converge the control plane: schedd gets
+`FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES` (the
+agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
+`FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
+(`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
+amendment 27). Typed credentials are brokered credentials: apid refuses every
+`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
+on the agent-run nodes (ADR-20261208174206). Turn
+`faas_agent_desktop_type_secret` on only after that.
+
+Verify on the released account:
+
+- `{"preset":"desktop"}` reaches `ready`, an action with `screenshot: true`
+  keeps a JPEG, and `POST /v1/sandboxes/{id}/live` returns a link that opens
+  the noVNC view.
+- A `request_help` action emails the account holder and the session reports
+  the help request until a person connects to the live view.
+- With brokered and typed credentials on: a typed credential (`use: "type"`,
+  bound to a site) on create, then `type_secret` into a field on that site,
+  types the value; the action result and the trace never carry it.
+
+Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
+(or `faas_sandbox_desktop` false for all three) and converge the control
+plane. Open desktop sessions run to their idle timeout.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -215,19 +251,6 @@ to refuse new placements.
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
-- **Desktops** (`faas_sandbox_desktop` in
-  `group_vars/control_plane/sandbox_presets.yml`, Pro and Scale): every
-  compute node's imaged stages the desktop base from
-  `imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
-  at its next join. Once `journalctl -u faas-imaged` on each agent-run node
-  logs `imaged: a sandbox base is staged` with `base=desktop`, turn the switch
-  on and converge the control plane: schedd gets
-  `FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES`
-  (the agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1` (only with
-  previews on, since the live view is a preview). Verify:
-  `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
-  `ready`, an action with `screenshot: true` keeps a JPEG, and
-  `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,
