@@ -8,14 +8,15 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
 )
 
-// Prod 2026-12-16 (windmill full clone): Neon had archived the source branch,
-// so the mapping refused in ~70 ms, yet every pass logged "mapping before the
+// Prod 2026-12-16 (windmill full clone): the mapping refused a source branch
+// that was not ready in ~70 ms, yet every pass logged "mapping before the
 // fork timed out" because the timeout check ran after cancel().
 func TestRestoreReportsWhyTheMappingBeforeTheForkFailed(t *testing.T) {
 	point := time.Now().Add(-time.Minute).UTC()
@@ -24,7 +25,7 @@ func TestRestoreReportsWhyTheMappingBeforeTheForkFailed(t *testing.T) {
 	provider := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /api/v2/projects/project-source/branches":
-			writeResponse(t, w, http.StatusOK, map[string]any{"branches": []branch{{ID: "br-source", ProjectID: "project-source", CurrentState: "archived"}}})
+			writeResponse(t, w, http.StatusOK, map[string]any{"branches": []branch{{ID: "br-source", ProjectID: "project-source", CurrentState: "init"}}})
 		case "GET /api/v2/projects/project-source":
 			writeResponse(t, w, http.StatusOK, map[string]any{"project": project{ID: "project-source"}})
 		case "GET /api/v2/projects/project-source/endpoints":
@@ -48,5 +49,61 @@ func TestRestoreReportsWhyTheMappingBeforeTheForkFailed(t *testing.T) {
 	}
 	if reason := managedpostgres.LoggableReason(err); strings.Contains(reason, "timed out") || !strings.Contains(reason, "not ready") {
 		t.Fatalf("reason = %q; want the mapping's own cause, not a timeout", reason)
+	}
+}
+
+// Prod 2026-12-16: Neon archived an idle project's source branch and a full
+// clone retried to its deadline. The restore now starts the branch's compute,
+// which makes Neon restore the branch, retries while it is archived, and maps
+// and forks only once it is ready (ADR-1259 amendment 2026-12-17).
+func TestRestoreWakesAnArchivedSourceBranch(t *testing.T) {
+	point := time.Now().Add(-time.Minute).UTC()
+	request := managedpostgres.RestoreRequest{ResourceID: "logical-target", SourceResourceID: "project-source/br-source",
+		Spec: testDatabaseSpec(), PointInTime: point, IdempotencyKey: "restore"}
+	for _, tc := range []struct {
+		name, compute string
+		starts        int
+		reason        string
+	}{
+		{"idle compute is started", "idle", 1, "waking it"},
+		{"running compute is left to finish", "active", 0, "waiting for Neon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			starts, forks := 0, 0
+			provider := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v2/projects/project-source/branches":
+					writeResponse(t, w, http.StatusOK, map[string]any{"branches": []branch{{ID: "br-source", ProjectID: "project-source", CurrentState: "archived"}}})
+				case "GET /api/v2/projects/project-source":
+					writeResponse(t, w, http.StatusOK, map[string]any{"project": project{ID: "project-source"}})
+				case "GET /api/v2/projects/project-source/endpoints":
+					writeResponse(t, w, http.StatusOK, map[string]any{"endpoints": []endpoint{{ID: "ep-source", ProjectID: "project-source", BranchID: "br-source",
+						RegionID: "aws-eu-central-1", Host: "ep-source.eu-central-1.aws.neon.tech", Type: "read_write", CurrentState: tc.compute}}})
+				case "POST /api/v2/projects/project-source/endpoints/ep-source/start":
+					starts++
+					writeResponse(t, w, http.StatusOK, map[string]any{})
+				case "POST /api/v2/projects/project-source/branches":
+					forks++
+					w.WriteHeader(http.StatusInternalServerError)
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			provider.historicalPoints = fakeHistoricalPointReader{read: func(context.Context, string) (string, error) {
+				t.Error("mapped a point on an archived branch")
+				return "", errors.New("unexpected read")
+			}}
+			_, err := provider.Restore(t.Context(), request)
+			if !errors.Is(err, managedpostgres.ErrUnavailable) || !strings.Contains(managedpostgres.LoggableReason(err), tc.reason) {
+				t.Fatalf("restore from an archived source = %v (%q); want unavailable, %q", err, managedpostgres.LoggableReason(err), tc.reason)
+			}
+			if starts != tc.starts || forks != 0 {
+				t.Fatalf("starts = %d, forks = %d; want %d starts and no fork from an archived branch", starts, forks, tc.starts)
+			}
+		})
 	}
 }

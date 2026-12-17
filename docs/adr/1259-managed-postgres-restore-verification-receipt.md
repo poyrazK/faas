@@ -153,3 +153,19 @@ forked without it could never be proven, because Neon's timestamp never equals
 T. Persisting the fork's LSN with the creation receipt would carry the proof to
 later passes; that is left until production shows passes ending before the
 target is ready.
+
+## Amendment 2026-12-17: a restore wakes an archived source branch
+
+Neon archives a branch after a few quiet days and restores it from cold
+storage on the next compute start. The historical mapping requires the source
+branch to be `ready`, so a restore from an archived source never started:
+prod 2026-12-16, a full environment clone of an idle project retried until its
+deadline.
+
+When the mapping finds the source branch archived and its read-write compute
+idle, the provider now starts that compute (the same request as
+`StartCompute`) and answers unavailable, so the restore retries. While the
+compute is already running and the branch is still archived, it only waits.
+Nothing is mapped or forked from an archived branch: the restore proceeds once
+Neon reports the branch `ready`, and the proof is unchanged. The start
+costs the source a short compute run, which suspends again on its own timeout.

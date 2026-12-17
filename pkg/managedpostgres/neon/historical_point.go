@@ -107,6 +107,10 @@ func (p *Provider) historicalPointLSN(ctx context.Context, source resourceRef, p
 		return "", managedpostgres.Reasonf(err, "historical point: read source metadata")
 	}
 	selected, primary, ready := selectBranch(metadata.branches.Branches, metadata.endpoints.Endpoints, source.branchID)
+	if !ready && selected.ID == source.branchID && selected.ProjectID == source.projectID && selected.PendingState == "" &&
+		primary.RegionID == p.regionID && archivedAndServable(selected, primary) {
+		return "", p.wakeArchivedSource(ctx, source, primary)
+	}
 	if !ready || selected.ID != source.branchID || selected.ProjectID != source.projectID || selected.PendingState != "" || primary.RegionID != p.regionID {
 		return "", managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch or primary endpoint not ready")
 	}
@@ -292,3 +296,20 @@ func (p *Provider) confirmRestoreVerification(ctx context.Context, projectID, pa
 }
 
 var _ managedpostgres.RestoreInspector = (*Provider)(nil)
+
+// wakeArchivedSource starts the read-write compute of a source branch Neon
+// archived for inactivity, which makes Neon restore the branch from cold
+// storage, and answers unavailable so the restore retries until the branch
+// is "ready" again (ADR-1259 amendment 2026-12-17). Nothing is mapped or
+// forked from the archived branch itself. Prod 2026-12-16: a full clone of an
+// idle project retried to its deadline against an archived source branch.
+func (p *Provider) wakeArchivedSource(ctx context.Context, source resourceRef, primary endpoint) error {
+	if primary.CurrentState != "idle" || endpointDisabled(primary) {
+		return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch archived; waiting for Neon to restore it")
+	}
+	path := "/projects/" + url.PathEscape(source.projectID) + "/endpoints/" + url.PathEscape(primary.ID) + "/start"
+	if err := p.doJSON(ctx, http.MethodPost, path, nil, nil, nil, http.StatusOK); err != nil {
+		return managedpostgres.Reasonf(err, "historical point: wake archived source branch")
+	}
+	return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch archived; waking it")
+}
