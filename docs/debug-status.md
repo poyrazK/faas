@@ -7,13 +7,13 @@ healthy, and if a release was rolled back or is stuck, why.
 
 ```sh
 gregale debug status
-gregale debug status my-api --environment staging
+gregale debug status my-api --env staging
 gregale debug status my-api --since 24h
 ```
 
 Run the first command in a checkout linked to one app. It uses the linked
 environment when one is set. Pass a slug or `--app` to select an app explicitly,
-and `--environment` to select a registered environment. An explicit app with
+and `--env` to select a registered environment. An explicit app with
 no environment flag uses that app's default scope.
 
 The current assessment names the scope, observation time, and serving
@@ -41,7 +41,7 @@ fields are included for the default scope when available.
 ### Find a failing route
 
 ```sh
-gregale debug status checkout --environment staging --routes
+gregale debug status checkout --env staging --routes
 ```
 
 Route discovery checks the latest closed five-minute window on the serving
@@ -70,9 +70,9 @@ Memory:
   • trim in-memory state (caches, buffers, large request bodies held in memory)
 ```
 
-`gregale inspect <app>` and `gregale doctor --app <app>` report the same
-kills from the last 24 hours on every plan, as the `app_runtime_oom`
-recommendation of `GET /v1/apps/{slug}/operational-summary`.
+`gregale inspect <app>` reports the same kills from the last 24 hours on
+every plan, as the `app_runtime_oom` recommendation of
+`GET /v1/apps/{slug}/operational-summary`.
 
 A live release keeps serving after an out-of-memory kill: the instance is
 replaced and the next request starts a new one. A deployment that is still
@@ -98,16 +98,16 @@ in its `memory` check, and `--json` returns it as `memory_pressure`.
 
 ```sh
 gregale debug bundle --output incident.json
-gregale debug bundle my-api --environment staging
-gregale debug bundle checkout --environment staging --top-route --output incident.json
-gregale debug bundle checkout --environment staging --top-route --signal latency --output slowdown.json
-gregale debug bundle checkout --environment staging --route 'POST /checkout' --signal latency --output slowdown.json
-gregale debug bundle --environment staging --route 'POST /checkout' --output incident.json checkout
+gregale debug bundle my-api --env staging
+gregale debug bundle checkout --env staging --top-route --output incident.json
+gregale debug bundle checkout --env staging --top-route --signal latency --output slowdown.json
+gregale debug bundle checkout --env staging --route 'POST /checkout' --signal latency --output slowdown.json
+gregale debug bundle --env staging --route 'POST /checkout' --output incident.json checkout
 gregale debug bundle --report incident.json
 ```
 
 From a checkout linked to one app, the first command uses its linked
-environment. Use a slug or `--app` to choose another app and `--environment`
+environment. Use a slug or `--app` to choose another app and `--env`
 to select a registered environment. The report uses the same primary finding
 as `debug status`. It includes the captured scope, serving releases, and
 timestamps for each evidence read.
@@ -117,8 +117,8 @@ recurring 5xx and falls back to a verified p95 latency regression. In a linked
 checkout, `gregale debug start` uses the linked app and environment.
 
 ```sh
-gregale debug start --app checkout --environment staging
-gregale debug incidents --app checkout --environment staging
+gregale debug start --app checkout --env staging
+gregale debug incidents --app checkout --env staging
 ```
 
 Start creates a private incident directory under the current directory and
@@ -126,14 +126,14 @@ prints the saved finding and next command. With `--json`, it returns the
 absolute `incident_dir`, saved `state`, and structured `next_action`. Use
 `--wait` to give pending evidence time to arrive. A quick capture with
 pending evidence returns `capture_pending` and can be picked up with
-`debug continue` from the same directory.
+`debug incident advance` from the same directory.
 
 Set `INCIDENT_DIR` to the directory from the start result to pick up the
 incident later.
 
 ```sh
 gregale debug status --incident-dir "$INCIDENT_DIR"
-gregale debug continue --incident-dir "$INCIDENT_DIR" --wait 10m
+gregale debug incident advance --incident-dir "$INCIDENT_DIR" --wait 10m
 gregale debug handoff --incident-dir "$INCIDENT_DIR"
 ```
 
@@ -144,7 +144,7 @@ verdict is inconclusive. Handoff loads the directory's history offline.
 
 Use `debug incidents` to find saved incidents offline. It searches the
 current directory and its immediate subdirectories. Use `--root DIR` to
-search another location and `--app` or `--environment` to filter the results.
+search another location and `--app` or `--env` to filter the results.
 The newest saved status appears first. Each result shows the directory,
 current saved state, next command, and retry time when recorded.
 With `--json`, each item in `incidents` includes an absolute `incident_dir`
@@ -157,7 +157,7 @@ the same scope have a future retry time, the list shows how many are waiting
 and the earliest retry, even when there are no actionable incidents.
 
 ```sh
-gregale debug incidents --actionable --app checkout --environment staging
+gregale debug incidents --actionable --app checkout --env staging
 ```
 
 With `--json`, read the filtered `incidents` array and, when incidents are
@@ -169,11 +169,11 @@ shows the oldest steps first. Each row shows the app, environment, note ID,
 and the latest progress note with its timestamp. Steps without a result
 show **No progress recorded**. When the latest progress links to a report,
 **Open verification** opens that saved check. Use **Review follow-up** for the full history
-and evidence. Use `--root`, `--app`, and `--environment` to scope the search.
+and evidence. Use `--root`, `--app`, and `--env` to scope the search.
 Choose either `--actionable` or `--follow-ups`.
 
 ```sh
-gregale debug incidents --follow-ups --root ./incidents --environment staging
+gregale debug incidents --follow-ups --root ./incidents --env staging
 gregale --json debug incidents --follow-ups --root ./incidents
 ```
 
@@ -192,7 +192,7 @@ its latest completion result with **Review follow-up** and, for a linked
 verification, **Open verification**.
 
 ```sh
-gregale debug incidents --follow-ups --completed --environment staging
+gregale debug incidents --follow-ups --completed --env staging
 gregale --json debug incidents --follow-ups --completed --root ./incidents
 ```
 
@@ -207,7 +207,7 @@ Each event includes **Review follow-up** and **Open verification** when it
 links to a saved check.
 
 ```sh
-gregale debug incidents --follow-ups --activity --since 24h --environment staging
+gregale debug incidents --follow-ups --activity --since 24h --env staging
 gregale --json debug incidents --follow-ups --activity --since "$HANDOFF_TIME"
 ```
 
@@ -226,7 +226,7 @@ of changes in the window. The latest change determines the order, newest first.
 change within the window.
 
 ```sh
-gregale debug incidents --follow-ups --activity --summary --since 24h --environment staging
+gregale debug incidents --follow-ups --activity --summary --since 24h --env staging
 gregale --json debug incidents --follow-ups --activity --summary \
   --since "$SHIFT_START" --until "$SHIFT_END"
 ```
@@ -290,11 +290,11 @@ available.
 
 Use `debug status --latest` to read the newest saved incident for the linked
 app and environment. It uses the same ordering and selection options as
-`debug continue --latest`. Use `--incident-dir DIR` to open a specific incident.
+`debug incident advance --latest`. Use `--incident-dir DIR` to open a specific incident.
 
 ```sh
 gregale debug status --latest
-gregale --json debug status --latest --app checkout --environment staging --root ./incidents
+gregale --json debug status --latest --app checkout --env staging --root ./incidents
 ```
 
 Both forms show the selected directory, the saved finding or latest verdict
@@ -316,7 +316,7 @@ matching counts when available, plus flags for incomplete or mixed evidence.
 Use `debug investigate` to open the exact request or release comparison
 recorded in that lead. Use `--latest` for the linked app and environment, or
 choose a saved directory directly. The latest selector accepts the same
-`--app`, `--environment`, and `--root` options as `debug continue`.
+`--app`, `--env`, and `--root` options as `debug incident advance`.
 
 ```sh
 gregale debug investigate --latest
@@ -465,7 +465,7 @@ reading live evidence, then saves results against that exact report. Use
 saved attempts for the pinned check. JSON receipts include
 `verification_sha256` when a check is pinned.
 
-Use `debug continue --incident-dir DIR` when you want to run the next
+Use `debug incident advance --incident-dir DIR` when you want to run the next
 capture or verification. It advances one stage per invocation using the
 saved app, scope, and verification options. With no wait budget it checks
 once if eligible. If a saved retry time falls outside the budget, it
@@ -476,12 +476,12 @@ In a linked checkout, use `--latest` to select the newest readable incident
 for the linked app and environment using the same ordering as `debug incidents`.
 
 ```sh
-gregale debug continue --latest --wait 5m
-gregale debug continue --latest --app checkout --environment staging --root ./incidents
+gregale debug incident advance --latest --wait 5m
+gregale debug incident advance --latest --app checkout --env staging --root ./incidents
 ```
 
-Use `--app` and `--environment` to select the scope explicitly. An explicit
-app uses the default environment unless you supply `--environment`. The search
+Use `--app` and `--env` to select the scope explicitly. An explicit
+app uses the default environment unless you supply `--env`. The search
 starts in the current directory unless you specify `--root`. The result
 identifies the selected directory.
 
@@ -489,7 +489,7 @@ Add `--actionable` to `--latest` to choose the newest incident that
 appears in the actionable list for the same app and environment.
 
 ```sh
-gregale debug continue --latest --actionable
+gregale debug incident advance --latest --actionable
 ```
 
 When there is no actionable incident, the command returns immediately
@@ -510,7 +510,7 @@ read budget as `debug verify`. The JSON receipt includes
 results or a failure to save evidence.
 
 ```sh
-gregale debug continue --incident-dir checkout-incident \
+gregale debug incident advance --incident-dir checkout-incident \
   --follow-replacement "$DEPLOYMENT_ID" --wait 10m --save-on-failure
 ```
 
@@ -523,7 +523,7 @@ and carries `--save-on-failure` into the guarded command. A manual
 step or a retry outside the wait budget shows the saved next action.
 
 ```sh
-gregale debug continue --latest --actionable --dry-run
+gregale debug incident advance --latest --actionable --dry-run
 ```
 
 In JSON, the preview sets `action_taken` to `none`. Read `planned_action`
@@ -545,7 +545,7 @@ If Gregale can't confirm when the fix took effect, set `CHANGE_TIME` to the
 recorded completion time in RFC3339 format.
 
 ```sh
-gregale debug continue --incident-dir checkout-incident --after "$CHANGE_TIME" --wait 10m
+gregale debug incident advance --incident-dir checkout-incident --after "$CHANGE_TIME" --wait 10m
 ```
 
 Use either `--after` or `--rollback-operation UUID` to start a new verification
@@ -564,7 +564,7 @@ copy the command from status. For several, set `DEPLOYMENT_ID` to the one
 you want to verify.
 
 ```sh
-gregale debug continue --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m
+gregale debug incident advance --incident-dir checkout-incident --follow-replacement "$DEPLOYMENT_ID" --wait 10m
 ```
 
 This starts a new verification against the same incident baseline and
@@ -610,7 +610,7 @@ gregale debug handoff --from incident.json \
 ```
 
 The command runs offline. Use `--latest` for the newest saved incident in
-the linked app and environment, or supply `--app`, `--environment`, and
+the linked app and environment, or supply `--app`, `--env`, and
 `--root` as needed. Use `--incident-dir` or `--from` to select a specific
 capture. The handoff includes **Where to look first** when the capture
 recorded a lead, with matching saved evidence, capture time, and any
@@ -622,7 +622,7 @@ Record what to test, what you found, or what to do next with
 `next_step` to label the note.
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident \
+gregale debug incident note create --incident-dir checkout-incident \
   --kind hypothesis --text 'The upstream timeout may explain the checkout errors.' \
   --verification-sha256 "$CHECK_SHA"
 ```
@@ -642,7 +642,7 @@ Use `--for-follow-up` with a test result to record progress while the step
 is open. The focused review includes the result and its evidence links.
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident \
+gregale debug incident note create --incident-dir checkout-incident \
   --kind test_result --text 'Too few requests to confirm the timeout hypothesis.' \
   --for-follow-up "$NOTE_ID"
 ```
@@ -650,7 +650,7 @@ gregale debug incidents note --incident-dir checkout-incident \
 Use `--completes` when the result finishes the step.
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident \
+gregale debug incident note create --incident-dir checkout-incident \
   --kind test_result --text 'Timeout errors returned to baseline.' \
   --completes "$NOTE_ID"
 ```
@@ -696,7 +696,7 @@ result** beside it. The command reuses the text and evidence links from that
 exact progress note. Gregale checks that it belongs to the open follow-up.
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident \
+gregale debug incident note create --incident-dir checkout-incident \
   --completes "$NOTE_ID" --from-result "$RESULT_NOTE_ID"
 ```
 
@@ -709,7 +709,7 @@ completion and rejects an older completion ID when the step has since been
 closed again.
 
 ```sh
-gregale debug incidents note --incident-dir checkout-incident \
+gregale debug incident note create --incident-dir checkout-incident \
   --reopens "$COMPLETION_NOTE_ID" --text="Timeouts returned after the rollout."
 ```
 
@@ -942,7 +942,7 @@ when confirmed. When discovery has no confirmed route, `route_selection`
 reports why. Use either `--top-route` or an explicit route or request ID.
 
 ```sh
-gregale debug bundle checkout --environment staging --top-route --signal auto --incident-dir checkout-incident
+gregale debug bundle checkout --env staging --top-route --signal auto --incident-dir checkout-incident
 ```
 
 Auto mode first looks for confirmed recurring 5xx. If it finds none, it
@@ -954,7 +954,7 @@ signal's result in `route_selection.checks`. If the evidence supports
 neither signal, the summary explains the outcome of each check.
 
 ```sh
-gregale debug bundle checkout --environment staging --top-route --signal auto --wait 5m --incident-dir checkout-incident
+gregale debug bundle checkout --env staging --top-route --signal auto --wait 5m --incident-dir checkout-incident
 ```
 
 Use `--wait` with automatic capture to recheck pending evidence at the
@@ -974,7 +974,7 @@ Resume a pending automatic capture with its saved app and environment.
 The next eligible check accounts for the closed telemetry window and any
 saved server retry time. `debug status` and deferred resume commands show it
 as `next_action.retry_at` in JSON mode. Both `debug bundle --resume-capture`
-and `debug continue` wait if that check fits within the supplied budget.
+and `debug incident advance` wait if that check fits within the supplied budget.
 If a temporary failure delays the first resumed read past the budget, the
 saved capture keeps its observation time and records the new retry time.
 
@@ -1031,7 +1031,7 @@ Add `--startup-group warm` or `--startup-group cold-start` to capture a
 regression for that group on the exact route.
 
 ```sh
-gregale debug bundle checkout --environment staging --route 'POST /checkout' --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle checkout --env staging --route 'POST /checkout' --signal latency --startup-group cold-start --output slowdown.json
 ```
 
 The selected group needs 100 observed requests in each window and a p95
@@ -1043,7 +1043,7 @@ Use `--top-route` with `--signal latency` and a startup group to find the
 affected route.
 
 ```sh
-gregale debug bundle checkout --environment staging --top-route --signal latency --startup-group cold-start --output slowdown.json
+gregale debug bundle checkout --env staging --top-route --signal latency --startup-group cold-start --output slowdown.json
 ```
 
 Discovery ranks eligible routes by the absolute p95 increase in that group.
@@ -1360,8 +1360,8 @@ same verdict and reason codes in MCP, pass the bundle's
 ## Why was my release rolled back, or why is it waiting?
 
 ```sh
-gregale debug rollout my-api
-gregale debug rollout my-api --deployment-id 7d1e2f3a-...
+gregale debug explain my-api
+gregale debug explain my-api --release 7d1e2f3a-...
 ```
 
 The command explains your newest canary release, or the one you name.
