@@ -85,3 +85,27 @@ func TestSourceConfigurationBuildSecretsFollowReviewedSettings(t *testing.T) {
 	}
 	check(api.SourceConfigurationBlocked)
 }
+
+func TestReviewedBuildSecretsFollowDetectedPipeline(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app, err := (*e.Store()).CreateApp(t.Context(), state.App{
+		AccountID: e.Acct().ID, Slug: "saved-build", Type: state.AppTypeApp, Status: state.AppActive,
+		Manifest: state.AppManifest{DockerfileBuild: &api.DockerfileBuildOptions{
+			Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(files map[string]string) api.SourceConfigurationPreflight {
+		return apidserver.CheckSourceConfiguration(*e.S(), t.Context(), app, strings.Repeat("a", 40), writeSourceArchive(t, files))
+	}
+	docker := check(map[string]string{"repo/Dockerfile": "FROM node:24\n"})
+	if docker.Status != api.SourceConfigurationBlocked || len(docker.Checks) != 1 || docker.Checks[0].Key != "NPM_TOKEN" {
+		t.Fatalf("missing saved Docker build secret: %+v", docker)
+	}
+	node := check(map[string]string{"repo/package.json": "{}"})
+	if node.Status != api.SourceConfigurationReady || len(node.Checks) != 0 {
+		t.Fatalf("irrelevant Docker settings blocked source: %+v", node)
+	}
+}

@@ -101,7 +101,7 @@ func TestCatalogRuntimeProfilesMapToBuilderPipelines(t *testing.T) {
 			continue
 		}
 		t.Run(fixture.ID, func(t *testing.T) {
-			want, ok := frameworkFromProfile(fixture.Expected.Framework)
+			want, ok := frameworkprofile.BuildFramework(fixture.Expected.Framework)
 			if !ok {
 				t.Fatalf("catalog framework %q has no builder pipeline", fixture.Expected.Framework)
 			}

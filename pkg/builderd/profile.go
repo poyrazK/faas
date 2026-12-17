@@ -2,7 +2,6 @@ package builderd
 
 import (
 	"encoding/json"
-	"strings"
 
 	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -17,7 +16,7 @@ func persistedProfileFramework(dep state.Deployment) (Framework, string, bool) {
 	if !ok {
 		return FrameworkUnknown, "", false
 	}
-	fw, ok := frameworkFromProfile(profile.Framework)
+	fw, ok := frameworkprofile.BuildFramework(profile.Framework)
 	if !ok {
 		return FrameworkUnknown, "", false
 	}
@@ -54,23 +53,6 @@ func functionRuntimeFramework(app state.App) (Framework, bool) {
 	if !ok {
 		return FrameworkUnknown, false
 	}
-	fw, ok := frameworkFromProfile(profile.Framework)
+	fw, ok := frameworkprofile.BuildFramework(profile.Framework)
 	return fw, ok
-}
-
-// frameworkFromProfile keeps the persisted profile's specific framework names
-// on the receipt while mapping them to the small set of builder pipelines.
-func frameworkFromProfile(name string) (Framework, bool) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "node", "express", "hono", "fastify", "nestjs":
-		return FrameworkNode, true
-	case "python", "fastapi", "flask", "django":
-		return FrameworkPython, true
-	case "go", "gin", "go-net-http":
-		return FrameworkGo, true
-	case "docker", "oci":
-		return FrameworkDocker, true
-	default:
-		return FrameworkUnknown, false
-	}
 }

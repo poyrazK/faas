@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -63,6 +64,66 @@ func TestEnqueueBuildSecretPreflight(t *testing.T) {
 	replay, err := Enqueue(ctx, store, notif, p)
 	if err != nil || replay != first {
 		t.Fatalf("accepted delivery was revalidated: %+v %v", replay, err)
+	}
+}
+
+func TestEnqueueBuildSecretsUseEffectiveDockerfile(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	t.Setenv("FAAS_SPOOL_ROOT", t.TempDir())
+	docker := map[string]string{"Dockerfile": "FROM node:24\nCMD [\"node\", \"--version\"]\n"}
+	secret := &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "NPM_TOKEN"}}}
+	for _, tc := range []struct {
+		name            string
+		files           map[string]string
+		path            string
+		saved, supplied *api.DockerfileBuildOptions
+		blocked         bool
+	}{
+		{"inferred OCI profile", docker, "", nil, secret, true},
+		{"app fallback", docker, "Dockerfile", secret, nil, true},
+		{"inferred with app fallback", docker, "", secret, nil, true},
+		{"explicit target replaces app options", docker, "", secret, &api.DockerfileBuildOptions{Target: "release"}, false},
+		{"non-Docker source", map[string]string{"package.json": "{\"scripts\":{\"start\":\"node app.js\"}}"}, "", secret, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store := state.NewMemStore()
+			acct, err := store.CreateAccount(ctx, "docker-preflight@example.com", api.PlanPro)
+			if err != nil {
+				t.Fatal(err)
+			}
+			app, err := store.CreateApp(ctx, state.App{
+				AccountID: acct.ID, Slug: "docker-preflight", RootDir: ".", Type: state.AppTypeApp, Status: state.AppActive,
+				Manifest: state.AppManifest{DockerfileBuild: tc.saved},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := writeScopeArchive(t, tc.files)
+			info, err := os.Stat(source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notif := &recordingNotifier{}
+			result, err := Enqueue(ctx, store, notif, EnqueueParams{
+				AppID: app.ID, Scope: api.DefaultEnvScope, Kind: state.DeploymentKindTarball, SourceRoot: ".",
+				SourcePath: source, SourceBytes: info.Size(), DockerfilePath: tc.path, DockerfileBuild: tc.supplied,
+				LogSpool: t.TempDir(), Log: quietLogger(),
+			})
+			if !tc.blocked {
+				if err != nil || result.BuildID == "" {
+					t.Fatalf("expected accepted build: %+v, %v", result, err)
+				}
+				return
+			}
+			problem := api.AsProblem(err)
+			if problem == nil || problem.Status != http.StatusConflict || problem.Code != "build_secret_unavailable" || !strings.Contains(problem.Detail, "NPM_TOKEN") {
+				t.Fatalf("expected missing build secret, got %+v, %v", result, err)
+			}
+			if _, err := store.LatestDeployment(ctx, app.ID); !errors.Is(err, state.ErrNotFound) || notif.callCount() != 0 {
+				t.Fatalf("missing secret published work: %v, %d notifications", err, notif.callCount())
+			}
+		})
 	}
 }
 

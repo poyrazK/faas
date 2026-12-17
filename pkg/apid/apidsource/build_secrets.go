@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -138,8 +139,9 @@ func inheritedBuildSecretKeys(ctx context.Context, reader buildSecretReader, app
 	return keys, nil
 }
 
-func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams) *api.Problem {
-	if p.UploadedImage != nil || len(p.DockerfileBuild.SecretNames()) == 0 {
+func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams, profile frameworkprofile.Profile) *api.Problem {
+	// Only explicit options replace the app's saved build settings.
+	if profile.DockerfileBuild != nil && len(profile.DockerfileBuild.SecretNames()) == 0 {
 		return nil
 	}
 	unknown := api.NewProblem(http.StatusServiceUnavailable, "build_secret_check_unavailable",
@@ -155,7 +157,8 @@ func checkBuildSecrets(ctx context.Context, store Store, p EnqueueParams) *api.P
 		return unknown
 	}
 	var unavailable []string
-	for _, check := range BuildSecretChecks(ctx, store, app, p.Scope, p.DockerfileBuild) {
+	options := profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild)
+	for _, check := range BuildSecretChecks(ctx, store, app, p.Scope, options) {
 		switch check.Status {
 		case "missing", "not_ready":
 			unavailable = append(unavailable, check.Key)

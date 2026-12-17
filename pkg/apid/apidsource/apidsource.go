@@ -683,8 +683,13 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				inferredProfile = nil
 			}
 		}
-		if dockerfileBuild || profile.Framework == string(markers.FrameworkDocker) {
-			if problem := checkBuildSecrets(ctx, store, p); problem != nil {
+		// Function runtimes take precedence over source markers in builderd.
+		pipeline, _ := frameworkprofile.BuildFramework(profile.Framework)
+		if runtimeProfile, ok := frameworkprofile.ProfileForFunctionRuntime(p.FunctionRuntime); ok {
+			pipeline, _ = frameworkprofile.BuildFramework(runtimeProfile.Framework)
+		}
+		if pipeline == markers.FrameworkDocker && p.UploadedImage == nil {
+			if problem := checkBuildSecrets(ctx, store, p, profile); problem != nil {
 				// A webhook redelivery after secret rotation must still
 				// recover the original work. Workflow replay ran above.
 				if p.DeliveryID != "" {

@@ -151,6 +151,37 @@ type Warning struct {
 	Sources []string `json:"sources,omitempty"`
 }
 
+// BuildFramework maps the specific framework recorded on a source receipt
+// to the pipeline used by both admission and builderd.
+func BuildFramework(name string) (markers.Framework, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "node", "express", "hono", "fastify", "nestjs":
+		return markers.FrameworkNode, true
+	case "python", "fastapi", "flask", "django":
+		return markers.FrameworkPython, true
+	case "go", "gin", "go-net-http":
+		return markers.FrameworkGo, true
+	case "docker", "oci":
+		return markers.FrameworkDocker, true
+	default:
+		return markers.FrameworkUnknown, false
+	}
+}
+
+// EffectiveDockerfileBuild applies the same precedence at admission and at
+// build time. A frozen profile without an inline Dockerfile must not pick up
+// an app's later change to an inline Dockerfile.
+func (p Profile) EffectiveDockerfileBuild(app *api.DockerfileBuildOptions) *api.DockerfileBuildOptions {
+	if p.DockerfileBuild != nil {
+		return p.DockerfileBuild
+	}
+	if app.InlineDockerfile() != "" {
+		app = app.Clone()
+		app.Inline = ""
+	}
+	return app
+}
+
 // ProfileForFunctionRuntime returns the framework pipeline implied by an
 // explicitly selected function runtime. Function sources intentionally do not
 // need a framework manifest, so this metadata is the authoritative profile
