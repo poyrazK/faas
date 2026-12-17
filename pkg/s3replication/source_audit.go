@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +43,7 @@ type sourceAuditPage struct {
 	lastReviewedKey  string
 	scanned, skipped int64
 	candidates       []sourceVersionCandidate
+	unverified       []SourceAuditFinding
 }
 
 // RunPage checks a bounded source inventory page. It persists evidence and
@@ -158,7 +160,44 @@ func (r SourceAuditRunner) readPage(ctx context.Context, policy Policy, scan wor
 		}
 		page.candidates = append(page.candidates, item)
 	}
-	return page, nil
+	err = r.checkSourceAuditHistory(ctx, policy, listing.Items, max(cursor.key, scan.LastReviewedKey), &page)
+	return page, err
+}
+
+// A page containing only history for a key does not establish its current
+// state. Check the key before retiring any old gap.
+func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy Policy, items []api.ObjectVersion, after string, page *sourceAuditPage) error {
+	versions := make(map[string]api.ObjectVersion)
+	for _, item := range items {
+		if item.Key <= after {
+			continue
+		}
+		previous := versions[item.Key]
+		if item.IsLatest || !previous.IsLatest && !immutableID(previous.VersionID) {
+			versions[item.Key] = item
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(versions)) {
+		version := versions[key]
+		if version.IsLatest {
+			continue
+		}
+		probe, stop := context.WithTimeout(ctx, auditProbeTimeout)
+		_, found, err := r.Placement.head(probe, policy.App, policy.SourceBucket, key, "", "")
+		stop()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		page.lastReviewedKey = max(page.lastReviewedKey, key)
+		if err == nil && !found {
+			continue
+		}
+		if !immutableID(version.VersionID) {
+			return fmt.Errorf("source audit cannot verify the current version of %q from the listed history", key)
+		}
+		page.unverified = append(page.unverified, SourceAuditFinding{Key: key, SourceVersionID: version.VersionID, Code: "unverified"})
+	}
+	return nil
 }
 
 func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan workdb.ObjectReplicationSourceAudit,
@@ -205,9 +244,11 @@ func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan wo
 		}
 	}
 
+	findings := page.unverified
 	checkpoint := workdb.CheckpointReplicationSourceAuditParams{
 		AuditID: id, KeyMarker: page.next.key, VersionMarker: page.next.version, LastReviewedKey: page.lastReviewedKey,
 		Scanned: page.scanned, Skipped: page.skipped, WindowSeconds: int32(sourceAuditWindow / time.Second),
+		Unverified: int64(len(findings)),
 	}
 	if len(page.candidates) > 0 {
 		// Read exact-version evidence again after locking the checkpoint.
@@ -222,17 +263,17 @@ func (s Store) checkpointSourceAudit(ctx context.Context, policy Policy, scan wo
 		for _, row := range rows {
 			latest[row.ObjectKey] = row.CoverageState
 		}
-		findings := classifySourceAuditPage(&checkpoint, page.candidates, seen, latest)
-		if len(findings) != 0 {
-			payload, err := json.Marshal(findings)
-			if err != nil {
-				return false, err
-			}
-			if err := q.RecordReplicationSourceAuditFindings(ctx, tx, workdb.RecordReplicationSourceAuditFindingsParams{
-				AuditID: id, Findings: payload,
-			}); err != nil {
-				return false, err
-			}
+		findings = append(findings, classifySourceAuditPage(&checkpoint, page.candidates, seen, latest)...)
+	}
+	if len(findings) != 0 {
+		payload, err := json.Marshal(findings)
+		if err != nil {
+			return false, err
+		}
+		if err := q.RecordReplicationSourceAuditFindings(ctx, tx, workdb.RecordReplicationSourceAuditFindingsParams{
+			AuditID: id, Findings: payload,
+		}); err != nil {
+			return false, err
 		}
 	}
 	done, err := q.CheckpointReplicationSourceAudit(ctx, tx, checkpoint)

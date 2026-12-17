@@ -347,8 +347,9 @@ func (f *qualificationFixture) BatchBucketObjectSyncHeadWithTags(_ context.Conte
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	row := api.ObjectSyncHeadResult{ObjectSyncHeadTarget: req.Entries[0], Status: api.ObjectSyncHeadMissing}
-	for _, obj := range f.buckets[bucket][row.Key] {
-		if obj.version.ID == row.VersionID && !obj.version.Deleted {
+	history := f.buckets[bucket][row.Key]
+	for i, obj := range history {
+		if (obj.version.ID == row.VersionID || row.VersionID == "" && i == len(history)-1) && !obj.version.Deleted {
 			size := int64(len(obj.data))
 			row.Status, row.ETag, row.SizeBytes = api.ObjectSyncHeadObserved, obj.version.ETag, &size
 			row.HTTPMetadata, row.UserMetadata, row.Tags = &obj.proof.ObjectHTTPMetadata, obj.proof.UserMetadata, obj.proof.Tags

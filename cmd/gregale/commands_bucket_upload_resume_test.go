@@ -204,6 +204,73 @@ func TestBucketUploadResumeAfterInterruption(t *testing.T) {
 	}
 }
 
+func TestReviewedMultipartUploadRecoversInitialCheckpoint(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		portable  bool
+		attempted bool
+	}{
+		{name: "backup recovery"},
+		{name: "bucket copy", portable: true},
+		{name: "reject an upload that already attempted a part", attempted: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			client, options := newBucketResumeFixture(t)
+			options.conditions = api.ObjectWriteConditions{IfNoneMatch: "*"}
+			client.session.IfNoneMatch = "*"
+			if scenario.portable {
+				options.multipartCheckpointDir = t.TempDir()
+			}
+			interrupted := errors.New("recovery checkpoint was not saved")
+			options.beforeUpload = func(string, bool) error { return interrupted }
+			file, err := os.Open(options.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+
+			const size = 7
+			first, err := uploadBucketMultipart(t.Context(), client, options, file, size)
+			if !errors.Is(err, interrupted) || first.UploadID != client.session.ID || len(client.writes) != 0 {
+				t.Fatalf("interruption did not leave only the multipart checkpoint: %+v, %v", first, err)
+			}
+			if scenario.attempted {
+				path, err := bucketUploadCheckpointPathIn(client.BaseURL(), first.UploadID, options.multipartCheckpointDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint, err := loadBucketUploadCheckpoint(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkpoint.Parts[0].Attempted = true
+				if err := saveBucketUploadCheckpoint(path, checkpoint); err != nil {
+					t.Fatal(err)
+				}
+			}
+			savedID := ""
+			options.beforeUpload = func(id string, multipart bool) error {
+				if !multipart || len(client.writes) != 0 {
+					t.Fatal("checkpoint must be saved before the first part is uploaded")
+				}
+				savedID = id
+				return nil
+			}
+			result, err := uploadBucketMultipart(t.Context(), client, options, file, size)
+			if scenario.attempted {
+				if err == nil || savedID != "" || len(client.writes) != 0 {
+					t.Fatalf("retry adopted an attempted checkpoint: %+v, %v", result, err)
+				}
+				return
+			}
+			if err != nil || result.Status != "completed" || result.UploadID != first.UploadID ||
+				savedID != first.UploadID || !reflect.DeepEqual(client.writes, []int{1, 2, 3}) {
+				t.Fatalf("retry did not recover the same upload: %+v, %v; writes %v", result, err, client.writes)
+			}
+		})
+	}
+}
+
 // adr: 688
 func TestBucketUploadResumeRejectsChangedIdentityBeforeAPICalls(t *testing.T) {
 	for _, scenario := range []string{"same-size source", "key", "app", "bucket", "content type", "missing checkpoint"} {

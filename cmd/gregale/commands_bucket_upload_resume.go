@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,7 +77,9 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 		return result, err
 	}
 	defer func() { _ = lock.Close() }()
-	if _, err = os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+	_, inspectErr := os.Lstat(path)
+	checkpointExists := inspectErr == nil
+	if (checkpointExists && o.beforeUpload == nil) || (!checkpointExists && !errors.Is(inspectErr, os.ErrNotExist)) {
 		return result, errors.New("upload checkpoint already exists or cannot be inspected; use --resume")
 	}
 	currentHash, parts, err := bucketFileFingerprint(ctx, file, size, u.PartSizeBytes)
@@ -94,7 +97,17 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 		IfMatch: u.IfMatch, IfNoneMatch: u.IfNoneMatch,
 		SHA256: hash, PartSize: u.PartSizeBytes, Phase: "uploading", Parts: parts,
 	}
-	if err = saveBucketUploadCheckpoint(path, cp); err != nil {
+	if checkpointExists {
+		// A reviewed operation may have stopped before saving this upload ID.
+		// Adopt only the initial checkpoint for the same source and session.
+		saved, err := loadBucketUploadCheckpoint(path)
+		if err != nil {
+			return result, err
+		}
+		if !sameInitialBucketUploadCheckpoint(saved, cp) {
+			return result, errors.New("existing multipart checkpoint differs from the initial upload; use --resume with its upload ID")
+		}
+	} else if err := saveBucketUploadCheckpoint(path, cp); err != nil {
 		return result, err
 	}
 	if u.State != "active" || !u.ExpiresAt.After(time.Now()) {
@@ -106,6 +119,18 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 		}
 	}
 	return continueBucketMultipart(ctx, c, o, file, u, path, cp, nil)
+}
+
+func sameInitialBucketUploadCheckpoint(saved, expected bucketUploadCheckpoint) bool {
+	return saved.Version == expected.Version && saved.APIBase == expected.APIBase &&
+		saved.App == expected.App && saved.Bucket == expected.Bucket && saved.UploadID == expected.UploadID &&
+		saved.Key == expected.Key && saved.Size == expected.Size && saved.SHA256 == expected.SHA256 &&
+		saved.PartSize == expected.PartSize && saved.Phase == expected.Phase && slices.Equal(saved.Parts, expected.Parts) &&
+		saved.ContentType == expected.ContentType && saved.CacheControl == expected.CacheControl &&
+		saved.ContentDisposition == expected.ContentDisposition && saved.ContentEncoding == expected.ContentEncoding &&
+		saved.ContentLanguage == expected.ContentLanguage && maps.Equal(saved.Metadata, expected.Metadata) &&
+		maps.Equal(saved.Tags, expected.Tags) && saved.ChecksumAlgorithm == expected.ChecksumAlgorithm &&
+		saved.writeConditions() == expected.writeConditions()
 }
 
 func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file *os.File, size int64) (bucketTransferResult, error) {

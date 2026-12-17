@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
 )
@@ -113,6 +114,82 @@ type sourceAuditListing struct {
 
 func (l sourceAuditListing) ListObjectBucketVersions(ctx context.Context, app, bucket string, req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
 	return l.list(ctx, app, bucket, req)
+}
+
+func TestSourceAuditRetainsGapUntilCurrentVersionIsVerified(t *testing.T) {
+	pool, account, app, policy := replicationTestFixture(t, pgtest.Open(t))
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	const key = "docs/gap"
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	version, err := seed.put(ctx, key, "", strings.NewReader("source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, version.ID)
+
+	runAudit := func(client objectClient) SourceAuditReport {
+		t.Helper()
+		audit := SourceAuditRunner{Store: store, Placement: APIPlacement{Client: client}}
+		id, err := audit.Start(ctx, policy.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := false
+		for range 2 {
+			if done, err = audit.RunPage(ctx, policy.ID, id); err != nil {
+				t.Fatal(err)
+			}
+			if done {
+				break
+			}
+		}
+		if !done {
+			t.Fatal("source audit did not complete")
+		}
+		report, err := store.SourceAuditReport(ctx, policy.ID, id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	first := runAudit(f)
+	if first.Gaps != 1 {
+		t.Fatalf("first audit did not record a gap: %+v", first)
+	}
+	historyOnly := sourceAuditListing{objectClient: f, list: func(context.Context, string, string, api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+		return api.ObjectVersionList{Items: []api.ObjectVersion{{Key: key, VersionID: version.ID}}}, nil
+	}}
+	movedHead := uuid.NewString()
+	acrossBoundary := sourceAuditListing{objectClient: f, list: func(_ context.Context, _, _ string, req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+		if req.KeyMarker == "" {
+			return api.ObjectVersionList{
+				Items: []api.ObjectVersion{{Key: key, VersionID: version.ID}}, NextKeyMarker: key, NextVersionIDMarker: version.ID,
+			}, nil
+		}
+		return api.ObjectVersionList{Items: []api.ObjectVersion{{Key: key, VersionID: movedHead, ETag: `"moved"`, IsLatest: true}}}, nil
+	}}
+	second := runAudit(acrossBoundary)
+	open, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(open.Findings) != 1 || open.Findings[0].AuditID != first.ID ||
+		second.Pages != 2 || second.Unverified != 1 || len(second.Findings) != 1 ||
+		second.Findings[0] != (SourceAuditFinding{Key: key, SourceVersionID: version.ID, Code: "unverified"}) {
+		t.Fatalf("historical listing retired the known gap: report=%+v open=%+v err=%v", second, open, err)
+	}
+
+	f.mu.Lock()
+	delete(f.buckets[policy.SourceBucket], key)
+	f.mu.Unlock()
+	third := runAudit(historyOnly)
+	open, err = store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(open.Findings) != 0 || third.Unverified != 0 {
+		t.Fatalf("confirmed absence did not retire the gap: report=%+v open=%+v err=%v", third, open, err)
+	}
 }
 
 func TestReplicationSourceAuditRechecksSuspectedGaps(t *testing.T) {
