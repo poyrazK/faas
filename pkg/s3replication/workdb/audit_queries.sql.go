@@ -832,16 +832,24 @@ func (q *Queries) ListReplicationSourceAuditFindings(ctx context.Context, db DBT
 }
 
 const listReplicationSourceOpenGaps = `-- name: ListReplicationSourceOpenGaps :many
-SELECT g.object_key,g.audit_id::text AS audit_id,g.source_version_id::text AS source_version_id
-FROM object_replication_source_open_gaps g
-WHERE g.policy_id=$1::text::uuid AND g.object_key>$2::text COLLATE "C"
-ORDER BY g.object_key LIMIT $3::int
+SELECT coalesce(g.object_key,'')::text AS object_key,
+       coalesce(g.audit_id::text,'')::text AS audit_id,
+       coalesce(g.source_version_id::text,'')::text AS source_version_id
+FROM object_replication_policies p
+LEFT JOIN LATERAL (
+    SELECT g.object_key,g.audit_id,g.source_version_id
+    FROM object_replication_source_open_gaps g
+    WHERE g.policy_id=p.id AND g.object_key>$1::text COLLATE "C"
+    ORDER BY g.object_key LIMIT $2::int
+) g ON true
+WHERE p.id=$3::text::uuid
+ORDER BY g.object_key
 `
 
 type ListReplicationSourceOpenGapsParams struct {
-	PolicyID string
 	AfterKey string
 	PageSize int32
+	PolicyID string
 }
 
 type ListReplicationSourceOpenGapsRow struct {
@@ -851,7 +859,7 @@ type ListReplicationSourceOpenGapsRow struct {
 }
 
 func (q *Queries) ListReplicationSourceOpenGaps(ctx context.Context, db DBTX, arg ListReplicationSourceOpenGapsParams) ([]ListReplicationSourceOpenGapsRow, error) {
-	rows, err := db.Query(ctx, listReplicationSourceOpenGaps, arg.PolicyID, arg.AfterKey, arg.PageSize)
+	rows, err := db.Query(ctx, listReplicationSourceOpenGaps, arg.AfterKey, arg.PageSize, arg.PolicyID)
 	if err != nil {
 		return nil, err
 	}
@@ -968,7 +976,7 @@ func (q *Queries) MarkReplicationScrubBudgetWait(ctx context.Context, db DBTX, a
 }
 
 const readCompletedReplicationSourceAudit = `-- name: ReadCompletedReplicationSourceAudit :one
-SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified, continued, start_after_key, interrupted, open_gaps FROM object_replication_source_audits
+SELECT id, policy_id, started_at, completed_at, key_marker, version_marker, last_reviewed_key, pages, versions_scanned, current_skipped, replicated, queued, blocked, gaps, deferred, unverified, continued, start_after_key, interrupted, open_gaps, alert_gaps FROM object_replication_source_audits
 WHERE policy_id=$1::text::uuid AND completed_at IS NOT NULL
 ORDER BY started_at DESC,id DESC LIMIT 1
 `
@@ -997,6 +1005,7 @@ func (q *Queries) ReadCompletedReplicationSourceAudit(ctx context.Context, db DB
 		&i.StartAfterKey,
 		&i.Interrupted,
 		&i.OpenGaps,
+		&i.AlertGaps,
 	)
 	return i, err
 }
@@ -1149,7 +1158,7 @@ func (q *Queries) ReadReplicationScrub(ctx context.Context, db DBTX, arg ReadRep
 }
 
 const readReplicationSourceAudit = `-- name: ReadReplicationSourceAudit :one
-SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified, a.continued, a.start_after_key, a.interrupted, a.open_gaps
+SELECT a.id, a.policy_id, a.started_at, a.completed_at, a.key_marker, a.version_marker, a.last_reviewed_key, a.pages, a.versions_scanned, a.current_skipped, a.replicated, a.queued, a.blocked, a.gaps, a.deferred, a.unverified, a.continued, a.start_after_key, a.interrupted, a.open_gaps, a.alert_gaps
 FROM object_replication_source_audits a
 WHERE a.policy_id=$1::text::uuid
   AND ($2::text='' OR a.id=NULLIF($2::text,'')::uuid)
@@ -1185,6 +1194,7 @@ func (q *Queries) ReadReplicationSourceAudit(ctx context.Context, db DBTX, arg R
 		&i.StartAfterKey,
 		&i.Interrupted,
 		&i.OpenGaps,
+		&i.AlertGaps,
 	)
 	return i, err
 }

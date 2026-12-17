@@ -132,5 +132,6 @@ type ObjectReplicationSourceAudit struct {
 	Continued       bool
 	StartAfterKey   pgtype.Text
 	Interrupted     bool
-	OpenGaps        int64
+	OpenGaps        pgtype.Int8
+	AlertGaps       pgtype.Int8
 }

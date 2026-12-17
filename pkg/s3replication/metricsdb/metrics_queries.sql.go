@@ -409,7 +409,8 @@ const replicationMetricSourceAudits = `-- name: ReplicationMetricSourceAudits :m
 SELECT p.id::text AS policy_id, c.completed_at, coalesce(s.interval_seconds,0)::int AS interval_seconds,
        coalesce(c.started_at>=b.completed_at,false)::boolean AS after_backfill,
        coalesce(c.replicated,0)::bigint AS replicated, coalesce(c.queued,0)::bigint AS queued,
-       coalesce(c.blocked,0)::bigint AS blocked, coalesce(c.open_gaps,0)::bigint AS gaps,
+       coalesce(c.blocked,0)::bigint AS blocked,
+       coalesce(CASE WHEN c.started_at>=b.completed_at THEN c.alert_gaps ELSE c.open_gaps END,0)::bigint AS gaps,
        coalesce(c.deferred,0)::bigint AS deferred, coalesce(c.unverified,0)::bigint AS unverified,
        coalesce(c.current_skipped,0)::bigint AS current_skipped,
        (CASE WHEN s.interval_seconds>0 AND b.completed_at IS NOT NULL THEN
@@ -425,7 +426,7 @@ FROM object_replication_policies p
 LEFT JOIN object_replication_backfills b ON b.policy_id=p.id
 LEFT JOIN object_replication_source_audit_schedules s ON s.policy_id=p.id
 LEFT JOIN LATERAL (
-    SELECT started_at,completed_at,replicated,queued,blocked,open_gaps,deferred,unverified,current_skipped
+    SELECT started_at,completed_at,replicated,queued,blocked,open_gaps,alert_gaps,deferred,unverified,current_skipped
     FROM object_replication_source_audits
     WHERE policy_id=p.id AND completed_at IS NOT NULL
     ORDER BY started_at DESC,id DESC LIMIT 1

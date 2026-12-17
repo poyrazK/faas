@@ -191,9 +191,33 @@ Metal checks on gregale-internal-test-1, 2026-11-19 (#7620):
   refused with its outcome, other domains and accounts still carried, and
   slots returned once connections close.
 
+Node-placed gateway (`per_node`, ADR-20261117185346 N1/N5) on the EC2 KVM
+test host, 2026-12-16: the roles `agent_egress_node_gateway` and
+`agent_egress_client` run with the vars `gregalectl manifest ansible` renders
+for bhs-2 from the production manifest plus `agent_gateway: {per_node: true,
+tunnel_cidr: 10.78.0.0/16, proxy: true}`:
+
+- the namespace, firewall, tunnel, `agentproxyd` and metrics relay units come
+  up; the host's `wg-agent` and the namespace's `agw0` complete a real
+  WireGuard handshake, and the gateway answers over the tunnel;
+- traffic from the namespace leaves from the host's own address (with the
+  `nftables` role's uplink forward and masquerade rules, which the test host
+  took by hand);
+- a connection from the node's slice with no registration is refused and
+  logged `outcome: unregistered`;
+- `agentproxyd` resolves names through the host's upstream servers: the
+  host's `/etc/resolv.conf` is systemd-resolved's stub on 127.0.0.53, which
+  the namespace cannot reach, so the unit binds
+  `/run/systemd/resolve/resolv.conf` over it (a customer proxy named by host
+  failed to resolve before);
+- turning `faas_agent_egress_node_gateway` off removes the namespace, units,
+  links and keys.
+
+Not covered there: a sandbox VM booting through the node gateway (vmmd's
+registration and per-VM SNAT); the metal tests above cover those against the
+same gateway code.
+
 Still owed before or during step 5:
 
-- A real WireGuard handshake: the test host has no `wg`, so step 5's
-  handshake check is the first one.
 - Shipping the proxy log off the gateway host. Until then the log lives only
   on the gateway for 30 days.

@@ -192,6 +192,28 @@ func TestReplicationSourceAuditRechecksSuspectedGaps(t *testing.T) {
 	if snapshot.value(t, "source_audit_keys", "state", "gap") != 1 || snapshot.value(t, "source_audit_after_backfill") != 0 {
 		t.Fatal("pre-backfill report is visible but ineligible for source gap alerts")
 	}
+
+	interrupted, err := runner.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "UPDATE object_replication_source_audits SET interrupted=true,completed_at=now() WHERE id=$1 AND pages=0", interrupted)
+	snapshot = scrapeReplication(t, NewMetricsHandler(store), policy)
+	if snapshot.value(t, "source_audit_keys", "state", "gap") != 0 || snapshot.value(t, "source_audit_after_backfill") != 1 {
+		t.Fatal("a post-backfill audit must exclude pre-backfill gaps from its alert count")
+	}
+	open, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	want := SourceOpenGap{Key: "docs/gap", SourceVersionID: report.Findings[0].SourceVersionID, AuditID: id}
+	if err != nil || !slices.Equal(open.Findings, []SourceOpenGap{want}) {
+		t.Fatalf("the interrupted audit hid the older replay evidence: %+v, %v", open, err)
+	}
+	open, err = store.SourceOpenGaps(ctx, policy.ID, want.Key)
+	if err != nil || len(open.Findings) != 0 {
+		t.Fatalf("the existing policy should have an empty page after its last gap: %+v, %v", open, err)
+	}
+	if _, err := store.SourceOpenGaps(ctx, "3d257b28-92db-4de6-8906-96173dd0d4b0", ""); !errors.Is(err, ErrPolicyUnavailable) {
+		t.Fatalf("the report should reject an unknown policy: %v", err)
+	}
 }
 
 func TestReplicationSourceAuditCompletesWindowAndCarriesCursor(t *testing.T) {

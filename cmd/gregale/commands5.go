@@ -641,18 +641,27 @@ func envPush(args []string) int {
 	if *restart {
 		// Runtime configuration must not use the ordinary snapshot restart:
 		// capturing process memory would preserve the previous environment.
-		out, err := client.RestartAppFresh(context.Background(), *app)
+		// Like `env set --restart`, only the pushed scope's workloads restart.
+		wakeID, parked, err := restartAfterSecretChange(context.Background(), client, *app, *scope)
 		if err != nil {
 			receipt.Result = "restart_failed"
 			return envPushFailure(receipt, "Restart failed", err)
 		}
+		if parked {
+			receipt.Warnings = append(receipt.Warnings, parkedSecretChangeNote)
+			if jsonOutput {
+				return jsonOut(writeJSON(receipt))
+			}
+			PrintOK(osStdout, "%s", parkedSecretChangeNote)
+			return 0
+		}
 		receipt.ApplyMode = "fresh_restart_requested"
-		receipt.RestartRequested, receipt.WakeID = true, out.WakeID
+		receipt.RestartRequested, receipt.WakeID = true, wakeID
 		if jsonOutput {
 			return jsonOut(writeJSON(receipt))
 		}
-		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", out.WakeID)
-		printSecretUpdateNextSteps(*app, *scope, out.WakeID, receipt.UpdatedKeys...)
+		PrintOK(osStdout, "Restart requested after env update (wake_id=%s)", wakeID)
+		printSecretUpdateNextSteps(*app, *scope, wakeID, receipt.UpdatedKeys...)
 		return 0
 	}
 	// Default semantics are deliberately lazy: the API keeps live

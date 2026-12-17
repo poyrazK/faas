@@ -27476,6 +27476,84 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/apps/{slug}/mcp-status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPServerStatus
+      summary: Availability, error rate and latency of a sold MCP server from its consumers' real calls.
+      description: |
+        Sums the app's consumer calls over the last `days` UTC days, today to
+        date included, and per day. Refusals the gateway authored (auth,
+        limits, spend caps) are left out of `counted`. Availability is
+        100 × (1 − platform_errors / counted); error_percent also counts the
+        5xx the server returned. Latency covers calls the server answered.
+        enough_calls is false below 20 counted calls per day. No synthetic
+        probes: an idle server reports no calls. Needs the MCP server status
+        release.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: UTC days to read, 1 to 90 (default 7).
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        '200':
+          description: The server's status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPServerStatusResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/consumer-email:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPConsumerEmail
+      summary: Whether Gregale emails the app's consumers about breaking tool changes.
+      description: |
+        Consumer email is off by default. When on,
+        Gregale mails consumers only at addresses their OAuth issuer marked
+        verified, at most one email a day each, with an unsubscribe link.
+        404 when the app has no sign-up settings.
+      responses:
+        '200':
+          description: The setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [consumers]
+      operationId: putMCPConsumerEmail
+      summary: Turn consumer email on or off.
+      description: |
+        Turning it on needs the MCP server status release; turning it off
+        never does. 404 when the app has no sign-up settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutMCPConsumerEmailRequest' }
+      responses:
+        '200':
+          description: The saved consumer email setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/apps/{slug}/mcp-listing:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -110049,7 +110127,7 @@ components:
         rule_id: { type: string, description: "The flag's weighted rule." }
         control: { type: string, description: The baseline variant. }
         metric_event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: "The metric event; required for conversion and mean metrics, refused for funnel and retention." }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap)." }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview." }
         funnel: { $ref: '#/components/schemas/FlagExperimentFunnel' }
         retention: { $ref: '#/components/schemas/FlagExperimentRetention' }
         cuped: { type: boolean, description: "Adjust results for each customer's 14 days before the start (CUPED); default true." }
@@ -110108,12 +110186,13 @@ components:
         disabled: { type: boolean, description: Turn the guardrail off. }
         max_increase: { type: number, exclusiveMinimum: 0, maximum: 1, description: Absolute increase over control that breaches the guardrail. }
     FlagExperimentGuardrailsRequest:
-      description: "Changes the default guardrails; both are on unless turned off."
+      description: "Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off unless set."
       type: object
       additionalProperties: false
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest', description: "Turns the AI cost guardrail on (preview): max_increase is the largest relative increase of the mean AI cost per customer, 0.05 to 10 (0.2 = 20%)." }
     FlagExperimentGuardrailSetting:
       description: One guardrail as configured.
       type: object
@@ -110128,6 +110207,7 @@ components:
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting', description: "Present only when the AI cost guardrail is on; max_increase is relative." }
     FlagExperimentShipRequest:
       description: The variant to ship.
       type: object
@@ -110152,7 +110232,7 @@ components:
         rule_id: { type: string }
         control: { type: string }
         metric_event: { type: string }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile] }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost] }
         unit: { type: string, enum: [customer, subject] }
         allocation: { type: string, enum: [fixed, bandit] }
         layer: { type: string }
@@ -110241,6 +110321,38 @@ components:
         fixed_horizon: { type: boolean, description: "Percentile results: bootstrap p-values without a sequential guarantee; read them once, at the planned end." }
         bandit: { $ref: '#/components/schemas/FlagExperimentBandit' }
         segments: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSegment' }, description: "Results split by ?segment=COHORT: its members, then everyone else." }
+        spend: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSpend' }, description: "Each variant's AI gateway use and issue events per exposed customer since first exposure, control first; customer-unit experiments only." }
+        spend_through: { type: string, format: date-time, description: "How far spend is counted, about five minutes behind live traffic." }
+    FlagExperimentSpend:
+      description: "One variant's AI gateway use and issue events, per exposed customer; descriptive, with no significance test."
+      type: object
+      required: [variant, exposed, ai, issues]
+      properties:
+        variant: { type: string }
+        exposed: { type: integer, format: int64 }
+        ai: { $ref: '#/components/schemas/FlagExperimentAISpend' }
+        issues: { $ref: '#/components/schemas/FlagExperimentIssuesSpend' }
+    FlagExperimentAISpend:
+      description: "AI gateway use by the variant's customers after first exposure, from the project's apps; cost in USD millicents."
+      type: object
+      required: [customers_with_ai, requests, tokens, cost_millicents, mean_cost_millicents]
+      properties:
+        customers_with_ai: { type: integer, format: int64 }
+        requests: { type: integer, format: int64 }
+        tokens: { type: integer, format: int64 }
+        cost_millicents: { type: integer, format: int64 }
+        mean_cost_millicents: { type: integer, format: int64, description: Cost per exposed customer, rounded half up. }
+        change_vs_control: { type: number, description: "Relative change of the mean against control (0.42 = 42% more); absent on control and while control's mean is 0." }
+    FlagExperimentIssuesSpend:
+      description: "Issue events of the variant's customers after first exposure, from the environment's deployments."
+      type: object
+      required: [customers_with_issues, events, issue_days, events_per_customer]
+      properties:
+        customers_with_issues: { type: integer, format: int64 }
+        events: { type: integer, format: int64 }
+        issue_days: { type: integer, format: int64, description: Each issue counted once per customer and UTC day. }
+        events_per_customer: { type: number }
+        change_vs_control: { type: number }
     FlagExperimentBandit:
       description: "A bandit's posterior per arm and when it last re-weighted the rule."
       type: object
@@ -158682,6 +158794,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string, description: "MCP registry name, such as io.github.<user>/<server>; enables server.json." }
         show_usage: { type: boolean, description: "Show the open customer count on the page." }
+        show_status: { type: boolean, description: "Show availability, errors and latency from real calls on the page (needs the server status release to turn on)." }
         contract:
           type: object
           additionalProperties: true
@@ -158708,6 +158821,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string }
         show_usage: { type: boolean }
+        show_status: { type: boolean }
         version: { type: integer, description: "Bumped on every publish." }
         published_at: { type: string, format: date-time }
         page_url: { type: string, description: "The public listing page." }
@@ -158794,6 +158908,47 @@ components:
           description: "Tool contract changes shipped since the listing was published, newest first."
           items: { $ref: '#/components/schemas/MCPContractChangelogEntry' }
         tool_scan: { $ref: '#/components/schemas/MCPToolScanBadge' }
+        status: { $ref: '#/components/schemas/MCPListingStatus' }
+    MCPListingStatus:
+      description: "The server's record from customers' real calls, when the seller shows it: percentages and latency only, never call counts."
+      type: object
+      required: [window, days]
+      properties:
+        window: { $ref: '#/components/schemas/MCPListingStatusSpan' }
+        days:
+          type: array
+          maxItems: 90
+          description: "The last 90 UTC days, oldest first."
+          items: { $ref: '#/components/schemas/MCPListingStatusDay' }
+        incident: { $ref: '#/components/schemas/MCPListingIncident' }
+    MCPListingStatusSpan:
+      description: "The last 30 UTC days. Percentages are left out when enough_calls is false (under 20 calls a day)."
+      type: object
+      required: [days, enough_calls]
+      properties:
+        days: { type: integer }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+        maintenance_hours: { type: integer, description: "hours in a readiness maintenance window, left out of availability" }
+    MCPListingStatusDay:
+      description: "One UTC day of the status strip."
+      type: object
+      required: [date, enough_calls]
+      properties:
+        date: { type: string, format: date }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        maintenance_hours: { type: integer, description: "this day's hours of scheduled maintenance, not counted against availability" }
+    MCPListingIncident:
+      description: "An open readiness incident: its scope and when it started, never its rule or values."
+      type: object
+      required: [started_at]
+      properties:
+        scope: { type: string }
+        started_at: { type: string, format: date-time }
     MCPContractChange:
       description: "One difference between a candidate's MCP catalog and the promised contract."
       type: object
@@ -158991,6 +159146,50 @@ components:
       properties:
         open: { type: integer, format: int64 }
         closed: { type: integer, format: int64 }
+    MCPConsumerEmailResponse:
+      description: "Whether Gregale emails a sold MCP server's consumers (breaking tool changes, invites)."
+      type: object
+      required: [app, enabled]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+    PutMCPConsumerEmailRequest:
+      description: "Turn consumer email on or off for one MCP server."
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    MCPServerStatusResponse:
+      description: "A sold MCP server's status from its consumers' real calls over UTC days."
+      type: object
+      required: [app, generated_at, days, window, by_day]
+      properties:
+        app: { type: string }
+        generated_at: { type: string, format: date-time }
+        days: { type: integer }
+        window: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+        by_day:
+          type: array
+          items: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+    MCPServerStatusWindow:
+      description: "Calls, errors, availability and latency over one span of time."
+      type: object
+      required: [start, end, calls, counted, app_errors, platform_errors, refusals, enough_calls, availability_percent, error_percent, p50_ms, p95_ms, latency_max_ms]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        calls: { type: integer, format: int64 }
+        counted: { type: integer, format: int64, description: "calls minus refusals" }
+        app_errors: { type: integer, format: int64, description: "5xx the server returned" }
+        platform_errors: { type: integer, format: int64, description: "calls that failed before the server began to answer" }
+        refusals: { type: integer, format: int64, description: "calls the gateway refused (auth, limits, spend caps)" }
+        enough_calls: { type: boolean }
+        maintenance_hours: { type: integer, description: "hours overlapping a readiness maintenance window; their calls are left out of availability only" }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+        latency_max_ms: { type: integer }
     MCPToolInsightsResponse:
       description: "Per-tool MCP usage and estimated compute for one app over the trailing window."
       type: object

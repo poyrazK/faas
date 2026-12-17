@@ -118,6 +118,13 @@ func (s Store) SourceOpenGaps(ctx context.Context, policyID, after string) (Sour
 	if err != nil {
 		return SourceOpenGapReport{}, err
 	}
+	if len(rows) == 0 {
+		return SourceOpenGapReport{}, ErrPolicyUnavailable
+	}
+	// The left join returns one empty key for an existing policy with no matches.
+	if rows[0].ObjectKey == "" {
+		rows = rows[:0]
+	}
 	report := SourceOpenGapReport{PolicyID: policyID, Findings: make([]SourceOpenGap, 0, min(len(rows), auditReportPageSize))}
 	if len(rows) > auditReportPageSize {
 		rows = rows[:auditReportPageSize]

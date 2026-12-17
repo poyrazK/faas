@@ -327,8 +327,9 @@ following command lists outstanding findings and their replay audit IDs.
 ./s3-bucket-replicator source-audit --policy POLICY_UUID --open-gaps
 ```
 
-The list includes findings from earlier audit segments. Pass the returned
-`next_after` value with `--after KEY` to continue.
+The list includes findings from earlier audit segments, including observations
+made before backfill completed. Only gaps confirmed after backfill qualify for
+the coverage alert. Pass `next_after` with `--after KEY` to continue.
 
 ### Schedule source coverage audits
 
@@ -355,11 +356,10 @@ Disable source scheduling with
 
 Give the source worker's database role SELECT and UPDATE on
 `object_replication_source_audit_schedules` in addition to the permissions
-for manual source audits. Give manual and scheduled source audit writers
-SELECT, INSERT, UPDATE, and DELETE on `object_replication_source_open_gaps`
-table, which they update when an audit closes. Operators who only list open gaps
-need SELECT on that table. The role that configures the schedule also needs
-INSERT on the schedules table.
+for manual source audits. The database updates the open-gap projection as the
+schema owner when an audit closes. Operators listing open gaps need SELECT on
+`object_replication_policies` and `object_replication_source_open_gaps`. The role
+that configures the schedule also needs INSERT on the schedules table.
 
 The freshness deadline is one interval after the latest of schedule
 configuration, backfill completion, and the most recent eligible source

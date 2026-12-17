@@ -1284,6 +1284,7 @@
       "consumer_id",
       "created_at",
       "email",
+      "email_verified",
       "id",
       "issuer",
       "subject",
@@ -1470,6 +1471,8 @@
       "account_id",
       "account_tools",
       "app_id",
+      "consumer_email",
+      "consumer_email_since",
       "created_at",
       "customer_closing",
       "customer_plan_changes",
@@ -13737,6 +13740,7 @@
       "checked_at",
       "deployment_id",
       "live_at",
+      "notices_queued_at",
       "override_id",
       "tool_scan",
       "tool_scan_high",
@@ -13777,6 +13781,7 @@
       "probe_secret",
       "published_at",
       "registry_name",
+      "show_status",
       "show_usage",
       "summary",
       "title",
@@ -15162,6 +15167,7 @@
   {
     "table": "object_replication_source_audits",
     "columns": [
+      "alert_gaps",
       "blocked",
       "completed_at",
       "continued",
@@ -18084,6 +18090,37 @@
     }
   },
   {
+    "table": "product_control_customer_keys",
+    "columns": [
+      "account_id",
+      "app_id",
+      "auth_app_id",
+      "auth_organization_id",
+      "created_at",
+      "creator_actor_id",
+      "creator_role",
+      "expires_at",
+      "features",
+      "id",
+      "last_used_at",
+      "monthly_starts",
+      "monthly_units",
+      "name",
+      "permissions",
+      "prefix",
+      "replaces_key_id",
+      "revoked_at",
+      "revoked_by",
+      "secret_hash",
+      "tenant_id"
+    ],
+    "kind": "customer_data",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "product_control_help_requests",
     "columns": [
       "account_id",
@@ -18232,6 +18269,7 @@
       "admitted_at",
       "app_id",
       "currency",
+      "customer_key_id",
       "feature",
       "included_units",
       "max_units",
@@ -24914,6 +24952,54 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_desktop_run_steps",
+    "columns": [
+      "acted_at",
+      "ai_request_id",
+      "content",
+      "created_at",
+      "input_tokens",
+      "n",
+      "note",
+      "output_tokens",
+      "results",
+      "run_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_desktop_runs",
+    "columns": [
+      "account_id",
+      "answer",
+      "cache_read_tokens",
+      "calls",
+      "claimed_at",
+      "created_at",
+      "data",
+      "error_code",
+      "error_detail",
+      "finished_at",
+      "goal",
+      "help_asked_at",
+      "help_reason",
+      "id",
+      "idempotency_key",
+      "input_tokens",
+      "integration_id",
+      "max_steps",
+      "model",
+      "output_tokens",
+      "schema",
+      "session_id",
+      "state",
+      "steps",
+      "typed_credentials",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_extractions",
     "columns": [
       "account_id",
@@ -26245,6 +26331,9 @@
   {
     "table": "flag_experiment_units",
     "columns": [
+      "ai_cost_millicents",
+      "ai_requests",
+      "ai_tokens",
       "converted_at",
       "crossed",
       "customer_id",
@@ -26252,6 +26341,8 @@
       "errors",
       "experiment_id",
       "first_exposed_at",
+      "issue_days",
+      "issue_events",
       "latency_requests",
       "pre_value",
       "requests",
@@ -26295,6 +26386,7 @@
       "percentile",
       "project_id",
       "rule_id",
+      "spend_through",
       "started_at",
       "status",
       "stop_reason",
@@ -27681,6 +27773,50 @@
       "started_at",
       "status",
       "timeout_seconds",
+      "updated_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "api_consumer_email_notices",
+    "columns": [
+      "account_id",
+      "app_id",
+      "claim_until",
+      "consumer_id",
+      "created_at",
+      "deployment_id",
+      "done_at",
+      "id",
+      "kind",
+      "message_id",
+      "status",
+      "tools"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "api_consumer_email_optouts",
+    "columns": [
+      "account_id",
+      "app_id",
+      "consumer_id",
+      "created_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "api_status_hours",
+    "columns": [
+      "account_id",
+      "app_errors",
+      "app_id",
+      "calls",
+      "hour_start",
+      "latency_hist",
+      "latency_max_ms",
+      "platform_errors",
+      "refusals",
       "updated_at"
     ],
     "kind": "operational"
