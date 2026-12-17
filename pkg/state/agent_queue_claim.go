@@ -29,6 +29,12 @@ func agentQueuePayload(payload json.RawMessage) (json.RawMessage, error) {
 	return body, nil
 }
 
+// agentQueuePayloadFits reports whether a hosted agent can take payload.
+func agentQueuePayloadFits(payload json.RawMessage) bool {
+	_, err := agentQueuePayload(payload)
+	return err == nil
+}
+
 func claimAgentMessage(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, in AgentQueueRequest, now time.Time) (AgentQueueResult, []byte, error) {
 	out := AgentQueueResult{Queue: c.QueueName, Status: "empty"}
 	if c.WaitUntil.Valid && !now.Before(c.WaitUntil.Time) {
@@ -116,15 +122,21 @@ func (in AgentQueueRequest) decodeReceipt(ctx context.Context, c sqlc.AgentQueue
 	return json.Unmarshal(raw, out)
 }
 
-func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, c sqlc.AgentQueueCall) (AgentQueueResult, error) {
+func readAgentQueueReceipt(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, c sqlc.AgentQueueCall, assignment bool) (AgentQueueResult, error) {
 	var out AgentQueueResult
 	if err := in.decodeReceipt(ctx, c, &out); err != nil {
 		return out, err
 	}
 	if out.Status == "claimed" {
-		inv, _, err := currentAgentLease(ctx, tx, c, out)
+		inv, lease, err := currentAgentLease(ctx, tx, c, out)
 		if err != nil {
 			return AgentQueueResult{}, err
+		}
+		if assignment {
+			// A pool thread reads its live assignment. Transport retries of
+			// an ordinary call still return the original immutable receipt.
+			expires := lease.LeaseExpiresAt.Time.UTC()
+			out.Queue, out.ExpiresAt, out.RetainUntilUnix = in.Queue, &expires, expires.Unix()
 		}
 		out.Payload, err = agentQueuePayload(inv.Payload)
 		return out, err

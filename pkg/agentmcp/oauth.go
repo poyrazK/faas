@@ -11,6 +11,8 @@ import (
 	"net/http/httptrace"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -36,7 +38,19 @@ func NewOAuthClient(client *http.Client, endpoint, token string, secrets []strin
 	return c
 }
 
-func (c *OAuthClient) request(ctx context.Context, method, name string, params map[string]any) (json.RawMessage, error) {
+type oauthPayload struct {
+	io.ReadCloser
+	allowed func() bool
+}
+
+func (p oauthPayload) Read(dst []byte) (int, error) {
+	if !p.allowed() {
+		return 0, ErrUnavailable
+	}
+	return p.ReadCloser.Read(dst)
+}
+
+func (c *OAuthClient) request(ctx context.Context, method, name string, params map[string]any, allowed func() bool) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -54,6 +68,9 @@ func (c *OAuthClient) request(ctx context.Context, method, name string, params m
 		return nil, ErrUnavailable
 	}
 	req.GetBody = nil
+	if allowed != nil {
+		req.Body = oauthPayload{ReadCloser: req.Body, allowed: allowed}
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -98,7 +115,7 @@ type Tool struct {
 // Inspect pins the complete provider definition. No annotation is allowed
 // to turn an OAuth action into an unapproved call.
 func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
-	raw, err := c.request(ctx, "server/discover", "", map[string]any{})
+	raw, err := c.request(ctx, "server/discover", "", map[string]any{}, nil)
 	var server struct {
 		SupportedVersions []string
 		Capabilities      struct{ Tools map[string]any }
@@ -110,7 +127,7 @@ func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
 	seen := map[string]bool{}
 	var found Tool
 	for range api.AgentMCPCatalogPages {
-		raw, err = c.request(ctx, "tools/list", "", params)
+		raw, err = c.request(ctx, "tools/list", "", params, nil)
 		var page struct {
 			Tools      []json.RawMessage
 			NextCursor json.RawMessage
@@ -200,13 +217,33 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 			}
 		},
 	}
-	return c.Call(httptrace.WithClientTrace(requestCtx, trace), name, args)
+	// The transport may wait for a connection after the request's initial
+	// authorization. Gate the JSON body when the transport starts reading it.
+	// Cancellation alone can race the HTTP writer.
+	var withheld atomic.Bool
+	authorize := sync.OnceValue(func() bool {
+		if windowClosed() || !c.live(requestCtx) || windowClosed() || requestCtx.Err() != nil {
+			withheld.Store(true)
+			cancel()
+			return false
+		}
+		return true
+	})
+	out := c.call(httptrace.WithClientTrace(requestCtx, trace), name, args, authorize)
+	if withheld.Load() {
+		return api.ToolInvocationOutcome{Status: "failed"}
+	}
+	return out
 }
 
 // Call is made once after a durable claim and a matching live catalog.
 // Any unverifiable response is an unknown outcome. Never retry here.
 func (c *OAuthClient) Call(ctx context.Context, name string, args json.RawMessage) api.ToolInvocationOutcome {
-	raw, err := c.request(ctx, "tools/call", name, map[string]any{"name": name, "arguments": args})
+	return c.call(ctx, name, args, nil)
+}
+
+func (c *OAuthClient) call(ctx context.Context, name string, args json.RawMessage, allowed func() bool) api.ToolInvocationOutcome {
+	raw, err := c.request(ctx, "tools/call", name, map[string]any{"name": name, "arguments": args}, allowed)
 	if err == nil {
 		if out, e := toolinvocation.Result(raw, c.secrets...); e == nil && !c.reflects(out.Result) {
 			return out

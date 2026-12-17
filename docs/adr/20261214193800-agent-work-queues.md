@@ -23,6 +23,14 @@ checks the owning endpoint, thread, issuer, binding, live attempt, replay
 generation and fingerprint of the original queue receipt at settlement.
 The call table contains neither payloads nor usable native lease tokens.
 
+Hosted claims read partial indexes ordered by due time for both binding IDs
+and legacy queue names. The index predicate measures compact, escaped JSON
+against the 1,024-byte hosted payload limit. Native leases use the original
+indexes. Recheck the payload under the invocation lock before charging an
+attempt. This keeps claim queries bounded even when native-only messages
+precede every eligible job. Changing the wire limit requires rebuilding
+the hosted indexes with a matching predicate.
+
 A positive wait creates a durable pending call if the queue is empty or
 at capacity. The existing callback loop takes due waiters with skip-locked
 selection and a short retry lease. No open database connection or running

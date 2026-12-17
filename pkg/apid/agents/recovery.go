@@ -51,6 +51,7 @@ type ProductionAccess struct {
 	KeyID, AgentName string
 	Store            interface {
 		state.AgentApprovalStore
+		GetAPIKey(context.Context, string, string) (state.APIKey, error)
 		ConsumeHostedAgentApproval(context.Context, state.AgentApproval, state.HostedApprovalScope) error
 		OrgByPersonalAccount(context.Context, string) (state.Org, error)
 		GetCheckedRollback(context.Context, string, string, string) (api.RollbackOperation, error)

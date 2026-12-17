@@ -1346,6 +1346,7 @@ UPDATE agent_worker_pools p SET next_check_at=clock_timestamp()+interval '5 seco
    WHERE a.state='active' AND a.expires_at>statement_timestamp() AND a.next_check_at<=statement_timestamp()
      AND EXISTS (SELECT 1 FROM production_invocation_work i WHERE i.account_id=a.account_id AND i.app_id=a.app_id
        AND i.source='queue' AND i.state='pending' AND i.due_at<=statement_timestamp()
+       AND agent_queue_payload_fits(i.payload)
        AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d WHERE d.message_id=i.id AND cardinality(d.remaining_ids)>0)
        AND (i.queue_binding_id=a.binding_id OR (i.queue_binding_id IS NULL AND i.queue_name=a.queue_name AND i.work_policy_name IS NULL))
        AND NOT i.quota_reserved AND (i.deadline_at IS NULL OR i.deadline_at>statement_timestamp()))
@@ -2446,66 +2447,54 @@ func (q *Queries) QueueLeaseBindingForQueue(ctx context.Context, db DBTX, arg Qu
 }
 
 const queueLeaseCandidates = `-- name: QueueLeaseCandidates :many
-SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit,
-       c.due_at, c.created_at, c.hosted_payload FROM (
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
-            CASE WHEN $1::bool THEN w.payload END::jsonb AS hosted_payload
-     FROM production_invocation_work w
-     WHERE w.app_id=$2::uuid AND w.source='queue' AND w.state='pending'
-         AND (w.due_at,w.created_at,w.id) >
-             (coalesce($3::timestamptz,'-infinity'::timestamptz),
-              $4::timestamptz,$5::uuid)
-         AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
-         AND NOT w.quota_reserved
-         -- A work-policy row is a candidate only as its lane's head
-         -- (ADR-20261112193306): no older pending or any running row in the
-         -- same app, policy and key. A retrying head that is not due yet
-         -- still blocks later rows. The claim rechecks under the lane lock.
-         AND (w.work_policy_name IS NULL OR NOT EXISTS (
-             SELECT 1 FROM invocations o
-             WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
-                 AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
-                 AND o.state IN ('pending','dispatching')
-                 AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
-         AND w.queue_binding_id=$6::uuid
-         AND ($1::bool OR NOT EXISTS
-             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
-         -- A hosted agent never takes a payload larger than one inbox
-         -- result, so it must not let one hold back the messages behind it.
-         -- The bound is loose; the claim makes the exact check.
-         AND (NOT $1::bool OR octet_length(w.payload::text)<=$7::integer)
-         AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
-             WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $8::integer)
+WITH due AS NOT MATERIALIZED (
+    SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest,
+           w.work_fairness_digest, w.work_fairness_limit, w.work_sequence,
+           w.app_id, w.queue_binding_id, w.queue_name, w.payload
+    FROM production_invocation_work w
+    WHERE w.app_id=$3::uuid AND w.source='queue' AND w.state='pending'
+      AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>statement_timestamp())
+      AND NOT w.quota_reserved
+), bound AS NOT MATERIALIZED (
+    SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM due w WHERE w.queue_binding_id=$4::uuid
+      AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
+          WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+      -- Only the lane head can be claimed, even when an older row is
+      -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
+      AND (w.work_policy_name IS NULL OR NOT EXISTS (
+          SELECT 1 FROM invocations o
+          WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
+            AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
+            AND o.state IN ('pending','dispatching')
+            AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
+), legacy AS NOT MATERIALIZED (
+    SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM due w WHERE w.queue_binding_id IS NULL
+      AND w.queue_name=$5::text AND w.work_policy_name IS NULL
+)
+SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit FROM (
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM bound w WHERE $1::bool AND agent_queue_payload_fits(w.payload)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $2::integer)
     UNION ALL
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
-            CASE WHEN $1::bool THEN w.payload END::jsonb AS hosted_payload
-     FROM production_invocation_work w
-     WHERE w.app_id=$2::uuid AND w.source='queue' AND w.state='pending'
-         AND (w.due_at,w.created_at,w.id) >
-             (coalesce($3::timestamptz,'-infinity'::timestamptz),
-              $4::timestamptz,$5::uuid)
-         AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
-         AND w.work_policy_name IS NULL AND NOT w.quota_reserved
-         AND w.queue_binding_id IS NULL AND w.queue_name=$9::text
-         AND ($1::bool OR NOT EXISTS
-             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
-         AND (NOT $1::bool OR octet_length(w.payload::text)<=$7::integer)
-     ORDER BY w.due_at, w.created_at, w.id LIMIT $8::integer)
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM legacy w WHERE $1::bool AND agent_queue_payload_fits(w.payload)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $2::integer)
+    UNION ALL
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM bound w WHERE NOT $1::bool
+       AND NOT EXISTS (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $2::integer)
+    UNION ALL
+    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM legacy w WHERE NOT $1::bool
+       AND NOT EXISTS (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT $2::integer)
 ) c
-ORDER BY c.due_at, c.created_at, c.id LIMIT $8::integer
+ORDER BY c.due_at, c.created_at, c.id LIMIT $2::integer
 `
 
 type QueueLeaseCandidatesParams struct {
-	Hosted                 bool
-	AppID                  pgtype.UUID
-	AfterDue               pgtype.Timestamptz
-	AfterCreated           pgtype.Timestamptz
-	AfterID                pgtype.UUID
-	BindingID              pgtype.UUID
-	HostedPayloadTextBytes int32
-	CandidateLimit         int32
-	QueueName              string
+	Hosted         bool
+	CandidateLimit int32
+	AppID          pgtype.UUID
+	BindingID      pgtype.UUID
+	QueueName      string
 }
 
 type QueueLeaseCandidatesRow struct {
@@ -2514,29 +2503,18 @@ type QueueLeaseCandidatesRow struct {
 	WorkKeyDigest      []byte
 	WorkFairnessDigest []byte
 	WorkFairnessLimit  pgtype.Int4
-	DueAt              pgtype.Timestamptz
-	CreatedAt          pgtype.Timestamptz
-	HostedPayload      []byte
 }
 
-// The binding's own messages and legacy messages under its name, each read in
-// due order from its own index (invocations_queue_lease_binding_idx and
-// _name_idx). Hosted claims advance both scans past the last candidate
-// examined when the exact wire size rules out an entire page. Only hosted
-// callers need the payload for that check. The due bound uses
-// statement_timestamp(): it is stable, so it
-// bounds the index range, where volatile clock_timestamp() left only a filter
-// and the planner walked the global due index instead.
+// Keep the hosted predicate explicit in each branch. Even a generic plan
+// can then use the partial index for that address form. A boolean OR with
+// a parameter would make the planner scan the native backlog instead.
+// statement_timestamp() is stable and bounds the due index range.
 func (q *Queries) QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLeaseCandidatesParams) ([]QueueLeaseCandidatesRow, error) {
 	rows, err := db.Query(ctx, queueLeaseCandidates,
 		arg.Hosted,
-		arg.AppID,
-		arg.AfterDue,
-		arg.AfterCreated,
-		arg.AfterID,
-		arg.BindingID,
-		arg.HostedPayloadTextBytes,
 		arg.CandidateLimit,
+		arg.AppID,
+		arg.BindingID,
 		arg.QueueName,
 	)
 	if err != nil {
@@ -2552,9 +2530,6 @@ func (q *Queries) QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLe
 			&i.WorkKeyDigest,
 			&i.WorkFairnessDigest,
 			&i.WorkFairnessLimit,
-			&i.DueAt,
-			&i.CreatedAt,
-			&i.HostedPayload,
 		); err != nil {
 			return nil, err
 		}

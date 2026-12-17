@@ -456,10 +456,11 @@ consumes a worker-pool attempt.
   A background worker checks periodically, so wake-ups can take a few
   seconds. No model polling is needed. A claim handles one job. Make a new
   claim to get the next one.
-- After a queue rename, use the new name to settle existing claims and
-  read results. The binding ID stays the same. If the old name disappears
-  or points to another binding, parked claims and result waits receive
-  an unavailable response. Start a new call with the new name.
+- After a queue rename, use the new name to settle existing claims, read
+  results and start new dependency file imports. Retry an accepted import
+  with its original arguments. The binding ID stays the same. If the old
+  name disappears or points to another binding, parked claims and result
+  waits receive an unavailable response. Start a new call with the new name.
 - Visibility defaults to 30 seconds. Only the claiming thread can extend,
   complete or retry its live claim. If the worker stops, native queue
   recovery can redeliver the job under a new claim ID. Delivery is at least

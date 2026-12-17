@@ -1155,6 +1155,11 @@ CREATE VIEW agent_file_access AS
  SELECT a.*, ''::text AS access_id, NULL::uuid AS message_id, ''::text AS direction
  FROM agent_artifact_readers a;
 
+-- Only the stable claim-to-binding link and the current queue name are
+-- needed here. The live view checks the rest of the dependency grant.
+CREATE TABLE agent_queue_calls (id uuid NOT NULL, binding_id uuid NOT NULL);
+CREATE TABLE queue_bindings (id uuid NOT NULL, queue_name text NOT NULL);
+
 -- Projection of the live claim view from ADR-20261215140800.
 CREATE VIEW agent_dependency_artifacts AS
  SELECT NULL::uuid AS publication_id,NULL::uuid AS producer_id,''::text AS name,

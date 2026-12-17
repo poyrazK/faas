@@ -136,3 +136,26 @@ func TestOAuthMCPResponseSurvivesSendCutoff(t *testing.T) {
 		t.Fatalf("closed window reached provider: %s, requests %d", late.Status, calls.Load())
 	}
 }
+
+func TestOAuthMCPRechecksBeforeWritingPayload(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var connected atomic.Bool
+	var payloads atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if body, err := io.ReadAll(r.Body); err == nil && len(body) != 0 {
+			payloads.Add(1)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL, "test-access", nil, func(context.Context) bool {
+		return !connected.Load()
+	})
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), ctx, "reviewed", json.RawMessage("{}"))
+	if !connected.Load() || out.Status != "failed" || payloads.Load() != 0 {
+		t.Fatalf("dispatch with withdrawn authorization: status %q, payloads %d", out.Status, payloads.Load())
+	}
+}

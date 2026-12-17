@@ -3924,11 +3924,15 @@ UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_afte
  FROM retired x WHERE f.id=x.artifact_id;
 
 -- name: ImportAgentDependencyArtifact :one
-SELECT a.artifact_id,a.receipt,a.access_id FROM agent_dependency_artifacts a
- WHERE a.claim_id=$1 AND a.publication_id=$2 AND a.queue_name=$3 AND a.account_id=$4
- AND a.app_id=$5 AND a.endpoint_id=$6 AND a.thread_id=$7 AND a.issuer_account=$8
- AND a.issuer_org=$9 AND a.issuer_revision=$10
- AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=a.artifact_id));
+-- The grant records the name at claim time. Resolve the immutable
+-- binding for new imports, even if another queue now uses that name.
+SELECT d.artifact_id,d.receipt,d.access_id FROM agent_dependency_artifacts d
+ JOIN agent_queue_calls c ON c.id=d.claim_id
+ JOIN queue_bindings b ON b.id=c.binding_id
+ WHERE d.claim_id=$1 AND d.publication_id=$2 AND b.queue_name=$3 AND d.account_id=$4
+ AND d.app_id=$5 AND d.endpoint_id=$6 AND d.thread_id=$7 AND d.issuer_account=$8
+ AND d.issuer_org=$9 AND d.issuer_revision=$10
+ AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=d.artifact_id));
 
 -- name: CanTransferAgentArtifact :one
 -- Recheck on dispatch. A sandbox may have waited behind a long command.

@@ -825,6 +825,34 @@ $$;
 
 
 --
+-- Name: agent_queue_payload_fits(jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.agent_queue_payload_fits(payload jsonb) RETURNS boolean
+    LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE
+    AS $_$
+DECLARE
+    body text COLLATE "C" := payload::text;
+BEGIN
+    -- jsonb adds at most one separator space per compact byte. Most jobs
+    -- fit even with those spaces and need no escaping or second pass.
+    IF octet_length(body) > 2048 THEN
+        RETURN false;
+    END IF;
+    IF body ~ U&'[<>&\2028\2029]' THEN
+        -- Each of these characters takes six ASCII bytes on the wire.
+        body := regexp_replace(body, U&'[<>&\2028\2029]', 'xxxxxx', 'g');
+    END IF;
+    IF octet_length(body) <= 1024 THEN
+        RETURN true;
+    END IF;
+    -- Preserve complete quoted strings (including escaped quotes). Only
+    -- spaces outside them are jsonb formatting, not part of the payload.
+    RETURN octet_length(regexp_replace(body, $re$("([^"\\]|\\.)*")| $re$, $keep$\1$keep$, 'g')) <= 1024;
+END $_$;
+
+
+--
 -- Name: agent_work_failure_reason(text, text, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -104255,6 +104283,20 @@ CREATE INDEX invocations_account_trace_idx ON public.invocations USING btree (ac
 --
 
 CREATE INDEX invocations_acct_retention_idx ON public.invocations USING btree (account_id, result_retention_until) WHERE (result_retention_until IS NOT NULL);
+
+
+--
+-- Name: invocations_agent_queue_binding_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invocations_agent_queue_binding_idx ON public.invocations USING btree (app_id, queue_binding_id, due_at, created_at, id) WHERE ((source = 'queue'::text) AND (state = 'pending'::text) AND (queue_binding_id IS NOT NULL) AND public.agent_queue_payload_fits(payload));
+
+
+--
+-- Name: invocations_agent_queue_name_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX invocations_agent_queue_name_idx ON public.invocations USING btree (app_id, queue_name, due_at, created_at, id) WHERE ((source = 'queue'::text) AND (state = 'pending'::text) AND (queue_binding_id IS NULL) AND public.agent_queue_payload_fits(payload));
 
 
 --

@@ -396,7 +396,7 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 			return out, ErrNotFound
 		}
 		if len(call.Receipt) > 0 {
-			return replayAgentQueueCall(ctx, tx, in, call)
+			return readAgentQueueReceipt(ctx, tx, in, call, false)
 		}
 		if in.ResumeID == "" {
 			return AgentQueueResult{Status: "waiting"}, nil

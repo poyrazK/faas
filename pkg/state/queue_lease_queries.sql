@@ -25,59 +25,47 @@ WHERE i.app_id=sqlc.arg(app_id)::uuid AND i.source='queue' AND i.environment_id 
         OR (i.queue_binding_id IS NULL AND i.queue_name=sqlc.arg(queue_name)::text));
 
 -- name: QueueLeaseCandidates :many
--- The binding's own messages and legacy messages under its name, each read in
--- due order from its own index (invocations_queue_lease_binding_idx and
--- _name_idx). Hosted claims advance both scans past the last candidate
--- examined when the exact wire size rules out an entire page. Only hosted
--- callers need the payload for that check. The due bound uses
--- statement_timestamp(): it is stable, so it
--- bounds the index range, where volatile clock_timestamp() left only a filter
--- and the planner walked the global due index instead.
-SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit,
-       c.due_at, c.created_at, c.hosted_payload FROM (
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
-            CASE WHEN sqlc.arg(hosted)::bool THEN w.payload END::jsonb AS hosted_payload
-     FROM production_invocation_work w
-     WHERE w.app_id=sqlc.arg(app_id)::uuid AND w.source='queue' AND w.state='pending'
-         AND (w.due_at,w.created_at,w.id) >
-             (coalesce(sqlc.narg(after_due)::timestamptz,'-infinity'::timestamptz),
-              sqlc.narg(after_created)::timestamptz,sqlc.narg(after_id)::uuid)
-         AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
-         AND NOT w.quota_reserved
-         -- A work-policy row is a candidate only as its lane's head
-         -- (ADR-20261112193306): no older pending or any running row in the
-         -- same app, policy and key. A retrying head that is not due yet
-         -- still blocks later rows. The claim rechecks under the lane lock.
-         AND (w.work_policy_name IS NULL OR NOT EXISTS (
-             SELECT 1 FROM invocations o
-             WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
-                 AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
-                 AND o.state IN ('pending','dispatching')
-                 AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
-         AND w.queue_binding_id=sqlc.arg(binding_id)::uuid
-         AND (sqlc.arg(hosted)::bool OR NOT EXISTS
-             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
-         -- A hosted agent never takes a payload larger than one inbox
-         -- result, so it must not let one hold back the messages behind it.
-         -- The bound is loose; the claim makes the exact check.
-         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
-         AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
-             WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+-- Keep the hosted predicate explicit in each branch. Even a generic plan
+-- can then use the partial index for that address form. A boolean OR with
+-- a parameter would make the planner scan the native backlog instead.
+-- statement_timestamp() is stable and bounds the due index range.
+WITH due AS NOT MATERIALIZED (
+    SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest,
+           w.work_fairness_digest, w.work_fairness_limit, w.work_sequence,
+           w.app_id, w.queue_binding_id, w.queue_name, w.payload
+    FROM production_invocation_work w
+    WHERE w.app_id=sqlc.arg(app_id)::uuid AND w.source='queue' AND w.state='pending'
+      AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>statement_timestamp())
+      AND NOT w.quota_reserved
+), bound AS NOT MATERIALIZED (
+    SELECT w.* FROM due w WHERE w.queue_binding_id=sqlc.arg(binding_id)::uuid
+      AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
+          WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+      -- Only the lane head can be claimed, even when an older row is
+      -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
+      AND (w.work_policy_name IS NULL OR NOT EXISTS (
+          SELECT 1 FROM invocations o
+          WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
+            AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
+            AND o.state IN ('pending','dispatching')
+            AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
+), legacy AS NOT MATERIALIZED (
+    SELECT w.* FROM due w WHERE w.queue_binding_id IS NULL
+      AND w.queue_name=sqlc.arg(queue_name)::text AND w.work_policy_name IS NULL
+)
+SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.work_fairness_limit FROM (
+    (SELECT w.* FROM bound w WHERE sqlc.arg(hosted)::bool AND agent_queue_payload_fits(w.payload)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
     UNION ALL
-    (SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit,
-            CASE WHEN sqlc.arg(hosted)::bool THEN w.payload END::jsonb AS hosted_payload
-     FROM production_invocation_work w
-     WHERE w.app_id=sqlc.arg(app_id)::uuid AND w.source='queue' AND w.state='pending'
-         AND (w.due_at,w.created_at,w.id) >
-             (coalesce(sqlc.narg(after_due)::timestamptz,'-infinity'::timestamptz),
-              sqlc.narg(after_created)::timestamptz,sqlc.narg(after_id)::uuid)
-         AND w.due_at<=statement_timestamp() AND (w.deadline_at IS NULL OR w.deadline_at>clock_timestamp())
-         AND w.work_policy_name IS NULL AND NOT w.quota_reserved
-         AND w.queue_binding_id IS NULL AND w.queue_name=sqlc.arg(queue_name)::text
-         AND (sqlc.arg(hosted)::bool OR NOT EXISTS
-             (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
-         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
+    (SELECT w.* FROM legacy w WHERE sqlc.arg(hosted)::bool AND agent_queue_payload_fits(w.payload)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
+    UNION ALL
+    (SELECT w.* FROM bound w WHERE NOT sqlc.arg(hosted)::bool
+       AND NOT EXISTS (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id)
+     ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
+    UNION ALL
+    (SELECT w.* FROM legacy w WHERE NOT sqlc.arg(hosted)::bool
+       AND NOT EXISTS (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
 ) c
 ORDER BY c.due_at, c.created_at, c.id LIMIT sqlc.arg(candidate_limit)::integer;
@@ -551,6 +539,7 @@ UPDATE agent_worker_pools p SET next_check_at=clock_timestamp()+interval '5 seco
    WHERE a.state='active' AND a.expires_at>statement_timestamp() AND a.next_check_at<=statement_timestamp()
      AND EXISTS (SELECT 1 FROM production_invocation_work i WHERE i.account_id=a.account_id AND i.app_id=a.app_id
        AND i.source='queue' AND i.state='pending' AND i.due_at<=statement_timestamp()
+       AND agent_queue_payload_fits(i.payload)
        AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d WHERE d.message_id=i.id AND cardinality(d.remaining_ids)>0)
        AND (i.queue_binding_id=a.binding_id OR (i.queue_binding_id IS NULL AND i.queue_name=a.queue_name AND i.work_policy_name IS NULL))
        AND NOT i.quota_reserved AND (i.deadline_at IS NULL OR i.deadline_at>statement_timestamp()))

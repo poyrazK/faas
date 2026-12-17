@@ -117,7 +117,9 @@ a `user` record with `{"type":"worker_assignment","text":"claim-work jobs"}`.
 Deduplicate by message ID. No job payload is embedded in the command.
 
 Call `gregale_claim_work` with `{"queue":"jobs"}` from that thread. The
-worker can only retrieve its own live assignment. Check `expires_at` before
+worker can only retrieve its own live assignment. To check it again, use
+a fresh call ID and the current queue name. The response reflects the
+latest lease deadline, including any renewal. Check `expires_at` before
 acting. Use `gregale_extend_work` as needed and settle with
 `gregale_complete_work` or `gregale_retry_work`. The usual
 [queue file grants](agent-work-queues.md#share-files-through-a-queue) apply.

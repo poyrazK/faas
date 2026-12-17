@@ -5,18 +5,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-// The loose SQL bound admits all of these native messages. None fits the
-// hosted wire format. Both kinds of claimant must get past a full page.
+// More than a candidate page of native messages in each address form.
+// Both kinds of hosted claimant must see only wire-compatible jobs.
 func TestAgentQueueOversizedPages(t *testing.T) {
 	f, pg := poolFixture(t)
+	// Insert name-only jobs before the binding takes their name. Otherwise
+	// the queue admission trigger would bind them all on insert.
+	f.sql(t, `UPDATE queue_bindings SET queue_name='other' WHERE app_id=$1`, eventApp)
 	f.sql(t, `INSERT INTO invocations(app_id,account_id,source,queue_binding_id,queue_name,payload,due_at)
-		SELECT app_id,account_id,'queue',CASE WHEN n%2=0 THEN id END,queue_name,
+		SELECT app_id,account_id,'queue',CASE WHEN n%2=0 THEN id END,
+		    CASE WHEN n%2=0 THEN queue_name ELSE 'jobs' END,
 		    to_jsonb(CASE WHEN n%2=0 THEN repeat('x',1200) ELSE repeat('<',200) END),
 		    now()-interval '1 minute'
-		FROM queue_bindings CROSS JOIN generate_series(1,65) n WHERE app_id=$1`, eventApp)
+		FROM queue_bindings CROSS JOIN generate_series(1,66) n WHERE app_id=$1`, eventApp)
+	f.sql(t, `UPDATE queue_bindings SET queue_name='jobs' WHERE app_id=$1`, eventApp)
+	assertInboxCount(t, f, "SELECT count(*) FROM invocations WHERE source='queue' AND queue_binding_id IS NULL", 33)
 	enqueue := func(id string) string {
 		t.Helper()
 		return queueResult(t, f.call(t, "producer", "enqueue", id, map[string]string{"queue": "jobs", "payload": id}), "queued").MessageID
@@ -33,7 +40,7 @@ func TestAgentQueueOversizedPages(t *testing.T) {
 	if second.MessageID != secondID {
 		t.Fatal(second)
 	}
-	assertInboxCount(t, f, "SELECT count(*) FROM invocations WHERE source='queue' AND state='pending' AND attempts=0", 65)
+	assertInboxCount(t, f, "SELECT count(*) FROM invocations WHERE source='queue' AND state='pending' AND attempts=0", 66)
 	leases, err := pg.LeaseQueueMessages(t.Context(), state.QueueLeaseRequest{QueueName: "jobs", AppID: eventApp, AccountID: callbackAccount, MaxMessages: 1})
 	if err != nil || len(leases) != 1 || leases[0].Invocation.Attempts != 1 {
 		t.Fatalf("native lease %d %v", len(leases), err)
@@ -121,5 +128,81 @@ func TestAgentQueueReplacedWaiters(t *testing.T) {
 		if err != nil || !strings.Contains(string(reply.Data), "original queue") {
 			t.Fatalf("missing terminal reply for %s: %s %v", thread, reply.Data, err)
 		}
+	}
+}
+
+func TestAgentQueuePayloadEligibility(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	// Compare the index predicate with what a hosted claim actually encodes.
+	// Include spaces inside strings, escaped quotes, JSONB formatting, and
+	// characters that Go expands even when the stored value looks small.
+	for i, input := range []string{
+		"null", "1e1023", "1e1024",
+		`"` + strings.Repeat("x", 1022) + `"`,
+		`"` + strings.Repeat(" ", 1023) + `"`,
+		"[" + strings.Repeat("0,", 510) + "0]",
+		"[" + strings.Repeat("0,", 512) + "0]",
+		`{"a":"x\" , : \\ ","z":"` + strings.Repeat(" ", 998) + `"}`,
+		`{"a":"x\" , : \\ ","z":"` + strings.Repeat(" ", 999) + `"}`,
+		`"` + strings.Repeat("<>&\u2028\u2029", 34) + `"`,
+		`"` + strings.Repeat("<>&\u2028\u2029", 35) + `"`,
+	} {
+		var normalized string
+		var fits bool
+		err := f.pool.QueryRow(t.Context(), "SELECT $1::jsonb::text, agent_queue_payload_fits($1::jsonb)", input).Scan(&normalized, &fits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(json.RawMessage(normalized))
+		if err != nil || fits != (len(wire) <= api.AgentQueuePayloadBytes) {
+			t.Fatalf("case %d: indexed=%t wire=%d err=%v", i, fits, len(wire), err)
+		}
+	}
+}
+
+func TestAgentQueuePoolAssignmentRefresh(t *testing.T) {
+	f, pg := poolFixture(t)
+	submitBatch(t, f, "job")
+	poolResult(t, f.call(t, "owner", "create_worker_pool", "pool", poolArgs(1, 1)), "active")
+	worker := tickPool(t, f, 1)[0]
+	first := queueResult(t, poolWorkerCall(t, f, worker, "claim_work", "first", map[string]string{"queue": "jobs"}), "claimed")
+	renewed := queueResult(t, poolWorkerCall(t, f, worker, "extend_work", "extend", map[string]any{
+		"queue": "jobs", "claim_id": first.ClaimID, "visibility_seconds": 600}), "extended")
+	if renewed.ExpiresAt == nil || first.ExpiresAt == nil || !renewed.ExpiresAt.After(*first.ExpiresAt) {
+		t.Fatal(first, renewed)
+	}
+	renameAgentTestQueue(t, pg)
+	body := poolWorkerCall(t, f, worker, "claim_work", "refresh", map[string]string{"queue": "renamed"})
+	var got state.AgentQueueResult
+	if json.Unmarshal([]byte(body), &got) != nil || got.Status != "claimed" || got.Queue != "renamed" ||
+		got.ClaimID != first.ClaimID || got.MessageID != first.MessageID || got.Attempt != first.Attempt ||
+		got.ExpiresAt == nil || !got.ExpiresAt.Equal(*renewed.ExpiresAt) || got.RetainUntilUnix != renewed.ExpiresAt.Unix() {
+		t.Fatalf("refreshed assignment %s, want expiry %v", body, renewed.ExpiresAt)
+	}
+}
+
+func TestAgentQueueRenamedDependencyImport(t *testing.T) {
+	f, src := newArtifactFixture(t)
+	pg := bindAgentTestQueue(t, f)
+	file := saveFile(t, f, src, "save", []byte("dataset"))
+	parent := submitBatch(t, f, "export").MessageIDs[0]
+	dependentJob(t, f, "analyze", parent)
+	first := publicationClaim(t, f, "worker", "first")
+	pub := publishFile(t, f, first.ClaimID, "data.csv", file)
+	queueResult(t, f.call(t, "worker", "complete_work", "done", publicationArgs(first.ClaimID)), "completed")
+	reader := publicationClaim(t, f, "reader", "take")
+	dst := queueFileDestination(t, f, src, "reader")
+	renameAgentTestQueue(t, pg)
+
+	args := publicationArgs(reader.ClaimID)
+	args["session_id"], args["path"], args["publication_id"] = dst.ID, "input.csv", pub
+	if got := f.call(t, "reader", "import_dependency_artifact", "wrong", args); !strings.Contains(got, "No available publication") {
+		t.Fatal(got)
+	}
+	args["queue"] = "renamed"
+	queueFileAction(t, f, "reader", "import_dependency_artifact", "import", args)
+	action := nextExec(t, f, dst, api.SandboxExecActionArtifactImport)
+	if ok, err := f.store.CanTransferAgentArtifact(t.Context(), action.ID); err != nil || !ok || action.Args.Key != file {
+		t.Fatal(ok, err, action)
 	}
 }
