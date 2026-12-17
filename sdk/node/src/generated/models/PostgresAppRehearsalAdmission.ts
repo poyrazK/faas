@@ -13,5 +13,9 @@ export type PostgresAppRehearsalAdmission = {
   next_action: string;
   checked_at: string;
   app_capacity?: PostgresAppRehearsalAppCapacity;
+  /**
+   * Fingerprint of the serving deployment's effective runtime configuration. Present when the rehearsal is ready for approval.
+   */
+  runtime_config_fingerprint?: string;
 };
 

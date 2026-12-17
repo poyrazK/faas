@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -42,9 +43,13 @@ func (s *PostgresStore) FenceCutoverAdmission(ctx context.Context, account, id s
 	if err != nil {
 		return CutoverAdmissionFence{}, err
 	}
-	if review.rehearsal != "" && initial.Scope != api.DefaultEnvScope {
-		// Route and workload updates lock the environment before the app.
-		params := sqlc.LockReviewedEnvironmentParams{AppID: initial.AppID, Scope: initial.Scope}
+	if review.rehearsal != "" {
+		// Project configuration writes lock the environment before the app.
+		scope := initial.Scope
+		if scope == api.DefaultEnvScope {
+			scope = "production"
+		}
+		params := sqlc.LockReviewedEnvironmentParams{AppID: initial.AppID, Scope: scope}
 		if _, err := q.LockReviewedEnvironment(ctx, tx, params); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return CutoverAdmissionFence{}, mapPostgresError(err)
 		}
@@ -123,20 +128,33 @@ func checkReviewedRestoreSwitch(ctx context.Context, tx pgx.Tx, account string, 
 	var req api.StartPostgresAppRehearsalRequest
 	if expected.rehearsal != "" {
 		var saved []byte
+		var expectedRuntime string
 		err := tx.QueryRow(ctx, `
-			SELECT a.manifest #> '{api_sandbox_replay,postgres_rehearsal,request}'
+			SELECT a.manifest #> '{api_sandbox_replay,postgres_rehearsal,request}',
+				COALESCE(a.manifest #>> '{api_sandbox_replay,postgres_rehearsal,runtime_config_fingerprint}', '')
 			FROM api_sandbox_runs r JOIN apps a ON a.id = r.sandbox_app_id
 			WHERE r.id = $1 AND r.source_deployment_id = $2 AND r.status = 'passed'
 			  AND a.account_id = $3 AND a.status = 'deleted'
 			  AND a.manifest #>> '{api_sandbox_replay,parent_app_id}' = $4`,
-			expected.rehearsal, expected.deployment, account, review.AppID).Scan(&saved)
+			expected.rehearsal, expected.deployment, account, review.AppID).Scan(&saved, &expectedRuntime)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return mapPostgresError(err)
 		}
 		if json.Unmarshal(saved, &req) != nil || !req.Valid() || req.AppID != review.AppID ||
 			req.SourceDatabaseID != cutoverUUID(cutover.SourceDatabaseID) || req.DeploymentID != expected.deployment ||
 			req.SourceScope() != cutover.Scope || req.ProjectID != review.ProjectID ||
-			req.EnvironmentID != review.EnvironmentID || req.ConfigurationHash != review.ConfigurationHash {
+			req.EnvironmentID != review.EnvironmentID || req.ConfigurationHash != review.ConfigurationHash ||
+			!api.ValidRestoreIdentityDigest(expectedRuntime) || req.RuntimeConfigFingerprint != "" && req.RuntimeConfigFingerprint != expectedRuntime {
+			return ErrRestoreSwitchPlanChanged
+		}
+		currentRuntime, err := state.ReadRuntimeAppConfigFingerprint(ctx, tx, account, review.AppID, expected.deployment)
+		if errors.Is(err, state.ErrNotFound) || errors.Is(err, state.ErrConflict) {
+			return ErrRestoreSwitchPlanChanged
+		}
+		if err != nil {
+			return err
+		}
+		if currentRuntime != expectedRuntime {
 			return ErrRestoreSwitchPlanChanged
 		}
 	}

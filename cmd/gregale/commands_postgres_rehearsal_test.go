@@ -92,7 +92,8 @@ func TestPostgresRehearsalPlanCLI(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(api.PostgresAppRehearsalAdmission{Status: api.PostgresRehearsalApprovalRequired,
 				Code: "rehearsal_admission_ready", Detail: "Ready for review.", NextAction: "review_and_submit_rehearsal",
-				CheckedAt: confirmed.Add(time.Hour), AppCapacity: &api.PostgresAppRehearsalAppCapacity{Limit: 1, Available: 1}})
+				RuntimeConfigFingerprint: strings.Repeat("e", 64),
+				CheckedAt:                confirmed.Add(time.Hour), AppCapacity: &api.PostgresAppRehearsalAppCapacity{Limit: 1, Available: 1}})
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -556,10 +557,11 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 		runID      = "bbf30ee2-c460-4971-a4c8-ecb375cdfe9a"
 	)
 	point := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-	digest, config := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	digest, config, fingerprint := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("e", 64)
 	plan := postgresdiagnosis.AppRehearsalPlan{
 		App: "checkout", AppID: appID, Scope: scope, ProjectID: projectID, EnvironmentID: environmentID, Status: "ready",
 		SourceDatabaseID: databaseID, ServingDeploymentID: releaseID, ConfigurationHash: config,
+		Admission: &api.PostgresAppRehearsalAdmission{RuntimeConfigFingerprint: fingerprint},
 		SourceBinding: &api.AppResourceInventoryBinding{
 			ID: bindingID, DatabaseID: databaseID, AppID: appID, Scope: scope, EnvironmentKey: "DATABASE_URL",
 		},
@@ -595,7 +597,7 @@ func testPostgresRehearsalRunAndStatusCLI(t *testing.T, scope, projectID, enviro
 			var request api.StartPostgresAppRehearsalRequest
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || !request.Valid() ||
 				request.AppID != appID || request.SourceDatabaseID != databaseID || request.SourceBindingID != bindingID ||
-				request.DeploymentID != releaseID || request.ConfigurationHash != config ||
+				request.DeploymentID != releaseID || request.ConfigurationHash != config || request.RuntimeConfigFingerprint != fingerprint ||
 				request.SourceScope() != scope || request.ProjectID != projectID || request.EnvironmentID != environmentID ||
 				!request.PointInTime.Equal(point) || request.ExpectedSHA256 != digest || request.ProbePath != "/proof" {
 				t.Errorf("approved request did not match the reviewed plan: %+v (%v)", request, err)

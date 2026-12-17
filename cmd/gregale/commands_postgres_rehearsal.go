@@ -209,6 +209,9 @@ func cmdPostgresRehearsalRun(args []string) int {
 		Scope: plan.Scope, ProjectID: plan.ProjectID, EnvironmentID: plan.EnvironmentID,
 		PointInTime: plan.PointInTime, ProbePath: plan.ProbePath, ExpectedSHA256: plan.ExpectedBodySHA256,
 	}
+	if plan.Admission != nil {
+		request.RuntimeConfigFingerprint = plan.Admission.RuntimeConfigFingerprint
+	}
 	// Keep retries byte-compatible with saved default-scope requests.
 	if request.Scope == api.DefaultEnvScope {
 		request.Scope = ""

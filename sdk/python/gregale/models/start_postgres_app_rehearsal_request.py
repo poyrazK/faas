@@ -33,6 +33,8 @@ class StartPostgresAppRehearsalRequest:
     """Project UUID reviewed before admitting a rehearsal for a named environment."""
     environment_id: UUID | Unset = UNSET
     """Environment UUID reviewed before admitting this rehearsal."""
+    runtime_config_fingerprint: str | Unset = UNSET
+    """Runtime configuration fingerprint from the reviewed admission verdict. Required to submit a new rehearsal."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -66,6 +68,8 @@ class StartPostgresAppRehearsalRequest:
         if not isinstance(self.environment_id, Unset):
             environment_id = str(self.environment_id)
 
+        runtime_config_fingerprint = self.runtime_config_fingerprint
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -88,6 +92,8 @@ class StartPostgresAppRehearsalRequest:
             field_dict["project_id"] = project_id
         if environment_id is not UNSET:
             field_dict["environment_id"] = environment_id
+        if runtime_config_fingerprint is not UNSET:
+            field_dict["runtime_config_fingerprint"] = runtime_config_fingerprint
 
         return field_dict
 
@@ -130,6 +136,8 @@ class StartPostgresAppRehearsalRequest:
         else:
             environment_id = UUID(_environment_id)
 
+        runtime_config_fingerprint = d.pop("runtime_config_fingerprint", UNSET)
+
         start_postgres_app_rehearsal_request = cls(
             approved=approved,
             app_id=app_id,
@@ -144,6 +152,7 @@ class StartPostgresAppRehearsalRequest:
             scope=scope,
             project_id=project_id,
             environment_id=environment_id,
+            runtime_config_fingerprint=runtime_config_fingerprint,
         )
 
         start_postgres_app_rehearsal_request.additional_properties = d

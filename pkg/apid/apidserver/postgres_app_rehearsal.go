@@ -63,6 +63,10 @@ func (s *server) startPostgresAppRehearsal(w http.ResponseWriter, r *http.Reques
 		api.WriteProblem(w, api.ErrCapacity("could not read the rehearsal"))
 		return
 	}
+	if request.RuntimeConfigFingerprint == "" {
+		api.WriteProblem(w, rehearsalConflict("rehearsal_configuration_changed", "The reviewed plan did not record the runtime configuration. Plan a new rehearsal."))
+		return
+	}
 	inputs, problem := s.checkHostedPostgresRehearsal(ctx, store, acct, parent, request.Target())
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -72,6 +76,10 @@ func (s *server) startPostgresAppRehearsal(w http.ResponseWriter, r *http.Reques
 	fingerprint, problem := s.postgresRecoveryRuntimeFingerprint(ctx, parent.AccountID, parent.ID, source.ID)
 	if problem != nil {
 		api.WriteProblem(w, problem)
+		return
+	}
+	if fingerprint != request.RuntimeConfigFingerprint {
+		api.WriteProblem(w, rehearsalConflict("rehearsal_configuration_changed", "The serving deployment's runtime configuration changed. Plan a new rehearsal."))
 		return
 	}
 	scenario := productionReplayScenario(id, request.ProbePath, []byte("{}"))

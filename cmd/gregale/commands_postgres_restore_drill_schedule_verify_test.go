@@ -22,6 +22,7 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 	const revision = "60f67df8-8b56-4e98-aae6-d3675b459e07"
 	const changedRevision = "62ad476e-d73e-4bb7-955a-78ebe8061122"
 	const existingRun = "e5c950ab-eb61-4a49-8ea9-2c5b35aa4f61"
+	const nextRun = "86ae7d13-fb97-4843-8205-d87bf8fb781d"
 	const path = "/v1/orgs/acme/postgres/databases/" + databaseID + "/restore-drill-runs"
 	at := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 
@@ -48,6 +49,9 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 		{"start missing drill", "missing", "started", "passed", "restore_drill_schedule_verified", []string{"check", "start", "poll", "check"}, nil},
 		{"start after stale cleanup", "stale_cleanup", "started", "passed", "restore_drill_schedule_verified", []string{"check", "poll", "check", "start", "poll", "check"}, nil},
 		{"recover lost admission", "missing", "started", "interrupted", "test_admission_response_lost", []string{"check", "start"}, []string{"check", "poll", "check"}},
+		{"follow newer pending run", "pending", "joined", "passed", "restore_drill_schedule_verified", []string{"check", "poll", "check", "poll", "check"}, nil},
+		{"follow newer pending after failure", "pending", "joined", "passed", "restore_drill_schedule_verified", []string{"check", "poll", "check", "poll", "check"}, nil},
+		{"read superseded request", "missing", "started", "interrupted", "test_admission_response_lost", []string{"check", "start"}, []string{"check", "lookup", "check"}},
 		{"resume joined run", "pending", "joined", "interrupted", "restore_drill_verify_wait_interrupted", []string{"check", "check"}, []string{"check", "poll", "check"}},
 		{"join on source busy", "missing", "joined", "passed", "restore_drill_schedule_verified", []string{"check", "start", "check", "poll", "check"}, nil},
 		{"reject review drift", "changed", "", "blocked", "restore_drill_schedule_revision_changed", []string{"check"}, nil},
@@ -74,7 +78,7 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 			var mu sync.Mutex
 			var events []string
 			var admitted api.RunManagedPostgresRestoreDrillScheduleRequest
-			var current *api.ManagedPostgresRestoreDrillRun
+			var current, superseded *api.ManagedPostgresRestoreDrillRun
 			currentRevision := revision
 			stale := tc.initial == "stale_cleanup"
 			newRun := func(id, status, step string) api.ManagedPostgresRestoreDrillRun {
@@ -156,7 +160,7 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 					}
 					pending := newRun(run.RunID(databaseID), "running", "restore")
 					current = &pending
-					if tc.name == "recover lost admission" {
+					if tc.name == "recover lost admission" || tc.name == "read superseded request" {
 						api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, "test_admission_response_lost", "Lost response", "The scheduled drill was admitted."))
 						return
 					}
@@ -172,10 +176,20 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 						currentRevision = changedRevision
 						replacement := newRun(existingRun, "passed", "complete")
 						current = &replacement
+					} else if current.RunID == existingRun && strings.HasPrefix(tc.name, "follow newer pending") {
+						if tc.name == "follow newer pending after failure" {
+							done.Status, done.CheckedAt = "failed", nil
+							done.CheckResults[0].Status = "failed"
+						}
+						next := newRun(nextRun, "running", "restore")
+						current = &next
 					} else {
 						current = &done
 					}
 					write(done)
+				case req.Method == http.MethodGet && superseded != nil && req.URL.Path == path+"/"+superseded.RunID:
+					events = append(events, "lookup")
+					write(superseded)
 				default:
 					t.Errorf("unexpected verification request %s %s", req.Method, req.URL)
 					http.NotFound(w, req)
@@ -247,14 +261,24 @@ func TestPostgresRestoreDrillCLIScheduleVerify(t *testing.T) {
 				mu.Lock()
 				if current != nil {
 					done := newRun(current.RunID, "passed", "complete")
-					if tc.name == "resume joined run" {
+					switch tc.name {
+					case "resume joined run":
 						current = &done
+					case "read superseded request":
+						superseded = &done
+						next := newRun(nextRun, "passed", "complete")
+						current, stale = &next, true
 					}
 				}
 				mu.Unlock()
-				resumed := runCLI(append(slices.Clone(got.ResumeArgs[1:]), "--poll-interval", "1ms"), 0)
-				if !resumed.Passed || resumed.RunID != got.RunID || resumed.RequestID != got.RequestID {
-					t.Fatalf("resume did not verify the same run: %+v", resumed)
+				resumeExit, resumeCode := 0, "restore_drill_schedule_verified"
+				if tc.name == "read superseded request" {
+					resumeExit, resumeCode = 1, "restore_drill_evidence_stale"
+				}
+				resumed := runCLI(append(slices.Clone(got.ResumeArgs[1:]), "--poll-interval", "1ms"), resumeExit)
+				if resumed.Code != resumeCode || resumed.Passed != (resumeExit == 0) ||
+					resumed.RunID != got.RunID || resumed.RequestID != got.RequestID {
+					t.Fatalf("resume did not report the same run: %+v", resumed)
 				}
 			}
 			want := append(slices.Clone(tc.initialEvents), tc.resumedEvents...)

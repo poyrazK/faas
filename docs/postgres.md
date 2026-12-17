@@ -1248,9 +1248,11 @@ review. Follow the reason and next action when admission is `blocked` or
 `unknown`.
 
 The plan reports observed branch and developer environment capacity when
-available. Submission rechecks the reviewed inputs and reserves resources
-against the current limits. Save the plan as `rehearsal.json`, review its
-inputs and verdicts, then approve the run.
+available. A ready admission includes the runtime configuration fingerprint
+of the serving release. Submission rechecks that fingerprint and reserves
+resources against the current limits. Save the plan as `rehearsal.json`, review
+its inputs and verdicts, then approve the run. Regenerate older plans to start
+a new rehearsal with a reviewed fingerprint.
 
 ```sh
 gregale postgres rehearsal run --plan rehearsal.json --yes \

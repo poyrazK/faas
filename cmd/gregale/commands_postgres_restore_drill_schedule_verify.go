@@ -155,7 +155,7 @@ func (v *restoreDrillVerifier) verify(ctx context.Context, requestID, runID stri
 			// request available for replay, including when the budget is zero.
 			v.setRequest(requestID, "resumed")
 		}
-		if v.admissions != nil && v.resumeAdmittedRequest(ctx, requestID) {
+		if v.resumeAdmittedRequest(ctx, requestID) {
 			return
 		}
 		v.startAndWait(ctx, requestID, false)
@@ -189,7 +189,7 @@ func (v *restoreDrillVerifier) resumeAdmittedRequest(ctx context.Context, reques
 	runID := request.RunID(r.SourceDatabaseID)
 	if attempt := r.Evidence.LatestAttempt; attempt != nil && attempt.RunID == runID {
 		v.setRequest(requestID, "resumed")
-		v.waitForCurrentRun(ctx, *attempt)
+		v.waitForSavedRun(ctx, *attempt)
 		return true
 	}
 	run, err := v.client.GetManagedPostgresRestoreDrillRun(ctx, r.Organization, r.SourceDatabaseID, runID)
@@ -202,7 +202,7 @@ func (v *restoreDrillVerifier) resumeAdmittedRequest(ctx context.Context, reques
 		r.Status, r.Code, r.Detail = "interrupted", "restore_drill_verify_run_unavailable", "Could not read the matching scheduled run. Retry with the same request ID."
 		return true
 	}
-	v.waitForCurrentRun(ctx, run)
+	v.waitForSavedRun(ctx, run)
 	return true
 }
 
@@ -254,12 +254,15 @@ func (v *restoreDrillVerifier) waitForCurrentRun(ctx context.Context, run api.Ma
 	if r.Code != "restore_drill_verify_run_superseded" || v.reusePassingEvidence() {
 		return
 	}
-	// Follow the newer passing evidence once if its copy is still cleaning up.
+	// Follow the newer attempt once while it runs or cleans up.
 	if attempt := r.Evidence.LatestAttempt; attempt != nil {
 		r.RunID, r.RunOrigin, r.RequestID = attempt.RunID, "joined", ""
 		v.waitAndCheck(ctx, *attempt, true)
-		if r.Code == "restore_drill_verify_run_superseded" {
-			v.reusePassingEvidence()
+		if next := r.Evidence.LatestAttempt; r.Code == "restore_drill_verify_run_superseded" &&
+			!v.reusePassingEvidence() && next != nil && validPostgresRestoreDrillRunID(next.RunID) {
+			r.RunID, r.RunOrigin, r.RequestID, r.Run = next.RunID, "joined", "", next
+			r.Status, r.Code, r.Detail = "interrupted", "restore_drill_verify_wait_interrupted", "Resume to wait for the newer drill and its cleanup."
+			v.setResumeCommand()
 		}
 	}
 }
@@ -442,10 +445,14 @@ func (v *restoreDrillVerifier) waitAndCheck(ctx context.Context, run api.Managed
 	if !v.dryRun && !v.readEvidence(ctx) {
 		return
 	}
-	newerPassingRun := followCurrent && r.Evidence.Passed && r.Evidence.LatestAttempt != nil &&
-		r.Evidence.LatestAttempt.RunID != run.RunID && restoreDrillCleanupConfirmed(run)
+	latest := r.Evidence.LatestAttempt
+	followNewer := followCurrent && latest != nil && latest.RunID != run.RunID && restoreDrillCleanupConfirmed(run) &&
+		(r.Evidence.Passed || r.Evidence.Status == "pending" && latest.Step != "complete")
 	switch {
-	case run.Status != "passed" && !newerPassingRun:
+	case followNewer:
+		r.Status, r.Code, r.Detail = "blocked", "restore_drill_verify_run_superseded", "The strict gate evaluated a newer run. Verify the latest evidence for this revision."
+		r.ResumeCommandArgs = nil
+	case run.Status != "passed":
 		r.Status, r.Code, r.Detail = "failed", "restore_drill_verify_run_failed", "The scheduled drill finished with a failed verdict."
 		r.ResumeCommandArgs = nil
 	case !restoreDrillCleanupConfirmed(run):

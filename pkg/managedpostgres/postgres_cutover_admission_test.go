@@ -538,16 +538,24 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
+	fingerprint, err := state.ReadRuntimeAppConfigFingerprint(ctx, s.pool, c.AccountID, c.AppID, live.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	runID := uuid.NewString()
 	point := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	sandbox, err := ps.CreateApp(ctx, state.App{
 		AccountID: c.AccountID, Slug: "rehearsal-fence-" + runID, Type: state.AppTypeApp, RAMMB: 256,
 		Manifest: state.AppManifest{APISandboxReplay: &state.APISandboxReplayBinding{
-			ParentAppID: c.AppID, PostgresRehearsal: &state.PostgresAppRehearsalPin{Request: api.StartPostgresAppRehearsalRequest{
-				Approved: true, AppID: c.AppID, DeploymentID: live.ID, Scope: c.Scope, ConfigurationHash: review.ConfigurationHash,
-				SourceDatabaseID: source.ID, SourceBindingID: runtimeBinding.ID, EnvironmentKey: runtimeBinding.EnvironmentKey,
-				PointInTime: point, ProbePath: "/proof", ExpectedSHA256: strings.Repeat("a", 64),
-			}},
+			ParentAppID: c.AppID, PostgresRehearsal: &state.PostgresAppRehearsalPin{
+				RuntimeConfigFingerprint: fingerprint,
+				Request: api.StartPostgresAppRehearsalRequest{
+					Approved: true, AppID: c.AppID, DeploymentID: live.ID, Scope: c.Scope, ConfigurationHash: review.ConfigurationHash,
+					RuntimeConfigFingerprint: fingerprint,
+					SourceDatabaseID:         source.ID, SourceBindingID: runtimeBinding.ID, EnvironmentKey: runtimeBinding.EnvironmentKey,
+					PointInTime: point, ProbePath: "/proof", ExpectedSHA256: strings.Repeat("a", 64),
+				},
+			},
 		}},
 	})
 	if err != nil {
@@ -587,6 +595,21 @@ func TestPostgresRehearsedRestoreSwitchFencesOnlyTheReviewedConfiguration(t *tes
 		t.Fatalf("the staged zero-traffic release blocked the reviewed switch: %v", err)
 	}
 	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	const runtimeKey = "RECOVERY_MODE"
+	if err := ps.UpsertAppEnvInScope(ctx, c.AccountID, c.AppID, c.Scope, runtimeKey, "changed-after-approval"); err != nil {
+		t.Fatal(err)
+	}
+	currentReview, err := ps.ReadReleaseReview(ctx, c.AppID, c.Scope)
+	if err != nil || currentReview.ConfigurationHash != review.ConfigurationHash {
+		t.Fatalf("runtime drift must leave the release review unchanged: %+v (%v)", currentReview, err)
+	}
+	if _, err := s.FenceCutoverAdmission(ctx, c.AccountID, c.ID); !errors.Is(err, ErrRestoreSwitchPlanChanged) {
+		t.Fatalf("fence accepted changed runtime configuration: %v", err)
+	}
+	if err := ps.DeleteAppEnvInScope(ctx, c.AccountID, c.AppID, c.Scope, runtimeKey); err != nil {
 		t.Fatal(err)
 	}
 

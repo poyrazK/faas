@@ -91,24 +91,24 @@ func (s *server) previewPostgresAppRehearsalAdmission(w http.ResponseWriter, r *
 	}
 	store, ok := s.store.(appRehearsalStore)
 	if !ok {
-		writePostgresRehearsalAdmission(w, nil, api.ErrCapacity("could not confirm hosted rehearsal admission"))
+		writePostgresRehearsalAdmission(w, nil, "", api.ErrCapacity("could not confirm hosted rehearsal admission"))
 		return
 	}
 	ctx := r.Context()
 	inputs, problem := s.checkHostedPostgresRehearsal(ctx, store, acct, parent, target)
 	if problem != nil {
-		writePostgresRehearsalAdmission(w, nil, problem)
+		writePostgresRehearsalAdmission(w, nil, "", problem)
 		return
 	}
 	// Validate the same app shape used to construct the isolated run.
 	if _, problem := s.buildAPISandboxApp(acct, inputs.runtimeApp, inputs.source.ID, ""); problem != nil {
-		writePostgresRehearsalAdmission(w, nil, problem)
+		writePostgresRehearsalAdmission(w, nil, "", problem)
 		return
 	}
 	limits := api.MustLimitsFor(acct.Plan)
 	used, err := s.store.CountDeveloperApps(ctx, acct.ID)
 	if err != nil {
-		writePostgresRehearsalAdmission(w, nil, api.ErrCapacity("could not read available developer environment slots"))
+		writePostgresRehearsalAdmission(w, nil, "", api.ErrCapacity("could not read available developer environment slots"))
 		return
 	}
 	limit := limits.DeveloperApps
@@ -118,17 +118,18 @@ func (s *server) previewPostgresAppRehearsalAdmission(w http.ResponseWriter, r *
 	capacity := &api.PostgresAppRehearsalAppCapacity{Limit: limit, Used: used, Available: max(0, limit-used)}
 	if capacity.Available == 0 {
 		limits.DeveloperApps = limit
-		writePostgresRehearsalAdmission(w, capacity, api.ErrPlanLimitDeveloperApps(limits, used))
+		writePostgresRehearsalAdmission(w, capacity, "", api.ErrPlanLimitDeveloperApps(limits, used))
 		return
 	}
-	writePostgresRehearsalAdmission(w, capacity, nil)
+	fingerprint, problem := s.postgresRecoveryRuntimeFingerprint(ctx, parent.AccountID, parent.ID, inputs.source.ID)
+	writePostgresRehearsalAdmission(w, capacity, fingerprint, problem)
 }
 
-func writePostgresRehearsalAdmission(w http.ResponseWriter, capacity *api.PostgresAppRehearsalAppCapacity, problem *api.Problem) {
+func writePostgresRehearsalAdmission(w http.ResponseWriter, capacity *api.PostgresAppRehearsalAppCapacity, fingerprint string, problem *api.Problem) {
 	out := api.PostgresAppRehearsalAdmission{
 		Status: api.PostgresRehearsalApprovalRequired, Code: "rehearsal_admission_ready",
 		Detail:     "The hosted runner, reviewed workload and observed app capacity support submission.",
-		NextAction: "review_and_submit_rehearsal", CheckedAt: time.Now().UTC(), AppCapacity: capacity,
+		NextAction: "review_and_submit_rehearsal", CheckedAt: time.Now().UTC(), AppCapacity: capacity, RuntimeConfigFingerprint: fingerprint,
 	}
 	if problem != nil {
 		out.Status, out.Code, out.Detail = api.PostgresRehearsalAdmissionBlocked, problem.Code, problem.Detail

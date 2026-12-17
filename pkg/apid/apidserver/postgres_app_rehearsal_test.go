@@ -266,10 +266,13 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	}
 	t.Setenv("FAAS_POSTGRES_APP_REHEARSAL", "1")
 	e.s.WithGatewaydControlURL("http://127.0.0.1:1")
-	if got := preflight(environment.ID); got.Status != "requires_approval" || got.AppCapacity == nil ||
-		got.AppCapacity.Used != 0 || got.AppCapacity.Available != api.MustLimitsFor(e.acct.Plan).DeveloperApps {
-		t.Fatalf("supported rehearsal did not report observed capacity: %+v", got)
+	approved := preflight(environment.ID)
+	if approved.Status != "requires_approval" || approved.AppCapacity == nil ||
+		approved.AppCapacity.Used != 0 || approved.AppCapacity.Available != api.MustLimitsFor(e.acct.Plan).DeveloperApps ||
+		!api.ValidRestoreIdentityDigest(approved.RuntimeConfigFingerprint) {
+		t.Fatalf("supported rehearsal did not pin runtime configuration and capacity: %+v", approved)
 	}
+	request.RuntimeConfigFingerprint = approved.RuntimeConfigFingerprint
 	if got := preflight(uuid.NewString()); got.Status != "blocked" || got.Code != "rehearsal_environment_changed" {
 		t.Fatalf("preflight accepted a different environment lifetime: %+v", got)
 	}
@@ -337,6 +340,32 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	}
 	id := uuid.NewString()
 	submitPath := "/v1/apps/" + parent.Slug + "/postgres/app-recovery-rehearsals/" + id
+	writeRuntimeConfig := func(raw string) {
+		t.Helper()
+		values, hash, err := api.NormalizeProjectEnvironmentConfig(json.RawMessage(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.CreateProjectEnvironmentConfigVersion(ctx, state.ProjectEnvironmentConfig{
+			AccountID: parent.AccountID, ProjectID: project.ID, EnvironmentSlug: environment.Slug, Values: values, ConfigHash: hash,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeRuntimeConfig(`{"RECOVERY_MODE":"changed-before-submission"}`)
+	if rejected := e.do(t, http.MethodPut, submitPath, request, nil); rejected.Code != http.StatusConflict ||
+		!strings.Contains(rejected.Body.String(), "rehearsal_configuration_changed") {
+		t.Fatalf("submission accepted a stale runtime fingerprint: %d %s", rejected.Code, rejected.Body)
+	}
+	if _, err := e.store.AppBySlugIncludingDeleted(ctx, apiSandboxSlug(id)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("rejected rehearsal reserved an isolated app: %v", err)
+	}
+	reviewed := preflight(environment.ID)
+	if reviewed.Status != "requires_approval" || !api.ValidRestoreIdentityDigest(reviewed.RuntimeConfigFingerprint) ||
+		reviewed.RuntimeConfigFingerprint == request.RuntimeConfigFingerprint {
+		t.Fatalf("refreshed plan did not observe changed runtime configuration: %+v", reviewed)
+	}
+	request.RuntimeConfigFingerprint = reviewed.RuntimeConfigFingerprint
 	var submitted api.PostgresAppRehearsal
 	submission := e.do(t, http.MethodPut, submitPath, request, nil)
 	if err := json.Unmarshal(submission.Body.Bytes(), &submitted); err != nil || submission.Code != http.StatusAccepted ||
@@ -438,15 +467,7 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	if verdict := check("1ns"); verdict.Status != "stale" || verdict.Passed || verdict.Code != "rehearsal_evidence_too_old" {
 		t.Fatalf("old rehearsal qualified: %+v", verdict)
 	}
-	values, hash, err := api.NormalizeProjectEnvironmentConfig(json.RawMessage(`{"RECOVERY_MODE":"edited"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.store.CreateProjectEnvironmentConfigVersion(ctx, state.ProjectEnvironmentConfig{
-		AccountID: parent.AccountID, ProjectID: project.ID, EnvironmentSlug: environment.Slug, Values: values, ConfigHash: hash,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	writeRuntimeConfig(`{"RECOVERY_MODE":"edited"}`)
 	currentReview, err := e.store.ReadReleaseReview(ctx, parent.ID, environment.Slug)
 	if err != nil || currentReview.ConfigurationHash != request.ConfigurationHash {
 		t.Fatalf("runtime drift must leave the release review unchanged: %+v (%v)", currentReview, err)

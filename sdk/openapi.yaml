@@ -52687,6 +52687,10 @@ components:
         checked_at: {type: string, format: date-time}
         app_capacity:
           $ref: '#/components/schemas/PostgresAppRehearsalAppCapacity'
+        runtime_config_fingerprint:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Fingerprint of the serving deployment's effective runtime configuration. Present when the rehearsal is ready for approval.
     StartPostgresAppRehearsalRequest:
       description: Reviewed source scope and HTTP probe for admitting a PostgreSQL app recovery rehearsal.
       type: object
@@ -52699,6 +52703,10 @@ components:
         app_id: {type: string, format: uuid}
         deployment_id: {type: string}
         configuration_hash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        runtime_config_fingerprint:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Runtime configuration fingerprint from the reviewed admission verdict. Required to submit a new rehearsal.
         source_database_id: {type: string, format: uuid}
         source_binding_id: {type: string, format: uuid}
         environment_key: {type: string}

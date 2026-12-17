@@ -31,6 +31,9 @@ class PostgresAppRehearsalAdmission:
     checked_at: datetime.datetime
     app_capacity: PostgresAppRehearsalAppCapacity | Unset = UNSET
     """Used and available app capacity when computing rehearsal admission for the restored copy."""
+    runtime_config_fingerprint: str | Unset = UNSET
+    """Fingerprint of the serving deployment's effective runtime configuration. Present when the rehearsal is ready
+    for approval."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -48,6 +51,8 @@ class PostgresAppRehearsalAdmission:
         if not isinstance(self.app_capacity, Unset):
             app_capacity = self.app_capacity.to_dict()
 
+        runtime_config_fingerprint = self.runtime_config_fingerprint
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -61,6 +66,8 @@ class PostgresAppRehearsalAdmission:
         )
         if app_capacity is not UNSET:
             field_dict["app_capacity"] = app_capacity
+        if runtime_config_fingerprint is not UNSET:
+            field_dict["runtime_config_fingerprint"] = runtime_config_fingerprint
 
         return field_dict
 
@@ -86,6 +93,8 @@ class PostgresAppRehearsalAdmission:
         else:
             app_capacity = PostgresAppRehearsalAppCapacity.from_dict(_app_capacity)
 
+        runtime_config_fingerprint = d.pop("runtime_config_fingerprint", UNSET)
+
         postgres_app_rehearsal_admission = cls(
             status=status,
             code=code,
@@ -93,6 +102,7 @@ class PostgresAppRehearsalAdmission:
             next_action=next_action,
             checked_at=checked_at,
             app_capacity=app_capacity,
+            runtime_config_fingerprint=runtime_config_fingerprint,
         )
 
         postgres_app_rehearsal_admission.additional_properties = d

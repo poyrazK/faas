@@ -200,12 +200,14 @@ func TestAppRecoveryRehearsalPlanPinsCurrentServingInputs(t *testing.T) {
 					}
 					admission := api.PostgresAppRehearsalAdmission{
 						Status: "requires_approval", Code: "rehearsal_admission_ready", Detail: "Ready for review.",
-						NextAction: "review_and_submit_rehearsal", CheckedAt: req.PointInTime.Add(time.Hour),
+						RuntimeConfigFingerprint: strings.Repeat("e", 64),
+						NextAction:               "review_and_submit_rehearsal", CheckedAt: req.PointInTime.Add(time.Hour),
 						AppCapacity: &api.PostgresAppRehearsalAppCapacity{Limit: 2, Used: 1, Available: 1},
 					}
 					if tc.execution == "blocked" {
 						admission.Status, admission.Code, admission.Detail = "blocked", "rehearsal_hosted_disabled", "Hosted rehearsals are disabled."
 						admission.NextAction, admission.AppCapacity = "check_hosted_rehearsal_availability", nil
+						admission.RuntimeConfigFingerprint = ""
 					}
 					encode(admission)
 				default:
@@ -254,8 +256,9 @@ func TestAppRecoveryRehearsalPlanPinsCurrentServingInputs(t *testing.T) {
 					plan.NextAction != plan.Admission.NextAction {
 					t.Fatalf("plan lost the hosted admission verdict: %+v", plan)
 				}
-				if execution == "requires_approval" && (plan.Admission.AppCapacity == nil || plan.Admission.AppCapacity.Available != 1) {
-					t.Fatalf("ready admission lost the observed app capacity: %+v", plan.Admission)
+				if execution == "requires_approval" && (plan.Admission.AppCapacity == nil || plan.Admission.AppCapacity.Available != 1 ||
+					plan.Admission.RuntimeConfigFingerprint != strings.Repeat("e", 64)) {
+					t.Fatalf("ready admission lost the observed app capacity or runtime fingerprint: %+v", plan.Admission)
 				}
 				if execution == "unknown" && plan.Admission.Code != "rehearsal_admission_unverified" {
 					t.Fatalf("older host looked eligible: %+v", plan.Admission)

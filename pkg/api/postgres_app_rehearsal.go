@@ -12,19 +12,20 @@ import (
 // StartPostgresAppRehearsalRequest submits the identities from a reviewed
 // plan. The platform rechecks them before it restores or boots anything.
 type StartPostgresAppRehearsalRequest struct {
-	Approved          bool      `json:"approved"`
-	Scope             string    `json:"scope,omitempty"`
-	ProjectID         string    `json:"project_id,omitempty"`
-	EnvironmentID     string    `json:"environment_id,omitempty"`
-	AppID             string    `json:"app_id"`
-	DeploymentID      string    `json:"deployment_id"`
-	ConfigurationHash string    `json:"configuration_hash"`
-	SourceDatabaseID  string    `json:"source_database_id"`
-	SourceBindingID   string    `json:"source_binding_id"`
-	EnvironmentKey    string    `json:"environment_key"`
-	PointInTime       time.Time `json:"point_in_time"`
-	ProbePath         string    `json:"probe_path"`
-	ExpectedSHA256    string    `json:"expected_body_sha256"`
+	Approved                 bool      `json:"approved"`
+	Scope                    string    `json:"scope,omitempty"`
+	ProjectID                string    `json:"project_id,omitempty"`
+	EnvironmentID            string    `json:"environment_id,omitempty"`
+	AppID                    string    `json:"app_id"`
+	DeploymentID             string    `json:"deployment_id"`
+	ConfigurationHash        string    `json:"configuration_hash"`
+	RuntimeConfigFingerprint string    `json:"runtime_config_fingerprint,omitempty"`
+	SourceDatabaseID         string    `json:"source_database_id"`
+	SourceBindingID          string    `json:"source_binding_id"`
+	EnvironmentKey           string    `json:"environment_key"`
+	PointInTime              time.Time `json:"point_in_time"`
+	ProbePath                string    `json:"probe_path"`
+	ExpectedSHA256           string    `json:"expected_body_sha256"`
 }
 
 // PostgresAppRehearsalTarget holds only catalog identities and the restore point.
@@ -45,7 +46,8 @@ func (r StartPostgresAppRehearsalRequest) Target() PostgresAppRehearsalTarget {
 }
 
 func (r StartPostgresAppRehearsalRequest) Valid() bool {
-	return r.Approved && r.Target().Valid() && ValidPostgresAppRehearsalProbe(r.ProbePath, r.ExpectedSHA256)
+	return r.Approved && r.Target().Valid() && ValidPostgresAppRehearsalProbe(r.ProbePath, r.ExpectedSHA256) &&
+		(r.RuntimeConfigFingerprint == "" || ValidRestoreIdentityDigest(r.RuntimeConfigFingerprint))
 }
 
 func (t PostgresAppRehearsalTarget) Valid() bool {
@@ -97,12 +99,13 @@ type PostgresAppRehearsalAppCapacity struct {
 }
 
 type PostgresAppRehearsalAdmission struct {
-	Status      string                           `json:"status"`
-	Code        string                           `json:"code"`
-	Detail      string                           `json:"detail"`
-	NextAction  string                           `json:"next_action"`
-	CheckedAt   time.Time                        `json:"checked_at"`
-	AppCapacity *PostgresAppRehearsalAppCapacity `json:"app_capacity,omitempty"`
+	Status                   string                           `json:"status"`
+	Code                     string                           `json:"code"`
+	Detail                   string                           `json:"detail"`
+	NextAction               string                           `json:"next_action"`
+	CheckedAt                time.Time                        `json:"checked_at"`
+	RuntimeConfigFingerprint string                           `json:"runtime_config_fingerprint,omitempty"`
+	AppCapacity              *PostgresAppRehearsalAppCapacity `json:"app_capacity,omitempty"`
 }
 
 func (c *Client) CheckPostgresAppRehearsalAdmission(ctx context.Context, app string, target PostgresAppRehearsalTarget) (PostgresAppRehearsalAdmission, error) {
@@ -140,6 +143,9 @@ func (c *Client) CheckPostgresAppRehearsalAdmission(ctx context.Context, app str
 	}
 	if out.Status == PostgresRehearsalApprovalRequired && out.AppCapacity.Available == 0 {
 		return out, ErrValidation("rehearsal admission did not observe an available app slot")
+	}
+	if out.Status == PostgresRehearsalApprovalRequired && !ValidRestoreIdentityDigest(out.RuntimeConfigFingerprint) {
+		return out, ErrValidation("rehearsal admission did not confirm the serving runtime configuration")
 	}
 	return out, nil
 }

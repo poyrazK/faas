@@ -22,6 +22,10 @@ export type StartPostgresAppRehearsalRequest = {
   app_id: string;
   deployment_id: string;
   configuration_hash: string;
+  /**
+   * Runtime configuration fingerprint from the reviewed admission verdict. Required to submit a new rehearsal.
+   */
+  runtime_config_fingerprint?: string;
   source_database_id: string;
   source_binding_id: string;
   environment_key: string;
