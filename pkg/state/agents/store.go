@@ -421,7 +421,7 @@ func (s *Store) checkSearch(ctx context.Context, tx pgx.Tx, accountID string, ra
 		if err != nil {
 			return fmt.Errorf("read search integration: %w", err)
 		}
-		if !b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes) || row.HasKey == b.Anonymous {
+		if !b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes) || row.CredentialUpdatedAt.Valid == b.Anonymous {
 			return ErrSearchIntegration
 		}
 	}

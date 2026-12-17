@@ -27,16 +27,20 @@ const (
 )
 
 type searchTestState struct {
+	revision  SearchRevision
 	missing   bool
 	lookupErr error
 	auditErr  error
 	attempts  []WebSearchAttempt
 }
 
-func (f *fakeCapabilityStore) SearchBindingReady(context.Context, AgentRunIdentity, agentsearch.Binding) (bool, error) {
+func (f *fakeCapabilityStore) SearchBindingRevision(context.Context, AgentRunIdentity, agentsearch.Binding) (SearchRevision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return !f.search.missing, f.search.lookupErr
+	if f.search.missing {
+		return SearchRevision{}, errCapabilityConfiguration
+	}
+	return f.search.revision, f.search.lookupErr
 }
 
 func (f *fakeCapabilityStore) RecordWebSearchAttempt(_ context.Context, _ string, a WebSearchAttempt) error {
@@ -449,5 +453,67 @@ func TestWebSearchAdvertisesBothProviderLimits(t *testing.T) {
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name(), Arguments: map[string]any{"query": strings.Repeat("x", 401)}})
 	if err != nil || !res.IsError || store.calls != 0 || len(store.search.attempts) != 0 {
 		t.Fatalf("result=%v err=%v calls=%d", res, err, store.calls)
+	}
+}
+
+type countingSearchResolver struct {
+	searchResolver
+	calls     atomic.Int32
+	unbounded atomic.Bool
+}
+
+func (r *countingSearchResolver) Integration(ctx context.Context, id string) (Integration, error) {
+	r.calls.Add(1)
+	if _, ok := ctx.Deadline(); !ok {
+		r.unbounded.Store(true)
+	}
+	return r.searchResolver.Integration(ctx, id)
+}
+
+func TestWebSearchDiscoveryOnlyForListAndSearch(t *testing.T) {
+	tool, store, resolver := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+		t.Error("unexpected search request")
+		return searchReply(500, ""), nil
+	})
+	counted := &countingSearchResolver{searchResolver: resolver}
+	tool.handler.Resolver = counted
+	store.caps.Policy.Tools = append(store.caps.Policy.Tools, api.AgentCapabilityTool{Name: api.AgentCapabilityWebFetch, Mode: api.AgentCapabilityAllow})
+	cs := connect(t, serveCapabilities(t, store, tool, &fakeTool{name: api.AgentCapabilityWebFetch, enabled: true}))
+	if _, failed := callText(t, cs, api.AgentCapabilityWebFetch); failed || counted.calls.Load() != 0 {
+		t.Fatalf("connect/fetch failed=%t search lookups=%d", failed, counted.calls.Load())
+	}
+	if names := listed(t, cs); !slices.Contains(names, tool.Name()) || counted.calls.Load() != 1 || counted.unbounded.Load() {
+		t.Fatalf("tools=%v lookups=%d unbounded=%t", names, counted.calls.Load(), counted.unbounded.Load())
+	}
+}
+
+func TestWebSearchRefusedBeforeApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		missing bool
+		calls   int
+		want    []string
+	}{
+		{"already exhausted", false, 1, []string{"web_search:budget"}},
+		{"missing key", true, 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+				t.Error("unexpected dispatch")
+				return searchReply(500, ""), nil
+			})
+			a := &fakeApprovalStore{expires: time.Now().Add(time.Minute), decide: func(int) string { return api.AgentRunApprovalDecisionApprove }}
+			a.caps, a.running, a.calls = store.caps, true, tc.calls
+			a.caps.Policy.Tools[0].Mode = api.AgentCapabilityApprove
+			a.caps.Policy.Budgets = &api.AgentCapabilityBudgets{ToolCalls: 1}
+			a.search.missing = tc.missing
+			tool.runs = a
+			srv, _ := serveApprovals(t, a, tool)
+			cs := connect(t, srv)
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name(), Arguments: map[string]any{"query": "weather"}})
+			if err != nil || !res.IsError || len(a.requests) != 0 || a.reads != 0 || len(a.budgets) != 0 || !slices.Equal(a.decisions, tc.want) {
+				t.Fatalf("result=%v err=%v approvals=%d reads=%d budgets=%v decisions=%v", res, err, len(a.requests), a.reads, a.budgets, a.decisions)
+			}
+		})
 	}
 }

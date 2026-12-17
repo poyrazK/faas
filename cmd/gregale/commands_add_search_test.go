@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound"
 )
 
 func TestCmdAddSearchDiscovery(t *testing.T) {
@@ -126,5 +128,58 @@ func TestCmdAddSearch(t *testing.T) {
 				t.Fatal("unsafe or incomplete output")
 			}
 		})
+	}
+}
+
+func TestCmdAddSearchReuseWithoutLocalKey(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	limit := int64(api.AgentSearchDefaultDailyLimit)
+	for _, tc := range []struct {
+		name, provider, origin string
+		configured, anonymous  bool
+	}{
+		{"hosted", "tavily", "https://api.tavily.com", true, false},
+		{"custom", "custom", "https://search.example.org", true, false},
+		{"authenticated searxng", "searxng", "https://search.example.org", true, false},
+		{"anonymous searxng", "searxng", "https://search.example.org", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeAddAIAPI{offers: []api.OutboundIntegrationOffer{{
+				ID: id, Name: "search-" + tc.provider, Origin: tc.origin, DailyRequestLimit: &limit,
+				AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/search"},
+				OwnerKind: "customer", CredentialSource: "customer_sealed", Enabled: true, CredentialConfigured: tc.configured,
+			}}}
+			f.serve(t)
+			t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+			t.Setenv("TAVILY_API_KEY", "")
+			args := []string{"add", "search", "--provider", tc.provider, "--json"}
+			if tc.provider != "tavily" {
+				args = append(args, "--endpoint", tc.origin)
+			}
+			out := captureAddDatadogStdout(t)
+			if main.Run(args) != 0 || len(f.calls) != 0 {
+				t.Fatalf("reuse failed or mutated integration: %v", f.calls)
+			}
+			var policy api.AgentCapabilityPolicy
+			if json.Unmarshal([]byte(out.String()), &policy) != nil || !policy.Allows(api.AgentCapabilityWebSearch) {
+				t.Fatalf("invalid policy: %s", out.String())
+			}
+			p, err := agentsearch.Parse(policy.Web)
+			if err != nil || p.Provider != tc.provider || p.IntegrationID != id || p.Anonymous != tc.anonymous {
+				t.Fatalf("wrong policy: %s", out.String())
+			}
+		})
+	}
+}
+
+func TestCmdAddSearchValidatesKeyBeforeCreation(t *testing.T) {
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+	f := &fakeAddAIAPI{}
+	f.serve(t)
+	for _, key := range []string{"", strings.Repeat("a", outbound.ManagedAuthorizationMaxBytes-len("Bearer ")+1)} {
+		t.Setenv("TAVILY_API_KEY", key)
+		if main.CmdAdd([]string{"search", "--provider", "tavily"}) == 0 || len(f.calls) != 0 {
+			t.Fatalf("invalid key of %d bytes caused mutations %v", len(key), f.calls)
+		}
 	}
 }

@@ -313,6 +313,7 @@ type Org struct {
 }
 
 type OutboundIntegration struct {
+	UpdatedAt           pgtype.Timestamptz
 	Name                string
 	Origin              string
 	ProviderAuthMode    string
@@ -330,6 +331,7 @@ type OutboundIntegration struct {
 type OutboundIntegrationCredential struct {
 	IntegrationID pgtype.UUID
 	AccountID     pgtype.UUID
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type PlatformMailAgentRunObservation struct {

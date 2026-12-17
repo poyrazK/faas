@@ -15,19 +15,26 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-// SearchBindingReady uses the same metadata-only lookup as version admission.
-// Listing tools must never open a sealed credential.
-func (a *PostgresAgentRuns) SearchBindingReady(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (bool, error) {
+// SearchBindingRevision uses the same metadata-only lookup as version admission.
+// Policy and credential updates are independent, so check both revisions.
+func (a *PostgresAgentRuns) SearchBindingRevision(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (SearchRevision, error) {
 	row, err := agentsqlc.New().AgentSearchIntegration(ctx, a.pool, agentsqlc.AgentSearchIntegrationParams{
 		ID: b.IntegrationID, AccountID: run.AccountID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return SearchRevision{}, errCapabilityConfiguration
 	}
 	if err != nil {
-		return false, err
+		return SearchRevision{}, err
 	}
-	return row.HasKey != b.Anonymous && b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes), nil
+	if row.CredentialUpdatedAt.Valid == b.Anonymous || !b.Match(row.Name, row.Origin, row.AllowedMethods, row.AllowedPathPrefixes) {
+		return SearchRevision{}, errCapabilityConfiguration
+	}
+	rev := SearchRevision{Policy: row.PolicyUpdatedAt.Time.UnixNano()}
+	if !b.Anonymous {
+		rev.Credential = row.CredentialUpdatedAt.Time.UnixNano()
+	}
+	return rev, nil
 }
 
 func (a *PostgresAgentRuns) RecordWebSearchAttempt(ctx context.Context, accountID string, attempt WebSearchAttempt) error {

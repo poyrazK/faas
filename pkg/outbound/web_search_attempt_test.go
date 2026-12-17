@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -12,18 +13,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
-// cancelSearchOnAdmit simulates the lease going away while waiting for
-// admission, after the tool has already prepared a request.
-type cancelSearchOnAdmit struct {
+// Change state while waiting for admission, after request preparation.
+type changeSearchOnAdmit struct {
 	*searchAccountingBackend
-	store    *fakeCapabilityStore
-	cancelID string
+	change func()
+	id     string
 }
 
-func (b *cancelSearchOnAdmit) Admit(ctx context.Context, spec AdmissionSpec) (Decision, error) {
+func (b *changeSearchOnAdmit) Admit(ctx context.Context, spec AdmissionSpec) (Decision, error) {
 	d, err := b.MemoryBackend.Admit(ctx, spec)
-	if d.Granted && spec.IntegrationID == b.cancelID {
-		b.store.running = false
+	if d.Granted && spec.IntegrationID == b.id {
+		b.change()
 	}
 	return d, err
 }
@@ -45,9 +45,9 @@ func TestWebSearchCancellationDuringAdmission(t *testing.T) {
 			i := resolver[tc.id]
 			i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 3, 60
 			resolver[tc.id] = i
-			backend := &cancelSearchOnAdmit{
+			backend := &changeSearchOnAdmit{
 				searchAccountingBackend: &searchAccountingBackend{MemoryBackend: NewMemoryBackend()},
-				store:                   store, cancelID: tc.id,
+				change:                  func() { store.running = false }, id: tc.id,
 			}
 			tool.handler.Backend = backend
 			msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
@@ -115,8 +115,12 @@ func TestWebSearchProviderCooldown(t *testing.T) {
 			i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 3, 60
 			resolver[firstSearchID] = i
 			_, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
+			want := "transient"
+			if tc.status == http.StatusTooManyRequests {
+				want = "provider_rate_limit"
+			}
 			if err != nil || !failed || backend.cooldown < tc.minDelay || backend.cooldown > tc.maxDelay || backend.releases != 1 ||
-				len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != "transient" {
+				len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != want {
 				t.Fatalf("err=%v failed=%t cooldown=%v releases=%d audit=%+v", err, failed, backend.cooldown, backend.releases, store.search.attempts)
 			}
 			gate, err := backend.AllowProviderRequest(t.Context(), i.ID, i.PolicyRevision)
@@ -138,12 +142,106 @@ func TestWebSearchCleanupFailuresCounted(t *testing.T) {
 	})
 	tool.handler.Backend = &searchCleanupBackend{searchAccountingBackend: &searchAccountingBackend{MemoryBackend: NewMemoryBackend()}, failWrites: true}
 	_, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
-	if err != nil || !failed || len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != "transient" {
+	if err != nil || !failed || len(store.search.attempts) != 1 || store.search.attempts[0].Outcome != "provider_rate_limit" {
 		t.Fatalf("err=%v failed=%t audit=%+v", err, failed, store.search.attempts)
 	}
 	for _, op := range []string{"cooldown", "release"} {
 		if n := testutil.ToFloat64(tool.cleanupErrors.WithLabelValues("brave", op)); n != 1 {
 			t.Errorf("%s errors=%v", op, n)
 		}
+	}
+}
+
+func TestWebSearchBindingChangedDuringAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*searchTestState)
+	}{
+		{"revoked", func(s *searchTestState) { s.missing = true }},
+		{"rotated", func(s *searchTestState) { s.revision.Credential++ }},
+		{"policy updated", func(s *searchTestState) { s.revision.Policy++ }},
+	} {
+		for wantSent, id := range []string{firstSearchID, secondSearchID} {
+			t.Run(tc.name+"/"+id, func(t *testing.T) {
+				sent := 0
+				tool, store, resolver := searchFixture(t, true, func(*http.Request) (*http.Response, error) {
+					sent++
+					return searchReply(503, ""), nil
+				})
+				i := resolver[id]
+				i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 3, 60
+				resolver[id] = i
+				backend := &changeSearchOnAdmit{
+					searchAccountingBackend: &searchAccountingBackend{MemoryBackend: NewMemoryBackend()},
+					id:                      id, change: func() { tc.change(&store.search) },
+				}
+				tool.handler.Backend = backend
+				msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
+				if err != nil || !failed || sent != wantSent || !strings.Contains(msg, "check the integration") {
+					t.Fatalf("failed=%v msg=%q err=%v dispatches=%d", failed, msg, err, sent)
+				}
+				attempts := store.search.attempts
+				if len(attempts) != wantSent+1 || attempts[wantSent].Outcome != "configuration" || backend.releases != len(attempts) ||
+					!slices.Equal(backend.outcomes, []CircuitBreakerOutcome{CircuitOutcomeNeutral}) {
+					t.Fatalf("attempts=%+v releases=%d circuit=%v", attempts, backend.releases, backend.outcomes)
+				}
+			})
+		}
+	}
+}
+
+func TestWebSearchRetryGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		status        int
+		first, second string
+		delay         int
+	}{
+		{"cooldown", http.StatusTooManyRequests, "provider_rate_limit", ReasonProviderCooldown, 60},
+		{"circuit", http.StatusInternalServerError, "transient", ReasonCircuitOpen, 0},
+		{"rate", http.StatusInternalServerError, "transient", ReasonRate, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := 0
+			tool, store, resolver := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+				sent++
+				resp := searchReply(tc.status, "private provider details")
+				resp.Header.Set("Retry-After", "60")
+				return resp, nil
+			})
+			i := resolver[firstSearchID]
+			if tc.second == ReasonCircuitOpen {
+				i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 1, 60
+			}
+			if tc.second == ReasonRate {
+				i.Burst = 1
+			}
+			resolver[firstSearchID] = i
+			now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+			backend := NewMemoryBackend()
+			backend.SetClock(func() time.Time { return now })
+			tool.handler.Backend = backend
+			check := func(reason string, delay int) {
+				t.Helper()
+				msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
+				var reply struct {
+					Reason string `json:"reason"`
+					Delay  int    `json:"retry_after_seconds"`
+				}
+				a := store.search.attempts
+				if err != nil || !failed || json.Unmarshal([]byte(msg), &reply) != nil || reply.Reason != reason || reply.Delay != delay ||
+					strings.Contains(msg, "private") || sent != 1 || len(a) == 0 || a[len(a)-1].Outcome != reason {
+					t.Fatalf("want %s delay %d; msg=%s err=%v sent=%d audit=%v", reason, delay, msg, err, sent, a)
+				}
+			}
+			check(tc.first, tc.delay)
+			if tc.second == ReasonRate {
+				check(tc.second, 1)
+				return
+			}
+			now = now.Add(5 * time.Second)
+			check(tc.second, 55)
+			check(ReasonDailyLimit, 12*60*60-5)
+		})
 	}
 }

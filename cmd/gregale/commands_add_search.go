@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/outbound"
 )
 
 func searchCLI() bool { return strings.TrimSpace(os.Getenv("GREGALE_EXPERIMENTAL_WEB_SEARCH")) == "1" }
@@ -32,6 +33,10 @@ type searchSetup struct {
 	provider, endpoint, name, keyEnv, keyFile string
 	keyStdin                                  bool
 	daily                                     int64
+}
+
+func (s searchSetup) explicitKey() bool {
+	return s.keyStdin || s.keyFile != "" || s.keyEnv != ""
 }
 
 func cmdAddSearch(args []string) int {
@@ -94,7 +99,7 @@ func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, string, er
 		}
 	}
 	defaultEnv := map[string]string{agentsearch.Brave: "BRAVE_API_KEY", agentsearch.Tavily: "TAVILY_API_KEY", agentsearch.Exa: "EXA_API_KEY"}[s.provider]
-	key, err := readAIProviderKey(s.provider, defaultEnv, s.keyEnv, s.keyStdin, s.keyFile, s.provider == agentsearch.SearXNG && s.keyFile == "" && !s.keyStdin && s.keyEnv == "")
+	key, err := readAIProviderKey(s.provider, defaultEnv, s.keyEnv, s.keyStdin, s.keyFile, !s.explicitKey())
 	if err != nil {
 		return req, "", err
 	}
@@ -104,6 +109,9 @@ func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, string, er
 			return req, "", errors.New("invalid search key")
 		}
 		key = "Bearer " + key
+		if len(key) > outbound.ManagedAuthorizationMaxBytes {
+			return req, "", fmt.Errorf("search key exceeds %d bytes", outbound.ManagedAuthorizationMaxBytes-len("Bearer "))
+		}
 	}
 	req = api.CreateOutboundIntegrationRequest{Name: name, Origin: origin, AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{path}, DailyRequestLimit: &s.daily}
 	return req, key, nil
@@ -112,7 +120,7 @@ func (s searchSetup) prepare() (api.CreateOutboundIntegrationRequest, string, er
 // Re-running after a partial create can install a missing key. Never rotate
 // an existing key implicitly or reuse an integration with a different origin.
 func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOutboundIntegrationRequest, key string) (agentsearch.Binding, error) {
-	b := agentsearch.Binding{Provider: s.provider, Anonymous: key == ""}
+	b := agentsearch.Binding{Provider: s.provider}
 	offers, err := c.ListOutboundIntegrationOffers(ctx)
 	if err != nil {
 		return b, fmt.Errorf("list integrations: %w", err)
@@ -124,6 +132,11 @@ func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOut
 			break
 		}
 	}
+	// An existing sealed key is sufficient to print the policy. A new or
+	// incomplete hosted/custom integration still needs a key before creation.
+	if !offer.CredentialConfigured && key == "" && s.provider != agentsearch.SearXNG {
+		return b, errors.New("a search key is required, set the provider key or pass --key-env, --key-stdin or --key-file")
+	}
 	if offer.ID == "" {
 		offer, err = c.CreateOutboundIntegration(ctx, req)
 		if err != nil {
@@ -133,11 +146,12 @@ func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOut
 	id, err := uuid.Parse(offer.ID)
 	if err != nil || id == uuid.Nil || id.String() != offer.ID || offer.Name != req.Name || !offer.Enabled || offer.OwnerKind != "customer" ||
 		offer.CredentialSource != "customer_sealed" || offer.AIProvider != "" || offer.Origin != req.Origin || offer.DailyRequestLimit == nil || *offer.DailyRequestLimit != s.daily ||
-		!b.Match(offer.Name, offer.Origin, offer.AllowedMethods, offer.AllowedPathPrefixes) || b.Anonymous && offer.CredentialConfigured {
+		!b.Match(offer.Name, offer.Origin, offer.AllowedMethods, offer.AllowedPathPrefixes) {
 		return b, errors.New("integration does not match this search setup, use a different --name")
 	}
 	b.IntegrationID = offer.ID
-	if key != "" && (!offer.CredentialConfigured || s.keyStdin || s.keyFile != "" || s.keyEnv != "") {
+	b.Anonymous = s.provider == agentsearch.SearXNG && !offer.CredentialConfigured && key == ""
+	if key != "" && (!offer.CredentialConfigured || s.explicitKey()) {
 		if err := c.PutOutboundCredential(ctx, offer.ID, key); err != nil {
 			return b, errors.New("credential could not be stored, rerun with the same name to finish setup")
 		}

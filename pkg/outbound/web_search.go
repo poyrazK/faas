@@ -53,8 +53,14 @@ func (w *WebSearch) Description() string {
 // WebSearchStore keeps metadata discovery separate from credential access.
 type WebSearchStore interface {
 	AgentCapabilityStore
-	SearchBindingReady(context.Context, AgentRunIdentity, agentsearch.Binding) (bool, error)
+	SearchBindingRevision(context.Context, AgentRunIdentity, agentsearch.Binding) (SearchRevision, error)
 	RecordWebSearchAttempt(context.Context, string, WebSearchAttempt) error
+}
+
+// SearchRevision identifies the binding used to prepare a provider request.
+// Credential is zero for anonymous SearXNG. Neither value contains key material.
+type SearchRevision struct {
+	Policy, Credential int64
 }
 
 // WebSearchAttempt is the entire audit payload. Keep query text, results,
@@ -96,28 +102,28 @@ func searchSchema(p agentsearch.Policy) map[string]any {
 	}}
 }
 
-func (w *WebSearch) integration(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (Integration, error) {
+func (w *WebSearch) integration(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (Integration, SearchRevision, error) {
 	i, err := w.handler.Resolver.Integration(ctx, b.IntegrationID)
 	if errors.Is(err, ErrIntegrationNotFound) || errors.Is(err, ErrIntegrationDisabled) || errors.Is(err, ErrInvalidIntegration) {
-		return Integration{}, errCapabilityConfiguration
+		return Integration{}, SearchRevision{}, errCapabilityConfiguration
 	}
 	if err != nil {
-		return Integration{}, err
+		return Integration{}, SearchRevision{}, err
 	}
 	if i.ID != b.IntegrationID || run.AccountID == "" || i.AccountID != run.AccountID || accountSuspended(i.AccountStatus) ||
 		!i.Enabled || i.AIProvider != "" || i.OwnerKind != IntegrationOwnerCustomer || i.ProviderAuthMode != ProviderAuthManaged ||
 		i.CredentialSource != CredentialSourceCustomerSealed || i.Origin == nil || i.DailyRequestLimit == nil || *i.DailyRequestLimit <= 0 ||
 		(!b.Anonymous && w.handler.CredentialResolver == nil) || !b.Match(i.Name, i.Origin.String(), i.AllowedMethods, i.AllowedPathPrefixes) {
-		return Integration{}, errCapabilityConfiguration
+		return Integration{}, SearchRevision{}, errCapabilityConfiguration
 	}
-	ready, err := w.runs.SearchBindingReady(ctx, run, b)
+	rev, err := w.runs.SearchBindingRevision(ctx, run, b)
 	if err != nil {
-		return Integration{}, err
+		return Integration{}, SearchRevision{}, err
 	}
-	if !ready {
-		return Integration{}, errCapabilityConfiguration
+	if rev.Policy != i.PolicyRevision {
+		return Integration{}, SearchRevision{}, errCapabilityConfiguration
 	}
-	return i, nil
+	return i, rev, nil
 }
 
 func (w *WebSearch) available(ctx context.Context, run AgentRunIdentity, caps AgentRunCapabilities) error {
@@ -125,7 +131,7 @@ func (w *WebSearch) available(ctx context.Context, run AgentRunIdentity, caps Ag
 	if err != nil {
 		return errCapabilityConfiguration
 	}
-	_, err = w.integration(ctx, run, p.Binding)
+	_, _, err = w.integration(ctx, run, p.Binding)
 	return err
 }
 
@@ -180,7 +186,7 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 	invoke := func(ctx context.Context) (string, bool, error) {
 		result := w.attempt(ctx, cr, p, q, primary)
 		// Only an explicit HTTP 429 or 5xx permits sending the query elsewhere.
-		if result.outcome == "transient" && p.Fallback != nil && ctx.Err() == nil {
+		if result.providerTransient() && p.Fallback != nil && ctx.Err() == nil {
 			fallback, err := w.prepareFallback(ctx, cr, *p.Fallback, q)
 			if errors.Is(err, ErrUnauthorized) || errors.Is(err, errCapabilityConfiguration) {
 				return capabilityFailure(w.Name(), err), true, nil
@@ -188,13 +194,16 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 			if err != nil {
 				return capabilityFailure(w.Name(), err), true, err
 			}
+			primaryDelay := result.retryAfter
 			result = w.attempt(ctx, cr, p, q, fallback)
+			// A subsequent call always starts at the primary.
+			result.retryAfter = max(primaryDelay, result.retryAfter)
 		}
 		switch result.outcome {
 		case "ok":
 			return result.text, false, nil
-		case "limit":
-			return "web_search: integration request limit reached", true, nil
+		case "limit", ReasonDailyLimit, ReasonConcurrency, ReasonRate, ReasonProviderCooldown, ReasonCircuitOpen, "provider_rate_limit", "transient":
+			return result.retryMessage(), true, nil
 		case "not_authorized":
 			return capabilityFailure(w.Name(), ErrUnauthorized), true, nil
 		case "configuration":
@@ -220,6 +229,19 @@ func (w *WebSearch) checkRun(ctx context.Context, cr capabilityRun) error {
 	return ctx.Err()
 }
 
+// checkDispatch runs after all admission waits. A removed or rotated key
+// invalidates the prepared headers even when the version grant is unchanged.
+func (w *WebSearch) checkDispatch(ctx context.Context, cr capabilityRun, r searchRequest) error {
+	rev, err := w.runs.SearchBindingRevision(ctx, cr.run, r.binding)
+	if err != nil {
+		return err
+	}
+	if rev != r.revision {
+		return errCapabilityConfiguration
+	}
+	return w.checkRun(ctx, cr)
+}
+
 func (w *WebSearch) prepareFallback(ctx context.Context, cr capabilityRun, b agentsearch.Binding, q agentsearch.Query) (searchRequest, error) {
 	started := time.Now()
 	ctx, cancel := searchWorkContext(ctx, started)
@@ -234,12 +256,13 @@ type searchRequest struct {
 	started     time.Time
 	binding     agentsearch.Binding
 	integration Integration
+	revision    SearchRevision
 	req         *http.Request
 	auth        string
 }
 
 func (w *WebSearch) prepareRequest(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding, q agentsearch.Query, started time.Time) (searchRequest, error) {
-	i, err := w.integration(ctx, run, b)
+	i, rev, err := w.integration(ctx, run, b)
 	if err != nil {
 		return searchRequest{}, err
 	}
@@ -254,5 +277,5 @@ func (w *WebSearch) prepareRequest(ctx context.Context, run AgentRunIdentity, b 
 	if err != nil || !i.AllowsRequest(req.Method, req.URL.EscapedPath()) {
 		return searchRequest{}, errCapabilityConfiguration
 	}
-	return searchRequest{started: started, binding: b, integration: i, req: req, auth: auth}, nil
+	return searchRequest{started: started, binding: b, integration: i, revision: rev, req: req, auth: auth}, nil
 }

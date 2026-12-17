@@ -200,9 +200,12 @@ The search binding uses a dedicated customer integration named
 Its only route is POST to the adapter's path. Brave uses
 `/res/v1/web/search`. Other providers use `/search`. The account owns the
 key and pays the provider. No app binding or agent environment secret is
-created. Rerunning the same setup after a failed credential upload finishes
-the upload. An explicit key flag rotates an existing key, an ambient variable
-keeps it. Use a different name for another origin or daily budget.
+created. Rerun setup with a valid key after a failed upload to finish it.
+The CLI checks the size of the complete authorization value before creating
+an integration. For a matching integration with a stored key, omit the key
+flags to print the policy without a local key. This also retains authenticated
+SearXNG. An explicit key flag rotates the key. An ambient variable keeps the
+stored key. Use a different name for another origin or daily budget.
 
 ### Agent policy
 
@@ -233,14 +236,19 @@ provider, omit `fallback`.
 
 - At version creation apid checks both account-owned integrations, fixed
   paths, origins, daily limits and key presence inside the version transaction.
-  Discovery checks current key presence without opening a credential. A
-  missing key or unavailable store hides the tool without recording a policy
-  denial. Input validation precedes approval. After approval outboundd checks
+  Discovery and pre-approval metadata checks have a two-second deadline.
+  They check current key presence without opening a credential. A missing
+  key or unavailable store hides the tool without recording a policy denial.
+  Calls to other tools skip search lookups. Search validates input before
+  approval. The approval transaction checks the run's remaining tool budget
+  before creating a request or webhook, without charging the call.
+  After approval outboundd checks
   the live run, resolves the integration and prepares the authenticated request
-  before charging either budget. The reservation uses the plan read after
-  approval. After admission the gateway checks the live lease and grant
-  immediately before each provider request. Cancellation at that point
-  stops dispatch, records the outcome and releases the admission lease.
+  before charging either budget. The atomic reservation uses the plan read
+  after approval. After admission the gateway rechecks the integration and
+  credential revisions, live lease and grant before each provider request.
+  A changed binding or cancelled run stops dispatch, records the outcome
+  and releases the admission lease.
   The run call and the admitted attempt still count toward their limits.
   Anonymous SearXNG requires no stored key.
 - One logical call uses the existing atomic per-run tool budget. Admission
@@ -250,7 +258,13 @@ provider, omit `fallback`.
   independent agent quotas. Default CLI limit is 500 per day, subject to
   plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
   For HTTP 429 and 503 the gateway honors a valid `Retry-After` in seconds
-  or HTTP-date form, up to the shared one-hour cooldown ceiling.
+  or HTTP-date form, up to the shared one-hour cooldown ceiling. The tool
+  returns a JSON error for rate limits, daily quota, concurrency, cooldown,
+  open circuits and transient provider responses. It includes a bounded
+  reason and, when known, a positive delay rounded up to seconds, for example
+  `{"error":"web_search","reason":"provider_cooldown","retry_after_seconds":60}`.
+  Calls refused by cooldown or an open circuit after admission still count
+  against quota. They neither extend the cooldown nor trigger fallback.
 - Only an explicit HTTP 429 or 5xx response can send the query to the one
   configured fallback. The gateway checks the lease again. Local limits,
   revocation, redirects, invalid bodies and transport errors do not trigger it.

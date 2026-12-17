@@ -63,9 +63,11 @@ CREATE TABLE github_installations (
 );
 CREATE TABLE outbound_integration_credentials (
  integration_id uuid NOT NULL,
- account_id uuid NOT NULL
+ account_id uuid NOT NULL,
+ updated_at timestamptz NOT NULL
 );
 CREATE TABLE outbound_integrations (
+ updated_at timestamptz NOT NULL,
  name text NOT NULL,
  origin text NOT NULL,
  provider_auth_mode text NOT NULL,

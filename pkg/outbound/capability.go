@@ -210,33 +210,17 @@ func capabilityFailure(name string, err error) string {
 	return name + " is temporarily unavailable"
 }
 
-// listed are the tools the run may call: switched on, and allowed or
-// approve-mode by policy.
-func (g *CapabilityGateway) listed(ctx context.Context, cr capabilityRun) ([]CapabilityTool, map[string]error) {
-	var out []CapabilityTool
-	unavailable := make(map[string]error)
+// Build the stateless server from the grant alone. Only tools/list and
+// calls to the relevant tool should wait for integration metadata.
+func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
+	cr, _ := r.Context().Value(capabilityRunKey{}).(capabilityRun)
+	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-capabilities", Version: "1"}, nil)
+	registered := make(map[string]CapabilityTool)
 	for _, tool := range g.Tools {
 		if !tool.Enabled() || !cr.caps.Policy.Lists(tool.Name()) {
 			continue
 		}
-		if t, ok := tool.(preflightTool); ok {
-			if err := t.available(ctx, cr.run, cr.caps); err != nil {
-				unavailable[tool.Name()] = err
-				continue
-			}
-		}
-		out = append(out, tool)
-	}
-	return out, unavailable
-}
-
-// server builds the run's MCP server: only its listed tools, and middleware
-// that records a call to any other known tool as a decision.
-func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
-	cr, _ := r.Context().Value(capabilityRunKey{}).(capabilityRun)
-	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-capabilities", Version: "1"}, nil)
-	listed, unavailable := g.listed(r.Context(), cr)
-	for _, tool := range listed {
+		registered[tool.Name()] = tool
 		description := tool.Description()
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
 			description += fmt.Sprintf(" Each call waits for the seller's approval, for at most %d minutes; a denied or expired call returns an error.",
@@ -249,27 +233,40 @@ func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 		s.AddTool(&mcp.Tool{Name: tool.Name(), Description: description, InputSchema: schema},
 			g.handler(cr, tool))
 	}
-	s.AddReceivingMiddleware(g.refuseUnlisted(cr, listed, unavailable))
+	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
 }
 
-// refuseUnlisted answers a call to a tool the run may not use with an error
-// result naming why, and records it when it names a tool the gateway has.
-func (g *CapabilityGateway) refuseUnlisted(cr capabilityRun, listed []CapabilityTool, unavailable map[string]error) mcp.Middleware {
+// Availability checks are metadata only. Bound discovery and pre-approval
+// checks separately from the provider request and any human wait.
+func (g *CapabilityGateway) available(ctx context.Context, cr capabilityRun, tool preflightTool) error {
+	ctx, cancel := context.WithTimeout(ctx, min(g.toolTimeout(), 2*time.Second))
+	defer cancel()
+	return tool.available(ctx, cr.run, cr.caps)
+}
+
+// filterTools hides unavailable integrations from discovery and records
+// decisions for calls outside the run's grant.
+func (g *CapabilityGateway) filterTools(cr capabilityRun, registered map[string]CapabilityTool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				result, err := next(ctx, method, req)
+				if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
+					list.Tools = slices.DeleteFunc(list.Tools, func(tool *mcp.Tool) bool {
+						t, checked := registered[tool.Name].(preflightTool)
+						return checked && g.available(ctx, cr, t) != nil
+					})
+				}
+				return result, err
+			}
 			call, ok := req.(*mcp.CallToolRequest)
 			if method != "tools/call" || !ok || call.Params == nil {
 				return next(ctx, method, req)
 			}
 			name := call.Params.Name
-			if slices.ContainsFunc(listed, func(t CapabilityTool) bool { return t.Name() == name }) {
+			if _, ok := registered[name]; ok {
 				return next(ctx, method, req)
-			}
-			if err := unavailable[name]; err != nil {
-				// Configuration failures and store outages are not policy decisions.
-				g.Metrics.observe(CapabilityFailed, time.Now())
-				return capabilityErrorResult(name, err)
 			}
 			decision, why := CapabilityDenied, fmt.Sprintf("%s is not allowed by this agent version's capability policy", name)
 			if g.known(name) && !g.enabled(name) {
@@ -304,6 +301,12 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			}
 		}
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
+			if checked {
+				if err := g.available(ctx, cr, preflight); err != nil {
+					g.Metrics.observe(CapabilityFailed, time.Now())
+					return capabilityErrorResult(tool.Name(), err)
+				}
+			}
 			refused, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
 			if err != nil || refused != nil {
 				return refused, err
@@ -336,9 +339,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			return nil, fmt.Errorf("capability gateway: budget unavailable: %w", err)
 		}
 		if !ok {
-			g.Metrics.observe(CapabilityBudget, began)
-			g.record(ctx, cr.run, tool.Name(), CapabilityBudget)
-			return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget)), nil
+			return g.budgetExhausted(ctx, cr.run, tool.Name(), budget, began), nil
 		}
 		text, isError, err := call.invoke(ctx)
 		if err != nil {
@@ -349,6 +350,12 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		return res, nil
 	}
+}
+
+func (g *CapabilityGateway) budgetExhausted(ctx context.Context, run AgentRunIdentity, tool string, budget int, began time.Time) *mcp.CallToolResult {
+	g.Metrics.observe(CapabilityBudget, began)
+	g.record(ctx, run, tool, CapabilityBudget)
+	return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget))
 }
 
 func (g *CapabilityGateway) toolTimeout() time.Duration {

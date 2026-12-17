@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -29,18 +30,25 @@ func TestPostgresWebSearchBindingAdmissionAndAudit(t *testing.T) {
 	}
 	run := AgentRunIdentity{AccountID: f.account.ID, RunID: uuid.NewString()}
 	binding := agentsearch.Binding{Provider: agentsearch.Brave, IntegrationID: offer.ID}
-	assertReady := func(want bool) {
+	assertReady := func(want bool) SearchRevision {
 		t.Helper()
-		ready, err := runs.SearchBindingReady(ctx, run, binding)
-		if err != nil || ready != want {
-			t.Fatalf("binding ready = %t want %t err %v", ready, want, err)
+		rev, err := runs.SearchBindingRevision(ctx, run, binding)
+		if (want && err != nil) || (!want && !errors.Is(err, errCapabilityConfiguration)) {
+			t.Fatalf("binding revision = %+v want ready %t err %v", rev, want, err)
 		}
+		return rev
 	}
 	assertReady(false)
 	if err := f.store.SetOutboundCredential(ctx, run.AccountID, offer.ID, []byte("opaque test value")); err != nil {
 		t.Fatal(err)
 	}
-	assertReady(true)
+	initial := assertReady(true)
+	if err := f.store.SetOutboundCredential(ctx, run.AccountID, offer.ID, []byte("replacement")); err != nil {
+		t.Fatal(err)
+	}
+	if rotated := assertReady(true); rotated.Credential == initial.Credential || rotated.Policy != initial.Policy {
+		t.Fatalf("rotation must change the credential revision independently: %+v -> %+v", initial, rotated)
+	}
 	if err := f.store.DeleteOutboundCredential(ctx, run.AccountID, offer.ID); err != nil {
 		t.Fatal(err)
 	}

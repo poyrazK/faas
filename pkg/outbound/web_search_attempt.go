@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"time"
@@ -20,11 +21,26 @@ func searchWorkContext(ctx context.Context, started time.Time) (context.Context,
 }
 
 type searchResult struct {
-	outcome  string
-	text     string
-	count    int
-	circuit  CircuitBreakerOutcome
-	cooldown time.Duration
+	outcome    string
+	text       string
+	count      int
+	circuit    CircuitBreakerOutcome
+	retryAfter time.Duration
+}
+
+// Only a provider response can authorize fallback or start a new cooldown.
+// A local refusal may suggest a delay but must never extend that cooldown.
+func (r searchResult) providerTransient() bool {
+	return r.outcome == "transient" || r.outcome == "provider_rate_limit"
+}
+
+// Return only a gateway-defined reason and a rounded delay, never raw
+// provider headers or response text. Omit the delay when none was given.
+func (r searchResult) retryMessage() string {
+	if r.retryAfter <= 0 {
+		return fmt.Sprintf(`{"error":"web_search","reason":%q}`, r.outcome)
+	}
+	return fmt.Sprintf(`{"error":"web_search","reason":%q,"retry_after_seconds":%s}`, r.outcome, retryAfterSeconds(r.retryAfter))
 }
 
 func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentsearch.Policy, q agentsearch.Query, r searchRequest) searchResult {
@@ -42,7 +58,11 @@ func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentse
 	case d.Reason == ReasonMissingDailyLimit:
 		result.outcome = "configuration"
 	case !d.Granted:
-		result.outcome = "limit"
+		result = searchResult{outcome: "limit", retryAfter: d.RetryAfter}
+		switch d.Reason {
+		case ReasonRate, ReasonConcurrency, ReasonDailyLimit:
+			result.outcome = d.Reason
+		}
 	default:
 		result = w.send(ctx, cr, r, d, p, q.Limit)
 	}
@@ -76,7 +96,7 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 			gate = &g
 		}
 		if !gate.Allowed {
-			return unavailable
+			return searchResult{outcome: ReasonProviderCooldown, retryAfter: gate.RetryAfter}
 		}
 	}
 	if d.CircuitBreakerFailureThreshold > 0 {
@@ -86,17 +106,21 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 		}
 		if !d.CircuitClosed {
 			gate, err := circuit.AllowCircuit(ctx, i.ID, d.LeaseID, d.CircuitBreakerFailureThreshold, d.CircuitBreakerOpenSeconds)
-			if err != nil || !gate.Allowed {
+			if err != nil {
 				return unavailable
+			}
+			if !gate.Allowed {
+				return searchResult{outcome: ReasonCircuitOpen, retryAfter: gate.RetryAfter}
 			}
 		}
 	}
-	// Admission and circuit checks can block after approval and budget
-	// reservation. Recheck the lease at the last point before dispatch.
-	if err := w.checkRun(ctx, cr); err != nil {
+	if err := w.checkDispatch(ctx, cr, r); err != nil {
 		unavailable.circuit = CircuitOutcomeNeutral
-		if errors.Is(err, ErrUnauthorized) {
+		switch {
+		case errors.Is(err, ErrUnauthorized):
 			unavailable.outcome = "not_authorized"
+		case errors.Is(err, errCapabilityConfiguration):
+			unavailable.outcome = "configuration"
 		}
 		return unavailable
 	}
@@ -108,11 +132,13 @@ func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest,
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
 		if delay, valid := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); valid {
-			result.cooldown = delay
+			result.retryAfter = delay
 		}
 	}
 	switch {
-	case resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode >= 500 && resp.StatusCode < 600):
+	case resp.StatusCode == http.StatusTooManyRequests:
+		result.outcome = "provider_rate_limit"
+	case resp.StatusCode >= 500 && resp.StatusCode < 600:
 		result.outcome = "transient"
 	case resp.StatusCode != http.StatusOK:
 		result.outcome = "rejected"
@@ -156,9 +182,9 @@ func (w *WebSearch) finishAttempt(parent context.Context, run AgentRunIdentity, 
 				w.cleanupErrors.WithLabelValues(r.binding.Provider, "circuit").Inc()
 			}
 		}
-		if cooldown, ok := backend.(ProviderCooldownBackend); ok && result.cooldown > 0 {
+		if cooldown, ok := backend.(ProviderCooldownBackend); ok && result.providerTransient() && result.retryAfter > 0 {
 			record, done := context.WithDeadline(ctx, now.Add(2*slot))
-			err := cooldown.RecordProviderCooldown(record, i.ID, i.PolicyRevision, result.cooldown)
+			err := cooldown.RecordProviderCooldown(record, i.ID, i.PolicyRevision, result.retryAfter)
 			done()
 			if err != nil {
 				w.cleanupErrors.WithLabelValues(r.binding.Provider, "cooldown").Inc()
