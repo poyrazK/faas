@@ -26,16 +26,16 @@ func productOwnerWebhooksContract(t *testing.T, s productWebhookTestStore) {
 	t.Helper()
 	ctx := t.Context()
 	f := newProductPlanFixture(ctx, t, s)
-	hook := func(filter []string) AppWebhook {
-		w, err := s.CreateAppWebhook(ctx, AppWebhook{AppID: f.scope.AppID, AccountID: f.scope.AccountID, TargetURL: "https://owner.example/hook",
-			EventFilter: filter, Enabled: true, Scope: AppWebhookScopeApp})
+	hook := func(target string, filter []string) AppWebhook {
+		w, err := s.CreateAppWebhook(ctx, AppWebhook{AppID: f.scope.AppID, AccountID: f.scope.AccountID, TargetURL: target,
+			SecretSealed: []byte("sealed"), EventFilter: filter, Enabled: true, Scope: AppWebhookScopeApp})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return w
 	}
-	named := hook(api.ProductWebhookEvents)
-	wildcard := hook(nil)
+	named := hook("https://owner.example/product", api.ProductWebhookEvents)
+	wildcard := hook("https://owner.example/all", nil)
 
 	f.customer.Plan = "pro"
 	if _, err := s.SetProductCustomer(ctx, f.scope.AccountID, f.scope.AppID, f.customer); err != nil {
