@@ -948,6 +948,10 @@ type APIConsumerUsageEvent struct {
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS     int64
 	ResponseBytes int64
+	// UnbilledComputeMS is the execution time of a tenant-attributed
+	// request with no billable units: Customer 360's cost share counts it,
+	// billing never does (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits map[string]int64
@@ -4064,6 +4068,7 @@ const (
 	AlertMetricFailedInvocs                                 AlertMetric = "failed_invocations"
 	AlertMetricAPIUp                                        AlertMetric = "api_up"
 	AlertMetricAccountSpendEUR                              AlertMetric = "account_spend_eur"
+	AlertMetricNegativeMarginCustomers                      AlertMetric = "negative_margin_customers" // customers below zero USD margin, account-wide (ADR-20261209093623 am. 1)
 	AlertMetricFailedDeployments                            AlertMetric = "deployment_failed"
 	AlertMetricCertExpirySeconds                            AlertMetric = "cert_expiry_seconds"
 	AlertMetricCertIssuanceFailed                           AlertMetric = "cert_issuance_failed"

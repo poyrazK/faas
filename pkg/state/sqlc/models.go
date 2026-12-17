@@ -4385,6 +4385,21 @@ type CustomerEmailBinding struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type CustomerMarginCheck struct {
+	AccountID         pgtype.UUID
+	PeriodStart       pgtype.Timestamptz
+	CheckedAt         pgtype.Timestamptz
+	NegativeCustomers int32
+}
+
+type CustomerMarginNegative struct {
+	AccountID         pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	MarginMillicents  int64
+	CostMillicents    int64
+	RevenueMillicents int64
+}
+
 type CustomerOperation struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
@@ -14934,6 +14949,8 @@ type PlatformTenantUsageMinute struct {
 	SourceKind       string
 	ComputeMs        int64
 	ResponseBytes    int64
+	// Execution time of the minute's unbilled requests, for Customer 360 cost shares only (ADR-20261209093623 amendment 1).
+	UnbilledComputeMs int64
 }
 
 // Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).

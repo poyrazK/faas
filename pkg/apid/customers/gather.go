@@ -204,9 +204,12 @@ func (g *gather) usage() {
 		g.missing(PartHealth, err)
 		return
 	}
-	if g.in.AppCostMillicents, g.in.CostCurrency, err = g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End); err != nil {
+	costs, err := g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End)
+	if err != nil {
 		g.missing(PartCost, err)
+		return
 	}
+	g.in.AppCostMillicents, g.in.AppPlanFeeMillicents, g.in.CostCurrency = costs.Millicents, costs.PlanFeeMillicents, costs.Currency
 }
 
 // ai reads the customer's AI gateway spend. A store without AI reads
