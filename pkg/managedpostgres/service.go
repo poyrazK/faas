@@ -780,6 +780,9 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 			err = ErrUnavailable
 		}
 	}
+	if errors.Is(err, ErrRestoreSourceHeld) {
+		return Database{}, s.releaseKnownError(ctx, database, StateFailed, "restore_source_held", withLoggableReason(normalizeProviderError(err), err), time.Hour)
+	}
 	if err != nil {
 		return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
 	}
