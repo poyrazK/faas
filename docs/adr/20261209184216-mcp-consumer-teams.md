@@ -145,7 +145,7 @@ Each invite carries a random token (stored hashed, valid
 
 1. Schema (members, plan `max_members`, key and identity `member_id`,
    member usage days), limits, state store with Mem/Pg contract tests.
-   Built: migrations `20261217090046100`–`050`, `api.ConsumerTeam*` in
+   Built: migrations `20261217090046100`–`500`, `api.ConsumerTeam*` in
    `pkg/api/limits.go`, `state.APIConsumerTeamStore`
    (`pkg/state/api_consumer_members.go`). The store creates the owner row
    lazily inside the first invite, retires expired invites before counting
@@ -205,7 +205,7 @@ Each invite carries a random token (stored hashed, valid
    the member (key join and OAuth join), `consumer.member_removed` in the
    one that removes a joined member; a withdrawn invite sends nothing. The
    source id is the member id, so each fires once per member. Migrations
-   `20261217090046700`–`120` widen the outbox event CHECK in three steps.
+   `20261217090046700`–`900` widen the outbox event CHECK in three steps.
    `consumer.usage_threshold` carries `member_id` for a team member's call
    (not stored on the alert row). Journey `TestConsumerTeams`.
 
