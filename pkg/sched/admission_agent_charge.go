@@ -11,7 +11,7 @@ package sched
 //     8 MB, capped at ram_mb + 8. A run the latest sample cannot have seen
 //     is charged its peak from its first second.
 //   - Reservation. It books api.AgentReservationMB + 8 against the ADR-909
-//     overcommit bound, Σ(reservation + 8) ≤ 2 × ceiling.
+//     overcommit bound shared with apps and sandbox sessions.
 //   - Without a fresh measurement the node falls back to reservations, and
 //     every agent run counts at ram_mb + 8 again (agentDiscountMB).
 //
@@ -163,10 +163,9 @@ func (l *NodeLedger) SandboxPlacementTerms(r Request) (chargeMB, headroomPercent
 // agentRAMHeadroom_locked admits an agent run under measured charge. Its
 // charge must fit under the ceiling with the node's measured figure, and
 // its reservation within the overcommit bound.
-func (l *NodeLedger) agentRAMHeadroom_locked(r Request, node *nodeReservation, ceiling int) error {
-	measured, _ := l.measuredUsed_locked(r.NodeID)
+func (l *NodeLedger) agentRAMHeadroom_locked(r Request, memory admissionMemory) error {
 	charge := api.AgentChargeMB(r.RAMMB, r.AgentPeakMB, math.NaN())
-	limit, what := ceiling, "per-node admission ceiling"
+	limit, what := memory.ceiling, "per-node admission ceiling"
 	if r.Sandbox && l.sandboxChargeOn_locked() {
 		// Frozen and squeezed sessions grow back when they resume, with
 		// no admission: new sessions leave them room (ADR-20261205174347
@@ -176,20 +175,19 @@ func (l *NodeLedger) agentRAMHeadroom_locked(r Request, node *nodeReservation, c
 			// Stale samples would never see it: charge it as they do.
 			charge = api.BillableRAMMB(r.RAMMB)
 		}
-		limit = ceiling * (100 - api.SandboxThawHeadroomPercent) / 100
+		limit = memory.ceiling * (100 - api.SandboxThawHeadroomPercent) / 100
 		what = "sandbox session limit below the per-node admission ceiling"
 	}
-	if measured+charge > limit {
+	if memory.measured+charge > limit {
 		return explainAdmission(api.ErrCapacity(fmt.Sprintf(
 			"RAM headroom: node %q measured %d MB + %d MB charged exceeds the %d MB %s",
-			r.NodeID, measured, charge, limit, what)), resourceBlocker("node_ram", "ram_mb", int64(charge)))
+			r.NodeID, memory.measured, charge, limit, what)), resourceBlocker("node_ram", "ram_mb", int64(charge)))
 	}
 	book, _ := l.agentBooking_locked(r)
-	bound := ceiling * api.MeasuredAdmissionMaxOvercommitPercent / 100
-	if reserved := node.residentRAM - node.frozenRAM; reserved+book > bound {
+	if bound := memory.reservationCap(); memory.reserved+book > bound {
 		return explainAdmission(api.ErrCapacity(fmt.Sprintf(
 			"RAM headroom: node %q reservations %d MB + %d MB booked exceed the %d MB overcommit bound",
-			r.NodeID, reserved, book, bound)), resourceBlocker("node_ram", "ram_mb", int64(book)))
+			r.NodeID, memory.reserved, book, bound)), resourceBlocker("node_ram", "ram_mb", int64(book)))
 	}
 	return nil
 }
