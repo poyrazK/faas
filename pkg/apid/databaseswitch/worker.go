@@ -193,12 +193,12 @@ func (w *Worker) Tick(ctx context.Context) {
 }
 
 func (w *Worker) claim(ctx context.Context, limit int, verification bool) []state.DatabaseSwitch {
-	claim := w.Store.ClaimDueDatabaseSwitchSteps
+	claim, lease := w.Store.ClaimDueDatabaseSwitchSteps, api.DatabaseSwitchLease
 	if verification {
-		claim = w.Store.ClaimDueDatabaseSwitchChecks
+		claim, lease = w.Store.ClaimDueDatabaseSwitchChecks, databaseSwitchCheckLease
 	}
 	now := w.now()
-	due, err := claim(ctx, uuid.NewString(), now, now.Add(api.DatabaseSwitchLease), limit)
+	due, err := claim(ctx, uuid.NewString(), now, now.Add(lease), limit)
 	if err != nil {
 		if ctx.Err() == nil {
 			w.log().Warn("database switch: claim due work", "verification", verification, "err", err)
@@ -247,24 +247,39 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 		return sw
 	}
 	sw = leased
-	stepParent, cancel := context.WithTimeout(ctx, sw.LeaseUntil.Sub(w.now()))
-	defer cancel()
-	stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
+	saveCtx := ctx
 	var next state.DatabaseSwitch
-	if sw.CheckingHealth() {
-		// The HTTP observer validates the app itself. No managed database
-		// calls remain, so their ownership retries must not extend the deadline.
-		next = w.checkHealth(stepParent, sw)
-	} else if stepCtx, err := w.ownership(stepParent, sw); err != nil {
-		w.log().Warn("database switch: app ownership", "switch", sw.ID, "app", sw.AppID, "err", err)
-		next = w.retry(sw, errorCode(err))
+	checking := sw.CheckingHealth()
+	if checking {
+		var leaseUntil time.Time
+		next, leaseUntil = w.checkHealthWithLease(ctx, sw)
+		remaining := leaseUntil.Sub(w.now())
+		if ctx.Err() != nil || remaining <= 0 {
+			return sw
+		}
+		var cancel context.CancelFunc
+		saveCtx, cancel = context.WithTimeout(ctx, remaining)
+		defer cancel()
 	} else {
-		next = w.step(stepCtx, sw)
+		stepParent, cancel := context.WithTimeout(ctx, sw.LeaseUntil.Sub(w.now()))
+		defer cancel()
+		stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
+		if stepCtx, err := w.ownership(stepParent, sw); err != nil {
+			w.log().Warn("database switch: app ownership", "switch", sw.ID, "app", sw.AppID, "err", err)
+			next = w.retry(sw, errorCode(err))
+		} else {
+			next = w.step(stepCtx, sw)
+		}
 	}
 	if next.LastErrorCode != "" && next.AttemptCount > sw.AttemptCount {
 		w.report(false, w.now())
 	}
-	saved, err := w.Store.SaveDatabaseSwitch(ctx, next, w.now())
+	saved, err := w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+	if checking && err != nil && !errors.Is(err, state.ErrConflict) && saveCtx.Err() == nil {
+		// Retry the same observation while the lease is valid. The token
+		// fences this retry if the first write committed or ownership changed.
+		saved, err = w.Store.SaveDatabaseSwitch(saveCtx, next, w.now())
+	}
 	if err != nil {
 		w.log().Warn("database switch: save progress", "switch", sw.ID, "phase", next.Phase, "err", err)
 		return next

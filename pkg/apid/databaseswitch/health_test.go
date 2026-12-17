@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -79,6 +80,91 @@ func TestDatabaseSwitchHealthSurvivesRestart(t *testing.T) {
 	}
 	if !slices.Equal(h.events[len(h.events)-2:], []databaseswitch.Event{databaseswitch.EventCheckingHealth, databaseswitch.EventCompleted}) {
 		t.Fatalf("wrong verification events: %v", h.events)
+	}
+}
+
+func TestDatabaseSwitchVerifierRecoversAbandonedLease(t *testing.T) {
+	h := checkingSwitch(t)
+	start := h.sw.Verification.Current.StartedAt
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		stop()
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
+	}
+	h.worker.Tick(ctx)
+
+	restarted := *h.worker
+	probes := 0
+	restarted.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		probes++
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
+	}
+	h.clock = start.Add(api.DatabaseSwitchCheckInterval)
+	restarted.Tick(t.Context())
+	if probes != 0 {
+		t.Fatal("reclaimed a live lease")
+	}
+
+	h.clock = start.Add(4 * api.DatabaseSwitchCheckInterval)
+	restarted.Tick(t.Context())
+	sw, err := h.store.DatabaseSwitch(t.Context(), h.sw.AccountID, h.sw.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run := sw.Verification.Current; probes != 1 || run.Status != "checking" || run.Rounds != 1 || run.Successes != 1 || !run.StartedAt.Equal(start) {
+		t.Fatalf("new worker did not continue the original window: %+v, %d probes", run, probes)
+	}
+}
+
+func TestDatabaseSwitchVerifierRenewsLeaseDuringSlowRound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := checkingSwitch(t)
+		anchor := time.Now()
+		h.worker.Now = func() time.Time { return h.clock.Add(time.Since(anchor)) }
+		h.worker.CheckHealth = func(ctx context.Context, sw state.DatabaseSwitch) databaseswitch.HealthReport {
+			delay := 4 * api.DatabaseSwitchCheckInterval
+			time.Sleep(delay)
+			if ctx.Err() != nil || !h.worker.Now().After(*sw.LeaseUntil) {
+				t.Fatal("probe did not survive beyond the original lease")
+			}
+			now := h.worker.Now()
+			claimed, err := h.store.ClaimDueDatabaseSwitchChecks(ctx, "competing", now, now.Add(time.Minute), 1)
+			if err != nil || len(claimed) != 0 {
+				t.Fatalf("active probe lost its lease: %+v %v", claimed, err)
+			}
+			return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
+		}
+		if run := h.tick().Verification.Current; run.Rounds != 1 || run.Successes != 1 {
+			t.Fatalf("renewed probe did not save: %+v", run)
+		}
+	})
+}
+
+type checkSaveFailure struct {
+	state.DatabaseSwitchStore
+	attempts int
+}
+
+func (s *checkSaveFailure) SaveDatabaseSwitch(ctx context.Context, sw state.DatabaseSwitch, now time.Time) (state.DatabaseSwitch, error) {
+	s.attempts++
+	if s.attempts == 1 {
+		return state.DatabaseSwitch{}, errors.New("temporary save failure")
+	}
+	return s.DatabaseSwitchStore.SaveDatabaseSwitch(ctx, sw, now)
+}
+
+func TestDatabaseSwitchVerifierRetriesSaveWithoutReprobing(t *testing.T) {
+	h := checkingSwitch(t)
+	store := &checkSaveFailure{DatabaseSwitchStore: h.store}
+	h.worker.Store = store
+	probes := 0
+	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
+		probes++
+		return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
+	}
+	if run := h.tick().Verification.Current; store.attempts != 2 || probes != 1 || run.Successes != 1 {
+		t.Fatalf("observation not retried: %d saves, %d probes, %+v", store.attempts, probes, run)
 	}
 }
 
@@ -218,9 +304,11 @@ func TestDatabaseSwitchHealthFailurePreservesActivation(t *testing.T) {
 
 func TestDatabaseSwitchHealthLateProofCannotPass(t *testing.T) {
 	h := checkingSwitch(t)
+	deadline := h.sw.Verification.Current.StartedAt.Add(2 * time.Minute)
+	h.clock = deadline.Add(-15 * time.Second)
 	h.worker.CheckHealth = func(context.Context, state.DatabaseSwitch) databaseswitch.HealthReport {
 		// Expire the health window while this step still owns its lease.
-		h.clock = h.sw.Verification.Current.StartedAt.Add(2 * time.Minute)
+		h.clock = deadline
 		return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
 	}
 	if sw := h.tick(); sw.HealthStatus != "failed" || sw.FailureCode != "health_timeout" {

@@ -119,6 +119,9 @@ type DatabaseSwitchStore interface {
 	// share the same lease so each switch has only one worker at a time.
 	ClaimDueDatabaseSwitchSteps(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
 	ClaimDueDatabaseSwitchChecks(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	// RenewDatabaseSwitchCheckLease extends a live verification lease for
+	// the same worker and returns ErrConflict after expiration or replacement.
+	RenewDatabaseSwitchCheckLease(ctx context.Context, id, token string, now, until time.Time) error
 	// SaveDatabaseSwitch writes a leased switch's progress and releases the
 	// lease. It returns ErrConflict when the lease was lost. A cancellation
 	// request recorded meanwhile is kept.
@@ -334,6 +337,29 @@ func (m *MemStore) claimDueDatabaseSwitches(token string, now, until time.Time, 
 		out = append(out, copyDatabaseSwitch(sw))
 	}
 	return out, nil
+}
+
+func (m *MemStore) RenewDatabaseSwitchCheckLease(ctx context.Context, id, token string, now, until time.Time) error {
+	if token == "" || !until.After(now) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	sw, ok := m.databaseSwitches[id]
+	if !ok || !sw.CheckingHealth() || sw.MigrationOperationID != "" || sw.LeaseToken != token ||
+		sw.LeaseUntil == nil || !sw.LeaseUntil.After(now) {
+		return ErrConflict
+	}
+	leaseUntil := sw.LeaseUntil.UTC()
+	if until.After(leaseUntil) {
+		leaseUntil = until.UTC()
+	}
+	sw.LeaseUntil = &leaseUntil
+	m.databaseSwitches[id] = sw
+	return nil
 }
 
 func (m *MemStore) SaveDatabaseSwitch(_ context.Context, sw DatabaseSwitch, now time.Time) (DatabaseSwitch, error) {

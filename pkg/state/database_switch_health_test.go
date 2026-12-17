@@ -64,6 +64,21 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		if next.HealthStatus != "checking" || !next.PhaseStartedAt.Equal(now) {
 			t.Fatalf("lost check: %+v", next)
 		}
+		expires := *next.LeaseUntil
+		extended := expires.Add(10 * time.Second)
+		if err := switches.RenewDatabaseSwitchCheckLease(ctx, sw.ID, "other", now, extended); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("non-owner renewed the lease: %v", err)
+		}
+		if err := switches.RenewDatabaseSwitchCheckLease(ctx, sw.ID, next.LeaseToken, now, extended); err != nil {
+			t.Fatalf("renew: %v", err)
+		}
+		now = expires
+		expectEmpty(checks)
+		now = extended
+		if err := switches.RenewDatabaseSwitchCheckLease(ctx, sw.ID, next.LeaseToken, now, now.Add(time.Minute)); !errors.Is(err, state.ErrConflict) {
+			t.Fatalf("expired owner renewed the lease: %v", err)
+		}
+		next = claim(checks)
 		next.Phase, next.HealthStatus, next.FinishedAt = state.DatabaseSwitchCompleted, "failed", &now
 		next.FailureCode = "health_timeout"
 		if _, err := switches.SaveDatabaseSwitch(ctx, next, now); err != nil {
@@ -88,6 +103,9 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		}
 		expectEmpty(steps)
 		retry := claim(checks)
+		if err := switches.RenewDatabaseSwitchCheckLease(ctx, sw.ID, retry.LeaseToken, now, now.Add(2*time.Minute)); err != nil {
+			t.Fatalf("renew manual recheck: %v", err)
+		}
 		run := retry.Verification.Current
 		run.Rounds = 1
 		run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", HTTPStatus: 503, Status: "failed", CheckedAt: now}}

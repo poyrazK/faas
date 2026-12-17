@@ -260,6 +260,23 @@ func (s *PgStore) claimDueDatabaseSwitches(ctx context.Context, token string, no
 	return out, nil
 }
 
+func (s *PgStore) RenewDatabaseSwitchCheckLease(ctx context.Context, id, token string, now, until time.Time) error {
+	switchID := dbSwitchNullUUID(id)
+	if !switchID.Valid || token == "" || !until.After(now) {
+		return ErrInvalidArgument
+	}
+	rows, err := sqlc.New().RenewReleaseDatabaseSwitchCheckLease(ctx, s.pool, sqlc.RenewReleaseDatabaseSwitchCheckLeaseParams{
+		ID: switchID, Token: token, Now: pgTimestamptzUTC(now), LeaseUntil: pgTimestamptzUTC(until),
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if rows == 0 {
+		return ErrConflict
+	}
+	return nil
+}
+
 func (s *PgStore) SaveDatabaseSwitch(ctx context.Context, sw DatabaseSwitch, now time.Time) (DatabaseSwitch, error) {
 	if err := validDatabaseSwitchProgress(sw); err != nil {
 		return DatabaseSwitch{}, err

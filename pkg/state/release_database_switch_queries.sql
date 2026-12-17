@@ -58,6 +58,15 @@ UPDATE release_database_switches sw
  WHERE sw.id = due.id
 RETURNING sw.*;
 
+-- name: RenewReleaseDatabaseSwitchCheckLease :execrows
+UPDATE release_database_switches
+   SET lease_until = greatest(lease_until, sqlc.arg(lease_until)::timestamptz)
+ WHERE id = sqlc.arg(id)::uuid
+   AND migration_operation_id IS NULL
+   AND ((phase = 'resuming' AND health_status = 'checking') OR
+        (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+   AND lease_token = sqlc.arg(token)::text AND lease_until > sqlc.arg(now)::timestamptz;
+
 -- name: SaveReleaseDatabaseSwitch :one
 -- A cancel the API accepted while the step ran holds the switch in its
 -- cancellable phase: the drain's advance to switching is not saved and the

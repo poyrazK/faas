@@ -33,6 +33,47 @@ func startVerification(sw *state.DatabaseSwitch) {
 	sw.Verification.Current = &api.DatabaseSwitchVerificationRun{ID: sw.ID, Status: "checking", StartedAt: sw.PhaseStartedAt}
 }
 
+const databaseSwitchCheckLease = 3 * api.DatabaseSwitchCheckInterval
+
+// Renew only while a probe round is active so another worker can promptly
+// recover an abandoned lease without shortening a multi-path probe.
+func (w *Worker) checkHealthWithLease(ctx context.Context, sw state.DatabaseSwitch) (state.DatabaseSwitch, time.Time) {
+	ctx, stop := context.WithTimeout(ctx, api.RollbackProbeRoundTimeout(api.ReleaseProbePathsMax)+api.DatabaseSwitchCheckInterval)
+	defer stop()
+	lease := make(chan time.Time, 1)
+	go func() {
+		until := *sw.LeaseUntil
+		defer func() { lease <- until }()
+		ticker := time.NewTicker(api.DatabaseSwitchCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			now := w.now()
+			renewCtx, cancel := context.WithTimeout(ctx, until.Sub(now))
+			next := now.Add(databaseSwitchCheckLease)
+			err := w.Store.RenewDatabaseSwitchCheckLease(renewCtx, sw.ID, sw.LeaseToken, now, next)
+			cancel()
+			if err != nil {
+				if ctx.Err() == nil {
+					w.log().Warn("database switch: renew verification lease", "switch", sw.ID, "err", err)
+					w.report(false, now)
+					until = time.Time{}
+					stop()
+				}
+				return
+			}
+			until = next
+		}
+	}()
+	next := w.checkHealth(ctx, sw)
+	stop()
+	return next, <-lease
+}
+
 func (w *Worker) checkHealth(ctx context.Context, sw state.DatabaseSwitch) state.DatabaseSwitch {
 	if sw.Verification == nil || sw.Verification.Current == nil {
 		// Preserve the original start time when resuming an older worker's check.

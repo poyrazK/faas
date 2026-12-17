@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
 
@@ -78,4 +79,65 @@ func TestAppRollbackTargetsAndLastHealthy(t *testing.T) {
 	}
 	e.s.rollbackArtifactVerifier = verifier
 	send(req, http.StatusAccepted)
+}
+
+func TestDatabaseSwitchProofRequiresAttributedFailure(t *testing.T) {
+	e, app, target, current := promotionFixture(t)
+	ctx := t.Context()
+	start := time.Now().UTC().Truncate(time.Microsecond)
+	if err := e.store.RecordAppRollbackHealth(ctx, app.AccountID, app.ID, target.ID, "promotion", true, start); err != nil {
+		t.Fatal(err)
+	}
+	list := func() api.AppRollbackTargets {
+		t.Helper()
+		got, err := e.store.AppRollbackTargets(ctx, app.AccountID, app.ID, current.ID)
+		if err != nil || len(got.Targets) != 1 {
+			t.Fatalf("target lookup: %+v %v", got, err)
+		}
+		return got
+	}
+	initial := list()
+	if initial.LastHealthyDeploymentID != target.ID || initial.Targets[0].AutomaticUntil == nil {
+		t.Fatalf("missing original hold: %+v", initial)
+	}
+	finished := time.Now().UTC().Truncate(time.Microsecond)
+	failure := api.DatabaseSwitchProbe{
+		Path: "/ready", Status: api.PromotionServingFailed, HTTPStatus: 503,
+		ObservedDeploymentID: uuid.MustParse(target.ID).String(), CheckedAt: finished.Add(-time.Microsecond),
+	}
+	unknown, wrong, stale := failure, failure, failure
+	unknown.ObservedDeploymentID = ""
+	wrong.ObservedDeploymentID = current.ID
+	stale.CheckedAt = start
+	run := &api.DatabaseSwitchVerificationRun{Status: "failed", StartedAt: start.Add(time.Microsecond), FinishedAt: &finished, LastFailure: &stale}
+	sw := state.DatabaseSwitch{AccountID: app.AccountID, AppID: app.ID, TargetDeploymentID: target.ID, Verification: &api.DatabaseSwitchVerification{Current: run}}
+	for _, tc := range []struct {
+		name, code string
+		probes     []api.DatabaseSwitchProbe
+	}{
+		{name: "timeout without probes", code: "health_timeout"},
+		{name: "unattributed response", code: "health_http_error", probes: []api.DatabaseSwitchProbe{unknown}},
+		{name: "different revision", code: "health_wrong_revision", probes: []api.DatabaseSwitchProbe{wrong}},
+		{name: "binding changed", code: "health_database_changed", probes: []api.DatabaseSwitchProbe{failure}},
+		{name: "outdated observation", code: "health_http_error", probes: []api.DatabaseSwitchProbe{stale}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run.Code, run.Probes = tc.code, tc.probes
+			e.s.recordRollbackSwitchProof(ctx, sw)
+			got := list()
+			p := got.Targets[0]
+			if got.LastHealthyDeploymentID != target.ID || p.Health != "healthy" || p.Source != "promotion" ||
+				p.AutomaticUntil == nil || !p.AutomaticUntil.Equal(*initial.Targets[0].AutomaticUntil) {
+				t.Fatalf("inconclusive check displaced the hold: %+v", got)
+			}
+		})
+	}
+	run.Code, run.Probes = "health_http_error", []api.DatabaseSwitchProbe{failure}
+	e.s.recordRollbackSwitchProof(ctx, sw)
+	got := list()
+	p := got.Targets[0]
+	if got.LastHealthyDeploymentID != "" || p.Health != "failed" || p.Source != "database_switch" || p.AutomaticUntil != nil ||
+		p.ObservedAt == nil || !p.ObservedAt.Equal(failure.CheckedAt) {
+		t.Fatalf("attributed failure did not replace prior health: %+v", got)
+	}
 }

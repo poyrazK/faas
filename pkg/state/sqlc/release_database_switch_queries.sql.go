@@ -593,6 +593,36 @@ func (q *Queries) QueueReleaseDatabaseSwitchVerification(ctx context.Context, db
 	return i, err
 }
 
+const renewReleaseDatabaseSwitchCheckLease = `-- name: RenewReleaseDatabaseSwitchCheckLease :execrows
+UPDATE release_database_switches
+   SET lease_until = greatest(lease_until, $1::timestamptz)
+ WHERE id = $2::uuid
+   AND migration_operation_id IS NULL
+   AND ((phase = 'resuming' AND health_status = 'checking') OR
+        (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+   AND lease_token = $3::text AND lease_until > $4::timestamptz
+`
+
+type RenewReleaseDatabaseSwitchCheckLeaseParams struct {
+	LeaseUntil pgtype.Timestamptz
+	ID         pgtype.UUID
+	Token      string
+	Now        pgtype.Timestamptz
+}
+
+func (q *Queries) RenewReleaseDatabaseSwitchCheckLease(ctx context.Context, db DBTX, arg RenewReleaseDatabaseSwitchCheckLeaseParams) (int64, error) {
+	result, err := db.Exec(ctx, renewReleaseDatabaseSwitchCheckLease,
+		arg.LeaseUntil,
+		arg.ID,
+		arg.Token,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestReleaseDatabaseSwitchCancel = `-- name: RequestReleaseDatabaseSwitchCancel :one
 UPDATE release_database_switches
    SET cancel_requested_at = coalesce(cancel_requested_at, $1::timestamptz),
