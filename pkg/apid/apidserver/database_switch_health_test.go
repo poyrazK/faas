@@ -15,10 +15,10 @@ import (
 )
 
 type switchHealthRoutes struct {
-	state.Store
-	app      state.App
-	live     []state.Deployment
-	database string
+	state.Store // teststorecheck:allow exposes the optional release migration database reader used by the switch worker
+	app         state.App
+	live        []state.Deployment
+	database    string
 }
 
 func (s *switchHealthRoutes) AppByID(context.Context, string) (state.App, error) {

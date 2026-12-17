@@ -14,6 +14,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/routeprobe"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func (s *server) runRollbackHealthPass(ctx context.Context, store state.RollbackHealthStore) {
@@ -87,7 +88,7 @@ func TestRollbackHealthPoolClaimsNewRoundsAroundSlowWork(t *testing.T) {
 }
 
 type slowCodeRollbackProbe struct {
-	state.Store
+	Store state.Store
 	state.RollbackHealthStore
 	until     time.Time
 	loseReply bool
@@ -115,7 +116,7 @@ func TestCodeRollbackProbeReturnsRenewedLease(t *testing.T) {
 		start := time.Now()
 		until := start.Add(3 * api.DatabaseSwitchCheckInterval)
 		store := &slowCodeRollbackProbe{until: until, loseReply: true}
-		s := &server{store: store}
+		s := &server{store: statetest.NewStore(store)}
 		claim := state.RollbackHealthClaim{LeaseUntil: until, ProbeLeaseToken: "probe-owner"}
 		_, renewed := s.observeCodeRollbackHealth(t.Context(), store, claim, start.Add(30*time.Second))
 		if !renewed.Equal(store.until) || !renewed.After(time.Now()) || !time.Now().After(until) {
