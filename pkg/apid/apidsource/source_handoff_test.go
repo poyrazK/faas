@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 type inspectingSourceBackend struct {
@@ -155,14 +156,14 @@ func TestDeliveryOverlappingSourceAndQuota(t *testing.T) {
 	}
 }
 
-type rejectedDeliveryStore struct{ *state.MemStore }
+type rejectedDeliveryStore struct{ MemStore *state.MemStore }
 
 func (s *rejectedDeliveryStore) CreateDeployment(context.Context, state.Deployment) (state.Deployment, error) {
 	return state.Deployment{}, state.ErrInvalidArgument
 }
 
 func TestDeliveryAbandonedUpload(t *testing.T) {
-	ctx, store := t.Context(), &rejectedDeliveryStore{state.NewMemStore()}
+	ctx, store := t.Context(), statetest.NewMem(&rejectedDeliveryStore{MemStore: state.NewMemStore()})
 	app := mustSeedApp(t, store.MemStore)
 	path, size := writeHandlerOnlyTarball(t)
 	now := time.Now().UTC()
