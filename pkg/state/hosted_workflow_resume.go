@@ -55,7 +55,7 @@ func hostedWorkflowApprovalBinding(opts WorkflowResumeOptions, approval AgentApp
 			approval.Method == "POST" && approval.Path == path && len(approval.BodySHA256) == sha256.Size
 }
 
-func validHostedWorkflowDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
+func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
 	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
 		a.Category == api.AgentApprovalProduction && a.EffectiveStatus(now) == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
 }
@@ -77,7 +77,7 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 	if err != nil {
 		return nil, mapErr(err)
 	}
-	if !validHostedWorkflowDecision(agentApprovalFromRow(row), want, binding, time.Now()) {
+	if !validHostedProductionDecision(agentApprovalFromRow(row), want, binding, time.Now()) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}
@@ -115,7 +115,7 @@ func (m *MemStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResume
 	}
 	now := time.Now()
 	a := m.agentApprovals[want.ID]
-	if !validHostedWorkflowDecision(a, want, binding, now) || !m.hasKeyLocked(a.KeyID) {
+	if !validHostedProductionDecision(a, want, binding, now) || !m.hasKeyLocked(a.KeyID) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}

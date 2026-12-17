@@ -331,6 +331,48 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if retry("approve", lost.Digest) != 303 || status(lost.ID).Status != "unknown" || retry("approve", lost.Digest) != 409 || transport.calls.Load() != 2 {
 		t.Fatal("unknown result retried")
 	}
+	// Use the database clock to model a decision whose audit/dispatch budget
+	// was already spent before the provider call could start.
+	withEvent.ID = "late"
+	lateSub := start()
+	lateRaw, _ := json.Marshal(lateSub.Receipt)
+	var late hostedReceipt
+	if json.Unmarshal(lateRaw, &late) != nil {
+		t.Fatal("decode late action receipt")
+	}
+	md["message_id"] = agentinbox.MessageID(agentinbox.ResultPrefix, withEvent.ID)
+	if _, err := store.AppendAgentInboxSubscription(ctx, ep.ID, lateRaw,
+		agentinbox.ReplyKey(thread.ThreadID, withEvent.ID), md, lateSub.Register); err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		CREATE FUNCTION age_hosted_test_decision() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			NEW.decided_at := clock_timestamp() - interval '2 minutes';
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER age_hosted_test_decision BEFORE UPDATE OF status ON agent_mcp_actions
+		FOR EACH ROW WHEN (OLD.status='pending' AND NEW.status='dispatching') EXECUTE FUNCTION age_hosted_test_decision();
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if review(late)("approve", late.Digest) != 409 || transport.calls.Load() != 2 {
+		t.Fatal("an expired dispatch reached the provider")
+	}
+	if _, err := pool.Exec(ctx, "DROP TRIGGER age_hosted_test_decision ON agent_mcp_actions"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeliverNotifications(ctx, func(ctx context.Context, _ agentmcp.Thread, call string, notice agentmcp.Notice) error {
+		row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(late.ID)})
+		if err != nil || row.Status != "unknown" || call != withEvent.ID || notice.Status != row.Status {
+			t.Fatal("terminal status was not committed before delivery", call, notice, row.Status, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	revoked := propose("six")
 	if _, err = f.Owner.RevokeToolOAuthConnection(ctx, m.Connection.ID); err != nil {
 		t.Fatal(err)

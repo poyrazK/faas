@@ -46,7 +46,7 @@ func (h *Handler) storageArtifact(ctx context.Context, g CallbackToken, c *Callb
 		return agentstore.Artifact{}, state.ErrNotFound
 	}
 	out, err := s.AgentArtifact(ctx, agentstore.ArtifactRequest{
-		Operation: "get", ID: id, Owner: owner, IssuedAt: g.IssuedAt, Plan: c.Account.Plan,
+		Operation: "get", ID: id, Owner: owner, IssuedAt: g.IssuedAt, Plan: c.Account.Plan, ReadPostgres: canReadPostgresData(ctx),
 	})
 	if err != nil || out.Queued || len(out.Artifacts) != 1 {
 		return agentstore.Artifact{}, state.ErrNotFound

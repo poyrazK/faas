@@ -1047,6 +1047,11 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 		return JobRun{}, nil, fmt.Errorf("state: scan fanned tasks: %w", err)
 	}
 
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		if err := consumeHostedJobApproval(ctx, tx, jobID, accountID, *pin.Approval); err != nil {
+			return JobRun{}, nil, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return JobRun{}, nil, fmt.Errorf("state: commit job run create: %w", err)
 	}

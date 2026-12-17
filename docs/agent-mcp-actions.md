@@ -111,7 +111,8 @@ tool definition, closed thread or revoked connection blocks the call.
 
 A tool error can follow partial changes. Never automatically retry it or
 an unknown result. A lost worker leaves the action non-retryable and
-reports `unknown` after one minute. Large results return a digest with
+reports `unknown` after one minute. This deadline starts when Gregale claims
+the owner's approval and limits when provider dispatch can begin. Large results return a digest with
 `result_omitted`.
 
 When the callback allows both `tool_result` and `event`, the pending

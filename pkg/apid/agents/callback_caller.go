@@ -21,6 +21,9 @@ import (
 // CallbackCaller is the credential behind an issue or revoke request.
 type CallbackCaller struct {
 	Account state.Account
+	KeyID   string
+	// AuthorizeInboxAccess checks a sealed result's additional permission.
+	AuthorizeInboxAccess func(context.Context, state.AgentInboxAccess) error
 	// AppID is set for a workload token: only this app's endpoints are the
 	// caller's.
 	AppID string

@@ -43,7 +43,8 @@ func (h *Handler) exportPostgres(ctx context.Context, g CallbackToken, inv rapIn
 	var limit *agentstore.LimitError
 	switch {
 	case err == nil:
-		return h.reportEvidence(ctx, g, inv, out, nil)
+		access := state.AgentInboxAccess{Scope: api.ScopeDataRead, AppID: app.ID}
+		return h.reportEvidence(privateInboxWithAccess(ctx, g, access), g, inv, out, nil)
 	case errors.Is(err, agentstore.ErrArtifactConflict):
 		return api.NewProblem(http.StatusConflict, api.CodeConflict, "Export call ID reused", "Retry the original arguments or start a new call.")
 	case errors.Is(err, agentstore.ErrPostgresExportPending):

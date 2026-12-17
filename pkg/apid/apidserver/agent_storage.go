@@ -227,3 +227,50 @@ func (a *agentBucketAccess) Receipt(ctx context.Context, app state.App, id, atte
 	receipt, err := st.GetObjectDeletion(ctx, a.caller.Account.ID, id, attempt)
 	return receipt.ObjectDeletion, err
 }
+
+// A link can be given to its inbox workload while the issuer's bucket grant
+// is live. API callers also need their own authority over the source bucket.
+func (s *server) authorizeAgentDownloadLink(r *http.Request, c agents.CallbackCaller, access state.AgentInboxAccess) error {
+	store, ok := s.store.(interface {
+		state.ObjectBucketStore
+		state.ObjectBucketAccessStore
+	})
+	if !ok || !s.object.ObjectStorageEnabled() || access.AppID == "" || access.BucketID == "" || access.IssuerKeyID == "" {
+		return state.ErrNotFound
+	}
+	ctx := r.Context()
+	bucket, err := store.GetObjectBucket(ctx, c.Account.ID, access.AppID, access.BucketID)
+	if err != nil {
+		return err
+	}
+	if bucket.State != "ready" || bucket.Scope != api.DefaultEnvScope || bucket.EnvironmentCloneSourceBucketID != "" {
+		return state.ErrNotFound
+	}
+	if err := requireInboxBucketRead(ctx, store, bucket, access.IssuerKeyID); err != nil {
+		return err
+	}
+	if c.AppID != "" {
+		return nil
+	}
+	if s.agentStorageAccess(r, c) == nil {
+		return state.ErrNotFound
+	}
+	if err := s.authorizeInboxSourceApp(r, c, access.AppID); err != nil {
+		return err
+	}
+	return requireInboxBucketRead(ctx, store, bucket, c.KeyID)
+}
+
+func requireInboxBucketRead(ctx context.Context, store state.ObjectBucketAccessStore, bucket state.ObjectBucket, keyID string) error {
+	if keyID == "" {
+		return state.ErrNotFound
+	}
+	allowed, err := store.ObjectBucketKeyCan(ctx, bucket.AccountID, bucket.ID, keyID, state.ObjectBucketPermissionRead)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return state.ErrNotFound
+	}
+	return nil
+}

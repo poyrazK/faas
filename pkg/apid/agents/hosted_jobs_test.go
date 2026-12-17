@@ -3,6 +3,7 @@ package agents_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -45,10 +47,15 @@ func TestAgentHostedJobApproval(t *testing.T) {
 				`{"version":1,"artifacts":[{"name":"output.csv","uri":"s3://private-location/out.csv","size_bytes":3,"sha256":"sha256:` +
 					strings.Repeat("b", 64) + `"}]}`)}, nil
 		},
-		Start: func(_ context.Context, _ state.App, job, revision, id string, intent agents.HostedJobIntent) (state.JobRun, error) {
+		Start: func(ctx context.Context, _ state.App, job, revision, id string, intent agents.HostedJobIntent, approval state.AgentApproval) (state.JobRun, error) {
 			current, _ := state.HostedJobRevision(j)
 			if job != j.ID || current != revision || intent.Tasks != 1 || len(intent.Inputs) != 1 || intent.Inputs[0].Ref != "june" {
 				t.Fatal(job, revision, intent)
+			}
+			if _, used, err := approvals.ConsumeAgentApproval(ctx, state.AgentApprovalBinding{
+				KeyID: approval.KeyID, Method: approval.Method, Path: approval.Path, BodySHA256: approval.BodySHA256,
+			}); err != nil || !used {
+				t.Fatal("approval was unavailable when dispatch started", used, err)
 			}
 			starts++
 			run = state.JobRun{ID: id, AccountID: j.AccountID, JobID: j.ID, AggregateStatus: "queued", Tasks: 1}
@@ -152,7 +159,42 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pin := &state.HostedJobRunPin{AppID: eventApp, OrgID: app.OrgID, Revision: rev}
+	org, err := s.OrgByPersonalAccount(ctx, callbackAccount)
+	if errors.Is(err, state.ErrNotFound) {
+		id := callbackAccount
+		org, err = s.CreateOrg(ctx, state.Org{Slug: state.PersonalOrgSlug(id), Personal: true, PersonalOwnerAccountID: &id})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keyHash, err := api.GenerateAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := s.CreateAPIKey(ctx, callbackAccount, keyHash, "hosted-job-test", []string{api.ScopeAgent, api.ScopeDeployWrite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256([]byte("reviewed job inputs"))
+	approval, err := s.RequestAgentApproval(ctx, state.AgentApproval{
+		ID: uuid.NewString(), KeyID: key.ID, AccountID: callbackAccount, OrgID: org.ID,
+		Category: api.AgentApprovalProduction, Method: "POST", Path: "/v1/jobs/" + j.ID + "/runs",
+		BodySHA256: digest[:], ExpiresAt: f.now.Add(api.AgentApprovalTTL),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DecideAgentApproval(ctx, approval.ID, true, callbackAccount, ""); err != nil {
+		t.Fatal(err)
+	}
+	checkApproval := func(want string) {
+		t.Helper()
+		got, err := s.AgentApproval(ctx, approval.ID)
+		if err != nil || got.Status != want {
+			t.Fatalf("approval status = %q, want %q, error: %v", got.Status, want, err)
+		}
+	}
+	pin := &state.HostedJobRunPin{AppID: eventApp, OrgID: app.OrgID, Revision: rev, Approval: &approval}
 	create := func(id string) (state.JobRun, error) {
 		r, _, err := s.JobRunCreate(ctx, j.ID, callbackAccount, "manual", nil, nil, nil, nil, 1,
 			state.JobRunOptions{ID: id, HostedPin: pin})
@@ -176,14 +218,17 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 		t.Fatalf("unbound app: %v", err)
 	}
 	pin.AppID = eventApp
+	checkApproval(api.AgentApprovalApproved)
 	id := uuid.NewString()
 	r, err := create(id)
 	if err != nil || r.ID != id || r.JobID != j.ID || !strings.Contains(string(r.EffectiveEnvSnapshot), "latest") {
 		t.Fatal(r, err)
 	}
-	if _, err := create(id); err == nil {
-		t.Fatal("duplicate run receipt produced another execution")
+	checkApproval(api.AgentApprovalConsumed)
+	if _, err := create(uuid.NewString()); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("consumed approval produced another execution", err)
 	}
+	checkApproval(api.AgentApprovalConsumed)
 	if rows, err := s.JobRunListByJob(ctx, j.ID, 10, 0); err != nil || len(rows) != 1 {
 		t.Fatal(rows, err)
 	}

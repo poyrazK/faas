@@ -226,5 +226,9 @@ func (h *Handler) storageTool(ctx context.Context, g CallbackToken, inv rapInvoc
 	if err != nil {
 		return unavailable()
 	}
+	if inv.Operation == createDownloadLink {
+		access := state.AgentInboxAccess{Scope: api.ScopeStorageRead, AppID: app.ID, BucketID: a.Bucket, IssuerKeyID: c.KeyID}
+		ctx = privateInboxWithAccess(ctx, g, access)
+	}
 	return h.reportEvidence(ctx, g, inv, result, nil)
 }

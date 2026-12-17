@@ -13,6 +13,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentartifacts"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -32,7 +33,7 @@ type artifactStore interface {
 	ImportBucketObjects(context.Context, agentstore.ObjectImportBatchRequest, func(context.Context, int, string, int64) (api.AgentArtifactReceipt, error)) (agentstore.ObjectImportBatchReceipt, error)
 	ObjectImportBatchStatus(context.Context, agentstore.EventOwner, time.Time, string) (agentstore.ObjectImportBatchReceipt, error)
 	ExportPostgresArtifact(context.Context, agentstore.PostgresExportRequest, func(context.Context, string) (agentstore.PostgresExportReceipt, error)) (agentstore.PostgresExport, error)
-	ArtifactDownload(context.Context, string, string, string) (agentstore.Artifact, error)
+	ArtifactDownload(context.Context, string, string, string, bool) (agentstore.Artifact, error)
 	SweepAgentArtifacts(context.Context, func(context.Context, string, string) error) error
 }
 
@@ -196,6 +197,7 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 		return problem
 	}
 	in.Plan, in.IssuedAt, in.Owner = caller.Account.Plan, g.IssuedAt, owner
+	in.ReadPostgres = caller.AppID != "" || canReadPostgresData(ctx)
 	out, err := s.AgentArtifact(ctx, in)
 	if err != nil {
 		var limit *agentstore.LimitError
@@ -283,6 +285,11 @@ func (h *Handler) SweepAgentArtifacts(ctx context.Context) error {
 	})
 }
 
+func canReadPostgresData(ctx context.Context) bool {
+	p, ok := httpkit.PrincipalFrom((&http.Request{}).WithContext(ctx))
+	return ok && (p.Key == nil || httpkit.APIKeyCarriesScope(*p.Key, api.ScopeAdmin) || httpkit.APIKeyCarriesScope(*p.Key, api.ScopeDataRead))
+}
+
 // DownloadAgentArtifact serves an authorized owner app's immutable bytes.
 // The URL contains no bearer capability.
 func (h *Handler) DownloadAgentArtifact(w http.ResponseWriter, r *http.Request, account, app string) {
@@ -295,7 +302,7 @@ func (h *Handler) DownloadAgentArtifact(w http.ResponseWriter, r *http.Request, 
 	if !h.requireAgentsEnabled(w, r, account) {
 		return
 	}
-	f, err := s.ArtifactDownload(r.Context(), account, app, id)
+	f, err := s.ArtifactDownload(r.Context(), account, app, id, canReadPostgresData(r.Context()))
 	if errors.Is(err, agentstore.ErrNotFound) {
 		http.NotFound(w, r)
 		return

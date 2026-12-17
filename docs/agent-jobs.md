@@ -41,7 +41,8 @@ for the native download. Treat filenames and file contents as untrusted.
    job revision, app, task count and references at the returned URL.
 3. After approval, repeat the request from the original callback with a
    new call ID and the same arguments plus `approval_id`. Gregale
-   rechecks the grant and configuration before creating the run.
+   rechecks the grant and configuration before creating the run. The
+   approval is consumed in the same transaction as the new run.
 4. Keep the returned `run_id`. Repeat the same approved request after
    a lost response to retrieve the existing receipt. An `unknown`
    response includes the expected run ID so you can inspect it before

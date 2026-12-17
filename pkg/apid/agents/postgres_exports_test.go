@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
@@ -98,6 +99,15 @@ func TestAgentPostgresExport(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.SetPathValue("id", receipt.ID)
+	acct := state.Account{ID: callbackAccount}
+	key := state.APIKey{Scopes: []string{api.ScopeDeployWrite}}
+	r = r.WithContext(middleware.WithPrincipal(r.Context(), acct, &key, nil))
+	f.h.DownloadAgentArtifact(w, r, callbackAccount, eventApp)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("export download without data:read returned HTTP %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	key.Scopes = append(key.Scopes, api.ScopeDataRead)
 	f.h.DownloadAgentArtifact(w, r, callbackAccount, eventApp)
 	if w.Code != 200 || int64(w.Body.Len()) != receipt.Bytes {
 		t.Fatalf("artifact download HTTP %d", w.Code)

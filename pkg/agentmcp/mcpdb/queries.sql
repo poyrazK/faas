@@ -45,6 +45,7 @@ RETURNING *;
 
 -- name: Finish :execrows
 UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND id=$2 AND status='dispatching'
+AND decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) > clock_timestamp()
 AND $3 IN ('failed','completed','tool_error','unknown');
 
 -- name: RegisterNotification :exec
@@ -56,10 +57,12 @@ WITH due AS (
     SELECT a.account_id,a.id FROM agent_mcp_actions a
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
-      AND (a.status<>'dispatching' OR a.decided_at<=now()-interval '1 minute')
+      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) <= now())
     ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_mcp_actions AS target SET notify_after=now()+interval '30 seconds'
+UPDATE agent_mcp_actions AS target
+SET notify_after=now()+interval '30 seconds',
+    status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.*;
 

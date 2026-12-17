@@ -938,6 +938,20 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 	if opts.FailureRules != nil {
 		run.FailureRules = workpolicy.Clone(opts.FailureRules)
 	}
+	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
+		want := *pin.Approval
+		binding, valid := hostedJobApprovalBinding(jobID, accountID, want)
+		if !valid {
+			return JobRun{}, nil, ErrInvalidArgument
+		}
+		a := m.agentApprovals[want.ID]
+		now := time.Now()
+		if !validHostedProductionDecision(a, want, binding, now) || !m.hasKeyLocked(a.KeyID) {
+			return JobRun{}, nil, ErrNotFound
+		}
+		a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
+		m.agentApprovals[a.ID] = a
+	}
 	m.putJobRunLocked(run.ID, run)
 
 	// Fan out the task rows.

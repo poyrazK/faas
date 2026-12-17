@@ -4275,6 +4275,7 @@ func (s *server) handler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		caller.AuthorizeInboxAccess = s.agentInboxAccess(r, caller)
 		s.agentAPI.ResolveInboxPayload(w, r, caller)
 	}))
 	mux.HandleFunc("POST /v1/agent-tools/webhooks/{id}/signing-key", s.agentCallbackCallerRoute(s.agentWebhookKey))

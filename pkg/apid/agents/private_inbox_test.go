@@ -367,8 +367,11 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 	f := newEventFixture(t, "")
 	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
 	f.h.Inbox = pg
-	f.h.Observations = &agents.Observations{Store: pg, PostgresEnabled: true}
+	f.h.Observations = &agents.Observations{Store: pg, PostgresEnabled: true, StorageEnabled: func() bool { return true }, StorageLinks: true}
 	caller := keyCaller(callbackAccount)
+	caller.KeyID = uuid.NewString()
+	bucket := uuid.NewString()
+	caller.Storage = &storageFixture{b: state.ObjectBucket{ID: bucket}, version: uuid.NewString()}
 	caller.Observe = func(context.Context, state.App, string) bool { return true }
 	const secret = "sensitive-hosted-result"
 	const databaseID = "orders-db"
@@ -390,13 +393,19 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 	if code != 201 {
 		t.Fatal("issue callback", code)
 	}
-	for _, tt := range []struct {
+	cases := []struct {
 		operation string
 		args      map[string]string
+		marker    string
+		access    state.AgentInboxAccess
 	}{
-		{"gregale_query_postgres", map[string]string{"database_id": databaseID, "sql": "select value"}},
-		{agentmcp.Status, map[string]string{"action_id": uuid.NewString()}},
-	} {
+		{"gregale_query_postgres", map[string]string{"database_id": databaseID, "sql": "select value"}, secret,
+			state.AgentInboxAccess{Scope: api.ScopeDataRead, AppID: eventApp}},
+		{agentmcp.Status, map[string]string{"action_id": uuid.NewString()}, secret, state.AgentInboxAccess{}},
+		{"gregale_create_download_link", map[string]string{"bucket_id": bucket, "key": "reports/private"}, "https://objects.example.test/file",
+			state.AgentInboxAccess{Scope: api.ScopeStorageRead, AppID: eventApp, BucketID: bucket, IssuerKeyID: caller.KeyID}},
+	}
+	for _, tt := range cases {
 		inv := invocation(token, thread, tt.operation, tt.args)
 		inv["operation"] = tt.operation
 		if code := f.invokeAs(t, inv, &caller); code != 200 {
@@ -404,10 +413,10 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 		}
 	}
 	history, err := pg.ReadManagedRealtimeChannelHistory(t.Context(), eventEndpoint, api.AgentInboxChannel, 0, 10)
-	if err != nil || len(history.Messages) != 2 {
+	if err != nil || len(history.Messages) != len(cases) {
 		t.Fatal("read receipts", err)
 	}
-	for _, msg := range history.Messages {
+	for i, msg := range history.Messages {
 		var ref map[string]string
 		if err := json.Unmarshal(msg.Data, &ref); err != nil || len(ref) != 1 || ref["gregale_inbox_payload"] == "" {
 			t.Fatal("results must be sealed before entering realtime history", err)
@@ -416,8 +425,32 @@ func TestSensitiveHostedResultsUsePrivateInbox(t *testing.T) {
 			AccountID: callbackAccount, AppID: eventApp, EndpointID: eventEndpoint, ThreadID: thread,
 			MessageID: msg.Metadata["message_id"], Kind: api.AgentCallbackKindToolResult,
 		}, ref["gregale_inbox_payload"])
-		if err != nil || !bytes.Contains(payload.Data, []byte(secret)) {
-			t.Fatal("private payload failed to resolve", err)
+		tt := cases[i]
+		if err != nil || payload.Grant.Access != tt.access || !bytes.Contains(payload.Data, []byte(tt.marker)) {
+			t.Fatal("private payload or authorization did not round-trip", err, payload.Grant.Access)
+		}
+		for _, allow := range []bool{false, true} {
+			reader := caller
+			reader.AuthorizeInboxAccess = func(_ context.Context, access state.AgentInboxAccess) error {
+				if allow && access == tt.access {
+					return nil
+				}
+				return state.ErrNotFound
+			}
+			for k, v := range msg.Metadata {
+				ref[k] = v
+			}
+			ref["endpoint_id"] = eventEndpoint
+			body, _ := json.Marshal(ref)
+			rec := httptest.NewRecorder()
+			f.h.ResolveInboxPayload(rec, httptest.NewRequest("POST", "/", bytes.NewReader(body)), reader)
+			want := 404
+			if allow || tt.access.Scope == "" {
+				want = 200
+			}
+			if rec.Code != want || strings.Contains(rec.Body.String(), tt.marker) != (want == 200) {
+				t.Fatal(tt.operation, allow, rec.Code)
+			}
 		}
 	}
 }

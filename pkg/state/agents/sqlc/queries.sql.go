@@ -354,12 +354,14 @@ func (q *Queries) AddSandboxBrowserChallengeChannel(ctx context.Context, db DBTX
 const agentArtifactDownload = `-- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
  WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
+   AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
 `
 
 type AgentArtifactDownloadParams struct {
-	AccountID pgtype.UUID
-	AppID     pgtype.UUID
-	ID        pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	ID           pgtype.UUID
+	ReadPostgres bool
 }
 
 type AgentArtifactDownloadRow struct {
@@ -368,7 +370,12 @@ type AgentArtifactDownloadRow struct {
 }
 
 func (q *Queries) AgentArtifactDownload(ctx context.Context, db DBTX, arg AgentArtifactDownloadParams) (AgentArtifactDownloadRow, error) {
-	row := db.QueryRow(ctx, agentArtifactDownload, arg.AccountID, arg.AppID, arg.ID)
+	row := db.QueryRow(ctx, agentArtifactDownload,
+		arg.AccountID,
+		arg.AppID,
+		arg.ID,
+		arg.ReadPostgres,
+	)
 	var i AgentArtifactDownloadRow
 	err := row.Scan(&i.Name, &i.Receipt)
 	return i, err
@@ -6192,10 +6199,11 @@ func (q *Queries) HumanInputByCall(ctx context.Context, db DBTX, arg HumanInputB
 }
 
 const importAgentDependencyArtifact = `-- name: ImportAgentDependencyArtifact :one
-SELECT artifact_id,receipt,access_id FROM agent_dependency_artifacts
- WHERE claim_id=$1 AND publication_id=$2 AND queue_name=$3 AND account_id=$4
- AND app_id=$5 AND endpoint_id=$6 AND thread_id=$7 AND issuer_account=$8
- AND issuer_org=$9 AND issuer_revision=$10
+SELECT a.artifact_id,a.receipt,a.access_id FROM agent_dependency_artifacts a
+ WHERE a.claim_id=$1 AND a.publication_id=$2 AND a.queue_name=$3 AND a.account_id=$4
+ AND a.app_id=$5 AND a.endpoint_id=$6 AND a.thread_id=$7 AND a.issuer_account=$8
+ AND a.issuer_org=$9 AND a.issuer_revision=$10
+ AND ($11::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=a.artifact_id))
 `
 
 type ImportAgentDependencyArtifactParams struct {
@@ -6209,6 +6217,7 @@ type ImportAgentDependencyArtifactParams struct {
 	IssuerAccount  string
 	IssuerOrg      string
 	IssuerRevision int64
+	ReadPostgres   bool
 }
 
 type ImportAgentDependencyArtifactRow struct {
@@ -6229,6 +6238,7 @@ func (q *Queries) ImportAgentDependencyArtifact(ctx context.Context, db DBTX, ar
 		arg.IssuerAccount,
 		arg.IssuerOrg,
 		arg.IssuerRevision,
+		arg.ReadPostgres,
 	)
 	var i ImportAgentDependencyArtifactRow
 	err := row.Scan(&i.ArtifactID, &i.Receipt, &i.AccessID)
@@ -7994,6 +8004,7 @@ WITH visible AS (
  WHERE f.account_id=$4 AND r.endpoint_id=$5
    AND r.thread_id=$6 AND r.issuer_org=$7
    AND r.issuer_account=$8 AND r.issuer_revision=$9
+   AND ($10::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
  ORDER BY f.id,r.owned DESC,(r.access_id='') DESC,r.expires_at DESC,r.access_id
 )
 SELECT v.id,v.name,v.created_at,v.app_slug,v.receipt,v.owned,v.expires_at,v.access_id FROM visible v
@@ -8013,6 +8024,7 @@ type ListAgentArtifactsParams struct {
 	IssuerOrg      string
 	IssuerAccount  string
 	IssuerRevision int64
+	ReadPostgres   bool
 }
 
 type ListAgentArtifactsRow struct {
@@ -8037,6 +8049,7 @@ func (q *Queries) ListAgentArtifacts(ctx context.Context, db DBTX, arg ListAgent
 		arg.IssuerOrg,
 		arg.IssuerAccount,
 		arg.IssuerRevision,
+		arg.ReadPostgres,
 	)
 	if err != nil {
 		return nil, err

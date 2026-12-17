@@ -105,16 +105,18 @@ WITH due AS (
     SELECT a.account_id,a.id FROM agent_mcp_actions a
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
-      AND (a.status<>'dispatching' OR a.decided_at<=now()-interval '1 minute')
+      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => $1::integer) <= now())
     ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
 )
-UPDATE agent_mcp_actions AS target SET notify_after=now()+interval '30 seconds'
+UPDATE agent_mcp_actions AS target
+SET notify_after=now()+interval '30 seconds',
+    status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.account_id, target.id, target.connection_id, target.request_key, target.request_sha256, target.sealed_request, target.status, target.created_at, target.expires_at, target.decided_at, target.sealed_result, target.notify_after
 `
 
-func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX) ([]AgentMcpAction, error) {
-	rows, err := db.Query(ctx, claimNotifications)
+func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX, dispatchSeconds int32) ([]AgentMcpAction, error) {
+	rows, err := db.Query(ctx, claimNotifications, dispatchSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -211,14 +213,16 @@ func (q *Queries) Decide(ctx context.Context, db DBTX, arg DecideParams) (AgentM
 
 const finish = `-- name: Finish :execrows
 UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND id=$2 AND status='dispatching'
+AND decided_at + make_interval(secs => $5::integer) > clock_timestamp()
 AND $3 IN ('failed','completed','tool_error','unknown')
 `
 
 type FinishParams struct {
-	AccountID    uuid.UUID
-	ID           uuid.UUID
-	Status       string
-	SealedResult []byte
+	AccountID       uuid.UUID
+	ID              uuid.UUID
+	Status          string
+	SealedResult    []byte
+	DispatchSeconds int32
 }
 
 func (q *Queries) Finish(ctx context.Context, db DBTX, arg FinishParams) (int64, error) {
@@ -227,6 +231,7 @@ func (q *Queries) Finish(ctx context.Context, db DBTX, arg FinishParams) (int64,
 		arg.ID,
 		arg.Status,
 		arg.SealedResult,
+		arg.DispatchSeconds,
 	)
 	if err != nil {
 		return 0, err

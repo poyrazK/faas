@@ -21,6 +21,13 @@ type AgentInboxGrant struct {
 	AccountID, IssuerOrg, IssuerAccount string
 	IssuerRevision                      int64
 	IssuedAt                            time.Time
+	Access                              AgentInboxAccess `json:",omitzero"`
+}
+
+// AgentInboxAccess preserves additional result authorization inside the sealed
+// payload. Source IDs and credentials stay out of realtime history.
+type AgentInboxAccess struct {
+	Scope, AppID, BucketID, IssuerKeyID string
 }
 
 type agentInboxKey struct{}
@@ -108,7 +115,8 @@ func (s *PgStore) matchAgentInboxPayload(ctx context.Context, tx pgx.Tx, a Agent
 	if err != nil {
 		return err
 	}
-	if old.Grant.IssuerOrg != grant.IssuerOrg || old.Grant.IssuerAccount != grant.IssuerAccount || old.Grant.IssuerRevision != grant.IssuerRevision || !bytes.Equal(old.Data, data) {
+	if old.Grant.IssuerOrg != grant.IssuerOrg || old.Grant.IssuerAccount != grant.IssuerAccount || old.Grant.IssuerRevision != grant.IssuerRevision ||
+		old.Grant.Access != grant.Access || !bytes.Equal(old.Data, data) {
 		return ErrConflict
 	}
 	return nil

@@ -13,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/middleware"
@@ -261,7 +262,11 @@ func (s *server) getAgentRunOutputs(w http.ResponseWriter, r *http.Request, acct
 // misroutes a key.
 func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.Request, agents.CallbackCaller)) http.HandlerFunc {
 	keyed := s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
-		next(w, r, agents.CallbackCaller{Account: acct, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
+		keyID := ""
+		if p, ok := principalFrom(r); ok && p.Key != nil {
+			keyID = p.Key.ID
+		}
+		next(w, r, agents.CallbackCaller{Account: acct, KeyID: keyID, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
@@ -506,4 +511,44 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// Resolve resource-scoped results under the resolving key's app authority.
+// The owning live workload is the designated recipient of the original call.
+func (s *server) agentInboxAccess(r *http.Request, caller agents.CallbackCaller) func(context.Context, state.AgentInboxAccess) error {
+	return func(ctx context.Context, access state.AgentInboxAccess) error {
+		switch access.Scope {
+		case api.ScopeDataRead, api.ScopeManagedPostgresRead:
+			if caller.AppID != "" {
+				return nil
+			}
+			p, ok := principalFrom(r)
+			if !ok || p.Key != nil && !httpkit.APIKeyCarriesScope(*p.Key, api.ScopeAdmin) &&
+				!httpkit.APIKeyCarriesScope(*p.Key, access.Scope) {
+				return state.ErrNotFound
+			}
+			if access.AppID != "" {
+				return s.authorizeInboxSourceApp(r.WithContext(ctx), caller, access.AppID)
+			}
+			return nil // Legacy protected PostgreSQL results carry no source app.
+		case api.ScopeStorageRead:
+			return s.authorizeAgentDownloadLink(r.WithContext(ctx), caller, access)
+		default:
+			return state.ErrNotFound
+		}
+	}
+}
+
+func (s *server) authorizeInboxSourceApp(r *http.Request, c agents.CallbackCaller, appID string) error {
+	app, err := s.store.AppByID(r.Context(), appID)
+	if err != nil {
+		return err
+	}
+	if problem := s.authorizeNamedApp(r, c.Account, app); problem != nil {
+		if problem.Status < 500 {
+			return state.ErrNotFound
+		}
+		return problem
+	}
+	return nil
 }

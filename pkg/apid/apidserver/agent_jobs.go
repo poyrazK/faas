@@ -185,13 +185,13 @@ func (a agentJobsReader) task(ctx context.Context, app state.App, job, run strin
 	return t, nil
 }
 
-func (a agentJobsReader) start(ctx context.Context, app state.App, job, revision, run string, intent agents.HostedJobIntent) (state.JobRun, error) {
+func (a agentJobsReader) start(ctx context.Context, app state.App, job, revision, run string, intent agents.HostedJobIntent, approval state.AgentApproval) (state.JobRun, error) {
 	_, granted, err := a.get(ctx, app, job)
 	if err != nil || !granted || intent.Tasks < 1 || intent.Tasks > api.JobMaxTasksPerRun[a.account.Plan.PlanIndex()] {
 		return state.JobRun{}, state.ErrNotFound
 	}
 	r, _, err := a.server.store.JobRunCreate(ctx, job, a.account.ID, "manual", nil, nil, nil, nil, intent.Tasks,
-		state.JobRunOptions{ID: run, Inputs: intent.Inputs, HostedPin: &state.HostedJobRunPin{AppID: app.ID, OrgID: app.OrgID, Revision: revision}})
+		state.JobRunOptions{ID: run, Inputs: intent.Inputs, HostedPin: &state.HostedJobRunPin{AppID: app.ID, OrgID: app.OrgID, Revision: revision, Approval: &approval}})
 	if err != nil {
 		return state.JobRun{}, err
 	}

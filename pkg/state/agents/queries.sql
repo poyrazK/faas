@@ -3863,6 +3863,7 @@ WITH visible AS (
  WHERE f.account_id=sqlc.arg(account_id) AND r.endpoint_id=sqlc.arg(endpoint_id)
    AND r.thread_id=sqlc.arg(thread_id) AND r.issuer_org=sqlc.arg(issuer_org)
    AND r.issuer_account=sqlc.arg(issuer_account) AND r.issuer_revision=sqlc.arg(issuer_revision)
+   AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id))
  ORDER BY f.id,r.owned DESC,(r.access_id='') DESC,r.expires_at DESC,r.access_id
 )
 SELECT v.id,v.name,v.created_at,v.app_slug,v.receipt,v.owned,v.expires_at,v.access_id FROM visible v
@@ -3873,7 +3874,8 @@ ORDER BY v.created_at DESC, v.id DESC LIMIT sqlc.arg(page_size)::int;
 
 -- name: AgentArtifactDownload :one
 SELECT f.name,f.receipt FROM agent_ready_artifacts f
- WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3;
+ WHERE f.account_id=$1 AND f.app_id=$2 AND f.id=$3
+   AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=f.id));
 
 -- name: AgentArtifactHandoff :one
 SELECT * FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
@@ -3922,10 +3924,11 @@ UPDATE agent_artifacts f SET deleted_at=coalesce(f.deleted_at,now()), sweep_afte
  FROM retired x WHERE f.id=x.artifact_id;
 
 -- name: ImportAgentDependencyArtifact :one
-SELECT artifact_id,receipt,access_id FROM agent_dependency_artifacts
- WHERE claim_id=$1 AND publication_id=$2 AND queue_name=$3 AND account_id=$4
- AND app_id=$5 AND endpoint_id=$6 AND thread_id=$7 AND issuer_account=$8
- AND issuer_org=$9 AND issuer_revision=$10;
+SELECT a.artifact_id,a.receipt,a.access_id FROM agent_dependency_artifacts a
+ WHERE a.claim_id=$1 AND a.publication_id=$2 AND a.queue_name=$3 AND a.account_id=$4
+ AND a.app_id=$5 AND a.endpoint_id=$6 AND a.thread_id=$7 AND a.issuer_account=$8
+ AND a.issuer_org=$9 AND a.issuer_revision=$10
+ AND (sqlc.arg(read_postgres)::boolean OR NOT EXISTS (SELECT 1 FROM agent_postgres_exports x WHERE x.artifact_id=a.artifact_id));
 
 -- name: CanTransferAgentArtifact :one
 -- Recheck on dispatch. A sandbox may have waited behind a long command.

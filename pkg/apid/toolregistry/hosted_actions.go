@@ -197,11 +197,16 @@ func (h *HostedMCP) replay(ctx context.Context, row mcpdb.AgentMcpAction, t agen
 	return out, nil
 }
 
+// The deadline starts at the durable approval decision and includes audit,
+// provider work and result persistence.
+const hostedMCPDispatchTimeout = time.Minute
+const hostedMCPDispatchSeconds = int32(hostedMCPDispatchTimeout / time.Second)
+
 func actionStatus(row mcpdb.AgentMcpAction) string {
 	if row.Status == "pending" && !time.Now().Before(row.ExpiresAt) {
 		return "expired"
 	}
-	if row.Status == "dispatching" && time.Since(row.DecidedAt.Time) > time.Minute {
+	if row.Status == "dispatching" && !time.Now().Before(row.DecidedAt.Time.Add(hostedMCPDispatchTimeout)) {
 		return "unknown"
 	}
 	return row.Status
@@ -242,11 +247,14 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 	if err != nil {
 		return err
 	}
-	h.audit(ctx, row, decision)
 	if decision == "deny" {
+		h.audit(ctx, row, decision)
 		return nil
 	}
-	work, cancel := context.WithTimeout(ctx, 2*api.ToolOAuthRefreshTimeout)
+	deadline, cancelDeadline := context.WithDeadline(ctx, row.DecidedAt.Time.Add(hostedMCPDispatchTimeout))
+	defer cancelDeadline()
+	h.audit(deadline, row, decision)
+	work, cancel := context.WithTimeout(deadline, 2*api.ToolOAuthRefreshTimeout)
 	defer cancel()
 	result := h.dispatch(work, row)
 	persist, done := context.WithTimeout(context.WithoutCancel(ctx), api.ToolOAuthPersistTimeout)
@@ -256,6 +264,9 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 
 func (h *HostedMCP) dispatch(ctx context.Context, row mcpdb.AgentMcpAction) api.ToolInvocationOutcome {
 	failed := api.ToolInvocationOutcome{Status: "failed"}
+	if ctx.Err() != nil {
+		return failed
+	}
 	p, err := h.decode(ctx, row)
 	if err != nil || !h.live(ctx, p.Thread) || !time.Now().Before(p.ExpiresAt) {
 		return failed
@@ -291,7 +302,9 @@ func (h *HostedMCP) finish(ctx context.Context, row mcpdb.AgentMcpAction, out ap
 	if err != nil {
 		return err
 	}
-	n, err := h.q.Finish(ctx, h.pool, mcpdb.FinishParams{AccountID: row.AccountID, ID: row.ID, Status: out.Status, SealedResult: sealed})
+	n, err := h.q.Finish(ctx, h.pool, mcpdb.FinishParams{
+		AccountID: row.AccountID, ID: row.ID, Status: out.Status, SealedResult: sealed, DispatchSeconds: hostedMCPDispatchSeconds,
+	})
 	if err != nil {
 		return err
 	}

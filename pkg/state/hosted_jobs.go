@@ -41,6 +41,7 @@ func HostedJobRevision(j Job) (string, error) {
 
 type HostedJobRunPin struct {
 	AppID, OrgID, Revision string
+	Approval               *AgentApproval
 }
 
 func (p *HostedJobRunPin) matches(app App, job Job) bool {
@@ -66,6 +67,39 @@ func (s *PgStore) checkHostedJobRun(ctx context.Context, tx pgx.Tx, jobID, accou
 	}
 	if revision, err := HostedJobRevision(job); err != nil || revision != pin.Revision {
 		return ErrConflict
+	}
+	return nil
+}
+
+func hostedJobApprovalBinding(jobID, accountID string, approval AgentApproval) (AgentApprovalBinding, bool) {
+	return AgentApprovalBinding{KeyID: approval.KeyID, Method: approval.Method, Path: approval.Path, BodySHA256: approval.BodySHA256},
+		validUUID(approval.ID) && validUUID(approval.KeyID) && validUUID(approval.OrgID) &&
+			approval.AccountID == accountID && approval.Category == api.AgentApprovalProduction &&
+			approval.Method == "POST" && approval.Path == "/v1/jobs/"+jobID+"/runs" && len(approval.BodySHA256) == sha256.Size
+}
+
+// Consume only when the pinned run and its tasks are ready to commit.
+func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID string, want AgentApproval) error {
+	binding, ok := hostedJobApprovalBinding(jobID, accountID, want)
+	if !ok {
+		return ErrInvalidArgument
+	}
+	q := sqlc.New()
+	row, err := q.GetAgentApproval(ctx, tx, mustPgUUID(want.ID))
+	if err != nil {
+		return mapErr(err)
+	}
+	if !validHostedProductionDecision(agentApprovalFromRow(row), want, binding, time.Now()) {
+		return ErrNotFound
+	}
+	id, err := q.ConsumeAgentApproval(ctx, tx, sqlc.ConsumeAgentApprovalParams{
+		KeyID: mustPgUUID(binding.KeyID), Method: binding.Method, Path: binding.Path, BodySha256: binding.BodySHA256,
+	})
+	if err != nil {
+		return mapErr(err)
+	}
+	if pgUUIDString(id) != want.ID {
+		return ErrNotFound
 	}
 	return nil
 }

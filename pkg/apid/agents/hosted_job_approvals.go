@@ -135,8 +135,8 @@ func (h *Handler) requestHostedJobRun(ctx context.Context, g CallbackToken, inv 
 		progress: func() (any, error) {
 			return c.Jobs.jobRunProgress(ctx, app, a.JobID, runID, want.ID), nil
 		},
-		execute: func() (any, error) {
-			r, err := c.Jobs.Start(ctx, app, a.JobID, reviewed.Revision, runID, in)
+		executeWithApproval: func(approved state.AgentApproval) (any, error) {
+			r, err := c.Jobs.Start(ctx, app, a.JobID, reviewed.Revision, runID, in, approved)
 			if err != nil || r.JobID != a.JobID || r.ID != runID || r.AccountID != g.AccountID {
 				return c.Jobs.jobRunProgress(ctx, app, a.JobID, runID, want.ID), nil
 			}

@@ -28,6 +28,7 @@ type ArtifactRequest struct {
 	Queue, ClaimID, PublicationID string
 	TTLSeconds                    int32
 	Plan                          api.Plan
+	ReadPostgres                  bool
 }
 
 type Artifact struct {
@@ -101,7 +102,7 @@ func (s *Store) AgentArtifact(ctx context.Context, in ArtifactRequest) (Artifact
 			file, err := s.q.ImportAgentDependencyArtifact(ctx, tx, sqlc.ImportAgentDependencyArtifactParams{
 				AccountID: route.AccountID, AppID: route.AppID, EndpointID: route.EndpointID, ThreadID: o.ThreadID,
 				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
-				ClaimID: eventID(in.ClaimID), PublicationID: eventID(in.PublicationID), QueueName: in.Queue})
+				ClaimID: eventID(in.ClaimID), PublicationID: eventID(in.PublicationID), QueueName: in.Queue, ReadPostgres: in.ReadPostgres})
 			if err != nil {
 				return err
 			}
@@ -149,7 +150,7 @@ func (s *Store) readArtifacts(ctx context.Context, tx pgx.Tx, in ArtifactRequest
 	o := in.Owner
 	rows, err := s.q.ListAgentArtifacts(ctx, tx, sqlc.ListAgentArtifactsParams{AccountID: eventID(o.AccountID), EndpointID: eventID(o.EndpointID),
 		ThreadID: o.ThreadID, IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, IssuerRevision: o.IssuerRevision,
-		ArtifactID: in.ID, BeforeID: in.Before, PageSize: api.AgentArtifactPageSize + 1})
+		ArtifactID: in.ID, BeforeID: in.Before, PageSize: api.AgentArtifactPageSize + 1, ReadPostgres: in.ReadPostgres})
 	if err != nil {
 		return nil, err
 	}
@@ -320,8 +321,10 @@ func (s *Store) CanTransferAgentArtifact(ctx context.Context, actionID string) (
 	return s.q.CanTransferAgentArtifact(ctx, s.pool, eventID(actionID))
 }
 
-func (s *Store) ArtifactDownload(ctx context.Context, account, app, id string) (Artifact, error) {
-	row, err := s.q.AgentArtifactDownload(ctx, s.pool, sqlc.AgentArtifactDownloadParams{AccountID: eventID(account), AppID: eventID(app), ID: eventID(id)})
+func (s *Store) ArtifactDownload(ctx context.Context, account, app, id string, readPostgres bool) (Artifact, error) {
+	row, err := s.q.AgentArtifactDownload(ctx, s.pool, sqlc.AgentArtifactDownloadParams{
+		AccountID: eventID(account), AppID: eventID(app), ID: eventID(id), ReadPostgres: readPostgres,
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Artifact{}, ErrNotFound
 	}

@@ -43,7 +43,7 @@ type HostedJobAccess struct {
 	Runs  func(context.Context, state.App, string, int, int) ([]state.JobRun, error)
 	Run   func(context.Context, state.App, string, string) (state.JobRun, error)
 	Task  func(context.Context, state.App, string, string, int) (state.JobTask, error)
-	Start func(context.Context, state.App, string, string, string, HostedJobIntent) (state.JobRun, error)
+	Start func(context.Context, state.App, string, string, string, HostedJobIntent, state.AgentApproval) (state.JobRun, error)
 }
 
 func (o *Observations) hostedJobTools() []rapTool {

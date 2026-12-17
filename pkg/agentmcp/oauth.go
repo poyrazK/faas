@@ -35,6 +35,9 @@ func NewOAuthClient(client *http.Client, endpoint, token string, secrets []strin
 }
 
 func (c *OAuthClient) request(ctx context.Context, method, name string, params map[string]any) (json.RawMessage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	c.id++
 	params["_meta"] = map[string]any{
 		"io.modelcontextprotocol/protocolVersion":    api.MCPProtocolVersion,
@@ -56,6 +59,9 @@ func (c *OAuthClient) request(ctx context.Context, method, name string, params m
 	req.Header.Set("Mcp-Method", method)
 	if name != "" {
 		req.Header.Set("Mcp-Name", name)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {

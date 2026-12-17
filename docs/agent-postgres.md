@@ -52,6 +52,8 @@ the inbox. Narrow the projection if `columns_too_large` is returned.
 The audit records a digest and counts. It excludes SQL text and rows.
 The agent runtime retrieves query results through a
 [private inbox reference](agent-tool-operations.md#deliver-private-inbox-messages).
+API keys need `data:read` to resolve query and schema results. Binding and
+diagnostic metadata use `postgres:read`.
 
 ## Export a query to CSV
 
@@ -79,7 +81,8 @@ with NULL and empty strings represented as empty fields. Import columns
 as text when opening CSV data from untrusted sources in a spreadsheet.
 Use `gregale_get_artifact` to inspect or import the file into a sandbox.
 The export follows the seven-day artifact retention period and can be
-deleted with `gregale_delete_artifact`.
+deleted with `gregale_delete_artifact`. API keys need `data:read` to download
+or import the export.
 
 ## Request a migration
 

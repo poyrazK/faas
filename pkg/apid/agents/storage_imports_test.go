@@ -86,7 +86,7 @@ func TestAgentStorageImportObject(t *testing.T) {
 	if out["action"] != "import_object" || out["sha256"] != receipt.SHA256 || out["path"] != "input/report" || out["artifact_id"] != nil {
 		t.Fatal(out)
 	}
-	if _, err := f.store.ArtifactDownload(t.Context(), callbackAccount, eventApp, action.ID); err == nil {
+	if _, err := f.store.ArtifactDownload(t.Context(), callbackAccount, eventApp, action.ID, true); err == nil {
 		t.Fatal("imported object appeared in artifact downloads")
 	}
 	f.sql(t, "UPDATE sandbox_actions SET finished_at=now()-interval '6 minutes' WHERE id=$1", action.ID)

@@ -72,7 +72,7 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	c.Production = &agents.ProductionAccess{Store: s, KeyID: key.ID, KeyOrgID: org.ID, ReviewURL: func(id string) string { return "/review/" + id }}
 	c.Jobs = &agents.HostedJobAccess{
 		Get: func(context.Context, state.App, string) (state.Job, bool, error) { return job, true, nil },
-		Start: func(context.Context, state.App, string, string, string, agents.HostedJobIntent) (state.JobRun, error) {
+		Start: func(context.Context, state.App, string, string, string, agents.HostedJobIntent, state.AgentApproval) (state.JobRun, error) {
 			t.Fatal("approval inbox executed a job")
 			return state.JobRun{}, nil
 		},
@@ -235,7 +235,12 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	}
 
 	started := 0
-	c.Jobs.Start = func(_ context.Context, _ state.App, jobID, _, runID string, intent agents.HostedJobIntent) (state.JobRun, error) {
+	c.Jobs.Start = func(ctx context.Context, _ state.App, jobID, _, runID string, intent agents.HostedJobIntent, approval state.AgentApproval) (state.JobRun, error) {
+		if _, used, err := s.ConsumeAgentApproval(ctx, state.AgentApprovalBinding{
+			KeyID: approval.KeyID, Method: approval.Method, Path: approval.Path, BodySHA256: approval.BodySHA256,
+		}); err != nil || !used {
+			t.Fatal("approval was unavailable when dispatch started", used, err)
+		}
 		started++
 		return state.JobRun{ID: runID, JobID: jobID, AccountID: owner, Tasks: intent.Tasks, AggregateStatus: "pending"}, nil
 	}

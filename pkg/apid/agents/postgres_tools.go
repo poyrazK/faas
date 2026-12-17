@@ -186,5 +186,11 @@ func (h *Handler) postgres(ctx context.Context, g CallbackToken, inv rapInvocati
 	if err != nil {
 		return unavailable()
 	}
-	return h.reportEvidence(privateInbox(ctx, g), g, inv, result, nil)
+	scope := api.ScopeManagedPostgresRead
+	switch inv.Operation {
+	case pgQuery, pgSchema, pgPlan, pgRequest:
+		scope = api.ScopeDataRead
+	}
+	access := state.AgentInboxAccess{Scope: scope, AppID: app.ID}
+	return h.reportEvidence(privateInboxWithAccess(ctx, g, access), g, inv, result, nil)
 }

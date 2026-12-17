@@ -33,7 +33,7 @@ func (h *HostedMCP) proposalReceipt(ctx context.Context, row mcpdb.AgentMcpActio
 // The lease covers only delivery of a status. It never authorizes a tool
 // execution. A lost acknowledgement retries with the same inbox message ID.
 func (h *HostedMCP) DeliverNotifications(ctx context.Context, send agentmcp.Send) error {
-	rows, err := h.q.ClaimNotifications(ctx, h.pool)
+	rows, err := h.q.ClaimNotifications(ctx, h.pool, hostedMCPDispatchSeconds)
 	if err != nil {
 		return err
 	}
