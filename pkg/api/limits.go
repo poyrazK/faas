@@ -1036,7 +1036,7 @@ const (
 	ProductControlMaxFeatures                  = 32
 	ProductControlAccessMaxRoles               = 32
 	ProductControlAccessRoleMaxBytes           = 32
-	ProductControlAccessMaxPermissions         = 6
+	ProductControlAccessMaxPermissions         = 7
 	ProductControlTeamMaxMembers               = 500
 	ProductControlTeamMaxInvitations           = 500
 	ProductControlTeamMaxAuthRoles             = 64
@@ -1162,6 +1162,31 @@ const (
 	// ProductControlMaxMonthlyFeeMillicents bounds a plan's monthly fee
 	// (ADR-20261021154511): 100,000 in the catalog currency's major unit.
 	ProductControlMaxMonthlyFeeMillicents int64 = 10000000000
+	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
+	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
+	// monthly_units and ProductControlMaxUsagePriceMillicents its
+	// usage_price_millicents (ADR-20261216100339). One feature's month of
+	// units is at most 1e16 millicents, so a statement of every feature
+	// (ProductControlMaxFeatures) with starts and fee stays below 4e17,
+	// well inside int64 and Postgres bigint.
+	ProductControlMaxUnitsPerStart        int64 = 1000000000
+	ProductControlMaxMonthlyUnits         int64 = 1000000000
+	ProductControlMaxUsagePriceMillicents int64 = 10000000
+	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
+	// per-run price and its units together, and so a run credit.
+	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// Customer API keys (ADR-20261216185411): live keys per workspace, name
+	// bytes, lifetime in days (default and maximum), the keys a list shows
+	// and how often a key's last use is recorded.
+	ProductControlMaxKeysPerWorkspace    = 20
+	ProductControlKeyNameMaxBytes        = 64
+	ProductControlKeyDefaultDays         = 90
+	ProductControlKeyMaxDays             = 365
+	ProductControlKeyListMax             = 100
+	ProductControlKeyLastUsedEverySecond = 60
+	ProductControlKeyBodyMaxBytes        = 4 << 10
+	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
+	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
 	// can extend one from its start (ADR-20261021195901).
 	ProductControlMaxTrialDays = 90
@@ -2318,7 +2343,58 @@ const (
 	MCPToolScanFindingsMax         = 100
 	MCPToolScanExcerptMaxRunes     = 120
 	MCPToolScanDescriptionMaxBytes = 4096
+	// Server status (ADR-20261209184217): apid keeps an app's hourly call
+	// status for APIStatusRetentionDays on every plan, flushing its
+	// in-memory sums every APIStatusFlushInterval and holding at most
+	// APIStatusMaxPendingRows app-hours between flushes. A day with fewer
+	// than APIStatusMinDailyCalls counted calls shows "not enough calls".
+	// A status read spans at most APIStatusRetentionDays days, by default
+	// APIStatusDefaultDays.
+	APIStatusRetentionDays = 90
+	APIStatusDefaultDays   = 7
+	// The public listing block (§3) shows MCPListingStatusWindowDays of
+	// availability and latency and a MCPListingStatusStripDays daily strip.
+	MCPListingStatusWindowDays = 30
+	MCPListingStatusStripDays  = 90
+	APIStatusMinDailyCalls     = 20
+	APIStatusFlushInterval     = time.Minute
+	APIStatusMaxPendingRows    = 50_000
+	// Consumer email (§5): Gregale sends at most ConsumerEmailsPerAppPerDay
+	// emails a UTC day for one app, at most one a day to each consumer. An
+	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL. A
+	// breaking-change notice names at most ConsumerEmailNoticeMaxTools
+	// tools in at most ConsumerEmailNoticeToolsMaxBytes of JSON (the
+	// column's CHECK allows 16 KiB); the email links the full changelog.
+	ConsumerEmailsPerAppPerDay       = 1000
+	ConsumerEmailUnsubscribeTTL      = 365 * 24 * time.Hour
+	ConsumerEmailNoticeMaxTools      = 50
+	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
+
+// Call outcomes a consumer usage event reports for the app's status
+// (ADR-20261209184217 §1).
+const (
+	// APICallOutcomeOK: the guest answered below 500, or the gateway served
+	// it without the guest (a cached or redirected response).
+	APICallOutcomeOK = "ok"
+	// APICallOutcomeAppError: the guest answered with a 5xx.
+	APICallOutcomeAppError = "app_error"
+	// APICallOutcomePlatformError: a 5xx the guest never began to answer
+	// (failed wake, capacity, queue timeout, unreachable target).
+	APICallOutcomePlatformError = "platform_error"
+	// APICallOutcomeRefused: a refusal the gateway authored (authentication,
+	// plan and route caps, edge rules, the app's own budget or capacity).
+	APICallOutcomeRefused = "refused"
+)
+
+// ValidAPICallOutcome reports whether outcome is one of the call outcomes.
+func ValidAPICallOutcome(outcome string) bool {
+	switch outcome {
+	case APICallOutcomeOK, APICallOutcomeAppError, APICallOutcomePlatformError, APICallOutcomeRefused:
+		return true
+	}
+	return false
+}
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
 // ADR-1324).
@@ -2367,6 +2443,9 @@ const (
 	// such a trial ends, and again at the final reminder (amendment 1).
 	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
 	ProductControlTrialFinalReminder = 24 * time.Hour
+	// Customer API key expiry reminders (ADR-20261216185411).
+	ProductControlKeyFirstReminder = 7 * 24 * time.Hour
+	ProductControlKeyFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -3811,6 +3890,19 @@ const (
 	// before a guardrail can breach, and that control needs before its p95
 	// latency is fixed as the latency threshold.
 	FlagExperimentGuardrailMinRequests = 1000
+	// FlagExperimentSpendFoldLag is how long the reconciler waits before it
+	// folds a minute of AI gateway use and issue events into experiment
+	// units, so late settlements and attributions land
+	// (ADR-20261215190241 §2).
+	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
+	// AI use each arm needs before the AI cost guardrail can breach
+	// (ADR-20261215190241 §5).
+	FlagExperimentAICostGuardrailMinCustomers = 50
+	// FlagExperimentAICostMaxIncreaseMin and Max bound the AI cost
+	// guardrail's tolerance, a relative increase of the mean (5% to 1000%).
+	FlagExperimentAICostMaxIncreaseMin = 0.05
+	FlagExperimentAICostMaxIncreaseMax = 10.0
 )
 
 // Progressive rollout controls are structural bounds, not plan allowances.
@@ -8017,7 +8109,7 @@ var planLimits = map[Plan]Limits{
 		Plan:                      PlanFree,
 		DeployedApps:              1,
 		PreviewApps:               1,
-		EnvironmentBranches:       1,
+		EnvironmentBranches:       0, // beta on paid plans only (ADR-20261031193635 amendment 2026-12-15)
 		OutboundRequestsPerDayMax: 100_000,
 		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
@@ -13144,6 +13236,26 @@ var (
 	// person is in the interactive view, until they leave or the request is
 	// this old, so a request nobody answered never holds a session.
 	SandboxDesktopHelpHoldSec = 1800
+	// Hosted computer-use runs on a desktop (ADR-20261215080439 §9). A run's
+	// goal is at most SandboxDesktopRunGoalMaxChars; it takes max_steps model
+	// turns, SandboxDesktopRunDefaultSteps unless asked, at most
+	// SandboxDesktopRunMaxSteps. A session takes SandboxDesktopRunsPerSessionMax
+	// runs in its life, one at a time. Each model call asks for at most
+	// SandboxDesktopRunMaxOutputTokens and has SandboxDesktopRunCallTimeoutSec.
+	// A wait member pauses at most SandboxDesktopRunWaitMaxSec; a run waiting
+	// for a person checks the guest every SandboxDesktopRunHelpPollSec. A
+	// step's note in the trace is cut to SandboxDesktopRunNoteMaxChars, and a
+	// text answer to SandboxDesktopRunAnswerMaxBytes.
+	SandboxDesktopRunGoalMaxChars    = 8_000
+	SandboxDesktopRunDefaultSteps    = 40
+	SandboxDesktopRunMaxSteps        = 100
+	SandboxDesktopRunsPerSessionMax  = 20
+	SandboxDesktopRunMaxOutputTokens = 16_000
+	SandboxDesktopRunCallTimeoutSec  = 180
+	SandboxDesktopRunWaitMaxSec      = 30
+	SandboxDesktopRunHelpPollSec     = 15
+	SandboxDesktopRunNoteMaxChars    = 2_000
+	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed
@@ -13631,6 +13743,20 @@ const (
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
 	// billable_mb_ms; nothing bills that yet (rollout step 2).
 	AgentRunUsageFloorMB = 256
+	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
+	// per measured GB-hour of billable private memory. 1 for sandbox sessions
+	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
+	// overage, break-even is about 0.4. Agent runs share it when they bill.
+	AgentUsedRAMConversion = 1
+	// SandboxRunningBillingNoticeDays is how far ahead of the live date the
+	// sandbox billing notice is mailed at least (ADR-20261214155209
+	// amendment 1 rollout); with fewer days left it is not sent.
+	// SandboxRunningBillingNoticeRecentDays is the look-back that picks the
+	// accounts mailed: those with sandbox use in it.
+	// SandboxRunningBillingNoticeBatch bounds the emails one sweep sends.
+	SandboxRunningBillingNoticeDays       = 14
+	SandboxRunningBillingNoticeRecentDays = 30
+	SandboxRunningBillingNoticeBatch      = 50
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
@@ -18179,6 +18305,27 @@ const (
 	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
+)
+
+// Runtime failure log evidence (ADR-20261215205834 decision 4): the last lines
+// an instance wrote before it failed, read from the log archive on a second
+// pass and redacted like an SDK message.
+const (
+	IssueRuntimeLogLinesMax     = 20
+	IssueRuntimeLogLineMaxBytes = 1024
+	// IssueRuntimeLogLinesMaxBytes bounds the stored JSON array (the
+	// issue_runtime_log_evidence CHECK).
+	IssueRuntimeLogLinesMaxBytes = 64 << 10
+	// IssueRuntimeLogLookback is how far before the failure lines are kept.
+	IssueRuntimeLogLookback = 5 * time.Minute
+	// IssueRuntimeLogFirstAttempt waits one archive flush (5 min) plus slack
+	// so the instance's final lines, spilled at teardown, are shipped.
+	IssueRuntimeLogFirstAttempt = 6 * time.Minute
+	// IssueRuntimeLogRetryInterval spaces later attempts.
+	IssueRuntimeLogRetryInterval = 3 * time.Minute
+	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
+	// records that no lines were archived.
+	IssueRuntimeLogDeadline = 15 * time.Minute
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

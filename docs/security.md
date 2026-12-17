@@ -12,6 +12,7 @@ Use scoped, expiring tokens; MFA for interactive accounts; secret storage for cr
 - [Add security headers like HSTS and X-Frame-Options](security-headers.md)
 - [Limit failed login attempts](login-rate-limits.md)
 - [Block deploys that fail security checks](deploy-security-guard.md)
+- [Read a deployment's vulnerability and secret scans](deploy-scans.md)
 
 ## App deploy guard
 

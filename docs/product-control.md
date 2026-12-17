@@ -52,6 +52,20 @@ can charge a monthly fee and offer a free trial:
 }
 ```
 
+A feature can also charge for the work each run did, such as rows exported.
+Name the unit and the field of your Operation's result that reports it, and
+give each plan a price per unit, the units it includes and a monthly ceiling:
+
+```json
+"features": {"export": {"label": "Export", "operation": {"name": "export", "scope": "default"}, "usage": {"unit": "row", "result_field": "rows"}}},
+"plans": {"pro": {"label": "Pro", "features": {"export": {"monthly_starts": 1000, "unit_price_millicents": 1000, "usage_price_millicents": 10, "included_units": 10000, "monthly_units": 1000000}}}}
+```
+
+Your customer then starts each run with `--max-units`, the most they will pay
+for, and is billed what the run's result reports, never more than that. A
+result that doesn't report the field bills no units, and the run's receipt says
+so. Each start reserves its maximum against `monthly_units` until it settles.
+
 Every `apply` publishes a new catalog revision. Customers stay on the revision
 they were assigned until you assign them again, so a price change never reaches
 an existing customer by surprise.
@@ -94,6 +108,45 @@ gregale product usage --app exports --tenant TENANT_UUID
 gregale product explain OPERATION_UUID --app exports
 ```
 
+## Customer API keys
+
+A customer's own systems can call your product without a browser session.
+Workspace owners and admins (any role with `keys:manage` in your access
+policy) create keys in the portal or with
+`POST /v1/product-control/customer/APP/keys`:
+
+```json
+{"name": "nightly-export", "permissions": ["work:run"], "features": ["export"],
+ "expires_in_days": 90, "monthly_starts": 200}
+```
+
+- **Permissions** are any of `work:read`, `work:run` and `billing:read`, never
+  more than the creator's role holds. Each call is also cut to what that role
+  holds under your current access policy, so narrowing a role narrows its
+  keys.
+- **Features**, when listed, are the only ones the key may start; others
+  answer 403 `product_key_feature_denied`.
+- **Expiry** defaults to 90 days and may be at most 365. Rotating a key
+  (`POST …/keys/KEY_ID/rotate`) makes a replacement and leaves the old one
+  working until it expires or is revoked, so you can switch callers over.
+- **`monthly_starts`** and, for usage-priced features, **`monthly_units`** cap
+  the key's own month on top of the plan's allowance.
+
+The secret (`gpk_…`) is shown once. Callers send it as
+`Authorization: Bearer gpk_…` to the product, guidance, billing, start,
+submission lookup, work history and run routes. A key never manages the team,
+plans, billing details or other keys. An unknown, expired or revoked key, or one
+for another product, answers 401 `product_key_invalid`. A workspace holds at
+most 20 live keys.
+
+Runs record the key that started them; run details show it. You can see and
+revoke any customer's keys:
+
+```sh
+gregale product customers keys --app exports --tenant TENANT_UUID
+gregale product customers revoke-key --app exports --tenant TENANT_UUID --id KEY_UUID
+```
+
 ## 4. Close the month
 
 Usage is provisional until the UTC month ends. Then review it and finalize
@@ -121,6 +174,14 @@ gregale product statements credit --app exports --tenant TENANT_UUID --period 20
   --reason 'Service credit for the delayed export'
 ```
 
+To credit the month's plan fee instead, pass `--fee` and no `--operation`: any
+amount up to the fee the statement charged.
+
+```sh
+gregale product statements credit --app exports --tenant TENANT_UUID --period 2026-09 \
+  --id CREDIT_UUID --fee --amount-millicents 1450000 --reason 'Half the September fee: outage'
+```
+
 The reason is shown to your customer. Choose the credit's UUID once and reuse
 it on every retry.
 
@@ -145,7 +206,8 @@ gregale product statements export-credit --app exports --tenant TENANT_UUID --pe
   --document CREDIT_NOTE_UUID
 ```
 
-The Stripe credit note credits the run's line on that invoice, so its tax is
+The Stripe credit note credits the run's line (or, for a fee credit, the plan
+fee's line) on that invoice, so its tax is
 handled the same way. Gregale never refunds: what the customer still owes is
 reduced, and anything they already paid goes to their Stripe customer balance
 for their next invoice. The invoice must be sent or finalized in Stripe first.

@@ -13,6 +13,9 @@ const (
 	// ProductPermissionManageBilling changes the workspace's billing
 	// details in the owner's provider (ADR-20261020120000).
 	ProductPermissionManageBilling ProductPermission = "billing:manage"
+	// ProductPermissionManageKeys creates, rotates and revokes the
+	// workspace's API keys (ADR-20261216185411).
+	ProductPermissionManageKeys ProductPermission = "keys:manage"
 )
 
 type ProductAccessPolicy struct {
@@ -29,6 +32,9 @@ type ProductPermissions struct {
 	// ManageBilling is omitted when false, so permission sets without it
 	// encode exactly as before in stored receipts and hashes.
 	ManageBilling bool `json:"manage_billing,omitempty"`
+	// ManageKeys is omitted when false for the same reason
+	// (ADR-20261216185411).
+	ManageKeys bool `json:"manage_keys,omitempty"`
 }
 
 type ProductCustomerAccess struct {

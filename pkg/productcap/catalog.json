@@ -59,7 +59,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/account-release-webhooks",
       "acceptance_test": "pkg/apid/apidserver/handlers_account_release_webhooks_test.go::TestAccountReleaseWebhooks_CRUDAndScope",
       "parent": "outbound-webhooks",
       "routes": [
@@ -105,7 +105,8 @@
         "sandbox-desktop",
         "sandbox-jobs",
         "sandbox-sessions",
-        "sandbox-templates"
+        "sandbox-templates",
+        "sandbox-egress-policy"
       ],
       "consumers": [
         "schedd"
@@ -364,9 +365,6 @@
       "plans": [],
       "docs_url": "/docs/api-monetization",
       "acceptance_test": "pkg/apid/apidserver/handlers_consumers_test.go::TestUpdateAppConsumerAuthMode",
-      "settings": [
-        "app.consumer_auth_mode"
-      ],
       "routes": [
         "/dashboard/apps/{}/consumers",
         "/v1/apps/{}/consumers"
@@ -673,7 +671,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/async-invocations",
       "acceptance_test": "pkg/apid/apidserver/handlers_ext_test.go::TestAsyncInvoke_AcceptedWithId",
       "consumers": [
         "schedd"
@@ -1627,7 +1625,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven#delayed-tasks",
+      "docs_url": "/docs/delayed-tasks",
       "acceptance_test": "cmd/e2e/normal_path_e2e_test.go::TestE2E_NormalPath_DelayedTaskWaitsThenUsesRealGatewayBridge",
       "consumers": [
         "schedd"
@@ -1736,7 +1734,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/security",
+      "docs_url": "/docs/deploy-scans",
       "acceptance_test": "pkg/imaged/secretscan_pure_test.go::TestWithSecretScanFindings_ScannedAtUTC",
       "routes": [
         "/v1/deployments/{}/scan",
@@ -2375,8 +2373,12 @@
       "name": "Environment branches",
       "category": "delivery",
       "description": "Branch a project environment in one step: configuration is copied and each workload reuses the parent's build, activating on its first request.",
-      "maturity": "internal",
-      "plans": [],
+      "maturity": "beta",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
       "docs_url": "/docs/environment-branches",
       "acceptance_test": "pkg/apid/apidserver/handlers_project_environment_branches_test.go::TestEnvironmentBranchPublishesParentBuilds",
       "parent": "environments",
@@ -2749,6 +2751,9 @@
       "acceptance_test": "cmd/e2e/feature_flags_native_restore_metal_test.go::TestFeatureFlagsNativeParkRestoreMetal",
       "routes": [
         "/v1/projects/{}/environments/{}/flags",
+        "/v1/projects/{}/environments/{}/experiments",
+        "/v1/projects/{}/environments/{}/experiment-holdout",
+        "/v1/projects/{}/environments/{}/experiment-layers",
         "/v1/projects/{}/environments/{}/cohorts",
         "/v1/projects/{}/environments/{}/insights",
         "/v1/runtime/flags"
@@ -2773,6 +2778,46 @@
       "docs_url": "https://gregale.dev/docs/security",
       "acceptance_test": "cmd/e2e/source_deploy_wake_metal_test.go::TestSourceDeployWakeMetal",
       "always_on": true
+    },
+    {
+      "id": "flag-customers",
+      "name": "Flag customers",
+      "category": "delivery",
+      "description": "Register the customers that feature flag rules and experiments target: create tenants, give them API consumer keys and require a verified customer on an app.",
+      "maturity": "internal",
+      "plans": [],
+      "docs_url": "/docs/flags",
+      "acceptance_test": "pkg/apid/apidserver/capability_gate_test.go::TestFlagCustomersFollowFeatureFlags",
+      "parent": "feature-flags",
+      "inherits_flag": true,
+      "settings": [
+        "app.consumer_auth_mode",
+        "app.platform_tenant_required"
+      ],
+      "routes": [
+        "=/v1/account/platform-tenants",
+        "=/v1/account/platform-tenants/{}",
+        "=/v1/account/platform-tenants/{}/consumers",
+        "=/v1/apps/{}/consumers",
+        "=/v1/apps/{}/consumers/{}",
+        "=/v1/apps/{}/consumers/{}/keys",
+        "=/v1/apps/{}/consumers/{}/keys/{}"
+      ],
+      "cli": [
+        "platform-tenants list",
+        "platform-tenants add",
+        "platform-tenants info",
+        "platform-tenants suspend",
+        "platform-tenants resume",
+        "platform-tenants link-consumer",
+        "consumers list",
+        "consumers create",
+        "consumers info",
+        "consumers revoke",
+        "consumers keys",
+        "consumers key-create",
+        "consumers key-revoke"
+      ]
     },
     {
       "id": "flag-notifications",
@@ -2897,7 +2942,12 @@
       ],
       "cli": [
         "connect",
-        "github"
+        "github",
+        "release-automation",
+        "release-checks",
+        "release-follow",
+        "release-open",
+        "release-rebuild"
       ]
     },
     {
@@ -3273,9 +3323,6 @@
       ],
       "routes": [
         "/v1/runtime/job-runs"
-      ],
-      "cli": [
-        "job run"
       ]
     },
     {
@@ -3907,10 +3954,10 @@
         "/v1/postgres/databases/{}/upgrade-rehearsals"
       ],
       "cli": [
-        "environment backup-alerts",
-        "environment backup-coverage",
-        "environment backup-check",
-        "environment backup-refresh",
+        "projects environments backup-alerts",
+        "projects environments backup-coverage",
+        "projects environments backup-check",
+        "projects environments backup-refresh",
         "postgres auto-grow",
         "postgres autovacuum",
         "postgres backup",
@@ -4558,7 +4605,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/webhooks",
       "acceptance_test": "pkg/webhook/dispatcher_test.go::TestDispatch_HeaderShape",
       "routes": [
         "/dashboard/apps/{}/webhooks",
@@ -4611,15 +4658,13 @@
       "plans": [],
       "docs_url": "/docs/platform-tenants",
       "acceptance_test": "cmd/gregale/commands_platform_tenants_test.go::TestCmdPlatformTenantsActivity",
-      "settings": [
-        "app.platform_tenant_required"
-      ],
       "routes": [
         "/v1/account/platform-tenant-billing-policy",
         "/v1/account/platform-tenant-overdue-holds",
         "/v1/account/platform-tenant-plans",
         "/v1/account/platform-tenants",
-        "/v1/platform-tenant-self"
+        "/v1/platform-tenant-self",
+        "=/v1/account/platform-tenants/apply"
       ],
       "cli": [
         "platform-tenants"
@@ -6305,7 +6350,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/networking",
+      "docs_url": "/docs/session-affinity",
       "acceptance_test": "pkg/gateway/session_affinity_test.go::TestWakeCarriesSessionAffinityHint",
       "consumers": [
         "gatewayd-internal"

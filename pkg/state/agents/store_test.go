@@ -172,7 +172,10 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261214102716: browser request rules (kind CHECK v15).
 		"20261215162504100_sandbox_browser_request_rules.sql", "20261215162504200_sandbox_browser_request_rules_validate.sql",
 		// ADR-20261213183141: the run token creating a session.
-		"20261216064421100_agent_runaway_guardrails.sql"} {
+		"20261216064421100_agent_runaway_guardrails.sql",
+		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql"} {
+
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -212,9 +215,9 @@ var agentMigrations = []string{"20261029093503390_agent_runs.sql", "202610290935
 	"20261117164722100_sandbox_egress_policies.sql", "20261117164722200_sandbox_session_domains.sql",
 	"20261119101645200_sandbox_sessions_placed_node.sql", "20261119124526531_agent_capability_policy.sql",
 	"20261119171603970_agent_run_approvals.sql", "20261120021243382_agent_run_approval_deadline_credit.sql",
-	"20261215173752010_agent_event_subscriptions.sql", "20261215173752020_agent_platform_events.sql",
-	"20261215173752030_capture_agent_platform_events.sql", "20261215173752040_agent_handoffs.sql",
-	"20261215173752050_agent_human_inputs.sql", "20261215173752060_agent_resource_locks.sql"}
+	"20261217122042010_agent_event_subscriptions.sql", "20261217122042020_agent_platform_events.sql",
+	"20261217122042030_capture_agent_platform_events.sql", "20261217122042040_agent_handoffs.sql",
+	"20261217122042050_agent_human_inputs.sql", "20261217122042060_agent_resource_locks.sql"}
 
 func spec() agents.VersionSpec {
 	return agents.VersionSpec{Harness: agents.Harness{Preset: "codex"}, PromptTemplate: "Triage {{event.title}}", TimeoutSec: 300}

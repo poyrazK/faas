@@ -830,6 +830,48 @@ type SandboxCliApp struct {
 	IssuedByAccountSession bool
 }
 
+type SandboxDesktopRun struct {
+	ID               pgtype.UUID
+	SessionID        pgtype.UUID
+	AccountID        pgtype.UUID
+	IdempotencyKey   string
+	Goal             string
+	IntegrationID    pgtype.UUID
+	Model            string
+	Schema           []byte
+	MaxSteps         int32
+	TypedCredentials []byte
+	Steps            int32
+	State            string
+	ClaimedAt        pgtype.Timestamptz
+	HelpReason       pgtype.Text
+	HelpAskedAt      pgtype.Timestamptz
+	Answer           pgtype.Text
+	Data             []byte
+	ErrorCode        pgtype.Text
+	ErrorDetail      pgtype.Text
+	Calls            int32
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	FinishedAt       pgtype.Timestamptz
+}
+
+type SandboxDesktopRunStep struct {
+	RunID        pgtype.UUID
+	N            int32
+	Content      []byte
+	Results      []byte
+	Note         string
+	AiRequestID  pgtype.Text
+	InputTokens  int64
+	OutputTokens int64
+	CreatedAt    pgtype.Timestamptz
+	ActedAt      pgtype.Timestamptz
+}
+
 type SandboxEgressPolicy struct {
 	AccountID  pgtype.UUID
 	AllowRules []string
@@ -942,6 +984,20 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+type SandboxRunningBillingNotice struct {
+	AccountID pgtype.UUID
+	LiveDate  pgtype.Date
+	MailID    pgtype.UUID
+	SentAt    pgtype.Timestamptz
+}
+
+type SandboxRunningShadowUsage struct {
+	AccountID pgtype.UUID
+	Month     pgtype.Date
+	MbSeconds int64
+	UpdatedAt pgtype.Timestamptz
+}
+
 type SandboxSession struct {
 	ID                          pgtype.UUID
 	AccountID                   pgtype.UUID
@@ -1036,6 +1092,15 @@ type SandboxSession struct {
 	NetworkLiveUpdate           bool
 	NetworkCredentialsUpdate    bool
 	NetworkLiveLease            pgtype.Text
+}
+
+type SandboxSessionBilling struct {
+	SandboxID   pgtype.UUID
+	AccountID   pgtype.UUID
+	MeteredMbMs int64
+	ShadowMbMs  int64
+	BilledMbMs  int64
+	UpdatedAt   pgtype.Timestamptz
 }
 
 type SandboxSessionBudgetCharge struct {
@@ -1212,6 +1277,15 @@ type SandboxWorkspaceSnapshot struct {
 
 type ScenarioTestActionPolicy struct {
 	AppID pgtype.UUID
+}
+
+type UsageMinute struct {
+	AccountID  pgtype.UUID
+	InstanceID pgtype.UUID
+	Minute     pgtype.Timestamptz
+	MbSeconds  int64
+	MeterKind  string
+	SandboxID  pgtype.UUID
 }
 
 type WorkflowEvent struct {

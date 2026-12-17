@@ -62,7 +62,7 @@ Custom consumers must resolve references before handing data to the RAP
 bridge. Keep resolution available throughout a rollback until outstanding
 messages have drained.
 
-Apply migrations through `20261217102058002_agent_queue_reply_delivery.sql`
+Apply migrations through `20261217122042340_agent_queue_reply_delivery.sql`
 before upgrading API replicas. Once all writers are upgraded, deferred
 calls and immediate changes such as memory writes reserve their result
 message ID before dispatch. Queue and worker pool writes check the same ID

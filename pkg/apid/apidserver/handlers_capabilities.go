@@ -138,6 +138,11 @@ func (s *server) accountHiddenCapabilities(r *http.Request, acct state.Account) 
 	if !s.platformFlagFor(platformflags.MCPGatewayAuth, subject) {
 		hidden = mergeHiddenCapabilities(hidden, []string{mcpGatewayAuthCapability})
 	}
+	// The CLI shows `environment branch` from this. apid refuses branches
+	// while environment_branches_enabled is off, whatever the flag says.
+	if !s.environmentBranchesEnabled() {
+		hidden = mergeHiddenCapabilities(hidden, []string{environmentBranchesCapability})
+	}
 	return mergeHiddenCapabilities(hidden, s.sandboxSwitchesHidden())
 }
 

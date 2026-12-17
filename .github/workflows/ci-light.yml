@@ -62,7 +62,7 @@ permissions:
 
 env:
   # Keep in lock-step with ci.yml and go.mod's toolchain directive.
-  GO_VERSION: "1.26.11"
+  GO_VERSION: "1.26.12"
   VACUUM_VERSION: "0.29.10"
   VACUUM_SHA256_LINUX_AMD64: "84a596d5f88dd42f6f020376e5d2c2a29e6e51cc4b5614828f03dda122457a03"
   SQLC_VERSION: "1.31.1"
@@ -791,16 +791,21 @@ jobs:
         with:
           python-version: '3.12'
       # Sandbox session SDKs (ADR-20261027090013 §8, §12): the OpenAI Agents
-      # SDK backend and the E2B-compatible clients. Each runs only when its
+      # SDK backend, the E2B-compatible clients and the Deep Agents and Mastra
+      # adapters over them. Each runs only when its
       # directory, the Makefile or this workflow changed.
-      - name: sandbox SDKs (Agents SDK backend, E2B shims)
+      - name: sandbox SDKs (Agents SDK backend, E2B shims, framework adapters)
         if: matrix.shard == 1
         run: |
           set -euo pipefail
           ran=0
-          for sdk in agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python; do
+          # dirs:target; an adapter reruns when the shim it wraps changes.
+          for sdk in agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python \
+            'openai-agents-gregale|sandbox-e2b-python:test-openai-agents-gregale' \
+            'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox' \
+            'deepagents-sandbox|sandbox-e2b:test-deepagents-sandbox'; do
             dir="${sdk%%:*}" target="${sdk#*:}"
-            if grep -qE "^(sdk/${dir}/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
+            if grep -qE "^(sdk/(${dir})/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
               echo "::group::make ${target}"
               make "${target}"
               echo "::endgroup::"
