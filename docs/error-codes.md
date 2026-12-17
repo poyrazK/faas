@@ -246,13 +246,13 @@ See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a 
 
 HTTP 409 Conflict · App not purgeable
 
-See [Apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
+See [Manage apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
 
 ### `app_not_restorable`
 
 HTTP 409 Conflict · App not restorable
 
-See [Apps](apps.md#retained-deleted-apps).
+See [Manage apps](apps.md#retained-deleted-apps).
 
 ### `app_protocol_invalid`
 
@@ -262,7 +262,7 @@ HTTP 400 Bad Request · Invalid app_protocol; Invalid app protocol
 
 HTTP 409 Conflict · Slug taken
 
-See [Apps](apps.md).
+See [Manage apps](apps.md).
 
 ### `app_runtime_oom`
 
@@ -3112,7 +3112,7 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 429 Too Many Requests · App task limit reached
 
-See [Apps](apps.md#task-history).
+See [Manage apps](apps.md#task-history).
 
 ### `plan_limit_apps`
 
@@ -5132,7 +5132,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
+See [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
 
 ### `undo_plan_changed`
 
