@@ -1,0 +1,6 @@
+[Service]
+# ADR-20261215080439 §10: outboundd's desktop run worker, which asks the
+# account's Anthropic integration for each hosted computer-use run's next
+# turn. On before apid's FAAS_SANDBOX_DESKTOP_RUNS
+# (group_vars/control_plane/sandbox_presets.yml), production desktops only.
+Environment=FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS={{ (faas_environment == 'production' and (faas_sandbox_desktop | default(false) | bool) and (faas_sandbox_previews | default(false) | bool) and (faas_sandbox_desktop_run_workers | default(false) | bool)) | ternary('1', '0') }}

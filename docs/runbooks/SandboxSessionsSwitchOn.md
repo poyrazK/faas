@@ -240,6 +240,44 @@ Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
 plane. Open desktop sessions run to their idle timeout.
 
+## 7. Desktop runs
+
+Hosted computer-use runs (ADR-20261215080439): a desktop session works
+toward a goal with the account's Anthropic AI gateway integration choosing
+each step. They need section 6 done and the desktop image with help status
+(the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
+the release's own `release.sandbox_desktop_digest`) staged on the agent-run
+nodes. The control-plane play converges apid before agentd, so turn them on
+in two converges:
+
+1. `faas_sandbox_desktop_run_workers: true`
+   (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1` (tool calls and help waits) and
+   outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`
+   (`98-faas-outboundd-desktop-runs.conf`; the model turns). Converge, then
+   check both drop-ins and that agentd and outboundd are active.
+2. `faas_sandbox_desktop_runs: true`. apid gets `FAAS_SANDBOX_DESKTOP_RUNS=1`
+   and serves `POST/GET /v1/sandboxes/{id}/runs`; before that it answers
+   `sandbox_desktop_run_unavailable`.
+
+Verify on the released account, which needs an Anthropic integration:
+
+- On a ready desktop session, `POST /v1/sandboxes/{id}/runs` with `goal`,
+  `integration_id` and `model` returns a run in `queued`. `GET
+  /v1/sandboxes/{id}/runs/{run_id}?wait=30` moves it through `thinking` and
+  `acting` to `succeeded` with a text result. The steps carry actions with
+  screenshot links, and the usage counts calls and tokens.
+- A run whose goal needs a person (a sign-in) reaches `waiting_for_person`
+  and emails the account holder. Connecting to the live view and finishing
+  the step lets it go on.
+- `POST .../runs/{run_id}/cancel` ends a running one in `cancelled`, and a
+  second run on a session with an active one is refused with
+  `sandbox_desktop_run_active`.
+- agentd's `sandbox_desktop_run_actions_total` counts the actions.
+
+Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
+converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
