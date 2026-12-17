@@ -21685,6 +21685,28 @@ type WorkerRecovery struct {
 	Pools         []byte
 }
 
+type WorkflowAgentDraft struct {
+	RunID      pgtype.UUID
+	SessionID  pgtype.UUID
+	Seq        int32
+	Invocation int32
+	Turn       int32
+	FirstSlot  int32
+	Chunks     []string
+}
+
+type WorkflowAgentSession struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	WorkflowName string
+	CreateKey    []byte
+	Fingerprint  []byte
+	CreatedAt    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	Data         []byte
+}
+
 type WorkflowCallbackWebhookBinding struct {
 	ID         pgtype.UUID
 	EndpointID pgtype.UUID

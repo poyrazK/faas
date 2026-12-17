@@ -375,6 +375,10 @@ func TestListPaging(t *testing.T) {
 	if f := store.filter; f.Agent != "triage" || f.State != "queued" || f.TenantID == "" || f.Before == nil || f.Before.ID != runID || f.Limit != 3 {
 		t.Fatalf("filter %+v", f)
 	}
+	rec = serve(newHandler(store).ListRuns, api.PlanPro, http.MethodGet, "/v1/agent-runs?state=awaiting_approval", "", nil)
+	if rec.Code != http.StatusOK || !store.filter.AwaitingApproval || store.filter.State != agentstore.StateRunning {
+		t.Fatalf("approval inbox: %d %+v", rec.Code, store.filter)
+	}
 	for _, target := range []string{"/v1/agent-runs?limit=0", "/v1/agent-runs?limit=101", "/v1/agent-runs?state=paused", "/v1/agent-runs?tenant=x"} {
 		if rec := serve(newHandler(&fakeStore{}).ListRuns, api.PlanPro, http.MethodGet, target, "", nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", target, rec.Code)

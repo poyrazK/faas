@@ -302,6 +302,10 @@ func runCmdInitWithSecrets(tpl, dest string, deploy bool, name, secretsFile stri
 			tpl, strings.Join(templates.ListedNames(), ", ")), initCmdDocsTopic)
 		return 1
 	}
+	if deploy && tpl == "coding-agent" {
+		PrintUsage(stderr, "coding-agent is a functions project. Initialize without --deploy and follow README.md to configure and deploy it.", initCmdDocsTopic)
+		return 1
+	}
 	if deploy && (templates.CategoryFor(tpl) == "operations" || templates.CategoryFor(tpl) == "durable-entities") {
 		PrintUsage(stderr, fmt.Sprintf("%s requires a local SDK bundle; initialize without --deploy, follow README.md, then deploy the prepared source", tpl), initCmdDocsTopic)
 		return 1
@@ -496,7 +500,7 @@ func docsURLForTemplate(name string) string {
 	case "hello-node", "hello-python", "hello-go", "customer-platform":
 		return deployFromSourceDocsURL
 	case "function-node", "function-python", "function-go", "function-node24", "function-python313", "function-rust", "ai-chat",
-		"agent-stateless-node", "agent-infinity-rust":
+		"coding-agent", "agent-stateless-node", "agent-infinity-rust":
 		return functionsDocsURL
 	case "cron-example", "cron-worker", "event-worker", "queue-worker", "slack-bot", "webhook-receiver":
 		return eventDrivenDocsURL
@@ -639,6 +643,12 @@ func nextStepsFor(tpl string) []string {
 	switch tpl {
 	case templates.PrivateNode:
 		return []string{"Review and deploy the internal app with gregale start <dest>."}
+	case "coding-agent":
+		return []string{
+			"cd <dest> && npm ci --ignore-scripts && npm test",
+			"npm run demo   # offline pull request review with simulated services",
+			"Follow README.md to configure sandbox access, GitHub and the model before running a live review.",
+		}
 	case "customer-operation-workflow-export":
 		return []string{
 			"cd <dest> && npm install --ignore-scripts && npm test   # installs @gregale/sdk-node from npm",

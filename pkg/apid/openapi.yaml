@@ -71254,6 +71254,497 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/session-agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [workflows]
+      operationId: discoverWorkflowSessionAgents
+      summary: List production code workflows that support agent sessions.
+      description: Includes declared session agents and those verified on the current deployment.
+      responses:
+        '200':
+          description: Available session workflow names.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [workflows]
+      operationId: listWorkflowAgentSessions
+      summary: Search session history by user message or session ID, newest first.
+      parameters:
+        - { name: q, in: query, schema: { type: string, maxLength: 128 }, description: Literal search of up to 128 UTF-8 bytes. }
+        - { name: after, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: Scoped session summaries and an optional cursor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  next: { type: string, format: uuid }
+                  items: { type: array, items: { $ref: '#/components/schemas/WorkflowAgentSessionSummary' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [workflows]
+      operationId: createWorkflowAgentSession
+      summary: Create a persistent session for a code workflow.
+      description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkflowAgentSessionOptions' }
+      responses:
+        '201':
+          description: The session and its messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowAgentSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [workflows]
+      operationId: getWorkflowAgentSession
+      summary: Read the conversation and cumulative usage.
+      description: Requires agent access and a production app without platform tenants. Requires read scope.
+      responses:
+        '200':
+          description: The session and its messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowAgentSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [workflows]
+      operationId: closeWorkflowAgentSession
+      summary: Close a session after its last run finishes.
+      description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
+      responses:
+        '200':
+          description: The session and its messages.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowAgentSession' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [workflows]
+      operationId: sendWorkflowAgentMessage
+      summary: Admit one message as an independent workflow run.
+      description: Requires agent access and a production app without platform tenants. Requires deploy write scope.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [message], additionalProperties: false, properties: { message: { type: string, minLength: 1, maxLength: 4096, description: Maximum 4096 UTF-8 bytes. } } }
+      responses:
+        '202':
+          description: The accepted or replayed turn. Poll the session to read the completed result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkflowAgentTurn' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [workflows]
+      operationId: publishWorkflowAgentModelText
+      summary: Publish assistant text from the active model step.
+      description: |
+        The session workflow SDK opens one duplex request per model invocation.
+        Requires deploy write access and streaming enabled on this session workflow.
+        Send one JSON header with the driver invocation and step name, followed
+        by newline-delimited JSON strings of visible text, up to 16384 UTF-8 bytes.
+        Response events report ready, alive, saved or cancelled. The session
+        event stream serves the text to subscribers.
+      requestBody:
+        required: true
+        content:
+          application/x-ndjson:
+            schema: { type: string }
+            example: |
+              {"invocation":3,"step":"agent.repair.turn.1"}
+              "Checking the test"
+              " results."
+      responses:
+        '200':
+          description: Model stream accepted.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [workflows]
+      operationId: streamWorkflowAgentEvents
+      summary: Replay and follow session progress and optional assistant text.
+      description: |
+        Requires agent access and read scope for the production app.
+        The cursor is exclusive. Last-Event-ID takes precedence over after.
+        Clear the previous draft on message.started, append message.delta text
+        and replace the draft with message.completed text on success.
+      parameters:
+        - { name: Last-Event-ID, in: header, schema: { type: integer, minimum: 0 } }
+        - { name: after, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        '200':
+          description: Result for the specified session run.
+          content:
+            text/event-stream:
+              schema: { type: string }
+              example: |
+                id: 1
+                event: run.queued
+                data: {"id":1,"type":"run.queued","runId":"e23ac21c-52ef-4a0c-923e-539d02356588","data":{}}
+
+        '204': { description: The terminal event has already been delivered. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: approval, in: path, required: true, description: The wait name after the run ID and colon in approvalId., schema: { type: string } }
+    get:
+      tags: [workflows]
+      operationId: getWorkflowAgentApproval
+      summary: Inspect a pending approval and its input.
+      description: Requires agent access and deploy write scope for the production app.
+      responses:
+        '200':
+          description: Result for the specified session run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approvalId, runId, tool, input]
+                properties:
+                  approvalId: { type: string }
+                  runId: { type: string, format: uuid }
+                  tool: { type: string }
+                  input: {}
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [workflows]
+      operationId: decideWorkflowAgentApproval
+      summary: Approve or reject a pending tool call.
+      description: Requires agent access and deploy write scope for the production app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              additionalProperties: false
+              properties:
+                approved: { type: boolean }
+                reason: { type: string, maxLength: 1024, description: At most 1024 UTF-8 bytes. }
+      responses:
+        '200':
+          description: Result for the specified session run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approvalId, approved]
+                properties:
+                  approvalId: { type: string }
+                  approved: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [workflows]
+      operationId: cancelWorkflowAgentTurn
+      summary: Cancel a workflow belonging to this session.
+      description: Requires agent access and deploy write scope for the production app.
+      responses:
+        '200':
+          description: Result for the specified session run.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/WorkflowAgentTurn' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [workflows]
+      operationId: retryWorkflowAgentTurn
+      summary: Submit the last failed or cancelled message as a separate run.
+      description: Requires agent access and deploy write scope for the production app.
+      parameters:
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        '202':
+          description: The newly admitted or replayed turn.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/WorkflowAgentTurn' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - { name: name, in: path, required: true, schema: { type: string } }
+      - { name: session, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: run, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [workflows]
+      operationId: getWorkflowAgentPatch
+      summary: Read an opt-in workspace patch bounded by the output policy.
+      description: Requires agent access and deploy write scope for the production app.
+      responses:
+        '200':
+          description: Result for the specified session run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [patch, truncated]
+                properties:
+                  patch: { type: string }
+                  truncated: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentRuns
+      summary: List hosted runs for the signed-in account, newest first.
+      description: Requires hosted agent access and read scope. The awaiting_approval filter selects running agents with at least one open tool request. The underlying run state remains running.
+      parameters:
+        - { name: agent, in: query, schema: { type: string } }
+        - { name: tenant, in: query, schema: { type: string, format: uuid } }
+        - { name: state, in: query, schema: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory, awaiting_approval] } }
+        - { name: before, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Runs and the cursor for the next page.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRunList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgentRun
+      summary: Read a hosted run.
+      description: Requires hosted agent access and read scope.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Read a hosted run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRun' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [workflows]
+      operationId: cancelHostedAgentRun
+      summary: Request cancellation. Started runs stop asynchronously.
+      description: Requires hosted agent access and deploy write scope.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Request cancellation. Started runs stop asynchronously.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentRun' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}/outputs:
+    get:
+      tags: [workflows]
+      operationId: getHostedAgentRunOutputs
+      summary: Read the result, file manifest and log tail of a finished run.
+      description: Requires hosted agent access and read scope.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Read the result, file manifest and log tail of a finished run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentOutputs' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}/approvals:
+    get:
+      tags: [workflows]
+      operationId: listHostedAgentRunApprovals
+      summary: Read the tool requests and decisions for a run.
+      description: Requires hosted agent access and read scope.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Read the tool requests and decisions for a run.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentApprovalList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-runs/{id}/approvals/{approval_id}:
+    post:
+      tags: [workflows]
+      operationId: decideHostedAgentRunApproval
+      summary: Decide one open tool request. A closed request returns 409.
+      description: Requires hosted agent access and deploy write scope.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: approval_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HostedAgentDecision' }
+      responses:
+        '200':
+          description: Decide one open tool request. A closed request returns 409.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HostedAgentApproval' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
   /v1/agent-connections:
     get:
       tags: [keys]
@@ -135131,6 +135622,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        agent_session:
+          type: boolean
+          description: Advertise this code workflow in the agent playground.
         run:
           type: string
           description: "Handler name; the entry path is /<run>."
@@ -154289,6 +154783,166 @@ components:
         projects: { type: array, items: { type: string }, description: "Slugs of the projects the agent is limited to; absent when it reaches every project." }
         approvals: { type: array, items: { type: string, enum: [delete, production, credentials, billing] }, description: "Kinds of action the agent must have a person approve, including its organization's floor." }
       example: {id: "3f2c9a7e-1b4d-4c8e-9f0a-6d5e4c3b2a19", kind: hosted_mcp, client_name: Claude, client_site: claude.ai, label: mcp-login, prefix: "fp_live_ab12cd34", scopes: ["apps:read"], created_at: "2026-10-30T11:25:00Z", last_used_at: "2026-10-30T12:05:00Z", expires_at: "2026-11-06T12:05:00Z"}
+
+    HostedAgentRunList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HostedAgentRun' } }
+        next_before: { type: string, format: uuid }
+
+    HostedAgentOutcome:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    WorkflowAgentSessionSummary:
+      type: object
+      required: [id, title, createdAt, state, count]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, description: First 100 characters of the first user message. }
+        createdAt: { type: string, format: date-time }
+        state: { type: string, enum: [ready, running, exhausted, incomplete, closed, expired] }
+        count: { type: integer, minimum: 0 }
+    WorkflowAgentSessionOptions:
+      type: object
+      additionalProperties: false
+      properties:
+        lifetimeSeconds: { type: integer, minimum: 1, maximum: 604800, default: 86400 }
+        budget: { $ref: '#/components/schemas/WorkflowAgentSessionBudget' }
+    WorkflowAgentSessionBudget:
+      type: object
+      additionalProperties: false
+      properties:
+        maxRuns: { type: integer, minimum: 1, maximum: 32, default: 10 }
+        maxTokens: { type: integer, format: int64, minimum: 1, maximum: 1000000000000 }
+        maxToolCalls: { type: integer, minimum: 1, maximum: 1000000 }
+        maxSandboxJobs: { type: integer, minimum: 1, maximum: 1000000 }
+        maxCostUSD: { type: number, exclusiveMinimum: 0 }
+    WorkflowAgentTurn:
+      type: object
+      required: [runId, message, status]
+      properties:
+        runId: { type: string, format: uuid }
+        retryOf: { type: string, format: uuid }
+        message: { type: string }
+        status: { type: string }
+        text: { type: string }
+        stopReason: { type: string }
+    WorkflowAgentSession:
+      type: object
+      required: [id, state, expiresAt, budget, used, turns]
+      properties:
+        id: { type: string, format: uuid }
+        state: { type: string, enum: [ready, running, exhausted, incomplete, closed, expired] }
+        expiresAt: { type: string, format: date-time }
+        budget: { $ref: '#/components/schemas/WorkflowAgentSessionBudget' }
+        snapshotId: { type: string, format: uuid }
+        turns: { type: array, items: { $ref: '#/components/schemas/WorkflowAgentTurn' } }
+        used:
+          type: object
+          required: [tokens, estimatedCostUSD, toolCalls, sandboxJobs]
+          properties:
+            tokens: { type: integer, format: int64 }
+            estimatedCostUSD: { type: number }
+            toolCalls: { type: integer }
+            sandboxJobs: { type: integer }
+    HostedAgentRun:
+      type: object
+      required: [id, agent, agent_id, agent_version, trigger, state, timeout_sec, attempt, queued_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent: { type: string }
+        agent_id: { type: string, format: uuid }
+        agent_version: { type: integer }
+        trigger: { type: string }
+        tenant: { type: string, format: uuid }
+        dedupe_key: { type: string }
+        checkout:
+          type: object
+          required: [repository, commit]
+          properties:
+            repository: { type: string }
+            commit: { type: string }
+            installation_id: { type: integer, format: int64 }
+        github:
+          type: object
+          required: [repository, number]
+          properties:
+            repository: { type: string }
+            number: { type: integer, format: int64 }
+            installation_id: { type: integer, format: int64 }
+        state: { type: string, enum: [queued, starting, running, delivering, succeeded, failed, cancelled, timed_out, out_of_memory] }
+        ram_mb: { type: integer }
+        timeout_sec: { type: integer }
+        attempt: { type: integer }
+        queued_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        running_at: { type: string, format: date-time }
+        cancel_requested_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+
+    HostedAgentApprovalList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/HostedAgentApproval' } }
+
+    HostedAgentApproval:
+      type: object
+      required: [id, run_id, tool, arguments_sha256, arguments_summary, state, created_at, expires_at]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        tool: { type: string }
+        arguments_sha256: { type: string }
+        arguments_summary: { type: string, description: Untrusted text supplied by the agent. }
+        state: { type: string, enum: [pending, approved, denied, expired, closed] }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+
+    HostedAgentDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, deny] }
+        note: { type: string, description: At most 1024 UTF-8 bytes. }
+
+    HostedAgentOutputs:
+      type: object
+      required: [files, log_tail, log_truncated]
+      properties:
+        result: {}
+        log_tail: { type: string }
+        log_truncated: { type: boolean }
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, size, sha256]
+            properties:
+              name: { type: string }
+              size: { type: integer }
+              sha256: { type: string }
+        deliveries:
+          type: array
+          items:
+            type: object
+            required: [type, state, attempts]
+            properties:
+              type: { type: string }
+              state: { type: string }
+              attempts: { type: integer }
+              url: { type: string }
+              truncated: { type: boolean }
+              outcome: { $ref: '#/components/schemas/HostedAgentOutcome' }
+              finished_at: { type: string, format: date-time }
 
     AgentConnectionsResponse:
       description: The agents connected to the account, newest first.

@@ -389,6 +389,11 @@ func (h *Handler) runFilter(r *http.Request, acct state.Account) (agentstore.Run
 	}
 	q := r.URL.Query()
 	f := agentstore.RunFilter{Agent: q.Get("agent"), State: q.Get("state"), Limit: limit}
+	// Waiting for a tool decision is a view of a running agent, not a
+	// lifecycle transition. Other calls on the run may still be executing.
+	if f.State == "awaiting_approval" {
+		f.State, f.AwaitingApproval = agentstore.StateRunning, true
+	}
 	if f.State != "" && !runStates[f.State] {
 		return f, api.ErrValidation("state is not a run state")
 	}

@@ -33,7 +33,7 @@ const (
 	CodeAgentRunNotFound = "agent_run_not_found"
 	CodeAgentRunFinished = "agent_run_finished"
 	// CodeAgentRunApprovalNotFound: the run has no such approval;
-	// CodeAgentRunApprovalClosed: it already has a decision or expired
+	// CodeAgentRunApprovalClosed: the tool request is no longer pending
 	// (ADR-20261027090016 amendment 2).
 	CodeAgentRunApprovalNotFound = "agent_run_approval_not_found"
 	CodeAgentRunApprovalClosed   = "agent_run_approval_closed"
@@ -262,6 +262,7 @@ const (
 	AgentRunApprovalApproved = "approved"
 	AgentRunApprovalDenied   = "denied"
 	AgentRunApprovalExpired  = "expired"
+	AgentRunApprovalClosed   = "closed"
 
 	AgentRunApprovalDecisionApprove = "approve"
 	AgentRunApprovalDecisionDeny    = "deny"
