@@ -270,7 +270,7 @@ HTTP 422 Unprocessable Entity or 503 Service Unavailable · Container out of mem
 
 Your app used more than its RAM limit and was killed
 
-See [Size an app: RAM, CPU and instances](app-sizing.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Size an app: RAM, CPU and instances](app-sizing.md), [Check an app and explain a rollback](debug-status.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_crash`
 
@@ -513,6 +513,18 @@ See [Builds and framework detection](build.md).
 HTTP 503 Service Unavailable · Build SBOM unavailable
 
 See [Builds and framework detection](build.md).
+
+### `build_secret_check_unavailable`
+
+HTTP 503 Service Unavailable · Could not check build secrets
+
+See [Deploys](deploys.md).
+
+### `build_secret_unavailable`
+
+HTTP 409 Conflict · Build secrets unavailable
+
+See [Deploys](deploys.md).
 
 ### `build_timeout`
 

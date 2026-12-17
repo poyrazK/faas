@@ -144,6 +144,7 @@ class DeploymentResponse:
     build_cache_status: DeploymentResponseBuildCacheStatus | Unset = UNSET
     """Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup."""
     build_cache: DeploymentBuildCache | Unset = UNSET
+    """Builder cache lookup result and optional dependency restore details for this build attempt."""
     timings: DeploymentTimings | Unset = UNSET
     """Recorded wall-clock intervals in milliseconds. Intervals can overlap. Unavailable or unfinished intervals
     are omitted."""
