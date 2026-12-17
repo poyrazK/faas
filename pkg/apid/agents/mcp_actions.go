@@ -111,12 +111,11 @@ func (h *Handler) mcpAction(ctx context.Context, g CallbackToken, inv rapInvocat
 // LiveMCPThread rechecks the original thread immediately before dispatch.
 // Renewing a callback cannot revive an old approval after revocation.
 func (h *Handler) LiveMCPThread(ctx context.Context, t agentmcp.Thread) bool {
-	if h.Revocations == nil || h.Inbox == nil || h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, t.Account) ||
-		!h.now().Before(t.ExpiresAt) || t.IssuedAt.IsZero() {
+	if h.Revocations == nil || h.Inbox == nil || !h.now().Before(t.ExpiresAt) || t.IssuedAt.IsZero() {
 		return false
 	}
 	grant := CallbackToken{AccountID: t.Account, EndpointID: t.Endpoint, ThreadID: t.ThreadID, IssuedAt: t.IssuedAt}
-	live, err := h.threadExists(ctx, grant)
+	live, err := h.threadReceives(ctx, grant)
 	if err != nil || !live {
 		return false
 	}

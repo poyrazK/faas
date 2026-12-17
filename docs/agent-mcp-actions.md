@@ -15,7 +15,7 @@ other clients or another copy of a credential remain independent.
 ## Connect the provider
 
 This preview requires the agents and hosted tool invocation capabilities.
-The operator must first apply the [database migration](../migrations/20261215203446000_agent_mcp_actions.sql),
+The operator must first apply the [database migration](../migrations/20261217122100000_agent_mcp_actions.sql),
 configure the account seal domain and enable `FAAS_MCP_PRIVATE_TOOL_INVOCATION=1`
 and `FAAS_AGENT_MCP_OAUTH=1` on apid. Use a personal app with an enabled
 realtime inbox. The OAuth connection and the inbox must belong to that app.

@@ -337,6 +337,7 @@ CREATE TABLE sandbox_sessions (
  credentials jsonb CHECK (credentials IS NULL OR jsonb_typeof(credentials) = 'array'),
  docker boolean NOT NULL DEFAULT false,
  created_by_key_id uuid,
+ created_by_run_token_id uuid,
  network_revision bigint NOT NULL DEFAULT 0,
  network_applied_revision bigint NOT NULL DEFAULT 0,
  network_live_update boolean NOT NULL DEFAULT false,
@@ -579,6 +580,49 @@ CREATE TABLE sandbox_extractions (
  calls integer NOT NULL DEFAULT 0,
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
+);
+-- ADR-20261215080439 §1–§7 (migration 20261216191258100).
+CREATE TABLE sandbox_desktop_runs (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ idempotency_key text NOT NULL,
+ goal text NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ max_steps integer NOT NULL,
+ typed_credentials jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps integer NOT NULL DEFAULT 0,
+ state text NOT NULL DEFAULT 'queued',
+ claimed_at timestamptz,
+ help_reason text,
+ help_asked_at timestamptz,
+ answer text,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ calls integer NOT NULL DEFAULT 0,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ cache_read_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_desktop_run_steps (
+ run_id uuid NOT NULL,
+ n integer NOT NULL,
+ content jsonb NOT NULL,
+ results jsonb,
+ note text NOT NULL DEFAULT '',
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ acted_at timestamptz,
+ PRIMARY KEY (run_id, n)
 );
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
@@ -888,7 +932,7 @@ CREATE TABLE agent_webhook_receipts (
     event_id text NOT NULL CHECK (char_length(event_id) BETWEEN 1 AND 128),
     subscription_id uuid NOT NULL,
     received_at timestamptz NOT NULL,
-    event_body bytea NOT NULL CHECK (octet_length(event_body) BETWEEN 1 AND 2048),
+    event_body bytea NOT NULL CHECK (octet_length(event_body) BETWEEN 1 AND 3072),
     delivered_at timestamptz,
     PRIMARY KEY(webhook_id, event_id)
 );
@@ -960,8 +1004,8 @@ CREATE TABLE agent_handoffs (
     recipient_org text NOT NULL DEFAULT '',
     recipient_account text NOT NULL DEFAULT '',
     recipient_revision bigint NOT NULL DEFAULT 0,
-    request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 1280),
-    result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 1280),
+    request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 2304),
+    result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 2304),
     state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired')),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
@@ -989,12 +1033,12 @@ CREATE TABLE agent_human_inputs (
     issuer_org text NOT NULL,
     issuer_account text NOT NULL,
     issuer_revision bigint NOT NULL,
-    definition bytea NOT NULL CHECK (octet_length(definition) BETWEEN 1 AND 1600),
+    definition bytea NOT NULL CHECK (octet_length(definition) BETWEEN 1 AND 2624),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
     registered boolean NOT NULL DEFAULT false,
     state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','answered','cancelled','expired')),
-    answer bytea CHECK (octet_length(answer) BETWEEN 1 AND 1120),
+    answer bytea CHECK (octet_length(answer) BETWEEN 1 AND 2144),
     answered_by text,
     closed_at timestamptz,
     next_attempt_at timestamptz,
@@ -1196,3 +1240,36 @@ CREATE TABLE agent_memory_calls (
 );
 CREATE INDEX agent_memory_calls_account_idx ON agent_memory_calls(account_id,created_at);
 CREATE INDEX agent_memory_calls_expiry_idx ON agent_memory_calls(created_at);
+
+-- ADR-20261214155209 amendment 1: the running-time billing sweep.
+CREATE TABLE sandbox_session_billing (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ metered_mb_ms bigint NOT NULL DEFAULT 0,
+ shadow_mb_ms bigint NOT NULL DEFAULT 0,
+ billed_mb_ms bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_running_billing_notices (
+ account_id uuid NOT NULL,
+ live_date date NOT NULL,
+ mail_id uuid NOT NULL,
+ sent_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, live_date)
+);
+CREATE TABLE sandbox_running_shadow_usage (
+ account_id uuid NOT NULL,
+ month date NOT NULL,
+ mb_seconds bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, month)
+);
+CREATE TABLE usage_minutes (
+ account_id uuid NOT NULL,
+ instance_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ mb_seconds bigint NOT NULL,
+ meter_kind text NOT NULL DEFAULT 'app',
+ sandbox_id uuid,
+ PRIMARY KEY (instance_id, minute)
+);

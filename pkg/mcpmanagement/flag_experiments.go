@@ -26,7 +26,7 @@ const flagExperimentGuidance = "Report recommendation.action and recommendation.
 
 func registerFlagExperiments(s *mcp.Server, m *management) {
 	register(s, m, "gregale_list_flag_experiments", "List a project environment's flag experiments: flag, rule, control, metric, status and stop reason. Read-only.", m.listFlagExperiments)
-	register(s, m, "gregale_get_flag_experiment_results", "Read one flag experiment's sequential results, guardrails (server error rate, p95 latency) and a recommendation with the CLI commands that carry it out. Read-only; Gregale never ships a variant on its own.", m.getFlagExperimentResults)
+	register(s, m, "gregale_get_flag_experiment_results", "Read one flag experiment's sequential results, guardrails (server error rate, p95 latency), each variant's AI gateway cost and issue events per exposed customer (descriptive, customer-unit experiments) and a recommendation with the CLI commands that carry it out. Read-only; Gregale never ships a variant on its own.", m.getFlagExperimentResults)
 }
 
 func validateFlagExperimentScope(project, environment string) error {

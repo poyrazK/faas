@@ -17,7 +17,7 @@ HTTP at `/mcp`, exposes three tools, a static resource, a resource template and 
 prompt, and reports readiness at `/healthz`. It starts in open mode and rejects
 browser `Origin` headers unless you add the exact origin to `allowed_origins`.
 
-The generated `go.mod` declares `go 1.26.11` and
+The generated `go.mod` declares `go 1.26.12` and
 `github.com/modelcontextprotocol/go-sdk v1.8.0`. It also lists `pgx`, which only
 the Tasks starter uses; `go mod tidy` removes it.
 

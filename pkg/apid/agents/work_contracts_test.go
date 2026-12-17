@@ -48,11 +48,13 @@ func TestAgentWorkContractCorrection(t *testing.T) {
 		t.Fatal("changed preview receipt")
 	}
 	report := queueResult(t, preview, "invalid")
+	f.checkSealed(t, "SELECT result_schema,validation_errors FROM agent_work_contracts WHERE validation_errors IS NOT NULL", "result-schema", "validation-errors")
+	f.checkSealed(t, "SELECT receipt FROM agent_queue_calls WHERE tool_call_id='check'", "queue-receipt")
 	if v := report.ValidationErrors; v == nil || v.Result == "" || !slices.Equal(v.MissingArtifacts, names) || report.RetainUntilUnix != c.RetainUntilUnix {
 		t.Fatal(report)
 	}
 	candidate["result"] = map[string]int{"sales": 5}
-	publicationConflict(t, f, "worker", "validate_work_output", "check", candidate)
+	expectToolCallConflict(t, f, "worker", "validate_work_output", "check", candidate)
 	delete(candidate, "artifact_ids")
 	publishFile(t, f, c.ClaimID, names[0], file)
 	rejected := f.call(t, "worker", "complete_work", "finish", candidate)
@@ -78,6 +80,7 @@ func TestAgentWorkContractCorrection(t *testing.T) {
 	queueResult(t, f.call(t, "worker", "complete_work", "forgot", ref), "invalid")
 	success := f.call(t, "worker", "complete_work", "fixed", candidate)
 	queueResult(t, success, "completed")
+	f.checkSealed(t, "SELECT result_data FROM agent_work_items WHERE result_data IS NOT NULL", "work-result")
 	if f.call(t, "worker", "complete_work", "fixed", candidate) != success {
 		t.Fatal("changed completion receipt")
 	}
@@ -287,7 +290,7 @@ func TestAgentWorkContractAdmissionAndCleanup(t *testing.T) {
 	args := map[string]any{"queue": "jobs", "payload": 0, "required_artifacts": []string{"a"}}
 	job := queueResult(t, f.call(t, "producer", "enqueue", "post", args), "queued")
 	args["required_artifacts"] = []string{"b"}
-	publicationConflict(t, f, "producer", "enqueue", "post", args)
+	expectToolCallConflict(t, f, "producer", "enqueue", "post", args)
 	if err := s.SweepAgentQueueCalls(t.Context(), time.Now().Add(50*time.Hour)); err != nil {
 		t.Fatal(err)
 	}

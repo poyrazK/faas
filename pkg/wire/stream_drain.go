@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,7 +41,7 @@ func (d *StreamDrain) ServerOption() grpc.ServerOption {
 }
 
 func (d *StreamDrain) intercept(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-	ctx, cancel := context.WithCancel(ss.Context())
+	ctx, cancel := context.WithCancel(context.WithValue(ss.Context(), streamWorkKey{}, ss.Context()))
 	defer cancel()
 	go func() {
 		select {
@@ -66,3 +67,30 @@ type drainedStream struct {
 }
 
 func (s *drainedStream) Context() context.Context { return s.ctx }
+
+type streamWorkKey struct{}
+
+// StreamWorkContext returns the context a stream handler should finish work
+// it has already received on: it keeps ctx's values (trace spans, peer) but
+// is cancelled only when the peer goes away or the server stops hard, not
+// when a StreamDrain begins. The drain is there to end the idle wait for the
+// next message; a record already read must still be written and answered,
+// or a client that must not retry loses it. Outside a drained stream it
+// returns ctx.
+func StreamWorkContext(ctx context.Context) context.Context {
+	base, ok := ctx.Value(streamWorkKey{}).(context.Context)
+	if !ok {
+		return ctx
+	}
+	return workContext{values: ctx, life: base}
+}
+
+type workContext struct {
+	values context.Context
+	life   context.Context
+}
+
+func (c workContext) Deadline() (time.Time, bool) { return c.life.Deadline() }
+func (c workContext) Done() <-chan struct{}       { return c.life.Done() }
+func (c workContext) Err() error                  { return c.life.Err() }
+func (c workContext) Value(key any) any           { return c.values.Value(key) }

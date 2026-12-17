@@ -85,6 +85,7 @@ for a small internal HTTP app and a CLI deploy, verify, and edit loop.
 - [Approve or deny an agent's request](agent-approval-requests.md)
 - [Limit how much an AI coding agent can spend](agent-budget.md)
 - [Which agent changes count against its budget](agent-budget-pricing.md)
+- [Keep a runaway agent in check](agent-guardrails.md)
 - [See what your coding agents did](agent-activity.md)
 - [Undo changes made by an AI coding agent](agent-undo.md)
 

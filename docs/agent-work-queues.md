@@ -77,7 +77,8 @@ Use a local JSON Schema Draft 2020-12 schema of at most 1,024 bytes of
 compact escaped JSON. Gregale rejects external references and overly
 complex schemas at submission. A schema requires an explicit `result`.
 JSON `null` counts as a value if the schema permits it. The result itself
-has a separate 1,024-byte limit.
+has a separate 1,024-byte limit. Both preview and completion compare
+numeric values exactly, including integers above 2⁵³.
 
 Only hosts that offer `gregale_publish_work_artifact` accept
 `required_artifacts`. Other queue hosts still accept `result_schema`.
@@ -460,7 +461,9 @@ consumes a worker-pool attempt.
   recovery can redeliver the job under a new claim ID. Delivery is at least
   once. Make external actions idempotent using the stable `message_id`.
 - Use a fresh RAP call ID per operation. For a transport retry, reuse the
-  original call ID and arguments. Mutation receipts are eligible for cleanup
+  original call ID and arguments. Object key order can change on new
+  receipts. Preserve array order. For calls made before the upgrade, use
+  the original JSON encoding. Mutation receipts are eligible for cleanup
   after 48 hours. Repeating a claim never leases a second job under the same
   retained call ID. A stale claim cannot settle a later attempt.
 - The account limit is 128 parked claims and result waits combined, plus

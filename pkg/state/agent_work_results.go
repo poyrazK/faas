@@ -101,8 +101,12 @@ func enqueueAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sq
 			}
 		}
 		if in.ResultSchema != nil || len(in.RequiredArtifacts) > 0 {
+			schema, err := in.payloads.Seal("result-schema", in.ResultSchema, api.AgentWorkSchemaBytes, in.AccountID, job.MessageID)
+			if err != nil {
+				return AgentQueueResult{}, err
+			}
 			err = sqlc.New().InsertAgentWorkContract(ctx, tx, sqlc.InsertAgentWorkContractParams{
-				MessageID: mustPgUUID(job.MessageID), ResultSchema: in.ResultSchema, RequiredArtifacts: in.RequiredArtifacts})
+				MessageID: mustPgUUID(job.MessageID), ResultSchema: schema, RequiredArtifacts: in.RequiredArtifacts})
 			if err != nil {
 				return AgentQueueResult{}, err
 			}
@@ -144,9 +148,13 @@ func finishAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sql
 		return err
 	}
 	q := sqlc.New()
+	result, err := in.payloads.Seal("work-result", in.Result, api.AgentWorkResultBytes, in.AccountID, id)
+	if err != nil {
+		return err
+	}
 	n, err := q.FinishAgentWork(ctx, tx, sqlc.FinishAgentWorkParams{MessageID: mustPgUUID(id),
 		AccountID: mustPgUUID(in.AccountID), AppID: r.AppID, BindingID: r.BindingID, OrgID: r.OrgID,
-		ResultData: in.Result, ArtifactIds: refs})
+		ResultData: result, ArtifactIds: refs})
 	// Preserve plain acks for native producers and pre-migration messages.
 	if err == nil && n == 0 && (in.Result != nil || len(refs) > 0) {
 		return ErrAgentWorkMissing
@@ -228,6 +236,10 @@ func readAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.
 			out.MessageIDs = append(out.MessageIDs, item.MessageID)
 		}
 		if in.Operation == AgentGetWorkResult || in.Operation == AgentGetBatch && item.Position > in.After {
+			item.Result, err = in.payloads.Open(ctx, "work-result", row.ResultData, in.AccountID, item.MessageID)
+			if err != nil {
+				return AgentQueueResult{}, err
+			}
 			out.Items = append(out.Items, item)
 		}
 	}
@@ -246,7 +258,7 @@ func agentWorkItem(row sqlc.AgentWorkRowsRow) AgentWorkItem {
 	// Successful worker outputs survive normal invocation history cleanup.
 	if row.FinishedAt.Valid {
 		t := row.FinishedAt.Time.UTC()
-		item.Status, item.Result, item.FinishedAt = "completed", row.ResultData, &t
+		item.Status, item.FinishedAt = "completed", &t
 		for _, ref := range row.ArtifactIds {
 			item.ArtifactIDs = append(item.ArtifactIDs, ref.String())
 		}

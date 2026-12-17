@@ -480,7 +480,7 @@ func (h *Handler) deliverActionEnd(ctx context.Context, end agentstore.SandboxAc
 			operation = toolSandbox
 			post = h.sandboxEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
 		}
-		err = h.appendToolReply(ctx, grant, operation, post)
+		err = h.appendToolReply(ctx, grant, operation, end.Call.ToolCallID, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return fmt.Errorf("publish browser action: %w", err)
 		}

@@ -136,6 +136,7 @@ func TestHumanInputLifecycle(t *testing.T) {
 	if json.Unmarshal(message.Data, &event) != nil || event.Type != "subscription_event" || event.Call != "ask" || message.Metadata["thread_id"] != "triage" || message.EndpointID != eventEndpoint {
 		t.Fatal(string(message.Data))
 	}
+	f.checkSealed(t, "SELECT definition,answer FROM agent_human_inputs WHERE answer IS NOT NULL", "input-definition", "input-answer")
 	answer := inputReply(t, event.Text, "answered")
 	if string(answer.Answer) != `"staging"` || !answer.Untrusted {
 		t.Fatal(event.Text)

@@ -85,7 +85,7 @@ func (s *Store) AgentArtifact(ctx context.Context, in ArtifactRequest) (Artifact
 		}
 		// Recover an accepted transfer first. An exact retry can only
 		// nudge its existing action, which still checks access at dispatch.
-		if in.SessionID != "" {
+		if in.SessionID != "" || in.Operation == "get" {
 			replay, err := s.artifactReplay(ctx, tx, in)
 			if err != nil || replay {
 				out.Queued = replay

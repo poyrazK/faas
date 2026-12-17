@@ -85,6 +85,8 @@ func TestAgentPoolLifecycle(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
+	f.parkQueue(t, "owner", "parked")
+	expectToolCallConflict(t, f, "owner", "create_worker_pool", "parked", poolArgs(1, 1))
 	args := poolArgs(2, 12)
 	body := f.call(t, "owner", "create_worker_pool", "create", args)
 	p := poolResult(t, body, "active")

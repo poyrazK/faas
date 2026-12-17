@@ -1139,7 +1139,7 @@
           "sort": "desc"
         }
       },
-      "description": "ADR-20261122132055 §2: paused sessions that resumed by cold boot and lost their memory state, by reason: no_capture or restore_failed."
+      "description": "ADR-20261122132055 §2: paused sessions that resumed by cold boot and lost their memory state, by reason: no_capture, restore_failed, or older_volume_accepted (the owner accepted an older named volume version, ADR-20261209094558 amendment 1)."
     },
     {
       "type": "timeseries",
@@ -1411,6 +1411,11 @@
           "expr": "sum(increase(sandbox_desktop_help_requests_total[1h])) by (reason)",
           "legendFormat": "desktop help: {{reason}}",
           "refId": "B"
+        },
+        {
+          "expr": "sum(increase(sandbox_desktop_run_actions_total[1h])) by (result)",
+          "legendFormat": "computer-use run actions: {{result}}",
+          "refId": "C"
         }
       ],
       "fieldConfig": {
@@ -1573,6 +1578,70 @@
         }
       },
       "description": "ADR-20261209094558 §1: sandbox checkpoints by outcome: captured, refused (a final vmmd refusal such as session_env_set) or orphaned (the source ended or the checkpoint timed out)."
+    },
+    {
+      "type": "timeseries",
+      "title": "Sandbox writers waiting on an older volume version",
+      "id": 30,
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 103
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "expr": "max(sandbox_sessions_volume_behind{job=\"agentd\"})",
+          "legendFormat": "paused writers refused",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(increase(sandbox_resume_refusals_total[1h])) by (code)",
+          "legendFormat": "agentd refusals/h {{code}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "max",
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "ADR-20261209094558 amendment 1: paused writers whose resume is refused with sandbox_volume_version_behind (their pause node has been gone for 30 min), and resumes agentd refused at claim time. Runbook FaasSandboxSessionsVolumeBehind."
     }
   ]
 }

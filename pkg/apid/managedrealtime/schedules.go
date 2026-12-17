@@ -200,21 +200,35 @@ func (s *Service) publishDueSchedule(ctx context.Context, store state.ManagedRea
 }
 
 func (s *Service) publishCheckedSchedule(ctx context.Context, store state.ManagedRealtimeScheduleStore, row state.ManagedRealtimeSchedule) (state.ManagedRealtimeChannelMessage, error) {
-	if row.IsAgentSchedule() {
+	allowed := true
+	var err error
+	switch {
+	case row.IsAgentSleep():
+		if s.AuthorizeAgentSleep == nil {
+			return state.ManagedRealtimeChannelMessage{}, errors.New("agent sleep checks unavailable")
+		}
+		var call state.AgentDeferredReply
+		call, err = s.AuthorizeAgentSleep(ctx, row)
+		if errors.Is(err, state.ErrNotFound) {
+			allowed, err = false, nil
+		} else if err == nil {
+			ctx = state.WithAgentDeferredReply(ctx, call)
+		}
+	case row.IsAgentSchedule():
 		if s.CheckAgentSchedule == nil {
 			return state.ManagedRealtimeChannelMessage{}, errors.New("agent schedule checks unavailable")
 		}
-		allowed, err := s.CheckAgentSchedule(ctx, row)
-		if err != nil {
-			return state.ManagedRealtimeChannelMessage{}, err
+		allowed, err = s.CheckAgentSchedule(ctx, row)
+	}
+	if err != nil {
+		return state.ManagedRealtimeChannelMessage{}, err
+	}
+	if !allowed {
+		_, err = store.UpdateManagedRealtimeSchedule(ctx, row.EndpointID, row.Channel, row.ID, row.Version, nil)
+		if err == nil {
+			err = state.ErrManagedRealtimeScheduleSkipped
 		}
-		if !allowed {
-			_, err = store.UpdateManagedRealtimeSchedule(ctx, row.EndpointID, row.Channel, row.ID, row.Version, nil)
-			if err == nil {
-				err = state.ErrManagedRealtimeScheduleSkipped
-			}
-			return state.ManagedRealtimeChannelMessage{}, err
-		}
+		return state.ManagedRealtimeChannelMessage{}, err
 	}
 	return store.PublishManagedRealtimeSchedule(ctx, row)
 }

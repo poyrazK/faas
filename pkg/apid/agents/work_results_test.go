@@ -123,6 +123,11 @@ func TestAgentWorkWait(t *testing.T) {
 	f, _ := newAgentQueueFixture(t)
 	b := submitBatch(t, f, "one", "two")
 	parkResults(t, f, b.BatchID, "first-ready", "any")
+	expectToolCallConflict(t, f, "producer", "queue_status", "first-ready", map[string]any{"queue": "jobs"})
+	expectToolCallConflict(t, f, "producer", "wait_for_results", "first-ready", map[string]any{"queue": "jobs"})
+	expectToolCallConflict(t, f, "producer", "wait_for_results", "first-ready", map[string]any{
+		"queue": "jobs", "batch_id": b.BatchID, "mode": "all", "wait_seconds": 120,
+	})
 	parkResults(t, f, b.BatchID, "all-ready", "all")
 	wakeResults(t, f, 0)
 	q := map[string]string{"queue": "jobs"}
@@ -211,9 +216,19 @@ func TestAgentWorkAtomic(t *testing.T) {
 	in := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: "producer", IssuedAt: f.now,
 		Operation: state.AgentWaitForResults, Queue: "jobs", CallID: "collide", BatchID: b.BatchID}
 	ctx := context.Background()
+	in.Payload = json.RawMessage(`{"private":"must not be stored"}`)
+	if _, err := s.AgentQueue(ctx, in); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatalf("wait routing with private content: %v", err)
+	}
+	in.Payload = nil
 	if _, err := s.AgentQueue(ctx, in); err != nil {
 		t.Fatal(err)
 	}
+	in.Payload = json.RawMessage("null")
+	if _, err := s.AgentQueue(ctx, in); err != nil {
+		t.Fatalf("replay of serialized wait: %v", err)
+	}
+	in.Payload = nil
 	in.Operation = state.AgentCancelBatch
 	if _, err := s.AgentQueue(ctx, in); !errors.Is(err, state.ErrAgentQueueCall) {
 		t.Fatal(err)

@@ -58,6 +58,25 @@ func queueFileCall(t *testing.T, f *eventFixture, thread, op, call string, args 
 	}
 }
 
+func TestArtifactConflictsPreservePendingTransfers(t *testing.T) {
+	f, sb := newArtifactFixture(t)
+	data := []byte("report")
+	args := map[string]string{"session_id": sb.ID, "path": "out/report.bin"}
+	queueFileCall(t, f, "worker", "save_artifact", "save", args)
+	expectToolCallConflict(t, f, "worker", "save_artifact", "save", map[string]string{"session_id": sb.ID, "path": "other.bin"})
+	id := saveFile(t, f, sb, "save", data)
+	args["artifact_id"], args["path"] = id, "copy.bin"
+	queueFileCall(t, f, "worker", "get_artifact", "copy", args)
+	args["path"] = "different.bin"
+	expectToolCallConflict(t, f, "worker", "get_artifact", "copy", args)
+	expectToolCallConflict(t, f, "worker", "get_artifact", "copy", map[string]string{"artifact_id": id})
+	a := nextExec(t, f, sb, api.SandboxExecActionArtifactImport)
+	got := finishExec(t, f, sb, a, api.AgentArtifactReceipt{Bytes: int64(len(data)), SHA256: agentartifacts.Digest(data)})
+	if got["artifact_id"] != id || got["path"] != "copy.bin" {
+		t.Fatal(got)
+	}
+}
+
 func saveFile(t *testing.T, f *eventFixture, sb agentstore.SandboxClaim, call string, b []byte) string {
 	t.Helper()
 	ctx := t.Context()

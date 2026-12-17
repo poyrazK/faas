@@ -45,7 +45,7 @@ func liveAgentWorkClaim(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r 
 		return Invocation{}, err
 	}
 	var receipt AgentQueueResult
-	if err = json.Unmarshal(claim.Receipt, &receipt); err != nil {
+	if err = in.decodeReceipt(ctx, claim, &receipt); err != nil {
 		return Invocation{}, err
 	}
 	inv, _, err := currentAgentLease(ctx, tx, claim, receipt)

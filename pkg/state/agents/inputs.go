@@ -21,6 +21,7 @@ var ErrInputConflict = errors.New("input request is closed or call ID already us
 const inputRetention = api.AgentInputRetentionSeconds * time.Second
 
 type HumanInput struct {
+	definition []byte // exact plaintext for idempotent retries
 	Owner      EventOwner
 	CallID     string
 	IssuedAt   time.Time
@@ -36,13 +37,13 @@ type InputRequest struct {
 	Lifetime   time.Duration
 }
 
-func humanInput(r sqlc.AgentHumanInput, now time.Time) (HumanInput, error) {
+func (s *Store) humanInput(ctx context.Context, r sqlc.AgentHumanInput, now time.Time) (HumanInput, error) {
 	q := HumanInput{
 		Owner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.EndpointID.String(), ThreadID: r.ThreadID,
 			IssuerOrg: r.IssuerOrg, IssuerAccount: r.IssuerAccount, IssuerRevision: r.IssuerRevision},
 		IssuedAt: r.IssuedAt.Time.UTC(), CallID: r.ToolCallID, Registered: r.Registered,
 		Input: api.AgentInput{ID: r.ID.String(), App: r.AppSlug, ThreadID: r.ThreadID, State: r.State, Untrusted: true,
-			CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(), ClosedAt: r.ClosedAt.Time.UTC(), Answer: r.Answer},
+			CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(), ClosedAt: r.ClosedAt.Time.UTC()},
 	}
 	if q.Input.State == "pending" && !now.Before(q.Input.ExpiresAt) {
 		q.Input.State, q.Input.ClosedAt = "expired", q.Input.ExpiresAt
@@ -50,7 +51,16 @@ func humanInput(r sqlc.AgentHumanInput, now time.Time) (HumanInput, error) {
 	if !q.Input.ClosedAt.IsZero() && !q.Input.ClosedAt.After(now.Add(-inputRetention)) {
 		return HumanInput{}, ErrNotFound
 	}
-	err := json.Unmarshal(r.Definition, &q.Input.AgentQuestion)
+	definition, err := s.payloads.Open(ctx, "input-definition", r.Definition, q.Owner.AccountID, q.Owner.EndpointID, q.Owner.ThreadID, q.CallID)
+	if err != nil {
+		return HumanInput{}, err
+	}
+	q.Input.Answer, err = s.payloads.Open(ctx, "input-answer", r.Answer, q.Owner.AccountID, q.Input.ID)
+	if err != nil {
+		return HumanInput{}, err
+	}
+	q.definition = definition
+	err = json.Unmarshal(definition, &q.Input.AgentQuestion)
 	return q, err
 }
 
@@ -71,11 +81,11 @@ func (s *Store) CreateInput(ctx context.Context, in InputRequest, now time.Time)
 		}
 		r, err := s.q.HumanInputByCall(ctx, tx, sqlc.HumanInputByCallParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID, ToolCallID: in.CallID})
 		if err == nil {
-			out, err = humanInput(r, now)
+			out, err = s.humanInput(ctx, r, now)
 			if err != nil {
 				return err
 			}
-			if !out.OwnedBy(o) || !bytes.Equal(r.Definition, in.Definition) || out.Input.ExpiresAt.Sub(out.Input.CreatedAt) != in.Lifetime {
+			if !out.OwnedBy(o) || !bytes.Equal(out.definition, in.Definition) || out.Input.ExpiresAt.Sub(out.Input.CreatedAt) != in.Lifetime {
 				return ErrInputConflict
 			}
 			// An old call ID cannot restore a question after an app transfer.
@@ -91,17 +101,21 @@ func (s *Store) CreateInput(ctx context.Context, in InputRequest, now time.Time)
 		if err := s.inputCapacity(ctx, tx, o.AccountID, now); err != nil {
 			return err
 		}
+		definition, err := s.payloads.Seal("input-definition", in.Definition, 1600, o.AccountID, o.EndpointID, o.ThreadID, in.CallID)
+		if err != nil {
+			return err
+		}
 		r, err = s.q.CreateHumanInput(ctx, tx, sqlc.CreateHumanInputParams{
 			AccountID: eventID(o.AccountID), EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID, CallID: in.CallID,
 			IssuedAt: eventTime(in.IssuedAt), IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, Revision: o.IssuerRevision,
-			Definition: in.Definition, CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime))})
+			Definition: definition, CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime))})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		out, err = humanInput(r, now)
+		out, err = s.humanInput(ctx, r, now)
 		return err
 	})
 	return out, err
@@ -137,13 +151,13 @@ func (s *Store) Input(ctx context.Context, account, id string, now time.Time) (H
 	if err != nil {
 		return HumanInput{}, err
 	}
-	return humanInput(row, now)
+	return s.humanInput(ctx, row, now)
 }
 
-func inputRows(rows []sqlc.AgentHumanInput, now time.Time) ([]HumanInput, error) {
+func (s *Store) inputRows(ctx context.Context, rows []sqlc.AgentHumanInput, now time.Time) ([]HumanInput, error) {
 	out := make([]HumanInput, 0, len(rows))
 	for _, row := range rows {
-		q, err := humanInput(row, now)
+		q, err := s.humanInput(ctx, row, now)
 		if err != nil {
 			return nil, err
 		}
@@ -157,7 +171,7 @@ func (s *Store) PendingInputs(ctx context.Context, account string, now time.Time
 	if err != nil {
 		return nil, err
 	}
-	return inputRows(rows, now)
+	return s.inputRows(ctx, rows, now)
 }
 
 // AnswerInput requires the authenticated human actor. A concurrent cancel
@@ -166,8 +180,12 @@ func (s *Store) AnswerInput(ctx context.Context, account, id, actor string, answ
 	if actor == "" || len(answer) == 0 {
 		return HumanInput{}, ErrInputConflict
 	}
+	sealed, err := s.payloads.Seal("input-answer", answer, 1120, account, id)
+	if err != nil {
+		return HumanInput{}, err
+	}
 	return s.closeInput(ctx, sqlc.CloseHumanInputParams{AccountID: eventID(account), ID: eventID(id), FinalState: "answered",
-		Answer: answer, AnsweredBy: pgtype.Text{String: actor, Valid: true}}, now)
+		Answer: sealed, AnsweredBy: pgtype.Text{String: actor, Valid: true}}, now)
 }
 
 func (s *Store) CancelInput(ctx context.Context, o EventOwner, id string, now time.Time) (HumanInput, error) {
@@ -193,7 +211,7 @@ func (s *Store) closeInput(ctx context.Context, args sqlc.CloseHumanInputParams,
 	if err != nil {
 		return HumanInput{}, err
 	}
-	return humanInput(r, now)
+	return s.humanInput(ctx, r, now)
 }
 
 func (s *Store) ClaimInputs(ctx context.Context, now time.Time, limit int32) ([]HumanInput, error) {
@@ -205,7 +223,7 @@ func (s *Store) ClaimInputs(ctx context.Context, now time.Time, limit int32) ([]
 	if err != nil {
 		return nil, err
 	}
-	return inputRows(rows, now)
+	return s.inputRows(ctx, rows, now)
 }
 
 func (s *Store) MarkInputDelivered(ctx context.Context, id string) error {

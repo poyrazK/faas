@@ -28,6 +28,22 @@ func TestAgentToolsetRelease(t *testing.T) {
 	if err := json.Unmarshal(data, &groups); err != nil {
 		t.Fatal(err)
 	}
+	data, err = os.ReadFile("../../../scripts/agent-tools/required.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var required map[string][]string
+	if err := json.Unmarshal(data, &required); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile("../../../scripts/agent-tools/types.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
 	f, _, _ := newSandboxFixture(t)
 	h := f.h
 	files, err := storage.NewLocalStorageBackend(t.TempDir())
@@ -119,9 +135,23 @@ func TestAgentToolsetRelease(t *testing.T) {
 			if tool.Description == "" || tool.InputSchema.Type != "object" || tool.InputSchema.Properties == nil {
 				t.Errorf("incomplete schema for %s", tool.Name)
 			}
+			want, ok := required[tool.Name]
+			slices.Sort(want)
+			slices.Sort(tool.InputSchema.Required)
+			if !ok || !slices.Equal(want, tool.InputSchema.Required) {
+				t.Errorf("%s requires %v, expected %v", tool.Name, tool.InputSchema.Required, want)
+			}
 			for _, p := range tool.InputSchema.Required {
 				if _, ok := tool.InputSchema.Properties[p]; !ok {
 					t.Errorf("%s requires undeclared field %s", tool.Name, p)
+				}
+			}
+			for field := range fields[tool.Name] {
+				if field == "required_artifacts" && slices.Contains(off, "publications") {
+					continue
+				}
+				if _, present := tool.InputSchema.Properties[field]; !present {
+					t.Errorf("%s omitted %s with disabled groups %v", tool.Name, field, off)
 				}
 			}
 			switch tool.Name {

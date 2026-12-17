@@ -363,7 +363,7 @@ func (h *Handler) deliverRunEnd(ctx context.Context, end agentstore.RunCallbackE
 			inv.CallID = &end.Callback.ProviderCallID
 		}
 		post := runEndPost(grant, inv, end)
-		err = h.appendToolReply(ctx, grant, toolRun, post)
+		err = h.appendToolReply(ctx, grant, toolRun, end.Callback.ToolCallID, post)
 		// A conflict is another message under the call's ID: the call is
 		// already answered.
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
@@ -375,8 +375,9 @@ func (h *Handler) deliverRunEnd(ctx context.Context, end agentstore.RunCallbackE
 
 // threadReceives reports whether a run's end may still reach its thread.
 func (h *Handler) threadReceives(ctx context.Context, grant CallbackToken) (bool, error) {
-	if h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, grant.AccountID) {
-		return false, nil
+	enabled, err := h.checkAgentsEnabled(ctx, grant.AccountID)
+	if err != nil || !enabled {
+		return false, err
 	}
 	return h.threadExists(ctx, grant)
 }

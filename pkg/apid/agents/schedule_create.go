@@ -161,7 +161,11 @@ func (h *Handler) CheckAgentSchedule(ctx context.Context, row state.ManagedRealt
 		return false, nil
 	}
 	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
-	if err != nil || revoked && !g.IssuedAt.After(revokedAt) || !h.AgentsEnabled(ctx, g.AccountID) {
+	if err != nil || revoked && !g.IssuedAt.After(revokedAt) {
+		return false, err
+	}
+	enabled, err := h.checkAgentsEnabled(ctx, g.AccountID)
+	if err != nil || !enabled {
 		return false, err
 	}
 	ep, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, g.EndpointID)

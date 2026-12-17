@@ -188,8 +188,7 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 	}
 	// Reserve room for both escaped bodies and the status envelope before
 	// committing any side effect, including calls with a long RAP call_id.
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("handoff tool IDs exceed the 512-byte encoding budget or contain a NUL")
 	}
 	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, grant.EndpointID, grant.ThreadID)
@@ -210,6 +209,7 @@ func (h *Handler) handoffTool(ctx context.Context, grant CallbackToken, inv rapI
 	if err != nil {
 		return api.ErrCapacity("could not encode handoff")
 	}
+	ctx = privateInbox(ctx, grant)
 	// An idle Infinity thread otherwise revokes its callbacks after the
 	// initial inspection, before the recipient can choose to accept.
 	watching := inv.Operation == toolHandoff || inv.Operation == toolAcceptHandoff ||

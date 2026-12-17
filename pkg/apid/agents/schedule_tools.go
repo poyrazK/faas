@@ -58,8 +58,7 @@ func (h *Handler) scheduleTool(ctx context.Context, g CallbackToken, inv rapInvo
 	if history == nil {
 		return h.answerTool(ctx, g, inv, "Agent schedules are unavailable here.")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid schedule tool call IDs")
 	}
 	switch inv.Operation {

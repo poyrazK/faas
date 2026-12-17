@@ -590,7 +590,7 @@ def _fingerprint(plan: ProjectPlan) -> str:
 
 def project_build_files(plan: ProjectPlan) -> dict[str, str]:
     return {
-        item.path: "module gregale-function\n\ngo 1.26.11\n"
+        item.path: "module gregale-function\n\ngo 1.26.12\n"
         if item.purpose == "go_module"
         else json.dumps(
             {"function": {"runtime": plan.runtime, "handler": plan.handler}}, ensure_ascii=False, separators=(",", ":")
@@ -925,7 +925,7 @@ async def _inspect(directory: str | os.PathLike[str], opts: ProjectInspectionOpt
             and not await r.regular(posixpath.join(app_dir.relative_to(root).as_posix(), "go.mod"))
         ):
             generated_data[posixpath.join(source, "go.mod").removeprefix("./")] = (
-                "module gregale-function\n\ngo 1.26.11\n",
+                "module gregale-function\n\ngo 1.26.12\n",
                 "go_module",
             )
         for path in sorted(generated_data):

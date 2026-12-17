@@ -50,6 +50,10 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
          AND w.queue_binding_id=sqlc.arg(binding_id)::uuid
          AND (sqlc.arg(hosted)::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         -- A hosted agent never takes a payload larger than one inbox
+         -- result, so it must not let one hold back the messages behind it.
+         -- The bound is loose; the claim makes the exact check.
+         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
          AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
              WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
@@ -61,6 +65,7 @@ SELECT c.id, c.work_policy_name, c.work_key_digest, c.work_fairness_digest, c.wo
          AND w.queue_binding_id IS NULL AND w.queue_name=sqlc.arg(queue_name)::text
          AND (sqlc.arg(hosted)::bool OR NOT EXISTS
              (SELECT 1 FROM agent_work_contracts k WHERE k.message_id=w.id))
+         AND (NOT sqlc.arg(hosted)::bool OR octet_length(w.payload::text)<=sqlc.arg(hosted_payload_text_bytes)::integer)
      ORDER BY w.due_at, w.created_at, w.id LIMIT sqlc.arg(candidate_limit)::integer)
 ) c
 ORDER BY c.due_at, c.created_at, c.id LIMIT sqlc.arg(candidate_limit)::integer;
@@ -573,7 +578,7 @@ DELETE FROM agent_worker_pools WHERE id IN (
 -- ADR-20261215085200. Apply producer authority before the cursor and LIMIT.
 -- name: AgentFailedWork :many
 SELECT w.message_id,w.position_index,i.state,i.attempts,i.replay_generation,i.completed_at,
- coalesce(convert_from(c.receipt,'UTF8')::jsonb->>'batch_id','')::text AS batch_id,
+ (CASE WHEN convert_from(c.routing,'UTF8')::jsonb ? 'batch' THEN c.id::text ELSE '' END)::text AS batch_id,
  agent_work_failure_reason(left(i.last_error,1024),i.outcome_code,i.state)::text AS reason,
  CASE WHEN i.replay_generation>=sqlc.arg(max_replays)::bigint THEN 'replay_limit'
       WHEN i.deadline_at<=statement_timestamp() OR i.start_deadline_at<=statement_timestamp() THEN 'deadline_expired'
@@ -630,3 +635,171 @@ FROM production_invocation_work p
 SELECT d.* FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
  WHERE d.source='invocation' AND d.source_id=$1 AND d.account_id=$2 AND d.app_id=$3
  AND d.replayed_at IS NULL FOR UPDATE OF d SKIP LOCKED;
+
+-- Check all receipts before dispatch, even when the new tool isn't a queue
+-- tool. Batch enqueue and pool writes have normalized operation names.
+-- name: AgentWaitOwner :one
+SELECT operation FROM agent_queue_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
+UNION ALL
+SELECT operation FROM agent_result_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
+UNION ALL
+SELECT 'worker_pool'::text FROM agent_worker_pool_calls c
+ WHERE c.endpoint_id=sqlc.arg(endpoint_id) AND c.thread_id=sqlc.arg(thread_id)
+ AND c.tool_call_id=sqlc.arg(tool_call_id)
+UNION ALL
+SELECT substr(d.operation,9)::text AS operation FROM agent_inbox_calls d
+ WHERE d.endpoint_id=sqlc.arg(endpoint_id) AND d.reply_key=sqlc.arg(reply_key)
+LIMIT 1;
+
+-- name: SaveAgentInboxPayload :one
+INSERT INTO agent_inbox_payloads(id,account_id,app_id,endpoint_id,body)
+SELECT sqlc.arg(id)::uuid,e.account_id,e.app_id,e.id,sqlc.arg(body)::bytea
+FROM managed_realtime_endpoints e
+WHERE e.id=sqlc.arg(endpoint_id)::uuid AND e.account_id=sqlc.arg(account_id)::uuid AND e.app_id=sqlc.arg(app_id)::uuid
+RETURNING id;
+
+-- name: ReadAgentInboxPayload :one
+SELECT p.body FROM agent_inbox_payloads p JOIN managed_realtime_endpoints e
+ ON e.id=p.endpoint_id AND e.app_id=p.app_id AND e.account_id=p.account_id
+WHERE p.id=$1 AND p.account_id=$2 AND p.app_id=$3 AND p.endpoint_id=$4
+ AND p.created_at > statement_timestamp() - interval '48 hours';
+
+-- name: SweepAgentInboxPayloads :exec
+DELETE FROM agent_inbox_payloads WHERE id IN (
+ SELECT id FROM agent_inbox_payloads WHERE created_at <= statement_timestamp() - interval '48 hours'
+ ORDER BY created_at LIMIT 2048 FOR UPDATE SKIP LOCKED);
+
+-- A callback and the first admission of a wait serialize on the actual
+-- realtime idempotency key. Read ownership in a separate statement so its
+-- READ COMMITTED snapshot includes the previous lock holder's commit.
+-- name: LockAgentInboxReply :exec
+SELECT pg_advisory_xact_lock(hashtextextended('agent-inbox:' || sqlc.arg(endpoint_id)::uuid::text || ':' || sqlc.arg(reply_key)::text,0));
+
+-- name: AgentInboxReplyExists :one
+SELECT EXISTS(SELECT 1 FROM managed_realtime_channel_messages m
+ WHERE m.endpoint_id=$1 AND m.channel=$2 AND (m.target_message_id=$3
+ OR (m.metadata->>'thread_id'=sqlc.arg(lane)::text
+ AND m.metadata->>'message_id'=sqlc.arg(message_id)::text)));
+
+-- Ordinary IDs have an indexed exact lookup. The digest form of a long
+-- or non-identifier call ID also needs to check aliases on the same thread.
+-- name: AgentInboxQueueOwners :many
+SELECT w.id,w.operation,w.tool_call_id FROM agent_queue_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean)
+UNION ALL
+SELECT w.id,w.operation,w.tool_call_id FROM agent_result_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean)
+UNION ALL
+SELECT w.pool_id,'worker_pool'::text,w.tool_call_id FROM agent_worker_pool_calls w
+ WHERE w.endpoint_id=sqlc.arg(endpoint_id) AND w.thread_id=sqlc.arg(thread_id)
+ AND (w.tool_call_id=sqlc.arg(suffix) OR sqlc.arg(digest)::boolean);
+
+-- Record delivery in the same transaction as the inbox append. Only the
+-- owner selected under the reply lock can finish the delivery. The pool id
+-- alone is not unique across calls, so include its entire receipt key.
+-- name: AnswerAgentQueueDelivery :one
+WITH claims AS (
+ UPDATE agent_queue_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=sqlc.arg(owner_id)::uuid AND operation=sqlc.arg(operation)::text
+ AND answered_at IS NULL RETURNING id
+), results AS (
+ UPDATE agent_result_calls SET answered_at=clock_timestamp(),next_attempt_at=NULL
+ WHERE id=sqlc.arg(owner_id)::uuid AND operation=sqlc.arg(operation)::text
+ AND answered_at IS NULL RETURNING id
+), pools AS (
+ UPDATE agent_worker_pool_calls SET answered_at=clock_timestamp()
+ WHERE sqlc.arg(operation)::text='worker_pool' AND pool_id=sqlc.arg(owner_id)::uuid
+ AND endpoint_id=sqlc.arg(endpoint_id)::uuid AND thread_id=sqlc.arg(thread_id)::text
+ AND tool_call_id=sqlc.arg(tool_call_id)::text AND answered_at IS NULL RETURNING pool_id
+)
+SELECT EXISTS(SELECT id FROM claims UNION ALL SELECT id FROM results UNION ALL SELECT pool_id FROM pools) AS answered;
+
+-- Before publishing the receipt, make its subscription visible in the
+-- same transaction. Re-running this for a previous answer also repairs
+-- registrations interrupted on a host that used a second transaction.
+-- name: RegisterAgentInboxReceipt :exec
+WITH receipt AS (
+ SELECT * FROM agent_inbox_calls WHERE endpoint_id=sqlc.arg(endpoint_id)::uuid
+ AND reply_key=sqlc.arg(reply_key)::text AND answered_at IS NOT NULL
+), inputs AS (
+ UPDATE agent_human_inputs i SET registered=true,
+ next_attempt_at=CASE WHEN i.state='expired' THEN i.closed_at ELSE i.next_attempt_at END
+ FROM receipt c WHERE c.operation='gregale_ask_human' AND i.endpoint_id=c.endpoint_id
+ AND i.thread_id=sqlc.arg(thread_id)::text AND i.tool_call_id=c.tool_call_id
+ AND i.account_id=c.account_id AND i.issuer_org=c.issuer_org AND i.issuer_account=c.issuer_account
+ AND i.issuer_revision=c.issuer_revision AND i.issued_at=c.issued_at
+ AND i.state IN ('pending','expired') AND NOT i.registered
+)
+UPDATE agent_resource_locks l SET registered=true FROM receipt c
+ WHERE c.operation='gregale_acquire_lock' AND l.endpoint_id=c.endpoint_id
+ AND l.thread_id=sqlc.arg(thread_id)::text AND l.tool_call_id=c.tool_call_id
+ AND l.account_id=c.account_id AND l.issuer_org=c.issuer_org AND l.issuer_account=c.issuer_account
+ AND l.issuer_revision=c.issuer_revision AND l.issued_at=c.issued_at AND NOT l.registered;
+
+-- name: AgentInboxCall :one
+SELECT * FROM agent_inbox_calls WHERE endpoint_id=$1 AND reply_key=$2;
+
+-- name: InsertAgentInboxCall :exec
+INSERT INTO agent_inbox_calls(endpoint_id,reply_key,account_id,operation,tool_call_id,request_digest,
+ issued_at,issuer_org,issuer_account,issuer_revision)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+
+-- Hold no connection during external work. Compare the exact deadline on
+-- release so a late handler cannot release a later attempt's lease.
+-- name: ClaimAgentInboxDispatch :one
+UPDATE agent_inbox_calls SET dispatch_until=clock_timestamp()+sqlc.arg(lease_seconds)::int * interval '1 second'
+ WHERE endpoint_id=sqlc.arg(endpoint_id) AND reply_key=sqlc.arg(reply_key) AND answered_at IS NULL
+ AND (dispatch_until IS NULL OR dispatch_until<=clock_timestamp())
+ RETURNING dispatch_until;
+
+-- name: ReleaseAgentInboxDispatch :exec
+UPDATE agent_inbox_calls SET dispatch_until=NULL
+ WHERE endpoint_id=$1 AND reply_key=$2 AND dispatch_until=$3;
+
+-- A publication and its terminal receipt commit together. Acknowledging a
+-- transport retry must still work after the realtime history has been pruned.
+-- name: AnswerAgentInboxCall :exec
+UPDATE agent_inbox_calls SET answered_at=clock_timestamp(),dispatch_until=NULL
+ WHERE endpoint_id=$1 AND reply_key=$2 AND answered_at IS NULL;
+
+-- Keep authority for as long as a delivery worker can still see a callback.
+-- Protect a freshly delivered result through its 48-hour resolution window.
+-- name: SweepAgentInboxCalls :exec
+DELETE FROM agent_inbox_calls WHERE (endpoint_id,reply_key) IN (
+ SELECT c.endpoint_id,c.reply_key FROM agent_inbox_calls c
+ WHERE c.created_at < statement_timestamp() - interval '32 days'
+ AND c.issued_at < statement_timestamp() - interval '32 days'
+ AND (c.dispatch_until IS NULL OR c.dispatch_until<=statement_timestamp())
+ AND (c.answered_at IS NULL OR c.answered_at < statement_timestamp() - interval '48 hours')
+ AND NOT EXISTS (SELECT 1 FROM agent_inbox_pending_callbacks p
+   WHERE p.endpoint_id=c.endpoint_id AND p.tool_call_id=c.tool_call_id
+   AND p.thread_id=replace(split_part(c.reply_key,':',2),'~',':'))
+ AND NOT EXISTS (SELECT 1 FROM agent_github_subscriptions g
+   WHERE g.endpoint_id=c.endpoint_id AND g.tool_call_id=c.tool_call_id
+   AND g.thread_id=replace(split_part(c.reply_key,':',2),'~',':') AND g.expires_at > statement_timestamp())
+ ORDER BY c.created_at LIMIT 2048 FOR UPDATE OF c SKIP LOCKED);
+
+-- Older replicas didn't reserve IDs before dispatch. Legacy one-shot sleeps
+-- have only wire metadata and a deterministic schedule ID, not a call link.
+-- name: AgentPendingReplies :many
+SELECT p.tool_call_id,p.operation,''::text AS schedule_id,NULL::timestamptz AS subscription_issued_at
+ FROM agent_inbox_pending_callbacks p
+ WHERE p.endpoint_id=sqlc.arg(endpoint_id)::uuid AND p.thread_id=sqlc.arg(lane)::text
+ AND (p.tool_call_id=sqlc.arg(suffix)::text OR sqlc.arg(digest)::boolean)
+UNION ALL
+SELECT g.tool_call_id,'gregale_github_subscribe'::text,''::text,g.issued_at
+ FROM agent_github_subscriptions g
+ WHERE g.endpoint_id=sqlc.arg(endpoint_id)::uuid AND g.thread_id=sqlc.arg(lane)::text
+ AND (g.tool_call_id=sqlc.arg(suffix)::text OR sqlc.arg(digest)::boolean)
+ AND g.expires_at>statement_timestamp()
+UNION ALL
+SELECT ''::text,'gregale_sleep'::text,s.schedule_id,NULL::timestamptz FROM managed_realtime_schedules s
+ WHERE s.endpoint_id=sqlc.arg(endpoint_id)::uuid AND s.channel=sqlc.arg(channel)::text
+ AND s.status IN ('pending','paused') AND s.schedule_id LIKE 'agent-sleep-%'
+ AND s.metadata->>'thread_id'=sqlc.arg(lane)::text AND s.metadata->>'message_id'=sqlc.arg(message_id)::text;

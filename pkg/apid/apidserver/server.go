@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/onebox-faas/faas/pkg/apid/agentguard"
 	"io/fs"
 	"os"
 
@@ -307,6 +308,10 @@ type server struct {
 	// managedPostgresAwakeClaimer claims awake notices mailed through the
 	// platform mailer (account_digest_mail.go); nil without managed Postgres.
 	managedPostgresAwakeClaimer managedpostgres.AwakeNoticeMailClaimer
+	// managedPostgresNoticeLinker links cap, restore slot and plan excess
+	// notices mailed through the platform mailer
+	// (managed_postgres_notice_mail.go); nil without managed Postgres.
+	managedPostgresNoticeLinker managedpostgres.NoticeMailLinker
 	postgresExports             *postgresexport.Service
 	postgresBackupSchedules     *postgresexport.BackupSchedules
 	postgresBackupVerifications *postgresexport.BackupVerifications
@@ -352,6 +357,15 @@ type server struct {
 	// sandboxKeys closes the sessions of dead or over-budget keys and
 	// charges agent budgets (ADR-20261209153953); nil without a sandbox store.
 	sandboxKeys sandboxKeyGuardStore
+	// sandboxBilling reads sandbox running-time billing for usage pages and
+	// records billing notices (ADR-20261214155209 amendment 1); nil without
+	// a sandbox store.
+	sandboxBilling sandboxBillingStore
+	// sandboxNoticeAt is when the sandbox billing notice pass last ran.
+	sandboxNoticeAt atomic.Int64
+	// agentGuard holds agent connections' runaway guardrails
+	// (ADR-20261213183141); nil when the store keeps none.
+	agentGuard *agentguard.Guard
 	// realtimeRollout is who sees the realtime preview until an operator
 	// writes the realtime_preview platform flag (ADR-20261019102657).
 	realtimeRollout               managedrealtime.PreviewGate
@@ -1932,6 +1946,9 @@ func newServerWithDeps(
 	// ADR-20261112080601: record how to reverse each agent write.
 	s.agentUndo = s.agentUndoEngine()
 	s.wireAgentUndo(s.agentUndo)
+	// ADR-20261213183141: cap an agent connection's writes and pause one
+	// that keeps failing.
+	s.wireAgentGuard()
 	s.authMw.HostingAutomationEnabled = func() bool { return (hostingHost{s}).HostingEnabled() && (hostingHost{s}).HostingAutomationEnabled() }
 	s.hosting.Host = hostingHost{s}
 	s.hosting.OIDCVerifier = oidc.NewVerifier(s.log)
@@ -1968,9 +1985,13 @@ func newServerWithDeps(
 	s.productControl.RefreshHeldInvoicePayment = s.statementInvoices.RefreshProductHeldInvoicePayment
 	s.productControl.InvoiceExport = s.statementInvoices.GetProductStatementExport
 	s.productControl.DocumentInvoice = s.statementInvoices.ProductStatementInvoice
+	s.productControl.ExportCreditNote = s.statementInvoices.ExportProductCreditNote
+	s.productControl.CreditNoteExport = s.statementInvoices.GetProductCreditNoteExport
+	s.productControl.DocumentCreditNote = s.statementInvoices.ProductCreditNote
 	s.productControl.BillingDetails = s.statementInvoices.PaddleBillingDetails
 	s.productControl.PutBillingDetails = s.statementInvoices.PutPaddleBillingDetails
 	s.productControl.PlanPricingEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlPlanPricing, false) }
+	s.productControl.UsagePricingEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlUsagePricing, false) }
 	s.productControl.SignupEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlSignup, false) }
 	s.productControl.SignupCustomer = s.statementInvoices.SignupCustomer
 	s.productControl.PaymentMethod = s.statementInvoices.StripePaymentMethod
@@ -3187,6 +3208,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/apps/{slug}/consumer-signups", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.consumerSignup.List))))
 	// ADR-20261126082046: a sold MCP server's seller stats.
 	mux.HandleFunc("GET /v1/apps/{slug}/mcp-stats", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getMCPSellerStats))))
+	// ADR-20261209184217: a sold MCP server's status from real calls.
+	mux.HandleFunc("GET /v1/apps/{slug}/mcp-status", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getMCPServerStatus))))
+	// ADR-20261209184217 §5: Gregale emails a server's consumers.
+	mux.HandleFunc("GET /v1/apps/{slug}/consumer-email", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.consumerSignup.GetConsumerEmail)))
+	mux.HandleFunc("PUT /v1/apps/{slug}/consumer-email", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.consumerSignup.PutConsumerEmail))))
 	// MCP listing (ADR-20261126175800): the seller publishes a public page.
 	mcpListing := mcplisting.Owner{Host: consumerSignupHost{s: s}, Log: s.log} // ADR-20261126175800
 	mux.HandleFunc("GET /v1/apps/{slug}/mcp-listing", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(mcpListing.Get))))
@@ -4157,6 +4183,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}/recording/player", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).RecordingPlayer)))))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/recording", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteRecording)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).OpenLive)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateRun)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRuns)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRun)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/{run_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelRun)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListActions)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionResult)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/screenshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionScreenshot)))))
@@ -4234,6 +4264,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-tools/inputs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
 	mux.HandleFunc("GET /v1/apps/{slug}/agent-artifacts/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.downloadAgentArtifact))))
 	mux.HandleFunc("POST /v1/agent-tools/inputs/{id}/answer", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
+	mux.HandleFunc("POST /v1/agent-tools/inbox/resolve", s.agentCallbackCallerRoute(func(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+		if s.agentAPI == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.agentAPI.ResolveInboxPayload(w, r, caller)
+	}))
 	mux.HandleFunc("POST /v1/agent-tools/webhooks/{id}/signing-key", s.agentCallbackCallerRoute(s.agentWebhookKey))
 	mux.Handle("POST /v1/agent-tools/webhooks/{id}", middleware.AuthLimit(middleware.AuthLimitConfig{
 		Log:           s.log,
@@ -5447,6 +5484,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-connections/self/budget", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfBudget(agentConnections))))
 	mux.HandleFunc("GET /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Budget(agentConnections)))))
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetBudget(agentConnections)))))
+	// ADR-20261213183141 §5: an agent connection's runaway guardrails.
+	mux.HandleFunc("GET /v1/agent-connections/self/limits", s.authLimited(s.requireScope(api.ScopesReadSurface...)(agentconnections.SelfLimits(agentConnections))))
+	mux.HandleFunc("GET /v1/agent-connections/{id}/limits", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(agentconnections.Limits(agentConnections)))))
+	mux.HandleFunc("PUT /v1/agent-connections/{id}/limits", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetLimits(agentConnections)))))
 	// ADR-20261211105719: a keyless CI connection trusts one GitHub Actions
 	// workflow and branch instead of holding a stored key.
 	mux.HandleFunc("PUT /v1/agent-connections/{id}/github-actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(agentconnections.SetGitHubActions(agentConnections)))))
@@ -7014,6 +7055,11 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/credentials/state", s.consumerCreds.PageState)
 	mux.HandleFunc("PUT /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PagePut)
 	mux.HandleFunc("DELETE /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PageDelete)
+	// Unsubscribe from a server's consumer email (ADR-20261209184217 §5): the
+	// link's signed token is the credential. Outside the monetization gate,
+	// so a link keeps working whatever the feature's state.
+	mux.HandleFunc("GET /v1/consumer-email/{slug}/unsubscribe", s.consumerSignup.UnsubscribePage)
+	mux.HandleFunc("POST /v1/consumer-email/{slug}/unsubscribe", s.consumerSignup.Unsubscribe)
 	// A published MCP listing (ADR-20261126175800): no credential.
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/listing", s.consumerSignup.Listing)
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/listing/page", s.consumerSignup.ListingPage)

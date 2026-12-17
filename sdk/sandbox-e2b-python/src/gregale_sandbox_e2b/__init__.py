@@ -4,7 +4,7 @@ Written from E2B's public documentation; it copies no E2B code and is not
 affiliated with E2B. Not published until sandbox sessions launch.
 """
 
-from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncWatchHandle
+from .aio import AsyncCommandHandle, AsyncCommands, AsyncFilesystem, AsyncPty, AsyncSandbox, AsyncSandboxPaginator, AsyncVolume, AsyncWatchHandle
 from .api import DEFAULT_API_BASE, ApiError
 from .code import Context, Execution, ExecutionError, Logs, OutputMessage, Result
 from .commands import CommandHandle, Commands, ProcessInfo, Pty, PtySize
@@ -21,6 +21,7 @@ from .errors import (
     SandboxNotFoundException,
     TimeoutException,
     UnsupportedException,
+    VolumeVersionBehindException,
 )
 from .filesystem import (
     OUTSIDE_MAX_BYTES,
@@ -34,6 +35,7 @@ from .filesystem import (
     WriteEntry,
     WriteInfo,
 )
+from .volume import Volume
 from .sandbox import BrowserEndpoint, CheckpointInfo, Sandbox, SandboxInfo, SandboxMetrics, SandboxPaginator, SandboxQuery, SandboxState, SnapshotInfo, VolumeAttach
 
 __all__ = [
@@ -49,6 +51,7 @@ __all__ = [
     "AsyncPty",
     "AsyncSandbox",
     "AsyncSandboxPaginator",
+    "AsyncVolume",
     "AsyncWatchHandle",
     "AuthenticationException",
     "BrowserEndpoint",
@@ -87,9 +90,11 @@ __all__ = [
     "SandboxState",
     "SnapshotInfo",
     "CheckpointInfo",
+    "Volume",
     "VolumeAttach",
     "TimeoutException",
     "UnsupportedException",
+    "VolumeVersionBehindException",
     "WriteEntry",
     "WriteInfo",
 ]

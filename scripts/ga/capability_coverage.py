@@ -51,6 +51,10 @@ RULES = [
     (r"image-run|interactive-run", "Image runs"),
     (r"wake-page", "Browser wake page"),
     (r"session-affinity", "Session affinity"),
+    # Batch C beta guides: broader keywords would file these under sign-in,
+    # SDKs and source deploys.
+    (r"^account-release-webhooks$|^webhook-receiver-verification$", "Outbound webhooks"),
+    (r"^deploy-scans$", "Deploy-time vulnerability scan"),
     (r"^/v1/apps/protection$|protection[-_]baseline|app[-_]protection|^production-protection$", "Production protection by default"),
     (r"synthetic", "Synthetic checks"),
     (r"app-cost|cost-trend|costs-overview", "Per-app costs"),
@@ -214,7 +218,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -245,7 +249,7 @@ RULES = [
     # The binding connection guide says "verify", which the auth rule below claims.
     (r"^service-bindings-verify-connection$", "Service bindings"),
     (r"signup|login|logout|mfa|password|session|cli-auth|email-verif|verify|whoami|account|oauth-links|link$|unlink|^claim$", "Signup, login"),
-    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
+    (r"feature-flag|customer-flags|^flags|flags-|/flags|platformflags|capflags|platform-flags|feature-flags|^flag[-_](kills|request[-_]attributes|cohorts)$|^analytics-(events|property-keys)$|^insights$|/insights|^analytics-cohort|/cohorts|insight-cohort|saved-insights|savedinsightnotify|^edge[-_]flags$|^flag-customers$|^flag[-_]notifications?$|flag-notifications|flagnotify|^flag[-_]notification[-_]settings$|^flag-(experiments|experiment-units|experiment-latency|conversion-daily|event-usage|event-names)$", "Customer feature flags"),
     # --- developer tools
     (r"mcp-management|mcpmanagement|docsindex|mcp[-_]?openapi|agent-connections|agentconnections|agent-policy|mcp-serve|oauth-authorization|oauth-protected|/oauth/(authorize|consent|register|revoke|token)|well-known/oauth|jwks", "Gregale management MCP server"),
     (r"security\.txt|security/|pgp|docs-links|customer-pages|docs-content|^/docs|subprocessor-md|^docs$|security-advisories|^/(terms|privacy|acceptable-use)$|^legal$|legal[-_]pages|^legal-acceptances$", "Docs site and trust pages"),
@@ -431,6 +435,8 @@ PRIORITY_RULES = [
     # Runtime guides: sizing and health checks have their own inventory rows.
     (r"^app-sizing$", "Resource sizing"),
     (r"^health-checks$", "Health probes"),
+    # Gregale's own status page guide.
+    (r"^platform-status$", "Public status page"),
     (r"^ai-(content-policy|request-replay)$", "AI gateway"),
     # Release guides: the database rollback is a rollback, and the release diff
     # guide is the deploy diff; the generic words otherwise land on Postgres
@@ -444,6 +450,9 @@ PRIORITY_RULES = [
     # Issues is beta, so they have their own inventory row.
     (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
+    # ADR-20261031193635: environment branches are beta while environments
+    # stay preview, so they have their own inventory row.
+    (r"environment-branch|/environments/\{[^}]*\}/branch|environments branch|^environment branch", "Environment branches: a lazy copy"),
     # Edge rule task guides; without this, rate-limits reads as infra and
     # rule-testing as tooling, and the others match no rule.
     (r"^edge-(ip-rules|maintenance|request-validation|rate-limits|rule-testing)$", "Edge rules (incl"),

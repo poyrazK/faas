@@ -819,6 +819,21 @@ const (
 // (Gregale-Agent-Reason, ADR-20261110182236), in characters.
 const MaxAgentReasonChars = 280
 
+// Failure breaker for agent connections (ADR-20261213183141 §4):
+// AgentFailureBreakerThreshold failed writes in a row (status 400–599 but
+// 429) pause a connection's writes for AgentFailureBreakerCooldown. A
+// success resets the count, and so does AgentFailureBreakerWindow without a
+// failure. Its person hears at most once per
+// AgentFailureBreakerNotifyCooldown. AgentLimitsCacheTTL is how long an
+// apid instance trusts what it read of a connection's settings and pause.
+const (
+	AgentFailureBreakerThreshold      = 25
+	AgentFailureBreakerWindow         = 5 * time.Minute
+	AgentFailureBreakerCooldown       = 10 * time.Minute
+	AgentFailureBreakerNotifyCooldown = time.Hour
+	AgentLimitsCacheTTL               = 10 * time.Second
+)
+
 // Agent activity (ADR-20261107220000): an agent key's write requests are
 // kept AgentActivityRetention; a page holds DefaultAgentActivityPage rows
 // unless ?limit asks for up to MaxAgentActivityPage.
@@ -1021,7 +1036,7 @@ const (
 	ProductControlMaxFeatures                  = 32
 	ProductControlAccessMaxRoles               = 32
 	ProductControlAccessRoleMaxBytes           = 32
-	ProductControlAccessMaxPermissions         = 6
+	ProductControlAccessMaxPermissions         = 7
 	ProductControlTeamMaxMembers               = 500
 	ProductControlTeamMaxInvitations           = 500
 	ProductControlTeamMaxAuthRoles             = 64
@@ -1147,6 +1162,31 @@ const (
 	// ProductControlMaxMonthlyFeeMillicents bounds a plan's monthly fee
 	// (ADR-20261021154511): 100,000 in the catalog currency's major unit.
 	ProductControlMaxMonthlyFeeMillicents int64 = 10000000000
+	// ProductControlMaxUnitsPerStart bounds the max_units one start of a
+	// usage-priced feature declares, ProductControlMaxMonthlyUnits a grant's
+	// monthly_units and ProductControlMaxUsagePriceMillicents its
+	// usage_price_millicents (ADR-20261216100339). One feature's month of
+	// units is at most 1e16 millicents, so a statement of every feature
+	// (ProductControlMaxFeatures) with starts and fee stays below 4e17,
+	// well inside int64 and Postgres bigint.
+	ProductControlMaxUnitsPerStart        int64 = 1000000000
+	ProductControlMaxMonthlyUnits         int64 = 1000000000
+	ProductControlMaxUsagePriceMillicents int64 = 10000000
+	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
+	// per-run price and its units together, and so a run credit.
+	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// Customer API keys (ADR-20261216185411): live keys per workspace, name
+	// bytes, lifetime in days (default and maximum), the keys a list shows
+	// and how often a key's last use is recorded.
+	ProductControlMaxKeysPerWorkspace    = 20
+	ProductControlKeyNameMaxBytes        = 64
+	ProductControlKeyDefaultDays         = 90
+	ProductControlKeyMaxDays             = 365
+	ProductControlKeyListMax             = 100
+	ProductControlKeyLastUsedEverySecond = 60
+	ProductControlKeyBodyMaxBytes        = 4 << 10
+	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
+	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
 	// can extend one from its start (ADR-20261021195901).
 	ProductControlMaxTrialDays = 90
@@ -2303,7 +2343,58 @@ const (
 	MCPToolScanFindingsMax         = 100
 	MCPToolScanExcerptMaxRunes     = 120
 	MCPToolScanDescriptionMaxBytes = 4096
+	// Server status (ADR-20261209184217): apid keeps an app's hourly call
+	// status for APIStatusRetentionDays on every plan, flushing its
+	// in-memory sums every APIStatusFlushInterval and holding at most
+	// APIStatusMaxPendingRows app-hours between flushes. A day with fewer
+	// than APIStatusMinDailyCalls counted calls shows "not enough calls".
+	// A status read spans at most APIStatusRetentionDays days, by default
+	// APIStatusDefaultDays.
+	APIStatusRetentionDays = 90
+	APIStatusDefaultDays   = 7
+	// The public listing block (§3) shows MCPListingStatusWindowDays of
+	// availability and latency and a MCPListingStatusStripDays daily strip.
+	MCPListingStatusWindowDays = 30
+	MCPListingStatusStripDays  = 90
+	APIStatusMinDailyCalls     = 20
+	APIStatusFlushInterval     = time.Minute
+	APIStatusMaxPendingRows    = 50_000
+	// Consumer email (§5): Gregale sends at most ConsumerEmailsPerAppPerDay
+	// emails a UTC day for one app, at most one a day to each consumer. An
+	// unsubscribe link stays valid for ConsumerEmailUnsubscribeTTL. A
+	// breaking-change notice names at most ConsumerEmailNoticeMaxTools
+	// tools in at most ConsumerEmailNoticeToolsMaxBytes of JSON (the
+	// column's CHECK allows 16 KiB); the email links the full changelog.
+	ConsumerEmailsPerAppPerDay       = 1000
+	ConsumerEmailUnsubscribeTTL      = 365 * 24 * time.Hour
+	ConsumerEmailNoticeMaxTools      = 50
+	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
+
+// Call outcomes a consumer usage event reports for the app's status
+// (ADR-20261209184217 §1).
+const (
+	// APICallOutcomeOK: the guest answered below 500, or the gateway served
+	// it without the guest (a cached or redirected response).
+	APICallOutcomeOK = "ok"
+	// APICallOutcomeAppError: the guest answered with a 5xx.
+	APICallOutcomeAppError = "app_error"
+	// APICallOutcomePlatformError: a 5xx the guest never began to answer
+	// (failed wake, capacity, queue timeout, unreachable target).
+	APICallOutcomePlatformError = "platform_error"
+	// APICallOutcomeRefused: a refusal the gateway authored (authentication,
+	// plan and route caps, edge rules, the app's own budget or capacity).
+	APICallOutcomeRefused = "refused"
+)
+
+// ValidAPICallOutcome reports whether outcome is one of the call outcomes.
+func ValidAPICallOutcome(outcome string) bool {
+	switch outcome {
+	case APICallOutcomeOK, APICallOutcomeAppError, APICallOutcomePlatformError, APICallOutcomeRefused:
+		return true
+	}
+	return false
+}
 
 // Consumer and platform tenant controls (ADR-1314, ADR-1315, ADR-1322,
 // ADR-1324).
@@ -2352,6 +2443,9 @@ const (
 	// such a trial ends, and again at the final reminder (amendment 1).
 	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
 	ProductControlTrialFinalReminder = 24 * time.Hour
+	// Customer API key expiry reminders (ADR-20261216185411).
+	ProductControlKeyFirstReminder = 7 * 24 * time.Hour
+	ProductControlKeyFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -3796,6 +3890,19 @@ const (
 	// before a guardrail can breach, and that control needs before its p95
 	// latency is fixed as the latency threshold.
 	FlagExperimentGuardrailMinRequests = 1000
+	// FlagExperimentSpendFoldLag is how long the reconciler waits before it
+	// folds a minute of AI gateway use and issue events into experiment
+	// units, so late settlements and attributions land
+	// (ADR-20261215190241 §2).
+	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
+	// AI use each arm needs before the AI cost guardrail can breach
+	// (ADR-20261215190241 §5).
+	FlagExperimentAICostGuardrailMinCustomers = 50
+	// FlagExperimentAICostMaxIncreaseMin and Max bound the AI cost
+	// guardrail's tolerance, a relative increase of the mean (5% to 1000%).
+	FlagExperimentAICostMaxIncreaseMin = 0.05
+	FlagExperimentAICostMaxIncreaseMax = 10.0
 )
 
 // Progressive rollout controls are structural bounds, not plan allowances.
@@ -7111,11 +7218,10 @@ type Limits struct {
 	// (ADR-120 / issue #975 item #5) one app may own. The cap
 	// defends against a customer pinning one consumer key per
 	// customer-of-customer and inflating the gateway-side
-	// (app_id, prefix) hot-path lookup. Per-plan: Free 0, Hobby 100, Pro 100, Scale 1000. Free is 0 because the
-	// abuse-floor tier cannot host multi-tenant consumer surfaces (the
-	// apid CreateConsumerKey handler returns 402 CodeConsumerKeysNotAllowed
-	// before the store is touched). Free switch to 0 mirrors the
-	// CronLimitPerApp/OrgMembersMax 0/0 posture. Same 100-per-app floor
+	// (app_id, prefix) hot-path lookup. Per-plan: Free 10, Hobby 100, Pro 100, Scale 1000. Free's
+	// 10 is for registering flag customers (ADR-20261210122852 am. 3);
+	// the API products on top of consumers stay closed on Free
+	// (APIProductsAllowed). Same 100-per-app floor
 	// across the lower three tiers because the cardinality
 	// budget per app is a tenant-stability concern, not a
 	// tier-upgrade lever — the per-account cap scales with
@@ -7127,12 +7233,29 @@ type Limits struct {
 	// one account may own in total across all its apps.
 	// Independent of ConsumerKeysPerApp so a customer with N
 	// apps under one account can split the per-account cap.
-	// Per-plan: Free 0, Hobby 250, Pro 2500, Scale 25000. Free is 0 — same
-	// abuse-floor gating as ConsumerKeysPerApp; the per-account ceiling is
-	// reached before the per-app ceiling on a typical multi-app Free
-	// customer, but Free is gated off entirely so neither trips.
+	// Per-plan: Free 10, Hobby 250, Pro 2500, Scale 25000. The per-account
+	// ceiling is reached before the per-app ceiling on a typical multi-app
+	// customer. Free's 10/10 covers registering the customers flag
+	// rules target (ADR-20261210122852 am. 3).
 	// Same per-app floor + 25× scale ceiling.
 	ConsumerKeysPerAccount int
+	// APIProductsAllowed says whether the plan includes the API
+	// products built on consumers and platform tenants: monetization
+	// (plans, rate cards, usage, statements, billing runs), API
+	// sandboxes and partners, tenant credentials and policies,
+	// consumer signup and controls, customer auth events and product
+	// onboarding. False on Free, which still gets the flag-customer
+	// basics (consumer and key CRUD, tenant create/list/get/status/
+	// link, the consumer_auth_mode and platform_tenant_required
+	// settings) within its consumer key quota (ADR-20261210122852
+	// am. 3). Those refusals keep CodeConsumerKeysNotAllowed.
+	APIProductsAllowed bool
+	// APIConsumersPerAccount caps the api_consumers rows (revoked ones
+	// included) an account without API products may ever create; 0 means
+	// no cap. Consumers are never hard-deleted, so on Free this is a
+	// lifetime cap, like the tenant cap (ADR-20261210122852 am. 3).
+	// Free 50; Hobby, Pro and Scale are not capped.
+	APIConsumersPerAccount int
 
 	// OpenAPIDocsPerDeployment caps how many captured OpenAPI
 	// docs (ADR-122 / issue #975 item #1) one deployment may own.
@@ -8002,7 +8125,7 @@ var planLimits = map[Plan]Limits{
 		Plan:                      PlanFree,
 		DeployedApps:              1,
 		PreviewApps:               1,
-		EnvironmentBranches:       1,
+		EnvironmentBranches:       0, // beta on paid plans only (ADR-20261031193635 amendment 2026-12-15)
 		OutboundRequestsPerDayMax: 100_000,
 		OutboundRatePerSecondMax:  10, OutboundBurstMax: 20, OutboundMaxInFlightMax: 10, OutboundRequestTimeoutMSMax: 30_000, OutboundMaxRetriesMax: MaxOutboundRetries, OutboundResponseCacheTTLSecondsMax: MaxOutboundResponseCacheTTLSeconds, OutboundRetryBudgetPerMinuteMax: 60, OutboundAIAccountRatePerSecondMax: 20, OutboundAIPromptsMax: 0,
 		DeveloperLeaseMaxHours: 24, // `gregale dev --ttl` ceiling
@@ -8209,9 +8332,14 @@ var planLimits = map[Plan]Limits{
 		// customer can't pin one consumer key per customer-of-
 		// customer indefinitely. PR-A ships the limits; PR-B
 		// wires the writer.
-		// Free is gated to 0 consumer keys — mirrors CronLimitPerApp/OrgMembersMax 0/0 posture.
-		ConsumerKeysPerApp:     0,
-		ConsumerKeysPerAccount: 0,
+		// Free gets 10/10 so a flags customer can register the
+		// customers its rules target (ADR-20261210122852 am. 3). The
+		// rest of the API-products surface stays closed on Free
+		// through APIProductsAllowed.
+		ConsumerKeysPerApp:     10,
+		ConsumerKeysPerAccount: 10,
+		APIProductsAllowed:     false,
+		APIConsumersPerAccount: 50,
 		// Open API docs (ADR-122 / issue #975 item #1). Free is
 		// gated to 0 — the apid GET / PATCH handlers return 402
 		// CodePlanOpenAPIDocsNotAllowed. The microVM still
@@ -8667,6 +8795,7 @@ var planLimits = map[Plan]Limits{
 		// big-leap on this primitive).
 		ConsumerKeysPerApp:     100,
 		ConsumerKeysPerAccount: 250,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Hobby
 		// is the entry paid tier — 1 doc per deployment (the
 		// schema's natural shape), 100 docs per account, 128
@@ -9115,6 +9244,7 @@ var planLimits = map[Plan]Limits{
 		// keys each fits comfortably with headroom.
 		ConsumerKeysPerApp:     100,
 		ConsumerKeysPerAccount: 2500,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Pro keeps
 		// the 1/deployment shape; 1000 per account (10× Hobby to
 		// match the consumer_keys 2500-vs-250 ratio).
@@ -9554,6 +9684,7 @@ var planLimits = map[Plan]Limits{
 		// cardinality, so the upgrade ladder is one number.
 		ConsumerKeysPerApp:     1000,
 		ConsumerKeysPerAccount: 25000,
+		APIProductsAllowed:     true,
 		// Open API docs (ADR-122 / issue #975 item #1). Scale keeps
 		// the 1/deployment shape; 10000 per account (10× Pro, same
 		// 10× ratio as Hobby→Pro). The byte cap stays at 128 KiB —
@@ -12871,6 +13002,26 @@ var (
 	// AgentRunVCPUMax caps a run's vCPUs (ADR-20261027090014 §3).
 	AgentRunVCPUMax = [4]int{0, 1, 2, 2}
 
+	// Runaway guardrails for agent connections (ADR-20261213183141). A
+	// person may set a connection's own value up to the ceiling.
+	//
+	// AgentConnectionSandboxesDefault caps the open sandbox sessions one
+	// connection created (§1); its ceiling is the account's own capacity,
+	// AgentConnectionSandboxesMax. Free has no sandboxes.
+	AgentConnectionSandboxesDefault = [4]int{0, 4, 15, 60}
+	AgentConnectionSandboxesMax     = [4]int{0, 22, 105, 1020}
+
+	// KeylessRunSandboxesDefault caps the open sessions one keyless CI run
+	// created across its attempts and tokens (§2); its ceiling is the
+	// connection's sandbox cap.
+	KeylessRunSandboxesDefault = [4]int{0, 2, 5, 20}
+
+	// AgentConnectionWritesPerMinuteDefault is a connection's write rate
+	// (§3): a token bucket that holds and refills this many writes a minute.
+	// AgentConnectionWritesPerMinuteMax is the ceiling a person may set.
+	AgentConnectionWritesPerMinuteDefault = [4]int{20, 60, 120, 300}
+	AgentConnectionWritesPerMinuteMax     = [4]int{60, 300, 600, 1200}
+
 	// Sandbox sessions (ADR-20261027090013 §7). Free is 0 everywhere (D9):
 	// a plan whose SandboxMaxLifetimeSec is 0 creates no session. A
 	// session's RAM follows AgentRunRAMMBMax, and sessions count against
@@ -13109,6 +13260,26 @@ var (
 	// person is in the interactive view, until they leave or the request is
 	// this old, so a request nobody answered never holds a session.
 	SandboxDesktopHelpHoldSec = 1800
+	// Hosted computer-use runs on a desktop (ADR-20261215080439 §9). A run's
+	// goal is at most SandboxDesktopRunGoalMaxChars; it takes max_steps model
+	// turns, SandboxDesktopRunDefaultSteps unless asked, at most
+	// SandboxDesktopRunMaxSteps. A session takes SandboxDesktopRunsPerSessionMax
+	// runs in its life, one at a time. Each model call asks for at most
+	// SandboxDesktopRunMaxOutputTokens and has SandboxDesktopRunCallTimeoutSec.
+	// A wait member pauses at most SandboxDesktopRunWaitMaxSec; a run waiting
+	// for a person checks the guest every SandboxDesktopRunHelpPollSec. A
+	// step's note in the trace is cut to SandboxDesktopRunNoteMaxChars, and a
+	// text answer to SandboxDesktopRunAnswerMaxBytes.
+	SandboxDesktopRunGoalMaxChars    = 8_000
+	SandboxDesktopRunDefaultSteps    = 40
+	SandboxDesktopRunMaxSteps        = 100
+	SandboxDesktopRunsPerSessionMax  = 20
+	SandboxDesktopRunMaxOutputTokens = 16_000
+	SandboxDesktopRunCallTimeoutSec  = 180
+	SandboxDesktopRunWaitMaxSec      = 30
+	SandboxDesktopRunHelpPollSec     = 15
+	SandboxDesktopRunNoteMaxChars    = 2_000
+	SandboxDesktopRunAnswerMaxBytes  = 64 << 10
 	// SandboxTypedCredentialValueMaxBytes bounds a typed credential's value
 	// (amendment 27 §2): 1 to this many bytes of printable ASCII, since a
 	// password can be shorter than a brokered value's floor. A TOTP seed
@@ -13596,6 +13767,20 @@ const (
 	// proposed; open questions 2 and 3). vmmd's usage record applies it to
 	// billable_mb_ms; nothing bills that yet (rollout step 2).
 	AgentRunUsageFloorMB = 256
+	// AgentUsedRAMConversion is k (ADR-20261027090011): plan GB-hours billed
+	// per measured GB-hour of billable private memory. 1 for sandbox sessions
+	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
+	// overage, break-even is about 0.4. Agent runs share it when they bill.
+	AgentUsedRAMConversion = 1
+	// SandboxRunningBillingNoticeDays is how far ahead of the live date the
+	// sandbox billing notice is mailed at least (ADR-20261214155209
+	// amendment 1 rollout); with fewer days left it is not sent.
+	// SandboxRunningBillingNoticeRecentDays is the look-back that picks the
+	// accounts mailed: those with sandbox use in it.
+	// SandboxRunningBillingNoticeBatch bounds the emails one sweep sends.
+	SandboxRunningBillingNoticeDays       = 14
+	SandboxRunningBillingNoticeRecentDays = 30
+	SandboxRunningBillingNoticeBatch      = 50
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
@@ -15823,8 +16008,8 @@ func (p Plan) CorsPresetMaxNameLength() int {
 // per-app cap on consumer_keys rows. The cap defends against a
 // customer pinning one consumer key per customer-of-customer
 // and inflating the gateway-side (app_id, prefix) hot-path
-// lookup. Per-plan: Free 0, Hobby 100, Pro 100, Scale 1000. Free is gated off
-// entirely (CodeConsumerKeysNotAllowed).
+// lookup. Per-plan: Free 10, Hobby 100, Pro 100, Scale 1000 (Free
+// since ADR-20261210122852 am. 3).
 // Same 100-per-app floor across the lower three tiers — the
 // cardinality budget per app is a tenant-stability concern,
 // not a tier-upgrade lever. Unknown plans fail closed (return
@@ -15838,11 +16023,26 @@ func (p Plan) ConsumerKeysPerApp() int {
 	return l.ConsumerKeysPerApp
 }
 
+// APIProductsAllowed reports whether the plan includes the API
+// products built on consumers and platform tenants (see
+// Limits.APIProductsAllowed). Unknown plans fail closed.
+func (p Plan) APIProductsAllowed() bool {
+	l, ok := LimitsFor(p)
+	return ok && l.APIProductsAllowed
+}
+
+// APIConsumersPerAccount returns the lifetime cap on an account's
+// api_consumers rows (see Limits.APIConsumersPerAccount); 0 means no cap.
+func (p Plan) APIConsumersPerAccount() int {
+	l, _ := LimitsFor(p)
+	return l.APIConsumersPerAccount
+}
+
 // ConsumerKeysPerAccount (ADR-120 / issue #975 item #5) returns
 // the per-account cap on consumer_keys rows across all of the
 // account's apps. Independent of ConsumerKeysPerApp so a
 // customer with N apps under one account can split the
-// per-account budget. Per-plan: Free 0, Hobby 250, Pro 2500,
+// per-account budget. Per-plan: Free 10, Hobby 250, Pro 2500,
 // Scale 25000. Same fail-closed contract as ConsumerKeysPerApp.
 func (p Plan) ConsumerKeysPerAccount() int {
 	l, ok := LimitsFor(p)
@@ -18144,6 +18344,27 @@ const (
 	IssueIngestUnavailableRetryAfter = 5 * time.Second
 	// IssueHTTPBatchMaxCount bounds the weight of one gateway aggregation.
 	IssueHTTPBatchMaxCount int64 = 1_000_000_000
+)
+
+// Runtime failure log evidence (ADR-20261215205834 decision 4): the last lines
+// an instance wrote before it failed, read from the log archive on a second
+// pass and redacted like an SDK message.
+const (
+	IssueRuntimeLogLinesMax     = 20
+	IssueRuntimeLogLineMaxBytes = 1024
+	// IssueRuntimeLogLinesMaxBytes bounds the stored JSON array (the
+	// issue_runtime_log_evidence CHECK).
+	IssueRuntimeLogLinesMaxBytes = 64 << 10
+	// IssueRuntimeLogLookback is how far before the failure lines are kept.
+	IssueRuntimeLogLookback = 5 * time.Minute
+	// IssueRuntimeLogFirstAttempt waits one archive flush (5 min) plus slack
+	// so the instance's final lines, spilled at teardown, are shipped.
+	IssueRuntimeLogFirstAttempt = 6 * time.Minute
+	// IssueRuntimeLogRetryInterval spaces later attempts.
+	IssueRuntimeLogRetryInterval = 3 * time.Minute
+	// IssueRuntimeLogDeadline is when an occurrence stops waiting and
+	// records that no lines were archived.
+	IssueRuntimeLogDeadline = 15 * time.Minute
 )
 
 // Offline grouping evaluation and reviewed partition snapshots (ADR-1744).

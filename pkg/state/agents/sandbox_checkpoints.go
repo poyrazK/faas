@@ -228,6 +228,9 @@ type SandboxCheckpointStart struct {
 	// CreatedByKeyID is the API key starting the sessions, recorded on each
 	// (ADR-20261209153953 §1); empty for a sign-in.
 	CreatedByKeyID string
+	// Caps bounds the connection's and keyless run's open sessions
+	// (ADR-20261213183141).
+	Caps CreatorCaps
 }
 
 // StartSandboxCheckpoint queues a's sessions, each restoring the
@@ -268,7 +271,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		return nil, ErrCheckpointNotReady
 	}
 	if err := s.checkForkLimits(ctx, tx, SandboxForkAdmission{AccountID: a.AccountID, Count: a.Count, Kind: a.Kind,
-		QueuedMax: a.QueuedMax, PersistentMax: a.PersistentMax}); err != nil {
+		QueuedMax: a.QueuedMax, PersistentMax: a.PersistentMax, CreatedByKeyID: a.CreatedByKeyID, Caps: a.Caps}); err != nil {
 		return nil, err
 	}
 	vols, err := s.q.CountSandboxCheckpointVolumes(ctx, tx, k.ID)
@@ -284,7 +287,7 @@ func (s *Store) insertFromCheckpoint(ctx context.Context, tx pgx.Tx, a SandboxCh
 		id, err := s.q.InsertSandboxFromCheckpoint(ctx, tx, sqlc.InsertSandboxFromCheckpointParams{Kind: a.Kind,
 			IdleTimeoutSec: idle, ExpiresAt: pgtype.Timestamptz{Time: a.ExpiresAt, Valid: true}, Labels: labels,
 			CheckpointID: k.ID, CaptureID: k.CaptureID, SourceID: k.SourceSessionID, AccountID: a.AccountID,
-			CreatedByKeyID: optText(a.CreatedByKeyID)})
+			CreatedByKeyID: optText(a.CreatedByKeyID), CreatedByRunTokenID: optText(a.Caps.RunTokenID)})
 		if err != nil {
 			return nil, fmt.Errorf("insert session from checkpoint: %w", err)
 		}

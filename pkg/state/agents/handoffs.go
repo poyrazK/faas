@@ -48,7 +48,7 @@ type HandoffOffer struct {
 
 func handoffRow(r sqlc.AgentHandoff) Handoff {
 	h := Handoff{
-		ID: r.ID.String(), State: r.State, Request: r.RequestBody, Result: r.ResultBody,
+		ID: r.ID.String(), State: r.State,
 		CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(),
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
 	}
@@ -62,6 +62,20 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		h.Recipient.IssuedAt = h.CreatedAt
 	}
 	return h
+}
+
+func (s *Store) openHandoff(ctx context.Context, r sqlc.AgentHandoff, h Handoff) (Handoff, error) {
+	o := h.Sender
+	request, err := s.payloads.Open(ctx, "handoff-request", r.RequestBody, o.AccountID, o.EndpointID, o.ThreadID, o.CallID)
+	if err != nil {
+		return Handoff{}, err
+	}
+	result, err := s.payloads.Open(ctx, "handoff-result", r.ResultBody, o.AccountID, h.ID)
+	if err != nil {
+		return Handoff{}, err
+	}
+	h.Request, h.Result = request, result
+	return h, nil
 }
 
 func (p HandoffParty) matches(o EventOwner) bool {
@@ -82,7 +96,10 @@ func (s *Store) CreateHandoff(ctx context.Context, in HandoffOffer, now time.Tim
 		r, err := s.q.AgentHandoffByCall(ctx, tx, sqlc.AgentHandoffByCallParams{
 			SenderEndpoint: eventID(o.EndpointID), SenderThread: o.ThreadID, SenderCall: o.CallID})
 		if err == nil {
-			out = handoffRow(r)
+			out, err = s.openHandoff(ctx, r, handoffRow(r))
+			if err != nil {
+				return err
+			}
 			if !out.Sender.matches(o.EventOwner) || out.Recipient.App != in.Agent ||
 				out.ExpiresAt.Sub(out.CreatedAt) != in.Lifetime || !bytes.Equal(out.Request, in.Request) {
 				return ErrHandoffConflict
@@ -115,13 +132,20 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 	if count >= api.AgentHandoffsPerAccountPerDay {
 		return Handoff{}, &LimitError{Limit: "AgentHandoffsPerAccountPerDay", Max: api.AgentHandoffsPerAccountPerDay, Observed: int(count)}
 	}
+	request, err := s.payloads.Seal("handoff-request", in.Request, 1280, o.AccountID, o.EndpointID, o.ThreadID, o.CallID)
+	if err != nil {
+		return Handoff{}, err
+	}
 	r, err := s.q.InsertAgentHandoff(ctx, tx, sqlc.InsertAgentHandoffParams{
 		AccountID: eventID(o.AccountID), OrgID: route.OrgID, SenderAppID: route.SenderID, SenderApp: route.SenderApp,
 		SenderEndpoint: eventID(o.EndpointID), SenderThread: o.ThreadID, SenderCall: o.CallID,
 		SenderIssuedAt: eventTime(o.IssuedAt), SenderOrg: o.IssuerOrg, SenderAccount: o.IssuerAccount, SenderRevision: o.IssuerRevision,
-		RecipientAppID: route.RecipientID, RecipientApp: in.Agent, RecipientEndpoint: route.RecipientEndpoint, RequestBody: in.Request,
+		RecipientAppID: route.RecipientID, RecipientApp: in.Agent, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime))})
-	return handoffRow(r), err
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
 }
 
 // Handoff rechecks the route on reads, writes and delivery. Reusing an app
@@ -159,7 +183,7 @@ func (s *Store) Handoff(ctx context.Context, o EventOwner, id string, now time.T
 			return Handoff{}, ErrNotFound
 		}
 	}
-	return h, nil
+	return s.openHandoff(ctx, r, h)
 }
 
 type HandoffAction struct {
@@ -200,8 +224,12 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 		if a.State == HandoffCompleted && h.State != HandoffAccepted {
 			return Handoff{}, ErrHandoffConflict
 		}
+		result, e := s.payloads.Seal("handoff-result", a.Result, 1280, o.AccountID, h.ID)
+		if e != nil {
+			return Handoff{}, e
+		}
 		r, err = s.q.FinishAgentHandoff(ctx, s.pool, sqlc.FinishAgentHandoffParams{
-			ID: eventID(h.ID), AsOf: eventTime(now), FinalState: a.State, ResultBody: a.Result})
+			ID: eventID(h.ID), AsOf: eventTime(now), FinalState: a.State, ResultBody: result})
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		h, err = s.Handoff(ctx, o.EventOwner, a.ID, now)
@@ -210,7 +238,10 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 		}
 		return h, err
 	}
-	return handoffRow(r), err
+	if err != nil {
+		return Handoff{}, err
+	}
+	return s.openHandoff(ctx, r, handoffRow(r))
 }
 
 func handoffReplay(h Handoff, a HandoffAction) bool {
@@ -231,7 +262,11 @@ func (s *Store) ClaimHandoffs(ctx context.Context, now time.Time, limit int32) (
 	}
 	out := make([]Handoff, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, handoffRow(r))
+		h, err := s.openHandoff(ctx, r, handoffRow(r))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
 	}
 	return out, nil
 }

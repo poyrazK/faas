@@ -296,6 +296,9 @@ func run(ctx context.Context, log *slog.Logger) error {
 	if sandboxExtractEnabled(os.Getenv) {
 		startSandboxExtractWorker(ctx, pool, handler, log)
 	}
+	if sandboxDesktopRunEnabled(os.Getenv) {
+		startSandboxDesktopRunWorker(ctx, pool, handler, log)
+	}
 	// ADR-1340: model canaries are judged here and rolled back when they do
 	// worse than their route's first target.
 	canaryEvaluator := &outbound.AIRouteCanaryEvaluator{Store: backend, Prompts: backend, Metrics: outboundMetrics, Log: log}

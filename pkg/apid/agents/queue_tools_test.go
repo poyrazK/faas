@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -27,7 +28,7 @@ func bindAgentTestQueue(t *testing.T, f *eventFixture) *state.PgStore {
 	 VALUES ('queue-owner','Queue Owner',true,$1) ON CONFLICT DO NOTHING`, callbackAccount)
 	f.sql(t, `UPDATE apps SET org_id=(SELECT id FROM orgs WHERE personal_owner_account_id=$1 AND personal_org)
 	 WHERE account_id=$1`, callbackAccount)
-	s := state.NewPgStore(f.pool)
+	s := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
 	f.h.WorkQueues = s
 	_, err := s.CreateQueueBinding(context.Background(), state.QueueBinding{
 		AccountID: callbackAccount, AppID: eventApp, Name: "jobs", QueueName: "jobs", Mode: "pull",
@@ -183,6 +184,37 @@ func (f *eventFixture) wakeQueue(t *testing.T, want int) {
 	}
 }
 
+func TestParkedQueueCallOwnsInboxUntilDelivery(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	f.parkQueue(t, "worker", "wait")
+	expectToolCallConflict(t, f, "worker", "queue_status", "wait", map[string]any{"queue": "jobs"})
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "jobs", "wait_seconds": -1})
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "missing"})
+	expectToolCallConflict(t, f, "worker", "unknown", "wait", map[string]any{})
+	queueResult(t, f.call(t, "sender", "enqueue", "put", map[string]any{"queue": "jobs", "payload": "job"}), "queued")
+	f.wakeQueue(t, 1)
+	queueResult(t, resultText(t, f.inbox.messages[1]), "claimed")
+	f.wakeQueue(t, 0)
+}
+
+func TestAgentQueueWakeRetriesCapabilityLookup(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	f.parkQueue(t, "worker", "wait")
+	expectToolCallConflict(t, f, "worker", "claim_work", "wait", map[string]any{"queue": "jobs", "wait_seconds": 30})
+	queueResult(t, f.call(t, "sender", "enqueue", "put", map[string]any{"queue": "jobs", "payload": "job"}), "queued")
+	enabled := f.h.AgentsEnabled
+	outage := errors.New("account lookup unavailable")
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return false, outage }
+	f.sql(t, "UPDATE agent_queue_calls SET next_attempt_at=clock_timestamp() WHERE tool_call_id='wait'")
+	if n, err := f.h.DeliverQueueWork(t.Context()); n != 0 || !errors.Is(err, outage) || len(f.inbox.messages) != 1 {
+		t.Fatalf("outage delivered %d, messages %d, err %v", n, len(f.inbox.messages), err)
+	}
+	f.h.AgentsEnabled = enabled
+	f.wakeQueue(t, 1)
+	queueResult(t, resultText(t, f.inbox.messages[1]), "claimed")
+	f.wakeQueue(t, 0)
+}
+
 func TestAgentQueueWakeAndRevocation(t *testing.T) {
 	f, _ := newAgentQueueFixture(t)
 	f.parkQueue(t, "worker", "wait")
@@ -308,12 +340,17 @@ func TestAgentQueueNativePayloadLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if msg := f.call(t, "a", "claim_work", "too-large", map[string]string{"queue": "jobs"}); !strings.Contains(msg, "native queue consumer") {
-		t.Fatal(msg)
+	q := map[string]string{"queue": "jobs"}
+	queueResult(t, f.call(t, "a", "claim_work", "too-large", q), "empty")
+	// The oversized head must not hold back the messages behind it.
+	small := queueResult(t, f.call(t, "sender", "enqueue", "small", map[string]any{"queue": "jobs", "payload": 1}), "queued")
+	if got := queueResult(t, f.call(t, "a", "claim_work", "behind", q), "claimed"); got.MessageID != small.MessageID {
+		t.Fatalf("claimed %s want %s", got.MessageID, small.MessageID)
 	}
+	f.sql(t, `UPDATE queue_bindings SET max_concurrency=2 WHERE app_id=$1 AND queue_name='jobs'`, eventApp)
 	leases, err := s.LeaseQueueMessages(ctx, state.QueueLeaseRequest{QueueName: "jobs", AccountID: callbackAccount, AppID: eventApp, MaxMessages: 1})
-	if err != nil || len(leases) != 1 || leases[0].Invocation.Attempts != 1 {
-		t.Fatalf("agent consumed an attempt %d %v", len(leases), err)
+	if err != nil || len(leases) != 1 || leases[0].Invocation.Attempts != 1 || leases[0].Invocation.ID == small.MessageID {
+		t.Fatalf("agent consumed the native message %d %v", len(leases), err)
 	}
 }
 
@@ -365,5 +402,90 @@ func TestAgentQueueValidationAndExpiry(t *testing.T) {
 	f.sql(t, `UPDATE queue_bindings SET enabled=false WHERE app_id=$1`, eventApp)
 	if msg := f.call(t, "a", "queue_status", "disabled", q); !strings.Contains(msg, "No enabled") {
 		t.Fatal(msg)
+	}
+}
+
+func TestAgentQueueWaitBlocksDirectCallbacks(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	call := strings.Repeat("long-id:", 12)
+	f.parkQueue(t, "worker:one", call)
+	b := submitBatch(t, f, "one", "two")
+	parkResults(t, f, b.BatchID, "results", "any")
+	f.h.Inbox = pg
+	for thread, id := range map[string]string{"worker:one": call, "producer": "results"} {
+		token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+		if code != 201 {
+			t.Fatal(code)
+		}
+		body, _ := json.Marshal(map[string]string{"type": "tool_result", "id": id, "group_id": thread, "text": "different reply"})
+		if code, _ := f.postRaw(t, token, string(body)); code != 409 {
+			t.Fatalf("direct RAP callback got %d", code)
+		}
+		md := agentinbox.MessageID("rap-tool-result-", id)
+		if code, _ := f.post(t, token, toolResult(md, `{"text":"other"}`)); code != 409 {
+			t.Fatalf("direct callback got %d", code)
+		}
+	}
+	// A literal call ID can spell the same wire key as a hashed one.
+	alias := strings.TrimPrefix(agentinbox.MessageID("rap-tool-result-", call), "rap-tool-result-")
+	expectToolCallConflict(t, f, "worker:one", "claim_work", alias, map[string]any{"queue": "jobs", "wait_seconds": 120})
+	f.wakeQueue(t, 1)
+	var count int
+	if err := f.pool.QueryRow(t.Context(), "select count(*) from agent_inbox_payloads").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("expected only the original claim reply: %d %v", count, err)
+	}
+}
+
+func TestAgentQueueWaitAdmissionAndAppendSerialize(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	ctx := t.Context()
+	for i := range 15 {
+		thread := fmt.Sprintf("test:%d", i)
+		req := state.AgentQueueRequest{AccountID: callbackAccount, EndpointID: eventEndpoint, ThreadID: thread,
+			CallID: "same", Operation: state.AgentClaimWork, Queue: "jobs", Wait: 120, IssuedAt: f.now}
+		park := func() error { _, err := pg.AgentQueue(ctx, req); return err }
+		key := agentinbox.ReplyKey(thread, "same")
+		if i%6 >= 2 {
+			key = ""
+		}
+		appendReply := func() error {
+			if i%6 >= 4 {
+				_, err := pg.AppendManagedRealtimeChannelBatch(ctx, eventEndpoint, api.AgentInboxChannel, thread, []state.ManagedRealtimeBatchItem{
+					{Data: []byte("unrelated")},
+					{Data: []byte("batch"), Metadata: map[string]string{"thread_id": thread, "message_id": "rap-tool-result-same", "kind": "tool_result"}},
+				})
+				return err
+			}
+			_, err := pg.AppendManagedRealtimeChannelMetadata(ctx, eventEndpoint, api.AgentInboxChannel, []byte(`{"text":"direct"}`), false,
+				key, map[string]string{"thread_id": thread, "message_id": "rap-tool-result-same", "kind": "tool_result"})
+			return err
+		}
+		var a, b error
+		switch i {
+		case 0, 2, 4:
+			b = appendReply()
+			a = park()
+		case 1, 3, 5:
+			a = park()
+			b = appendReply()
+		default:
+			start := make(chan struct{})
+			done := make(chan error, 1)
+			go func() { <-start; done <- park() }()
+			close(start)
+			b = appendReply()
+			a = <-done
+		}
+		waitWon := a == nil && errors.Is(b, state.ErrConflict)
+		postWon := b == nil && errors.Is(a, state.ErrAgentQueueCall)
+		if !waitWon && !postWon || i < 6 && (i%2 == 0 && !postWon || i%2 == 1 && !waitWon) {
+			t.Fatalf("round %d: wait=%v callback=%v", i, a, b)
+		}
+		if i%6 >= 4 && waitWon {
+			var count int
+			if err := f.pool.QueryRow(ctx, "SELECT count(*) FROM managed_realtime_channel_batches WHERE batch_id=$1", thread).Scan(&count); err != nil || count != 0 {
+				t.Fatalf("partial batch commit: %d %v", count, err)
+			}
+		}
 	}
 }

@@ -465,6 +465,11 @@ func run(args []string) (status int) {
 	case "init":
 		return cmdInit(args[1:])
 	case "mcp":
+		// Both limit verbs share the legacy command and its help page.
+		// Preserve the explicit intent when dispatching the canonical path.
+		if len(typed) >= 4 && slices.Equal(typed[:3], []string{"mcp", "connection", "limit"}) && (typed[3] == "get" || typed[3] == "set") {
+			return cmdMCPConnectionLimits(typed[3], typed[4:])
+		}
 		return cmdMCP(args[1:])
 	case "connect":
 		return cmdConnect(args[1:])

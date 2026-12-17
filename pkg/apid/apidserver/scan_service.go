@@ -2847,6 +2847,14 @@ func (s *server) scanService(
 				if reloaded, reloadErr := s.store.ProjectBySlug(r.Context(), acct.ID, req.ProjectSlug); reloadErr == nil {
 					project = reloaded
 					projectCreated = false
+				} else if owner, ok := s.projectOwningRepo(r.Context(), project); ok {
+					// An account has one project per repository
+					// (projects_account_install_repo_uniq); the slug was free.
+					prob := api.NewProblem(http.StatusConflict,
+						api.CodeValidation, "Repository already has a project",
+						fmt.Sprintf("%s is already deployed as project %q; deploy to it with --project-slug %s, or delete that project first",
+							project.RepoFullName, owner.Slug, owner.Slug))
+					return resp, state.Project{}, nil, nil, nil, nil, prob
 				} else {
 					prob := api.NewProblem(http.StatusConflict,
 						api.CodeValidation, "Project slug collision",
@@ -3784,4 +3792,18 @@ func planWorkloadPublicAuthMode(existing *state.App, plan api.Plan) string {
 		return ""
 	}
 	return mode
+}
+
+// projectOwningRepo is the account's existing project for the repository a
+// new project would bind, when there is one. A create that conflicts with it
+// is not a slug collision.
+func (s *server) projectOwningRepo(ctx context.Context, project state.Project) (state.Project, bool) {
+	if project.RepoFullName == "" || project.InstallID == 0 {
+		return state.Project{}, false
+	}
+	owner, err := s.store.ProjectByRepo(ctx, project.AccountID, project.InstallID, project.RepoFullName)
+	if err != nil || owner.Slug == project.Slug {
+		return state.Project{}, false
+	}
+	return owner, true
 }

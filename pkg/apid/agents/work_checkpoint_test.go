@@ -74,6 +74,7 @@ func TestAgentCheckpointLifecycle(t *testing.T) {
 	if restored.Progress.Version != 1 || string(restored.Checkpoint) != `{"cursor":"private-848"}` {
 		t.Fatal(restored)
 	}
+	f.checkSealed(t, "SELECT state_data FROM agent_work_checkpoints WHERE state_data IS NOT NULL", "checkpoint")
 	var leaked bool
 	if err := f.pool.QueryRow(t.Context(), `SELECT EXISTS(SELECT 1 FROM agent_queue_calls WHERE operation='checkpoint_work'
 		AND (position('private-848'::bytea IN routing)>0 OR position('private-848'::bytea IN receipt)>0))`).Scan(&leaked); err != nil || leaked {
@@ -101,10 +102,7 @@ func TestAgentCheckpointLifecycle(t *testing.T) {
 	if after.Progress.Version != 2 || after.Checkpoint != nil {
 		t.Fatal(after)
 	}
-	f.inbox.messages = nil
-	if got := f.call(t, "worker", "checkpoint_work", "save", checkpointArgs(job.ClaimID, 2)); !strings.Contains(got, "different arguments") {
-		t.Fatal(got)
-	}
+	expectToolCallConflict(t, f, "worker", "checkpoint_work", "save", checkpointArgs(job.ClaimID, 2))
 	queueResult(t, f.call(t, "worker", "checkpoint_work", "new", checkpointArgs(job.ClaimID, 2)), "checkpointed")
 	queueResult(t, f.call(t, "worker", "complete_work", "finish", claim), "completed")
 	checkJobCheckpointCount(t, f, job.MessageID, 0)

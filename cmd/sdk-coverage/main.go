@@ -161,6 +161,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/handoff":       true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -237,6 +238,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/credits":                           true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/handoff":      true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	// ADR-1701: internal Product Control pilot; mirror spec compliance exclusions.
@@ -259,6 +261,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true,
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
+	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"POST /v1/product-control/customer/{slug}/session/refresh":                     true,
@@ -367,6 +371,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
 	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
 	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
 	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
@@ -405,6 +410,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                  true,
+	"POST /v1/sandboxes/{id}/runs":                              true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                               true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                      true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":              true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
@@ -1821,6 +1830,9 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/self/limits":                              "AgentConnectionLimits",
+	"GET /v1/agent-connections/{id}/limits":                              "AgentConnectionLimits",
+	"PUT /v1/agent-connections/{id}/limits":                              "SetAgentConnectionLimits",
 	"PUT /v1/agent-connections/{id}/github-actions":                      "SetAgentConnectionGitHubActions", // literal hyphen; operationId setAgentConnectionGitHubActions
 	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
 	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",
@@ -2806,6 +2818,9 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/apps/{slug}/consumer-signup":                                              "DeleteConsumerSignup",
 	"GET /v1/apps/{slug}/consumer-signups":                                                "ListConsumerSignups",
 	"GET /v1/apps/{slug}/mcp-stats":                                                       "GetMCPSellerStats",
+	"GET /v1/apps/{slug}/consumer-email":                                                  "GetMCPConsumerEmail",
+	"PUT /v1/apps/{slug}/consumer-email":                                                  "PutMCPConsumerEmail",
+	"GET /v1/apps/{slug}/mcp-status":                                                      "GetMCPServerStatus",
 	"GET /v1/apps/{slug}/mcp-listing":                                                     "GetMCPListing",
 	"PUT /v1/apps/{slug}/mcp-listing":                                                     "PutMCPListing",
 	"DELETE /v1/apps/{slug}/mcp-listing":                                                  "DeleteMCPListing",

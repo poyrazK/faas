@@ -61,7 +61,7 @@ type customerOperationRun struct {
 	slug, jobName, boundedJob string
 	webhookID                 string
 	definitionID, boundedID   string
-	tenantToken               string
+	tenantID, tenantToken     string
 }
 
 func testCustomerOperationKind(t *testing.T, tg *target, kind customerOperationKind) {
@@ -184,11 +184,11 @@ func (r *customerOperationRun) mintTenantToken(t *testing.T) {
 	tg := r.tg
 	ref := tg.slug("ops-" + r.kind.name)
 	tenant := object(t, tg.ok(t, time.Minute, "api", "tenant", "create", "--external-ref", ref, "--name", "Operations journey "+r.kind.name).stdout)
-	tenantID := str(tenant, "id")
-	if tenantID == "" {
+	r.tenantID = str(tenant, "id")
+	if r.tenantID == "" {
 		t.Fatalf("tenant create printed no id: %s", compact(tenant))
 	}
-	res := tg.apiCall(http.MethodPost, "/v1/account/platform-tenants/"+tenantID+"/access-tokens", map[string]any{
+	res := tg.apiCall(http.MethodPost, "/v1/account/platform-tenants/"+r.tenantID+"/access-tokens", map[string]any{
 		"name":   "operations-journey",
 		"scopes": []string{"platform_tenant:operations:read", "platform_tenant:operations:manage"},
 	}, tg.token)

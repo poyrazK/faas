@@ -12,6 +12,47 @@ The [2026-11-14 verification](evidence/20261114-run-release-preflight/README.md)
 records the Linux build, race regressions, lint and direct CLI checks on the
 internal node, including the expected production-preflight hold.
 
+## Code-runs preview gate (legacy producer, ADR-171 amendment 4)
+
+Production compute runs native process recovery off, adopts running VMs and
+keeps prepared networks, so code runs use the legacy template producer and
+`run-release preflight` below does not apply to them: it accepts only the
+native profile. The preview gate is release-mode `template-clones` evidence.
+
+1. From a compute node, copy the release files it runs into one directory as
+   regular files, read-only: `/opt/faas/releases/<commit>/bin/{vmmd,
+   vmmd-jail-helper,init}`, the kernel named by `release.kernel_digest`
+   (`/srv/fc/base/vmlinux-<version>`) as `vmlinux`, the release Firecracker
+   (`bin/firecracker-vmm`) as `firecracker`, the installed `jailer`, and the
+   signed runner base of every offered runtime as
+   `runner-{node22,node24,python312,python313}-amd64.ext4`. Bases are
+   generation-addressed: take the generation whose digest the release
+   signed (`base/generations/<gen>/runner-<runtime>-amd64.ext4`, cached under
+   `/srv/fc/cache`), not the plain `base/runner-<runtime>-amd64.ext4` key.
+2. On the acceptance host, from an archive of the release commit, run
+   `scripts/ci/run-run-lifecycle-acceptance.sh` with
+   `FAAS_RUN_LIFECYCLE_COHORT=template-clones`,
+   `FAAS_RUN_LIFECYCLE_RELEASE_DIR=<dir>` and `FAAS_TEST_KERNEL=<dir>/vmlinux`.
+   It must exit 0: every template/clone and warm/OOM scenario and one cold
+   boot per runtime on its own release base (`TestSourceRuntimeBasesMetal`)
+   pass, both leakchecks are clean, and `report.json` names the release
+   commit and has `release_binaries: true`.
+3. Check that the cohort ran the release bytes:
+
+   ```sh
+   for f in vmmd vmmd-jail-helper init vmlinux firecracker jailer runner-{node22,node24,python312,python313}-amd64.ext4; do
+     grep -q "$(sha256sum "$DIR/$f" | cut -d' ' -f1)" "$EVIDENCE/artifacts.sha256" || echo "not tested: $f"
+   done
+   ```
+
+   No output means every release file was tested.
+4. With the owner's approval, set `faas_code_runs_enabled` with
+   `faas_execution_template_account_id` and `faas_execution_template_shapes`,
+   converge, then run `TestDisposableCodeRuns` against production.
+
+The native preflight below stays the gate for turning on native process
+recovery on compute nodes.
+
 ## Build the reviewed plan
 
 Obtain candidate and rollback binaries through the normal signed release

@@ -126,6 +126,7 @@ func cmdSandboxSessionCreate(args []string) int {
 	fs.Var(&labelArgs, "label", "label K=V (repeatable)")
 	fs.Var(&credentialArgs, "credential", "broker a secret group value: ENV=GROUP/KEY@HOST[,HOST] (repeatable)")
 	fs.Var(&credentialValueArgs, "credential-value", "broker the local variable ENV's value: ENV@HOST[,HOST] (repeatable)")
+	idempotencyKey := fs.String("idempotency-key", "", "reuse this key when retrying; a repeat returns the first call's sessions (24 h)")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -208,19 +209,29 @@ func cmdSandboxSessionCreate(args []string) int {
 	if req.Preset == "" && req.Template == "" && req.Checkpoint == "" {
 		req.Preset = "codex"
 	}
+	if *idempotencyKey != "" && !api.ValidSandboxJobKey(*idempotencyKey) {
+		printCommandValidation(os.Stderr, "--idempotency-key must be printable ASCII without spaces, at most %d bytes\n", api.OperationIdempotencyKeyMaxBytes)
+		return 1
+	}
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
+	// ADR-20261213183141 §6: the same key on a retry returns the first
+	// call's sessions instead of starting more.
+	ctx := context.Background()
+	if *idempotencyKey != "" {
+		ctx = api.ContextWithIdempotencyKey(ctx, *idempotencyKey)
+	}
 	var created []api.Sandbox
 	if *count == 1 {
-		sb, err := client.CreateSandbox(context.Background(), req)
+		sb, err := client.CreateSandbox(ctx, req)
 		if err != nil {
 			return printErr("Could not create the sandbox session", err)
 		}
 		created = []api.Sandbox{sb}
 	} else {
-		out, err := client.CreateSandboxes(context.Background(), api.CreateSandboxesRequest{CreateSandboxRequest: req, Count: *count})
+		out, err := client.CreateSandboxes(ctx, api.CreateSandboxesRequest{CreateSandboxRequest: req, Count: *count})
 		if err != nil {
 			return printErr("Could not create the sandbox sessions", err)
 		}
@@ -427,8 +438,7 @@ func printSandboxUsage(u api.SandboxUsage) {
 	row("running", secs(u.RunningSeconds))
 	row("paused", fmt.Sprintf("%s (%s frozen)", secs(u.PausedSeconds), secs(u.FrozenSeconds)))
 	row("memory", fmt.Sprintf("%.4f GB-hours, peak %d MB", u.GBHours, u.PeakMemoryMB))
-	e := u.Estimate
-	row("estimate", fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour)))
+	row("charge", sandboxChargeText(u))
 	switch {
 	case u.UpdatedAt == nil:
 		row("measured", "not yet (vmmd reports every minute)")
@@ -437,6 +447,27 @@ func printSandboxUsage(u api.SandboxUsage) {
 	default:
 		row("measured", "as of "+u.UpdatedAt.UTC().Format(time.RFC3339))
 	}
+}
+
+// sandboxChargeText describes the session's charge (ADR-20261214155209
+// amendment 1); an older apid sends only the estimate.
+func sandboxChargeText(u api.SandboxUsage) string {
+	c := u.Charge
+	if c.Basis == "" {
+		e := u.Estimate //nolint:staticcheck // an apid older than the charge sends only the estimate
+		return fmt.Sprintf("%s at %s/GB-hour, not billed", formatOverageUSD(e.AmountMillicents), formatOverageUSD(e.RateMillicentsPerGBHour))
+	}
+	var text string
+	if c.Basis == api.SandboxUsageChargeIncluded {
+		text = "$0, within your plan's included GB-hours"
+	} else {
+		text = fmt.Sprintf("%s past your plan's included GB-hours, at %s/GB-hour", formatOverageUSD(c.AmountMillicents),
+			formatOverageUSD(c.RateMillicentsPerGBHour))
+	}
+	if !c.Billed {
+		text += " (not billed yet)"
+	}
+	return text
 }
 
 func printSandboxSession(s api.Sandbox) {

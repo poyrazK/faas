@@ -93,8 +93,7 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	if s == nil {
 		return api.ErrCapacity("agent worker pools unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid worker pool call IDs")
 	}
 	in, ok := parseWorkerPool(inv)
@@ -115,7 +114,9 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	out, err := s.ManageAgentPool(ctx, in)
 	if err != nil {
 		switch {
-		case errors.Is(err, state.ErrAgentWorkerPool), errors.Is(err, state.ErrAgentQueueCall):
+		case errors.Is(err, state.ErrAgentQueueCall):
+			return toolCallConflict()
+		case errors.Is(err, state.ErrAgentWorkerPool):
 			return h.answerTool(ctx, g, inv, err.Error())
 		case errors.Is(err, state.ErrInvalidArgument):
 			return h.answerTool(ctx, g, inv, "Invalid pool request. Check the worker inbox, attempt budget, concurrency and lease limits. Worker threads cannot manage pools.")
@@ -134,5 +135,5 @@ func (h *Handler) workerPoolTool(ctx context.Context, g CallbackToken, inv rapIn
 	if err != nil {
 		return api.ErrCapacity("could not encode worker pool")
 	}
-	return h.answerTool(ctx, g, inv, string(body))
+	return h.answerTool(state.WithAgentQueueDelivery(ctx, *o), g, inv, string(body))
 }

@@ -14,10 +14,10 @@ import (
 // and rolling back workspace actions must preserve the installed browser set.
 func TestAgentSandboxActionUpgrade(t *testing.T) {
 	files := []string{
-		"20261215173752070_sandbox_workspace_checkpoint.sql",
-		"20261215173752080_sandbox_workspace_checkpoint_validate.sql",
-		"20261215173752090_agent_artifact_actions.sql",
-		"20261215173752100_agent_artifact_actions_validate.sql",
+		"20261217122042070_sandbox_workspace_checkpoint.sql",
+		"20261217122042080_sandbox_workspace_checkpoint_validate.sql",
+		"20261217122042090_agent_artifact_actions.sql",
+		"20261217122042100_agent_artifact_actions_validate.sql",
 	}
 	for _, tc := range []struct {
 		name         string

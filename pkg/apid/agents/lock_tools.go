@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -134,8 +133,7 @@ func (h *Handler) lockTool(ctx context.Context, g CallbackToken, inv rapInvocati
 	if s == nil {
 		return api.ErrCapacity("agent resource locks unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid lock tool call IDs")
 	}
 	in, err := parseLock(inv)
@@ -184,7 +182,10 @@ func (h *Handler) lockReply(ctx context.Context, g CallbackToken, inv rapInvocat
 	if _, problem = h.publish(ctx, g, post); problem != nil {
 		return problem
 	}
-	// The callback worker cannot publish a grant before the initial receipt.
+	if h.registersInboxReceipts() {
+		return nil
+	}
+	// Alternate inboxes must also publish the receipt before the grant.
 	if err = h.lockStore().RegisterLock(ctx, status.ID); err != nil {
 		return api.ErrCapacity("could not register lock notification")
 	}

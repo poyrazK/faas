@@ -119,8 +119,7 @@ func (h *Handler) memoryTool(ctx context.Context, g CallbackToken, inv rapInvoca
 	if s == nil {
 		return api.ErrCapacity("agent memory unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid memory tool call IDs")
 	}
 	in, err := parseMemory(inv)
@@ -143,6 +142,9 @@ func (h *Handler) memoryTool(ctx context.Context, g CallbackToken, inv rapInvoca
 		default:
 			return h.problem(caller.Account, inv.Operation, err)
 		}
+	}
+	if inv.Operation == toolRecall || inv.Operation == toolSearchMemory {
+		ctx = privateInbox(ctx, g)
 	}
 	if inv.Operation == toolSearchMemory || inv.Operation == toolListMemories {
 		return h.memoryPage(ctx, g, inv, rows)

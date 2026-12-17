@@ -76,6 +76,20 @@ func (c *Client) GetProductStatementExport(ctx context.Context, app, tenant, per
 	return out, err
 }
 
+// ExportProductCreditNote issues a credit note as a Stripe credit note on its
+// statement's exported invoice (ADR-20261215162338); retries resume it.
+func (c *Client) ExportProductCreditNote(ctx context.Context, app, period, document string, req ProductCreditNoteExportRequest) (ProductCreditNoteExport, error) {
+	var out ProductCreditNoteExport
+	err := c.do(ctx, http.MethodPost, productBillingPath(app, req.TenantID, period, "documents/"+url.PathEscape(document)+"/credit-note", ""), req, &out)
+	return out, err
+}
+
+func (c *Client) GetProductCreditNoteExport(ctx context.Context, app, tenant, period, document string) (ProductCreditNoteExport, error) {
+	var out ProductCreditNoteExport
+	err := c.do(ctx, http.MethodGet, productBillingPath(app, tenant, period, "documents/"+url.PathEscape(document)+"/credit-note", ""), nil, &out)
+	return out, err
+}
+
 func (c *Client) GetProductCustomerBilling(ctx context.Context, app, period, cursor string) (ProductCustomerBilling, error) {
 	var out ProductCustomerBilling
 	query := url.Values{"app": {app}, "period": {period}, "cursor": {cursor}}

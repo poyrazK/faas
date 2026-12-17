@@ -1755,6 +1755,15 @@ table with RLS also gets a `gregale_service_role` policy that gives those
 requests full access. Remove it if your server keys should obey your other
 policies.
 
+**Anonymous reads.** The Data API serves a request without a token only for
+relations on its [public-read allowlist](#public-reads). A moved table that
+anonymous clients could read on the source (row-level security on and a
+permissive `SELECT` or `ALL` policy for `anon` or `PUBLIC`) goes on that
+list, and the move restarts the API with it, so publishable-key reads keep
+working; the policies still decide the rows. If the app already has an
+allowlist, the move keeps it and lists the tables to add under "items need
+a manual step", since stored settings cannot be read back.
+
 **What it lists instead of guessing.** The move commits what it can and lists
 the rest under "items need a manual step":
 
@@ -4740,8 +4749,12 @@ a recovered runtime unhealthy. No matching retained records are not proof that
 no failures occurred. Logs that are unavailable, truncated or contain gaps remain
 explicit partial coverage; valid current observations are retained.
 
-The command exits 0 for a healthy current observation and a completely read log
-sample, and 1 for degraded/unavailable/unknown current health or partial coverage.
+The command exits 0 for a healthy current observation and 1 for
+degraded/unavailable/unknown current health or partial current coverage. A
+partial recent-log sample (`recent_diagnostics_partial`) and an unknown
+connection budget (`connection_budget_unknown`) stay listed in
+`partial_reasons` but do not change the exit code: they describe past requests
+and capacity, not the current observation.
 An older runtime without the versioned health response is reported as unsupported
 and partial; redeploy the updated runtime. HTTP errors and malformed/oversized
 responses expose fixed findings only, never raw response bodies. Public probes

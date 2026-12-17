@@ -96,7 +96,9 @@
       const runPrice = (price, currency) => price === null ? 'No start under these terms' : `${this.host.amount(price, currency)} on success`;
       // Included starts come first at no charge (ADR-20261021154511).
       const included = feature => feature.included_starts > 0 ? `${feature.included_starts} included, then ` : '';
-      const describe = (feature, currency) => feature ? `${included(feature)}${this.host.amount(feature.unit_price_millicents, currency)} per successful run · ${feature.monthly_starts} starts/month · ${feature.starts} used · ${feature.remaining_starts} remaining` : 'Not included';
+      // Usage-priced features also price units (ADR-20261216100339).
+      const units = (feature, currency) => feature.unit ? ` · ${this.host.amount(feature.usage_price_millicents || 0, currency)} per ${feature.unit} beyond ${feature.included_units || 0} included, up to ${feature.monthly_units}/month` : '';
+      const describe = (feature, currency) => feature ? `${included(feature)}${this.host.amount(feature.unit_price_millicents, currency)} per successful run · ${feature.monthly_starts} starts/month · ${feature.starts} used · ${feature.remaining_starts} remaining${units(feature, currency)}` : 'Not included';
       for (const name of [...new Set([...before.keys(), ...after.keys()])].sort()) {
         const row = node('tr'); row.append(node('th', (after.get(name) || before.get(name)).label), node('td', describe(before.get(name), preview.before.currency)), node('td', describe(after.get(name), preview.after.currency))); table.append(row);
         const run = runs.get(name);

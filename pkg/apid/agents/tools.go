@@ -17,8 +17,6 @@ package agents
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
@@ -48,7 +47,7 @@ const (
 	ToolsetPath = "/v1/agent-tools"
 	toolSleep   = "gregale_sleep"
 	// sleepSchedulePrefix names the inbox schedules that are sleeps.
-	sleepSchedulePrefix = "agent-sleep-"
+	sleepSchedulePrefix = agentinbox.SleepPrefix
 	// A wake-up that fails to publish is retried, so a database blip does
 	// not lose it.
 	sleepMaxAttempts = 5
@@ -64,12 +63,27 @@ var errCallbackGone = api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not
 // rapInvocation is the part of a RAP tool invocation the toolset reads (RAP
 // spec, "Tool Invocation").
 type rapInvocation struct {
+	reserved    bool            // an outstanding queue call owns this result ID
 	Operation   string          `json:"operation"`
 	Arguments   json.RawMessage `json:"arguments"`
 	ID          string          `json:"id"`
 	CallID      *string         `json:"call_id"`
 	CallbackURL string          `json:"callback_url"`
 	GroupID     string          `json:"group_id"`
+}
+
+// Reserve room for both identifiers as encoded on the wire before a
+// durable tool commits a change. PostgreSQL text cannot contain NUL.
+func (inv rapInvocation) validToolCallIDs() bool {
+	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
+	return len(ids) <= 512 && !strings.ContainsRune(inv.ID, 0) &&
+		(inv.CallID == nil || !strings.ContainsRune(*inv.CallID, 0))
+}
+
+// The original call owns its inbox key, even while its result is pending.
+// A competing retry must fail on the HTTP request without posting a reply.
+func toolCallConflict() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeConflict, "Tool call ID reused", "Retry with the original arguments and authority or use a fresh call ID.")
 }
 
 // rapToolResultMessage is a RAP tool result (RAP spec, "Tool Result").
@@ -475,8 +489,7 @@ func sleepWake(raw json.RawMessage, now time.Time) (time.Time, string, error) {
 // sleepScheduleID is one call's schedule: a retried invocation of the call
 // finds it, and no other thread's call can name it.
 func sleepScheduleID(threadID, callID string) string {
-	sum := sha256.Sum256([]byte(threadID + "\x00" + callID))
-	return sleepSchedulePrefix + hex.EncodeToString(sum[:16])
+	return agentinbox.SleepID(threadID, callID)
 }
 
 // cancelSleeps cancels sleeps and recurring wake-ups, so a revoked thread does

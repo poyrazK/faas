@@ -861,6 +861,10 @@ const (
 	// edge-rule change would undo a live route split (change one of its
 	// rules, add an @app rule to its source, or decide its moved path).
 	CodeRouteSplitRuleConflict = "route_split_rule_conflict"
+	// CodeRouteSplitRouteApp (409, ADR-20261121170000 amendment 7): the
+	// app is a route split's route app, which serves only through its
+	// source app's route, so it cannot get a public TCP or UDP port.
+	CodeRouteSplitRouteApp = "route_split_route_app"
 	// CodeProjectServicesCallEachOther (409, ADR-20261104221217): deleting the
 	// project would detach services that still call each other by service
 	// name. Pass detach_services=true once they no longer do.
@@ -2471,7 +2475,7 @@ func StatusForCode(code string) int {
 		CodeAccountAbuseHold:
 		return http.StatusForbidden
 	case CodePlanLimitConcur, CodeQuotaExhausted, CodeAppConcurReached, CodeConcurrencyThrottled, CodeConcurrencyQueueFull, CodeExportRateLimited, CodeDeployRateLimited,
-		CodeAuthRateLimited, CodeDevDebugSessionLimit, CodeEventPublishRateLimited, CodeCronFireNowBusy, CodeAgentCallbackRateLimited,
+		CodeAuthRateLimited, CodeDevDebugSessionLimit, CodeEventPublishRateLimited, CodeCronFireNowBusy, CodeAgentCallbackRateLimited, CodeAgentWriteRateLimited, CodeAgentPaused,
 		CodeWebhookOutboxFull, CodeInboundWebhookBacklogFull, CodeInboundWebhookRateLimited:
 		return http.StatusTooManyRequests
 	case CodeSourceTooLarge, CodeInboundWebhookTooLarge:
@@ -3093,6 +3097,14 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		fmt.Sprintf("%s plan caps %d MB/app; requested %d MB.", l.Plan, l.RAMMB, requestedMB)).
 		WithLimit(int64(l.RAMMB), int64(requestedMB)).
 		WithDocs(docsBase + "/plans#at-a-glance")
+}
+
+// ErrRouteSplitRouteApp refuses a public TCP or UDP port on a route split's
+// route app (ADR-20261121170000 amendment 7). kind is "TCP" or "UDP".
+func ErrRouteSplitRouteApp(slug, kind string) *Problem {
+	return NewProblem(http.StatusConflict, CodeRouteSplitRouteApp, "App serves a route of another app",
+		fmt.Sprintf("%s serves one route of another app and answers only through that app's hostnames, so it cannot get a public %s port; "+
+			"add the port to the source app, or undo the split first", slug, kind))
 }
 
 // ErrBillingEmailInUse refuses a billing email that another Gregale account or
@@ -4312,10 +4324,16 @@ const CodePlanAlertPresetsNotAllowed = "plan_alert_presets_not_allowed"
 // prose body — same shape as CodePlanAlertRuleQuota.
 const CodePlanConsumerKeyQuotaReached = "plan_consumer_key_quota_reached"
 
+// CodePlanAPIConsumerQuotaReached is returned (403) when an account on a
+// plan without API products has created as many API consumers as its plan
+// allows (api.Limits.APIConsumersPerAccount; revoked ones count).
+const CodePlanAPIConsumerQuotaReached = "plan_api_consumer_quota_reached"
+
 // CodeConsumerKeysNotAllowed is the RFC 7807 stable code returned when
-// the customer's plan is gated off the consumer_keys feature entirely
-// (Free tier today; mirrors CronLimitPerApp posture). The apid handler
-// returns 402 plan_not_allowed with this code on POST attempts.
+// the customer's plan does not include the API products built on
+// consumers and platform tenants (Free today, Limits.APIProductsAllowed;
+// ADR-20261210122852 am. 3), or has no consumer key quota at all. The
+// apid handler answers 402 with this code.
 // Why stable: mirrors CodePlanAlertRulesNotAllowed shape so SDK
 // authors can write a single switch on plan-gated codes.
 const CodeConsumerKeysNotAllowed = "consumer_keys_not_allowed"

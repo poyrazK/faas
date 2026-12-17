@@ -61,9 +61,15 @@ func leaseQueueMessagesTx(ctx context.Context, tx pgx.Tx, req QueueLeaseRequest,
 	if messages <= 0 {
 		return []QueueLease{}, nil
 	}
+	candidateLimit := messages * 4
+	if hosted {
+		// Leave room to step past oversized native payloads the loose
+		// SQL bound lets through.
+		candidateLimit = max(candidateLimit, hostedQueueLeaseCandidates)
+	}
 	candidates, err := q.QueueLeaseCandidates(ctx, tx, sqlc.QueueLeaseCandidatesParams{
-		Hosted: hosted,
-		AppID:  app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(messages * 4)})
+		Hosted: hosted, HostedPayloadTextBytes: hostedPayloadTextBytes,
+		AppID: app, BindingID: binding.ID, QueueName: binding.QueueName, CandidateLimit: int32(candidateLimit)})
 	if err != nil {
 		return nil, err
 	}
@@ -78,9 +84,9 @@ func leaseQueueMessagesTx(ctx context.Context, tx pgx.Tx, req QueueLeaseRequest,
 		var lease QueueLease
 		var ok bool
 		if candidate.WorkPolicyName.Valid {
-			lease, ok, err = leaseKeyedQueueCandidateTx(ctx, tx, q, req.AppID, app, candidate, visibility, instance, limits, fits)
+			lease, ok, err = leaseKeyedQueueCandidateTx(ctx, tx, q, req.AppID, app, candidate, visibility, instance, limits, hosted, fits)
 		} else {
-			lease, ok, err = leaseQueueCandidateTx(ctx, tx, q, app, candidate.ID, visibility, instance, limits, fits)
+			lease, ok, err = leaseQueueCandidateTx(ctx, tx, q, app, candidate.ID, visibility, instance, limits, hosted, fits)
 		}
 		if errors.Is(err, errQueueLeaseFull) {
 			break
@@ -103,7 +109,7 @@ func leaseQueueMessagesTx(ctx context.Context, tx pgx.Tx, req QueueLeaseRequest,
 // lock, the order keyed enqueue and the push claim take them. The claim runs
 // in a savepoint because the lane check may commit lane expiries.
 func leaseKeyedQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, appID string, app pgtype.UUID, candidate sqlc.QueueLeaseCandidatesRow,
-	visibility int, instance pgtype.Text, limits api.Limits, fits func(Invocation) bool) (QueueLease, bool, error) {
+	visibility int, instance pgtype.Text, limits api.Limits, hosted bool, fits func(Invocation) bool) (QueueLease, bool, error) {
 	id := uuid.UUID(candidate.ID.Bytes).String()
 	lane, err := tx.Begin(ctx)
 	if err != nil {
@@ -121,7 +127,7 @@ func leaseKeyedQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries,
 	if err != nil {
 		return QueueLease{}, false, err
 	}
-	lease, ok, err := leaseQueueCandidateTx(ctx, lane, q, app, candidate.ID, visibility, instance, limits, fits)
+	lease, ok, err := leaseQueueCandidateTx(ctx, lane, q, app, candidate.ID, visibility, instance, limits, hosted, fits)
 	if err != nil {
 		return QueueLease{}, false, err
 	}
@@ -131,6 +137,15 @@ func leaseKeyedQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries,
 	return lease, ok, nil
 }
 
+// A hosted lease skips payloads larger than one inbox result. The SQL bound
+// is twice the limit: PostgreSQL's jsonb text adds at most one space per
+// compact byte, so a payload over it can never fit. The exact check runs on
+// the locked row.
+const (
+	hostedPayloadTextBytes     = 2 * api.AgentQueuePayloadBytes
+	hostedQueueLeaseCandidates = 32
+)
+
 // errQueueLeaseFull stops a lease whose next message would pass the response
 // budget; the message stays pending for the next call.
 var errQueueLeaseFull = errors.New("state: queue lease response budget reached")
@@ -139,7 +154,7 @@ var errQueueLeaseFull = errors.New("state: queue lease response budget reached")
 // leases already spent its attempt budget. A row another caller changed is
 // skipped.
 func leaseQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app, id pgtype.UUID, visibility int, instance pgtype.Text,
-	limits api.Limits, fits func(Invocation) bool) (QueueLease, bool, error) {
+	limits api.Limits, hosted bool, fits func(Invocation) bool) (QueueLease, bool, error) {
 	row, err := q.LockQueueLeaseInvocation(ctx, tx, id)
 	if err != nil {
 		return QueueLease{}, false, mapErr(err)
@@ -154,6 +169,13 @@ func leaseQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app,
 	if environmentQueueDeliveryAttemptsExhausted(inv, limits) {
 		_, err := q.QueueLeaseExhaustInvocation(ctx, tx, sqlc.QueueLeaseExhaustInvocationParams{ID: id, AppID: app, Attempt: row.Attempts})
 		return QueueLease{}, false, err
+	}
+	if hosted {
+		if _, err := agentQueuePayload(inv); err != nil {
+			// Too large for a hosted agent: leave it, attempt unspent,
+			// for a native consumer and try the next candidate.
+			return QueueLease{}, false, nil
+		}
 	}
 	if !fits(inv) {
 		return QueueLease{}, false, errQueueLeaseFull

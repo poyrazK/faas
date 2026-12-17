@@ -10,17 +10,22 @@ const metrics = Object.freeze({
 
 // The pinned engine exports these four unlabelled integer metrics. In particular,
 // available counts existing idle connections, not unused capacity in a lazy pool.
+// PostgREST 14.3 counts available down for each connection the database drops
+// and never back up, so it goes negative after a suspend (a scale-to-zero Neon
+// database) and stays there while the API is idle: health then read every such
+// API as pool unknown (production journey 2026-12-16). A negative available is
+// read as none idle; every other count must still be a non-negative integer.
 export function parsePoolMetrics(body, capacity) {
   const counts = {}
   for (const line of body.split('\n').map(line => line.trim())) {
     if (!line || line.startsWith('#')) continue
     const name = line.split(/[\s{]/, 1)[0]
     if (!Object.hasOwn(metrics, name)) continue
-    const sample = /^\S+[ \t]+([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(line)
+    const sample = /^\S+[ \t]+([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)$/.exec(line)
     if (!sample || line.includes('{') || Object.hasOwn(counts, metrics[name])) return null
     const value = Number(sample[1])
-    if (!Number.isSafeInteger(value) || value < 0) return null
-    counts[metrics[name]] = value
+    if (!Number.isSafeInteger(value) || (value < 0 && metrics[name] !== 'available')) return null
+    counts[metrics[name]] = Math.max(value, 0)
   }
   if (Object.keys(counts).length !== Object.keys(metrics).length || counts.capacity !== capacity || counts.available > capacity) return null
   return counts

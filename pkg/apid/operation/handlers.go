@@ -270,7 +270,7 @@ func (s *Service) StartPlatformTenantSelfOperation(w http.ResponseWriter, r *htt
 	if !DecodeOperationBody(w, r, &req, api.OperationSubmissionMaxBytes+api.OperationStartBodyOverheadBytes) {
 		return
 	}
-	s.startTenantOperation(w, r, acct, tenant, req, "", false, "")
+	s.startTenantOperation(w, r, acct, tenant, req, productStart{})
 }
 
 // StartProductOperation preserves the separate scoped Operations preview gate.
@@ -283,10 +283,19 @@ func (s *Service) StartProductOperation(w http.ResponseWriter, r *http.Request, 
 	if !ok {
 		return
 	}
-	s.startTenantOperation(w, r, acct, tenant, api.OperationStartRequest{DefinitionID: req.DefinitionID, Input: req.Input}, req.Feature, true, req.ExpectedQuote)
+	s.startTenantOperation(w, r, acct, tenant, api.OperationStartRequest{DefinitionID: req.DefinitionID, Input: req.Input},
+		productStart{feature: req.Feature, enabled: true, quote: req.ExpectedQuote, maxUnits: req.MaxUnits})
 }
 
-func (s *Service) startTenantOperation(w http.ResponseWriter, r *http.Request, acct state.Account, tenant string, req api.OperationStartRequest, feature string, productEnabled bool, quote string) {
+// productStart carries a Product Control start's terms into admission.
+type productStart struct {
+	feature, quote string
+	enabled        bool
+	maxUnits       int64
+}
+
+func (s *Service) startTenantOperation(w http.ResponseWriter, r *http.Request, acct state.Account, tenant string, req api.OperationStartRequest, product productStart) {
+	feature, productEnabled, quote := product.feature, product.enabled, product.quote
 	store, ok := s.OperationStore(w)
 	if !ok {
 		return
@@ -299,9 +308,9 @@ func (s *Service) startTenantOperation(w http.ResponseWriter, r *http.Request, a
 	if !s.operationAdmissionOpen(w, acct.ID, def.AppID, def.Scope, tenant, def.Spec) {
 		return
 	}
-	admission := state.OperationAdmission{AccountID: acct.ID, PlatformTenantID: tenant, DefinitionID: req.DefinitionID, ExpectedIdentity: req.ExpectedIdentity, ExpectedScope: req.ExpectedScope, IdempotencyKey: r.Header.Get("Idempotency-Key"), Input: req.Input, ProductFeature: feature, ProductControlEnabled: productEnabled, ExpectedProductQuote: quote, RequireProductQuote: productEnabled}
+	admission := state.OperationAdmission{AccountID: acct.ID, PlatformTenantID: tenant, DefinitionID: req.DefinitionID, ExpectedIdentity: req.ExpectedIdentity, ExpectedScope: req.ExpectedScope, IdempotencyKey: r.Header.Get("Idempotency-Key"), Input: req.Input, ProductFeature: feature, ProductControlEnabled: productEnabled, ExpectedProductQuote: quote, RequireProductQuote: productEnabled, ProductMaxUnits: product.maxUnits}
 	if identity, ok := authmw.ProductCustomerFromContext(r.Context()); ok && productEnabled {
-		admission.ProductAuthOrganizationID, admission.ProductAuthApp = identity.OrganizationID, identity.AuthApp
+		admission.ProductAuthOrganizationID, admission.ProductAuthApp, admission.ProductCustomerKeyID = identity.OrganizationID, identity.AuthApp, identity.KeyID
 	}
 	op, _, err := store.AdmitOperation(r.Context(), admission)
 	if err != nil {

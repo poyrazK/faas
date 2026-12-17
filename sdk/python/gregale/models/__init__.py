@@ -75,6 +75,10 @@ from .agent_budget_request import AgentBudgetRequest
 from .agent_budget_response import AgentBudgetResponse
 from .agent_budget_response_source import AgentBudgetResponseSource
 from .agent_client_request import AgentClientRequest
+from .agent_connection_limits_request import AgentConnectionLimitsRequest
+from .agent_connection_limits_response import AgentConnectionLimitsResponse
+from .agent_connection_pause_view import AgentConnectionPauseView
+from .agent_connection_paused_webhook_payload import AgentConnectionPausedWebhookPayload
 from .agent_connection_response import AgentConnectionResponse
 from .agent_connection_response_approvals_item import AgentConnectionResponseApprovalsItem
 from .agent_connection_response_kind import AgentConnectionResponseKind
@@ -82,6 +86,7 @@ from .agent_connections_response import AgentConnectionsResponse
 from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResponse
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
 from .agent_undo_item_result import AgentUndoItemResult
@@ -1495,6 +1500,10 @@ from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
 from .issue_route_count import IssueRouteCount
+from .issue_runtime_log_line import IssueRuntimeLogLine
+from .issue_runtime_log_line_stream import IssueRuntimeLogLineStream
+from .issue_runtime_logs import IssueRuntimeLogs
+from .issue_runtime_logs_status import IssueRuntimeLogsStatus
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -3588,6 +3597,8 @@ from .safe_apply_project_project_progressive import SafeApplyProjectProjectProgr
 from .safe_apply_project_project_release_mode import SafeApplyProjectProjectReleaseMode
 from .safe_apply_project_project_stabilization import SafeApplyProjectProjectStabilization
 from .safe_apply_project_project_worker_health import SafeApplyProjectProjectWorkerHealth
+from .sandbox_usage_summary_response import SandboxUsageSummaryResponse
+from .sandbox_usage_summary_response_billing_mode import SandboxUsageSummaryResponseBillingMode
 from .save_release_performance_snapshot_request import SaveReleasePerformanceSnapshotRequest
 from .save_stored_workflow_draft_request import SaveStoredWorkflowDraftRequest
 from .save_stored_workflow_live_suite_request import SaveStoredWorkflowLiveSuiteRequest
@@ -4119,6 +4130,7 @@ from .upload_start_request import UploadStartRequest
 from .upload_start_response import UploadStartResponse
 from .usage_export_response import UsageExportResponse
 from .usage_response import UsageResponse
+from .usage_response_kind import UsageResponseKind
 from .usage_summary_response import UsageSummaryResponse
 from .usage_summary_response_egress_billing_mode import UsageSummaryResponseEgressBillingMode
 from .validate_stored_workflow_request import ValidateStoredWorkflowRequest
@@ -4455,6 +4467,10 @@ __all__ = (
     "AgentBudgetResponse",
     "AgentBudgetResponseSource",
     "AgentClientRequest",
+    "AgentConnectionLimitsRequest",
+    "AgentConnectionLimitsResponse",
+    "AgentConnectionPausedWebhookPayload",
+    "AgentConnectionPauseView",
     "AgentConnectionResponse",
     "AgentConnectionResponseApprovalsItem",
     "AgentConnectionResponseKind",
@@ -4462,6 +4478,7 @@ __all__ = (
     "AgentConnectionsRevokeAllResponse",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
     "AgentUndoItemResult",
@@ -5845,6 +5862,10 @@ __all__ = (
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
     "IssueRouteCount",
+    "IssueRuntimeLogLine",
+    "IssueRuntimeLogLineStream",
+    "IssueRuntimeLogs",
+    "IssueRuntimeLogsStatus",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",
@@ -7756,6 +7777,8 @@ __all__ = (
     "SafeApplyProjectProjectReleaseMode",
     "SafeApplyProjectProjectStabilization",
     "SafeApplyProjectProjectWorkerHealth",
+    "SandboxUsageSummaryResponse",
+    "SandboxUsageSummaryResponseBillingMode",
     "SavedPreviewRollout",
     "SaveReleasePerformanceSnapshotRequest",
     "SaveStoredWorkflowDraftRequest",
@@ -8265,6 +8288,7 @@ __all__ = (
     "UploadStartResponse",
     "UsageExportResponse",
     "UsageResponse",
+    "UsageResponseKind",
     "UsageSummaryResponse",
     "UsageSummaryResponseEgressBillingMode",
     "ValidateStoredWorkflowRequest",

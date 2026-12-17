@@ -56,7 +56,7 @@ func prepareWorkContract(in *AgentQueueRequest) error {
 
 // An absent contract is different from a contract whose issuer has been
 // revoked. The latter must never permit an unchecked completion.
-func lockWorkContract(ctx context.Context, tx pgx.Tx, inv Invocation, expected bool) (*sqlc.LockAgentWorkContractRow, error) {
+func lockWorkContract(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, inv Invocation, expected bool) (*sqlc.LockAgentWorkContractRow, error) {
 	c, err := sqlc.New().LockAgentWorkContract(ctx, tx, mustPgUUID(inv.ID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		if expected {
@@ -70,6 +70,16 @@ func lockWorkContract(ctx context.Context, tx pgx.Tx, inv Invocation, expected b
 	if !c.Live {
 		return nil, ErrAgentWorkMissing
 	}
+	c.ResultSchema, err = in.payloads.Open(ctx, "result-schema", c.ResultSchema, in.AccountID, inv.ID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Operation == AgentGetWorkValidationErrors {
+		c.ValidationErrors, err = in.payloads.Open(ctx, "validation-errors", c.ValidationErrors, in.AccountID, inv.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &c, nil
 }
 
@@ -82,7 +92,7 @@ func readAgentWorkContract(ctx context.Context, tx pgx.Tx, in AgentQueueRequest,
 	if err != nil {
 		return out, err
 	}
-	c, err := lockWorkContract(ctx, tx, inv, false)
+	c, err := lockWorkContract(ctx, tx, in, inv, false)
 	if err != nil {
 		return out, err
 	}
@@ -183,7 +193,7 @@ func checkAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 		in.ShareArtifacts && len(in.ArtifactIDs) == 0 || in.Wait != 0 || in.ResumeID != "" {
 		return out, ErrInvalidArgument
 	}
-	c, err := lockWorkContract(ctx, tx, inv, expected)
+	c, err := lockWorkContract(ctx, tx, in, inv, expected)
 	if err != nil {
 		return out, err
 	}
@@ -230,8 +240,12 @@ func checkAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 		}
 	}
 	if c != nil {
+		sealed, err := in.payloads.Seal("validation-errors", encoded, 768, in.AccountID, inv.ID)
+		if err != nil {
+			return AgentQueueResult{}, err
+		}
 		n, e := q.RecordAgentWorkValidation(ctx, tx, sqlc.RecordAgentWorkValidationParams{
-			MessageID: p.MessageID, ClaimID: p.ClaimID, ValidationErrors: encoded})
+			MessageID: p.MessageID, ClaimID: p.ClaimID, ValidationErrors: sealed})
 		if e != nil {
 			return AgentQueueResult{}, e
 		}

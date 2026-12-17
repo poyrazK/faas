@@ -156,7 +156,7 @@ func (h *Handler) deliverTaskEnd(ctx context.Context, end agentstore.SandboxTask
 	}
 	if live {
 		post := h.browseEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
-		err = h.appendToolReply(ctx, grant, toolBrowse, post)
+		err = h.appendToolReply(ctx, grant, toolBrowse, end.Call.ToolCallID, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return fmt.Errorf("publish browse end: %w", err)
 		}

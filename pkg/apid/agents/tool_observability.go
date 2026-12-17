@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -92,8 +93,24 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 	if problem == nil && caller != nil {
 		_, problem = caller.endpoint(ctx, h.Inbox, g.EndpointID)
 	}
+	// Check before dispatch, including reads, unknown operations and
+	// argument refusals. Compare the normalized operation used by the ledger.
+	if problem == nil && h.WorkQueues != nil && len(inv.ID) <= 512 && !strings.ContainsRune(inv.ID, 0) {
+		owner, err := h.WorkQueues.AgentWaitOwner(ctx, g.EndpointID, g.ThreadID, inv.ID)
+		op, hosted := strings.CutPrefix(inv.Operation, "gregale_")
+		switch {
+		case errors.Is(err, state.ErrAgentQueueCall):
+			problem = toolCallConflict()
+		case err != nil:
+			problem = api.ErrCapacity("could not check pending tool calls")
+		case owner != "" && (!hosted || state.AgentQueueReceiptOperation(op) != owner):
+			problem = toolCallConflict()
+		case owner != "":
+			inv.reserved = true
+		}
+	}
 	if problem == nil {
-		problem = handle(ctx, g, inv, caller)
+		problem = h.dispatchTool(ctx, g, inv, caller, handle)
 	}
 	status, outcome := obs.outcome(problem)
 	if status >= 500 {
@@ -166,14 +183,24 @@ func (h *Handler) recordTool(ctx context.Context, span oteltrace.Span, tool, key
 
 // Preserve the original append error. A conflict means the inbox already
 // has a reply. Missing destinations and retryable failures are distinct.
-func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool string, post api.AgentCallbackPost) error {
+func (h *Handler) appendToolReply(ctx context.Context, g CallbackToken, tool, callID string, post api.AgentCallbackPost) error {
 	start := time.Now()
 	key := toolKey(g, post.MessageID)
 	ctx, span := trace.StartSpan(ctx, "agent.tool.deliver", attribute.String("agent.tool", tool), attribute.String("agent.call_key", key), attribute.Int("agent.reply_bytes", len(post.Data)))
 	defer span.End()
-	_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
+	// Async tool output can include arbitrary files, stdout and job results.
+	// Seal at this shared boundary so new delivery paths inherit it too.
+	var err error
+	if deferredTool(tool) {
+		ctx, g, err = h.deferredOwner(ctx, g, tool, callID)
+	}
+	if err == nil {
+		_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(privateInbox(ctx, g), g.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(g.ThreadID, post.MessageID), callbackMetadata(g.ThreadID, post))
+	}
 	outcome := "published"
 	switch {
+	case errors.Is(err, state.ErrAgentQueueAnswered):
+		outcome = "duplicate"
 	case errors.Is(err, state.ErrConflict):
 		outcome = "conflict"
 	case errors.Is(err, state.ErrNotFound):

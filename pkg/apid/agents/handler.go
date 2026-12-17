@@ -57,12 +57,12 @@ type Handler struct {
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
 	// callback URLs start with. AgentsEnabled reports whether the agents
-	// capability is on for an account: a callback for any other account is
-	// refused like an unknown route. Now is time.Now unless set.
+	// capability is on for an account. A lookup error must leave durable
+	// work pending for retry. Now is time.Now unless set.
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) bool
+	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
 	Now             func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.

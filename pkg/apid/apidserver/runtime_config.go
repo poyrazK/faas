@@ -64,7 +64,10 @@ const (
 	runtimeConfigFrontendHostingAnalytics           = "frontend_hosting_analytics_enabled"
 	runtimeConfigFrontendHostingDomains             = "frontend_hosting_domains_enabled"
 	runtimeConfigAPIMonetization                    = "api_monetization_enabled"
+	runtimeConfigSandboxRunningBillingMode          = "sandbox_running_billing_mode"
+	runtimeConfigSandboxRunningBillingLiveDate      = "sandbox_running_billing_live_date"
 	runtimeConfigProductControlPlanPricing          = "product_control_plan_pricing_enabled"
+	runtimeConfigProductControlUsagePricing         = "product_control_usage_pricing_enabled"
 	runtimeConfigProductControlSignup               = "product_control_signup_enabled"
 	runtimeConfigPlatformReleasePause               = runtimeconfig.KeyPlatformReleasePause
 	runtimeConfigFullEnvironmentClones              = runtimeconfig.KeyFullEnvironmentClones
@@ -79,6 +82,7 @@ const (
 	runtimeConfigEnvironmentBranchPRPreviews        = "environment_branch_pr_previews_enabled"
 	runtimeConfigSecretRotationDigest               = "secret_rotation_digest_enabled"
 	runtimeConfigManagedPostgresAwakeEmail          = "managed_postgres_awake_email_enabled"
+	runtimeConfigManagedPostgresNoticeEmail         = "managed_postgres_notice_email_enabled"
 
 	// Platform flags (ADR-1700) are catalogued from pkg/platformflags; their
 	// values are a flag definition or the shared account groups.
@@ -167,6 +171,7 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeConfigFrontendHostingDurable, Label: "Internal durable frontend routing", Description: "Create new static sites with durable edge routing. Existing sites keep their routing mode. Disabling does not stop existing durable sites or their safety reconciliation; the Worker has a separate durable-routing switch.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigAPIMonetization, Label: "API monetization", Description: "Expose rate cards, plans, statements, invoice exports, billing runs and their enforcement for every account. To release it to some accounts only, leave this off and use the api_monetization platform flag. Disabled routes answer 404, background billing pauses and gateways stop enforcing monetization policy; stored data is kept.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigProductControlPlanPricing, Label: "Product Control plan pricing", Description: "Allow Product Control catalogs with plan fees or included starts (ADR-20261021154511). Enable only after every apid replica runs the release that prices them; disabling refuses new such catalogs and keeps published ones.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigProductControlUsagePricing, Label: "Product Control usage pricing", Description: "Allow Product Control catalogs with usage-priced features (ADR-20261216100339 amendment 1); they also need product_control_plan_pricing_enabled. Enable only after every apid replica runs the release that reserves and bills units; disabling refuses new such catalogs and keeps published ones.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigProductControlSignup, Label: "Product Control self-serve signup", Description: "Let visitors sign up and create their own workspace in Product Control products whose catalog offers signup, and keep a card on file through the product's Stripe (ADR-20261022100735). Disabling hides every signup offer and refuses new signups; existing workspaces keep working.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigOperationsGeneralAdmission, Label: "Operations general admission", Description: "Admit new Operations of every kind (HTTP, workflow and job) for any account whose operations platform flag is on, without a preview cohort (ADR-20261017102231 amendment 2). Off falls back to each node's preview cohort file. Turn on only after every apid and gatewayd-internal runs the release that reads it; turning it off stops new admission and keeps accepted work running.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigOperationsGeneralAdmissionKinds, Label: "Operations general admission kinds", Description: "Comma-separated execution families general admission opens: http, workflow, job (ADR-20261017102231 amendment 2). Remove one to stop admitting new Operations of that kind without closing the others; empty admits none. Accepted work keeps running. Has no effect while operations_general_admission is off.", Category: "Feature flags", Kind: "string", Default: json.RawMessage(`"` + generaladmission.DefaultKinds + `"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: generaladmission.ValidateKindsSetting},
@@ -209,6 +214,7 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: runtimeConfigEnvironmentBranchPRPreviews, Label: "Branch PR previews", Description: "Let projects choose branch-backed PR previews: each pull request gets environment branch pr-N of production and its head deploys into it (ADR-20261113121342). Needs environment branches; a project that chose them falls back to app previews while this is off.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigSecretRotationDigest, Label: "Secret rotation digest", Description: "Send the weekly secret rotation digest (ADR-20261205144951 §5): once per ISO week, from Monday 00:00 UTC, each account or organization owner with a sealed key overdue or due within a week gets one email naming up to 20 of them, never a value. With FAAS_INTERNAL_MAIL_SECRET_ROTATION_DUE_OUTBOX_ENABLED=1 on apid and maild it is queued in the internal mail outbox; otherwise apid mails it through the platform mailer (amendment 2026-12-10). Turning it off stops the next pass; a digest already queued is still delivered.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigManagedPostgresAwakeEmail, Label: "Managed Postgres awake email", Description: "Mail the weekly managed PostgreSQL awake notice (ADR-20261125231222 amendment 2026-12-10) through the platform mailer when the internal mail outbox is off: once per database and week, to the account that owns a database one cause kept awake for at least the notice threshold. Turning it off stops the next pass; a notice not yet mailed stays pending for its email lifetime.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
+	{Key: runtimeConfigManagedPostgresNoticeEmail, Label: "Managed Postgres notice emails", Description: "Mail the managed PostgreSQL compute cap, egress hold, restore slot and plan excess emails (ADR-20261025094915 amendment 2026-12-15) through the platform mailer when the internal mail outbox is off. Each is sent, then recorded as mailed; a plan excess database is deleted only on a date its email named, so with this off (and no outbox) nothing is mailed and nothing is deleted. Turning it off stops the next sweep; a notice not yet mailed stays pending for its email lifetime.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigObjectStorageOverCeiling, Label: "Object storage over-ceiling deletion", Description: "Rollout of deleting object storage held above an account's ceiling after 30 days' notice (ADR-20261111123000). off: nothing. shadow: record each account's clock and log it, with no customer effect. notify: also show the deletion date in the usage API. on: reserved for deletion. Run notify for at least 30 days before on.", Category: "Feature flags", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateObjectStorageOverCeiling},
 	{Key: runtimeConfigPrivateServiceTCP, Label: "Private service TCP", Description: "Kill switch for private TCP between services (ADR-576, the deploy manifest's service_tcp: node, listener and dns). Managed Redis is reached only that way, so while this is off redis create, Compose Redis provisioning and the managed-redis capability are refused instead of creating caches nothing can connect to. Turn it off when a compute node loses the service TCP listener, and back on once service_tcp is converged on every node. Existing caches keep running either way.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("true"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
 	{Key: runtimeConfigS3, Label: "S3 object storage", Description: "Allow bucket provisioning and new signed URLs. Disabling preserves metadata and cleanup; existing URLs expire normally. Provider configuration is still required.", Category: "Feature flags", Kind: "boolean", Default: json.RawMessage("false"), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true},
@@ -232,6 +238,8 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: "request_idle_timeout", Label: "Request idle timeout", Description: "HTTP keep-alive idle timeout.", Category: "HTTP listener", Kind: "duration", Default: json.RawMessage(`"120s"`), ApplyMode: state.RuntimeConfigApplyGraceful, ControllerEnabled: false, Mutable: true},
 	{Key: "listen_addr", Label: "API listen address", Description: "Bootstrap listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`"127.0.0.1:8081"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "metrics_addr", Label: "Metrics listen address", Description: "Bootstrap metrics listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
+	{Key: runtimeConfigSandboxRunningBillingMode, Label: "Sandbox running-time billing", Description: "What apid does with a running sandbox session's measured use (ADR-20261214155209 amendment 1). off only records how far it has metered; shadow records it as would-have-been-billed on statements; live bills it at k = 1 against the plan's included GB-hours, then as overage. Use measured under one mode is never billed under another.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSandboxRunningBillingMode},
+	{Key: runtimeConfigSandboxRunningBillingLiveDate, Label: "Sandbox billing live date", Description: "The UTC date (YYYY-MM-DD) sandbox sessions start billing (ADR-20261214155209 amendment 1 rollout). While sandbox_running_billing_mode is shadow and the date is at least 14 days away, apid emails every account with sandbox use in the last 30 days the price and this date, once per account and date. Empty sends nothing. Setting it does not switch billing on: set sandbox_running_billing_mode to live on the day.", Category: "Billing", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSandboxRunningBillingLiveDate},
 	{Key: "billing_provider", Label: "Billing provider", Description: "Provider selection is changed through a rolling deployment with credential preflight.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"polar"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "db_url", Label: "Database endpoint", Description: "Database endpoint and credentials are bootstrap secrets and are never edited in the web console.", Category: "Bootstrap", Kind: "secret_reference", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false, Sensitive: true},
 	{Key: "role", Label: "Daemon role", Description: "Daemon topology identity is deployment-managed.", Category: "Bootstrap", Kind: "enum", Default: json.RawMessage(`"single_box"`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false},
@@ -823,6 +831,52 @@ func validateSnapshotRefresh(value json.RawMessage) error {
 		return fmt.Errorf("%q is not off, shadow or on", mode)
 	}
 	return nil
+}
+
+func validateSandboxRunningBillingMode(value json.RawMessage) error {
+	mode, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if !api.SandboxRunningBillingMode(mode).Valid() {
+		return fmt.Errorf("%q is not off, shadow or live", mode)
+	}
+	return nil
+}
+
+func validateSandboxRunningBillingLiveDate(value json.RawMessage) error {
+	date, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if date == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return fmt.Errorf("%q is not a YYYY-MM-DD date", date)
+	}
+	return nil
+}
+
+// sandboxRunningBillingLiveDate is the announced live date; ok is false
+// while none is set or the value is unreadable.
+func (m *runtimeConfigManager) sandboxRunningBillingLiveDate() (time.Time, bool) {
+	date, err := runtimeconfig.String(m.Value(runtimeConfigSandboxRunningBillingLiveDate))
+	if err != nil || date == "" {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.DateOnly, date)
+	return at, err == nil
+}
+
+// sandboxRunningBillingMode is the mode in effect; an unreadable value
+// reads as off.
+func (m *runtimeConfigManager) sandboxRunningBillingMode() api.SandboxRunningBillingMode {
+	mode, err := runtimeconfig.String(m.Value(runtimeConfigSandboxRunningBillingMode))
+	if err != nil || !api.SandboxRunningBillingMode(mode).Valid() {
+		return api.SandboxRunningBillingOff
+	}
+	return api.SandboxRunningBillingMode(mode)
 }
 
 func validateBuilderElasticSlots(value json.RawMessage) error {

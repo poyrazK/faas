@@ -24,6 +24,17 @@ func resultCallByKey(ctx context.Context, tx pgx.Tx, in AgentQueueRequest) (sqlc
 // a queue name to a replacement binding.
 func loadResultCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.AgentQueueRouteRow, now time.Time) (sqlc.AgentResultCall, error) {
 	var call sqlc.AgentResultCall
+	// Payload is a non-omitempty RawMessage. A parked wait writes nil as
+	// JSON null and the waiter reads it back as the four bytes "null".
+	if bytes.Equal(in.Payload, []byte("null")) {
+		in.Payload = nil
+	}
+	// This routing record is replayed as a wait, cancellation or recovery
+	// selector. Reject content even from callers outside the tool decoder.
+	if in.Payload != nil || in.Items != nil || in.Result != nil || in.Checkpoint != nil || in.ResultSchema != nil ||
+		in.Reason != "" || in.OutputName != "" || in.RequiredArtifacts != nil || in.InputArtifactIDs != nil || in.ArtifactIDs != nil {
+		return call, ErrInvalidArgument
+	}
 	raw, err := json.Marshal(in)
 	if err != nil || len(raw) > 4096 {
 		return call, ErrInvalidArgument

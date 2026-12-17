@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,7 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/operations"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -58,6 +62,7 @@ var (
 )
 
 type AgentQueueRequest struct {
+	payloads                        agentpayload.Keys // supplied by the store, never serialized
 	AccountID, EndpointID, ThreadID string
 	IssuerOrg, IssuerAccount        string
 	IssuerRevision                  int64
@@ -145,7 +150,15 @@ func agentQueueRoute(ctx context.Context, db sqlc.DBTX, in AgentQueueRequest) (s
 	return row, mapErr(err)
 }
 
+// WithAgentPayloadKeys returns an agent queue store sharing the same pool.
+func (s *PgStore) WithAgentPayloadKeys(keys agentpayload.Keys) *PgStore {
+	store := *s
+	store.agentPayloads = keys
+	return &store
+}
+
 func (s *PgStore) AgentQueue(ctx context.Context, in AgentQueueRequest) (AgentQueueResult, error) {
+	in.payloads = s.agentPayloads
 	var out AgentQueueResult
 	if !canonicalStateUUID(in.AccountID) || !canonicalStateUUID(in.EndpointID) || !api.ValidQueueBindingName(in.Queue) ||
 		in.ThreadID == "" || in.CallID == "" || !in.IssuedAt.After(in.RevokedBefore) {
@@ -334,6 +347,28 @@ func enqueueAgentMessage(ctx context.Context, tx pgx.Tx, r sqlc.AgentQueueRouteR
 	return AgentQueueResult{Queue: inv.QueueName, Status: "queued", MessageID: msg.ID}, nil
 }
 
+// Keep the typed envelope byte-compatible with older replicas. Only raw
+// JSON fields retain the caller's key order. Work on a copy so hashing
+// never rewrites queue payloads, validation inputs or stored results.
+func canonicalQueueRequest(in AgentQueueRequest) ([]byte, error) {
+	in.Items = slices.Clone(in.Items)
+	fields := []*json.RawMessage{&in.Payload, &in.Result, &in.ResultSchema, &in.Checkpoint}
+	for i := range in.Items {
+		fields = append(fields, &in.Items[i])
+	}
+	for _, field := range fields {
+		if *field == nil {
+			continue
+		}
+		raw, err := operations.CanonicalJSON(*field)
+		if err != nil {
+			return nil, err
+		}
+		*field = raw
+	}
+	return json.Marshal(in)
+}
+
 func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sqlc.AgentQueueRouteRow, acct Account, prepared Invocation) (AgentQueueResult, error) {
 	var out AgentQueueResult
 	q := sqlc.New()
@@ -346,18 +381,22 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 	if err != nil {
 		return out, ErrInvalidArgument
 	}
-	hash := sha256.Sum256(raw)
+	// Retain the exact legacy fingerprint on read, including for older
+	// receipts whose original JSON exceeded today's canonicalization limits.
+	legacy := sha256.Sum256(raw)
+	canonical, canonicalErr := canonicalQueueRequest(in)
+	hash := sha256.Sum256(canonical)
 	call, err := q.AgentQueueCallByKey(ctx, tx, sqlc.AgentQueueCallByKeyParams{EndpointID: mustPgUUID(in.EndpointID), ThreadID: in.ThreadID, ToolCallID: in.CallID})
 	switch {
 	case err == nil:
-		if !sameAgentQueueRoute(call, r, in) || !bytes.Equal(hash[:], call.RequestHash) {
+		if !sameAgentQueueRoute(call, r, in) || (!bytes.Equal(legacy[:], call.RequestHash) && (canonicalErr != nil || !bytes.Equal(hash[:], call.RequestHash))) {
 			return out, ErrAgentQueueCall
 		}
 		if in.ResumeID != "" && (in.ResumeID != call.ID.String() || !call.NextAttemptAt.Valid) {
 			return out, ErrNotFound
 		}
 		if len(call.Receipt) > 0 {
-			return replayAgentQueueCall(ctx, tx, call)
+			return replayAgentQueueCall(ctx, tx, in, call)
 		}
 		if in.ResumeID == "" {
 			return AgentQueueResult{Status: "waiting"}, nil
@@ -367,6 +406,9 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 	case in.ResumeID != "":
 		return out, ErrNotFound
 	default:
+		if canonicalErr != nil {
+			return out, ErrInvalidArgument
+		}
 		call, err = insertAgentQueueCall(ctx, tx, in, r, now, hash[:])
 		if err != nil {
 			return out, err
@@ -402,7 +444,7 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 	default:
 		out.RetainUntilUnix = 0
 	}
-	return out, saveAgentQueueResult(ctx, tx, call, out, fingerprint, now)
+	return out, s.saveAgentQueueResult(ctx, tx, call, out, fingerprint, now)
 }
 
 func sameAgentQueueRoute(call sqlc.AgentQueueCall, r sqlc.AgentQueueRouteRow, in AgentQueueRequest) bool {
@@ -427,7 +469,10 @@ func insertAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 	if err != nil {
 		return sqlc.AgentQueueCall{}, err
 	}
-	if in.Operation == AgentEnqueueBatch || in.Operation == AgentEnqueueAfter {
+	// Failure recovery needs to distinguish a one-item batch after the
+	// operation is normalized. Its public batch ID is the producer call ID.
+	batch := in.Operation == AgentEnqueueBatch
+	if batch || in.Operation == AgentEnqueueAfter {
 		in.Operation = AgentEnqueue
 		in.MessageIDs = nil // Ordered prerequisites live only on the job.
 	}
@@ -446,7 +491,8 @@ func insertAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 	routing, err := json.Marshal(struct {
 		AgentQueueRequest
 		InputCounts []int `json:"input_counts,omitempty"`
-	}{in, counts})
+		Batch       bool  `json:"batch,omitempty"`
+	}{in, counts, batch})
 	if err != nil || len(routing) > 2048 {
 		return sqlc.AgentQueueCall{}, ErrInvalidArgument
 	}
@@ -471,10 +517,15 @@ func agentQueueDeadline(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, no
 		}
 		deadline = agentQueueTime(now.Add(time.Duration(in.Wait) * time.Second))
 	}
+	// A non-waiting write also commits its effects before publishing the
+	// receipt. Reserve the normalized result key inside this transaction.
+	if err := guardAgentInboxReply(ctx, tx, in.EndpointID, agentinbox.ReplyKey(in.ThreadID, in.CallID), true); err != nil {
+		return deadline, err
+	}
 	return deadline, nil
 }
 
-func saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc.AgentQueueCall, out AgentQueueResult, fingerprint []byte, now time.Time) error {
+func (s *PgStore) saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc.AgentQueueCall, out AgentQueueResult, fingerprint []byte, now time.Time) error {
 	p := sqlc.SaveAgentQueueResultParams{ID: call.ID, LeaseFingerprint: fingerprint}
 	if out.Status == "waiting" {
 		p.NextAttemptAt = agentQueueTime(minQueueTime(now.Add(3*time.Second), call.WaitUntil.Time))
@@ -484,7 +535,10 @@ func saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc.AgentQueueCa
 		if err != nil {
 			return err
 		}
-		p.Receipt = raw
+		p.Receipt, err = s.agentPayloads.Seal("queue-receipt", raw, 1024, call.AccountID.String(), call.ID.String())
+		if err != nil {
+			return err
+		}
 		// A resumed claim remains deliverable across an inbox outage.
 		if call.NextAttemptAt.Valid {
 			p.NextAttemptAt = agentQueueTime(now.Add(10 * time.Second))

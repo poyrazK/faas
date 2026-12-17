@@ -184,8 +184,7 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 	if s == nil {
 		return h.answerTool(ctx, g, inv, "Agent artifacts are unavailable here.")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid artifact tool call IDs")
 	}
 	in, why := parseArtifact(inv)
@@ -207,12 +206,10 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 			}
 			return h.answerTool(ctx, g, inv, "No available artifact, sandbox or accepted handoff for this thread.")
 		case errors.Is(err, agentstore.ErrArtifactConflict):
-			if in.Operation == "import_dependency" {
-				// The accepted sandbox action owns this callback ID. Posting a
-				// second result here would suppress its eventual receipt.
-				return api.NewProblem(http.StatusConflict, api.CodeConflict, "Import call ID reused", "Retry with the original import arguments or use a fresh call ID.")
+			if in.Operation == "share" {
+				return h.answerTool(ctx, g, inv, "This artifact grant already exists with different inputs.")
 			}
-			return h.answerTool(ctx, g, inv, "This call ID or artifact grant already exists with different inputs.")
+			return toolCallConflict()
 		case errors.As(err, &limit):
 			return h.answerTool(ctx, g, inv, limit.Error())
 		default:
@@ -291,8 +288,11 @@ func (h *Handler) SweepAgentArtifacts(ctx context.Context) error {
 func (h *Handler) DownloadAgentArtifact(w http.ResponseWriter, r *http.Request, account, app string) {
 	s := h.artifactStore()
 	id := r.PathValue("id")
-	if s == nil || !eventUUID(id) || h.AgentsEnabled == nil || !h.AgentsEnabled(r.Context(), account) {
+	if s == nil || !eventUUID(id) {
 		http.NotFound(w, r)
+		return
+	}
+	if !h.requireAgentsEnabled(w, r, account) {
 		return
 	}
 	f, err := s.ArtifactDownload(r.Context(), account, app, id)

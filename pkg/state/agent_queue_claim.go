@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -47,8 +48,8 @@ func claimAgentMessage(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, in
 	}
 	inv := leases[0].Invocation
 	payload, err := agentQueuePayload(inv)
-	// Roll back the claim, including the attempt, if a native producer
-	// submitted a payload too large for a single inbox result.
+	// The hosted lease skips oversized payloads. Keep the check so a
+	// payload that changed shape can never reach an inbox.
 	if err != nil {
 		return out, nil, err
 	}
@@ -107,9 +108,17 @@ func currentAgentLease(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, ou
 	return inv, r, nil
 }
 
-func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall) (AgentQueueResult, error) {
+func (in AgentQueueRequest) decodeReceipt(ctx context.Context, c sqlc.AgentQueueCall, out *AgentQueueResult) error {
+	raw, err := in.payloads.Open(ctx, "queue-receipt", c.Receipt, c.AccountID.String(), c.ID.String())
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, c sqlc.AgentQueueCall) (AgentQueueResult, error) {
 	var out AgentQueueResult
-	if err := json.Unmarshal(c.Receipt, &out); err != nil {
+	if err := in.decodeReceipt(ctx, c, &out); err != nil {
 		return out, err
 	}
 	if out.Status == "claimed" {
@@ -149,7 +158,7 @@ func (s *PgStore) settleAgentMessage(ctx context.Context, tx pgx.Tx, in AgentQue
 	if err != nil {
 		return out, err
 	}
-	if err = json.Unmarshal(c.Receipt, &out); err != nil {
+	if err = in.decodeReceipt(ctx, c, &out); err != nil {
 		return out, err
 	}
 	inv, r, err := currentAgentLease(ctx, tx, c, out)
@@ -215,6 +224,32 @@ func extendAgentClaim(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, acct
 	return out, nil
 }
 
+// AgentWaitOwner also covers waits that have leased work but still need
+// their inbox append acknowledged.
+func (s *PgStore) AgentWaitOwner(ctx context.Context, endpoint, thread, call string) (string, error) {
+	q := sqlc.New()
+	ep, key := mustPgUUID(endpoint), agentinbox.ReplyKey(thread, call)
+	// A literal digest can alias a longer ID. Reject it before dispatching
+	// even tools outside the queue transaction.
+	if _, suffix, digest := agentinbox.SplitReplyKey(key); digest {
+		rows, err := q.AgentInboxQueueOwners(ctx, s.pool, sqlc.AgentInboxQueueOwnersParams{
+			EndpointID: ep, ThreadID: thread, Suffix: suffix, Digest: true})
+		if err != nil {
+			return "", err
+		}
+		for _, row := range rows {
+			if row.ToolCallID != call && agentinbox.ReplyKey(thread, row.ToolCallID) == key {
+				return "", ErrAgentQueueCall
+			}
+		}
+	}
+	owner, err := q.AgentWaitOwner(ctx, s.pool, sqlc.AgentWaitOwnerParams{EndpointID: ep, ThreadID: thread, ToolCallID: call, ReplyKey: key})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return owner, err
+}
+
 // A waiter is a single pending RAP result, never a long-running VM or
 // open connection. Multiple apid workers take disjoint batches.
 func (s *PgStore) ClaimAgentQueueWaiters(ctx context.Context, n int32) ([]AgentQueueRequest, error) {
@@ -239,6 +274,12 @@ func (s *PgStore) AckAgentQueueWaiter(ctx context.Context, id string) error {
 }
 
 func (s *PgStore) SweepAgentQueueCalls(ctx context.Context, now time.Time) error {
+	if err := sqlc.New().SweepAgentInboxCalls(ctx, s.pool); err != nil {
+		return err
+	}
+	if err := sqlc.New().SweepAgentInboxPayloads(ctx, s.pool); err != nil {
+		return err
+	}
 	if err := sqlc.New().ExpireHeldAgentWork(ctx, s.pool); err != nil {
 		return err
 	}

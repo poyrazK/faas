@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
+	// insert.
+	consumerQuotaMu sync.Mutex
 	// customerEmailBindings are keyless email bindings (created lazily).
 	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
 	previewReviewLinks    map[string]PreviewReviewLink
@@ -699,8 +702,15 @@ type MemStore struct {
 	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
 	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
 	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
+	apiConsumerEmail                     map[string]bool                               // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time       // ADR-20261209184217
+	apiConsumerEmailSince                map[string]time.Time                          // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices              map[string]APIConsumerEmailNotice             // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued               map[string]bool                               // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims               map[string]time.Time                          // ADR-20261209184217, claim deadline by notice ID
 	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
 	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                       map[apiStatusKey]APIStatusHour                // ADR-20261209184217
 	apiConsumerSignups                   map[string]APIConsumerSignup                  // ADR-20261021143000
 	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket        // ADR-1318
 	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket     // ADR-1319
@@ -1640,6 +1650,9 @@ type MemStore struct {
 	agentApprovalChannelBindings []memApprovalChannelBinding
 	// ADR-20261107220000: agent keys' write requests.
 	agentActivity []AgentActivity
+	// agentGuardrails holds ADR-20261213183141 overrides, pauses and
+	// pause notifications (created lazily).
+	agentGuardrails *memAgentGuardrails
 	// ADR-20261111114059: agent keys' budgets and monthly spend.
 	agentKeyBudgets  map[string]AgentKeyBudget
 	agentBudgetSpend map[agentBudgetSpendKey]int64

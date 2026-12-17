@@ -295,7 +295,16 @@ async fn handle(platform: &Arc<Platform>, env: Envelope) -> Response {
         };
     }
     let body = STANDARD.decode(&env.body_b64).unwrap_or_default();
-    let Some(rec) = record::parse(&body) else {
+    let resolved = match record::resolve(&body, platform).await {
+        Ok(value) => value,
+        Err(_) => {
+            return json(
+                500,
+                serde_json::json!({"error":"inbox resolution unavailable"}),
+            );
+        }
+    };
+    let Some(rec) = resolved else {
         // Not an inbox message: complete it, since a retry cannot fix it.
         eprintln!("ignored a record that is not an agent-inbox message");
         return json(200, serde_json::json!({ "ignored": true }));

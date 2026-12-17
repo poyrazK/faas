@@ -82,6 +82,7 @@ type SandboxStore interface {
 	DeleteSandboxVolume(ctx context.Context, sessionID string) error
 	SandboxVolumeAttachments(ctx context.Context, sessionID string) ([]agentstore.SandboxVolumeAttachment, error)
 	ClearSandboxVolumePins(ctx context.Context, sessionID string) error
+	CountSandboxSessionsVolumeBehind(ctx context.Context) (int64, error)
 	MarkSandboxPauseVersions(ctx context.Context, sessionID string, recorded []string) error
 	RecordSandboxNamedVolumeVersion(ctx context.Context, sessionID, token string, v agentstore.SandboxNamedVolumeVersionRecord) (bool, string, error)
 	ReleaseEndedSandboxNamedVolumeWriters(ctx context.Context) (int, error)
@@ -155,6 +156,10 @@ type SandboxConfig struct {
 	// (ADR-20261027090013 step 7); the sweep deletes their archives from
 	// it. Without it sessions persist nothing.
 	Workspaces storage.StorageBackend
+	// DesktopRuns has the replica act hosted computer-use runs' turns on
+	// the desktop sessions it holds (ADR-20261215080439;
+	// FAAS_AGENTD_SANDBOX_DESKTOP_RUNS).
+	DesktopRuns bool
 }
 
 func (c SandboxConfig) withDefaults() SandboxConfig {
@@ -255,6 +260,9 @@ type Sandboxes struct {
 	// claimable wakes the claim loop when a session becomes claimable
 	// (ADR-20261124075005 amendment 21).
 	claimable chan struct{}
+	// desktopRuns is the computer-use runs the replica works now
+	// (sandbox_desktop_runs.go).
+	desktopRuns desktopRuns
 }
 
 // NewSandboxes returns a replica's session driver; cfg is the replica's
@@ -399,6 +407,9 @@ type session struct {
 	// came back or the owner accepted the newest stored versions, so a later
 	// loss is never taken as accepted (ADR-20261209094558 amendment 1).
 	clearVolumePins bool
+	// acceptedOlderVolumes: this resume dropped its capture to boot from
+	// the newest stored named volume versions, as the owner accepted.
+	acceptedOlderVolumes bool
 	// pauseVersions are the named volumes the pause stored a version of;
 	// a written one missing pins the resume to this node
 	// (ADR-20261209094558 §2.5).
@@ -630,6 +641,7 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 				// gets it; any other resume is refused and the session stays
 				// paused, saying why (ADR-20261209094558 amendment 1).
 				if !olderAccepted {
+					s.metrics.resumeRefused(api.CodeSandboxVolumeVersionBehind)
 					s.log.Warn("agentd: pinned sandbox resume refused: its node has not come back and the owner has not accepted older named volume versions",
 						"sandbox_id", claim.ID, "node", c.NodeID, "pinned_since", pinnedSince)
 					s.returnResume(ctx, claim, false, status.Error(codes.FailedPrecondition, api.CodeSandboxVolumeVersionBehind),
@@ -648,7 +660,8 @@ func (s *Sandboxes) drive(ctx context.Context, claim agentstore.SandboxClaim) {
 	}
 	ss := &session{claim: claim, lease: claim.SandboxLease, lastActivity: s.now(), persists: map[string]agentstore.SandboxSnapshot{}, pauseAsked: claimed,
 		namedWriteGB: writeGB, clearVolumePins: claim.Resuming && !pinnedSince.IsZero(),
-		frozen: claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
+		acceptedOlderVolumes: olderAccepted && claim.Resume != nil && start.Resume == nil,
+		frozen:               claim.Frozen, claimedAt: claimed, profile: profile, profileSaves: map[string]string{},
 		recordingSegs: map[string]recordingSegment{}}
 	// A running action of an earlier claim ran in a VM that is gone.
 	s.endOpenActions(ctx, claim, agentstore.SandboxActionRunning)
@@ -1315,6 +1328,8 @@ func (s *Sandboxes) markResumed(ctx context.Context, ss *session, placed *schedd
 		source, reason = resumeNode, ""
 	case restored:
 		source, reason = resumeRemote, ""
+	case ss.acceptedOlderVolumes:
+		reason = coldOlderVolumeAccepted
 	case ss.claim.Resume != nil:
 		reason = "restore_failed"
 	}

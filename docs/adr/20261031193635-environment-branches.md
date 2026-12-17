@@ -656,6 +656,21 @@ or `production` (refused for branches).
   `environment-branches` (`internal`, then `preview`), and the CLI hidden until admitted,
   as `fullclone.go` does for full clones.
 
+- *Amendment 2026-12-15 (owner decision): beta on paid plans.* Environment branches move
+  from `internal` to `beta` for Hobby, Pro and Scale; Free stays out of the beta. The
+  release is the `environment-branches` capability flag with a plan rule for those plans,
+  set by an operator after the release that carries this change; the
+  `environment_branches_enabled` runtime switch stays the platform kill switch, and apid
+  hides the capability from the account view while it is off. The CLI shows
+  `environment branch` unless that view hides it; `FAAS_ENVIRONMENT_BRANCHES_ENABLED=0`
+  hides it everywhere. Evidence on prod: `TestEnvironmentBranches` (2026-12-10, all pass),
+  and on rc.405 (2026-12-15) `TestEnvironmentBranchData` (11/11) and `TestEnvironmentBranchPRPreviews` (7/7).
+  Plan limits: Hobby 2, Pro 5, Scale 20 branches at once; Free 0, so Free is refused in
+  code whatever the flags say (beta maturity alone would default the flag on for every
+  plan). `environment-branches` is a child of `environments`, which is still preview: an
+  account sees branches only while both flags are on for it, so the rollout releases
+  `environments` to the same plans.
+
 ### 9. Slices
 
 | Slice | Delivers | Acceptance |

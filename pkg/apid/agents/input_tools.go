@@ -160,8 +160,7 @@ func (h *Handler) inputTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if h.inputStore() == nil {
 		return api.ErrCapacity("human inputs unavailable")
 	}
-	ids, _ := json.Marshal([]any{inv.ID, inv.CallID})
-	if len(ids) > 512 || strings.ContainsRune(inv.ID, 0) {
+	if !inv.validToolCallIDs() {
 		return api.ErrValidation("invalid input tool call IDs")
 	}
 	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
@@ -190,6 +189,7 @@ func (h *Handler) inputTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if inv.Operation == toolAskHuman {
 		return h.publishInputReceipt(ctx, g, inv, row)
 	}
+	ctx = privateInbox(ctx, g)
 	body, err := json.Marshal(row.Input)
 	if err != nil {
 		return api.ErrCapacity("could not encode input result")
@@ -233,7 +233,7 @@ func (h *Handler) publishInputReceipt(ctx context.Context, g CallbackToken, inv 
 	if _, problem = h.publish(ctx, g, post); problem != nil {
 		return problem
 	}
-	if !q.Registered {
+	if !q.Registered && !h.registersInboxReceipts() {
 		if err := h.inputStore().RegisterInput(ctx, q.Input.ID); err != nil {
 			return api.ErrCapacity("could not register input request")
 		}
