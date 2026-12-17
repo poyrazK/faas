@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe"
 	"github.com/onebox-faas/faas/pkg/managedpostgres/credentialprobe/sqlc"
 )
 
@@ -105,7 +106,7 @@ func TestCredentialSQLVerificationNativeTLS(t *testing.T) {
 		if txErr != nil {
 			t.Fatal(txErr)
 		}
-		row, queryErr := sqlc.New().ProbeManagedPostgresCredential(ctx, debugTx, string(CredentialReadWrite))
+		row, queryErr := sqlc.New().ProbeManagedPostgresCredential(ctx, debugTx, credentialprobe.QueryParams(credentialprobe.ReadWrite))
 		t.Fatalf("runtime SQL verification: %v; metadata=%+v; query=%v", err, row, queryErr)
 	}
 	if err := VerifyCredentialSQL(ctx, dsn.String(), CredentialReadWrite, version+1); err == nil {

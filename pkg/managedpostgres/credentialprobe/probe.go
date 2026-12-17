@@ -62,23 +62,26 @@ func VerifyCredentialSQL(ctx context.Context, dsn string, access Access, major i
 		defer cancel()
 		_ = conn.Close(cleanup)
 	}()
-	return VerifyCredentialConn(ctx, conn, access, major)
+	return verifyCredentialConn(ctx, conn, access, major)
 }
 
-// VerifyCredentialConn runs VerifyCredentialSQL's checks on a connection that
-// is already open as the credential's login, to the credential's database, and
-// not inside a transaction. It rolls back the read-only transaction it opens,
-// so it writes nothing. A refusal wraps
-// pgerrors.ErrConflict with the name of the check that failed; refusals never
-// carry the login, the database or a driver error.
-func VerifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, major int) error {
-	if !probeable(access, major) {
-		return pgerrors.ErrInvalid
-	}
-	replicaOnly := access == ReplicaOnly
-	if replicaOnly {
+// CaptureTables are the change outbox's tables (commit.CaptureTables). Only
+// their owner and relay may use them, so the probe neither demands an app
+// login's access to them nor accepts it. A neon test keeps the lists equal.
+var CaptureTables = []string{"gregale_outbox", "gregale_commit_binding", "gregale_changes_heads", "gregale_changes_row_lanes"}
+
+// QueryParams are the probe query's arguments for access.
+func QueryParams(access Access) sqlc.ProbeManagedPostgresCredentialParams {
+	if access == ReplicaOnly {
 		access = ReadOnly
 	}
+	return sqlc.ProbeManagedPostgresCredentialParams{Access: string(access), CaptureTables: CaptureTables}
+}
+
+// verifyCredentialConn runs the checks on a connection VerifyCredentialSQL
+// opened, not inside a transaction. It rolls back the read-only transaction it
+// opens, so it writes nothing.
+func verifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, major int) error {
 	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return pgerrors.ErrUnavailable
@@ -88,7 +91,7 @@ func VerifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, ma
 		defer cancel()
 		_ = tx.Rollback(cleanup)
 	}()
-	if replicaOnly {
+	if access == ReplicaOnly {
 		var inRecovery bool
 		if err := tx.QueryRow(ctx, "SELECT pg_catalog.pg_is_in_recovery()").Scan(&inRecovery); err != nil {
 			return pgerrors.ErrUnavailable
@@ -97,13 +100,27 @@ func VerifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, ma
 			return refused("primary, not a replica")
 		}
 	}
-	row, err := sqlc.New().ProbeManagedPostgresCredential(ctx, tx, string(access))
+	row, err := sqlc.New().ProbeManagedPostgresCredential(ctx, tx, QueryParams(access))
 	if err != nil {
 		return pgerrors.ErrUnavailable
 	}
 	config := conn.Config()
+	return CheckProbe(row, config.User, config.Database, access, major)
+}
+
+// CheckProbe judges one row of the probe query, run with QueryParams(access)
+// in a read-only transaction by the login expected, on the database
+// expected. It only reads the row: the hardened connection is
+// VerifyCredentialSQL's job. A refusal wraps pgerrors.ErrConflict with the
+// name of the check that failed; refusals never carry the login, the database
+// or a driver error.
+func CheckProbe(row sqlc.ProbeManagedPostgresCredentialRow, login, database string, access Access, major int) error {
+	if !probeable(access, major) {
+		return pgerrors.ErrInvalid
+	}
+	migration := access == Migration
 	switch {
-	case row.Login != config.User || row.DatabaseName != config.Database:
+	case row.Login != login || row.DatabaseName != database:
 		return refused("login or database identity")
 	case int(row.VersionNum)/10000 != major:
 		return refused("server major version")
@@ -119,11 +136,13 @@ func VerifyCredentialConn(ctx context.Context, conn *pgx.Conn, access Access, ma
 		return refused("role attributes")
 	case !row.ElevatedRuntime.Valid || row.ElevatedRuntime.Bool:
 		return refused("database privileges or role memberships")
-	case access == Migration && !row.SchemaCreate:
+	case !row.SchemaCreate.Valid || !row.EffectiveCustomRole.Valid:
+		return refused("probe result")
+	case migration && !row.SchemaCreate.Bool:
 		return refused("schema public create")
-	case access != Migration && row.EffectiveUser != row.Login:
+	case !migration && row.EffectiveUser != row.Login && !row.EffectiveCustomRole.Bool:
 		return refused("effective role")
-	case access != Migration && row.SchemaCreate:
+	case !migration && row.SchemaCreate.Bool:
 		return refused("schema public create")
 	}
 	return nil

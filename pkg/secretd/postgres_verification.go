@@ -63,17 +63,21 @@ func (s *Server) VerifyPostgresCutover(ctx context.Context, req *secretdpb.Verif
 			s.metrics.open(rpcVerifyPostgresCutover, "verification")
 			return
 		}
-		reason := ReasonEnvelope
 		if status.Code(resultErr) == codes.PermissionDenied {
-			reason = ReasonNotAuthorized
+			// Any caller that is not the verifier: counted, never logged,
+			// so it cannot flood the log with ids it chose.
+			s.metrics.refuse(rpcVerifyPostgresCutover, ReasonNotAuthorized)
+			return
 		}
-		s.metrics.refuse(rpcVerifyPostgresCutover, reason)
-		// apid sees every refusal as "unavailable"; this line is where an
-		// operator finds which step refused (rpcErr messages are fixed text).
+		s.metrics.refuse(rpcVerifyPostgresCutover, ReasonEnvelope)
+		// This line is where an operator finds which step refused the
+		// verifier (rpcErr messages and probe errors are fixed text).
 		if s.log != nil {
-			s.log.Warn("secretd: refused PostgreSQL cutover verification",
-				"cutover_id", logsanitize.Field(req.GetCutoverId()), "credential_id", logsanitize.Field(req.GetCredentialId()),
-				"err", resultErr, "probe", probeErr)
+			attrs := []any{"cutover_id", logsanitize.Field(req.GetCutoverId()), "credential_id", logsanitize.Field(req.GetCredentialId()), "err", resultErr}
+			if probeErr != nil {
+				attrs = append(attrs, "probe", probeErr)
+			}
+			s.log.Warn("secretd: refused PostgreSQL cutover verification", attrs...)
 		}
 	}()
 	name, err := s.peerNode(ctx)

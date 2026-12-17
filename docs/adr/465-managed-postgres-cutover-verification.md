@@ -2,7 +2,7 @@
 
 - **Status:** accepted
 - **Date:** 2026-10-01
-- **Amended:** 2026-12-17 (migration logins may hold the schema owner's database `TEMPORARY`)
+- **Amended:** 2026-12-17 (the probe accepts the logins `Ensure` makes: migration `TEMPORARY`, custom roles, capture tables)
 - **Decision:** Add durable control-plane SQL verification of every staged
   credential and expose preparation, status, verification, and cancellation
   through the account API and CLI.
@@ -80,27 +80,47 @@ Validation covers native TLS SQL probes, ACL drift, unsafe roles, durable partia
 progress, crash recovery, exact-envelope and expired-worker fencing, cancellation,
 tenant boundaries, and API/CLI projections.
 
-## Amendment 2026-12-17 · Migration logins and database `TEMPORARY`
+## Amendment 2026-12-17 · The probe accepts the logins `Ensure` makes
 
-ADR-20261116213000 amendment 1 granted the Neon schema owner `TEMPORARY` on the
-database, because migrations define `pg_temp` helpers. A migration login works
-as that owner, so the probe saw `TEMPORARY` and refused the login. Every switch
-of a database that had a migration login stopped at `verifying` with
-`credential_verification_failed`. That included a database rollback with
-`--restore-databases` (production, 2026-12-17). Native Firecracker databases
-were refused the same way: their schema owner owns the database, so it holds
-`TEMPORARY` implicitly.
+The probe and the Neon login code (`Ensure`) had drifted apart. The probe
+refused three kinds of login that `Ensure` makes on purpose, and each refusal
+stops a database switch at `verifying` with `credential_verification_failed`.
 
-The probe now accepts database `CREATE` and `TEMPORARY` for migration logins,
-both through the schema owner they work as. The code already accepted
-`CREATE`; this text above still forbade it. All other migration checks stay the
-same: only membership in the current schema owner is accepted, and unsafe role
-attributes still fail. Runtime, read-only and replica logins are still refused
-for database `CREATE` or `TEMPORARY`.
+1. **Migration logins holding `TEMPORARY`.** ADR-20261116213000 amendment 1
+   granted the Neon schema owner `TEMPORARY` on the database, because
+   migrations define `pg_temp` helpers. A migration login works as that owner,
+   so the probe refused it. Every switch with a migration login failed,
+   including a database rollback with `--restore-databases` on production on
+   2026-12-17. Native Firecracker databases were refused the same way, since
+   their schema owner owns the database. The probe now accepts database
+   `CREATE` and `TEMPORARY` for migration logins, through the schema owner.
+   The code already accepted `CREATE`; the text above still forbade it.
+2. **Logins with custom roles (ADR-20261116213000).**
+   - A login marked `gregale:credential:v1:<scope>:<access>` may hold
+     memberships of its own database's custom roles, which are marked
+     `gregale:custom-role:v1:<scope>`. Those memberships must be SET-only:
+     no `INHERIT` and no `ADMIN OPTION`.
+   - Its working role may also belong to such roles.
+   - A runtime or read-only login may start as one of those roles
+     (amendment 2). The working role may then have `BYPASSRLS` and `INHERIT`,
+     which the customer declares; any other role attribute still fails.
+     Privileges are then checked on the login itself, where `Ensure` grants
+     them.
+   - A role of another scope, or any unmarked membership, still fails. Logins
+     without a marker gain nothing from this rule; native logins have none.
+3. **The change outbox's capture tables.** `Ensure` revokes app logins' access
+   to `commit.CaptureTables`, so the probe no longer requires that access. It
+   now refuses a runtime or read-only login that has any access to them.
 
-A regression test now runs the probe on the logins `Ensure` creates, so a grant
-change in one place cannot silently break the probe in the other. The probe
-names the check that failed, using fixed text. secretd logs each refusal of a
-cutover verification with that check, because apid reports every refusal as
-"managed postgres unavailable".
+Runtime, read-only and replica logins are still refused for database `CREATE`
+or `TEMPORARY`.
 
+Regression tests run the probe on the logins that `Ensure` and the custom-role
+code create, with the narrow allowances checked both ways. The probe names the
+check that failed, in fixed text. secretd logs each refusal from the verifier,
+but not calls from any other peer, which are only counted. apid keeps secretd's
+fixed refusal text for `FailedPrecondition`, `InvalidArgument` and
+`PermissionDenied`, and only the code for anything else, so transport detail
+stays out. The connection-level check is no longer exported: tests use
+`CheckProbe` on a query row, so hardened connections remain
+`VerifyCredentialSQL`'s job.
