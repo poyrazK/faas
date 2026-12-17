@@ -8,12 +8,13 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const toolTask = "gregale_task"
+const toolTask = agenttools.NameTask
 
 type TaskCallbackStore interface {
 	PendingExecutionTaskCallbacks(context.Context, string, int) ([]state.ExecutionTaskInvocation, error)
@@ -25,14 +26,6 @@ type TaskExecutionReader interface {
 }
 type TaskStarter func(context.Context, state.Account, api.InvokeExecutionTaskRequest, string, *state.ExecutionTaskCallback) (state.Execution, bool, error)
 
-func taskTool() rapTool {
-	return rapTool{Name: toolTask, Description: "Invoke an explicitly versioned Run task. Its terminal receipt arrives as this call's result and wakes the thread. Requires the app credential and a task published for this endpoint.",
-		InputSchema: map[string]any{"type": "object", "properties": map[string]any{
-			"name": map[string]any{"type": "string"}, "version": map[string]any{"type": "integer", "minimum": 1}, "input": map[string]any{},
-			"file_grants": map[string]any{"type": "array", "maxItems": api.AgentExecutionFileGrantMaxCount,
-				"items": map[string]any{"type": "string", "maxLength": api.AgentExecutionFileGrantMaxBytes}},
-		}, "required": []string{"name", "version"}, "additionalProperties": false}}
-}
 func (h *Handler) startTask(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
 	if caller == nil {
 		return api.NewProblem(http.StatusUnauthorized, api.CodeUnauthorized, "App credential required", "gregale_task requires the app's gregale:agents workload token or a deploy:write API key")

@@ -29,6 +29,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -46,7 +47,7 @@ const (
 	// ToolsetPath is the base URL path of the toolset; RAP runtimes append
 	// /.well-known/rap-toolset to discover it.
 	ToolsetPath = "/v1/agent-tools"
-	toolSleep   = "gregale_sleep"
+	toolSleep   = agenttools.NameSleep
 	// sleepSchedulePrefix names the inbox schedules that are sleeps.
 	sleepSchedulePrefix = "agent-sleep-"
 	// A wake-up that fails to publish is retried, so a database blip does
@@ -110,36 +111,12 @@ func (h *Handler) Toolset(w http.ResponseWriter, _ *http.Request) {
 		Name:        "gregale",
 		Description: "Gregale platform tools for stateless agents. Each result arrives at the call's callback URL.",
 		Endpoint:    h.CallbackBaseURL + ToolsetPath + "/invoke",
-		Tools: []rapTool{{
-			Name: toolSleep,
-			Description: "Wake this thread later, after a number of seconds or at a time, at most 30 days ahead. " +
-				"The wake-up arrives as this tool's result. Nothing runs while the thread sleeps.",
-			InputSchema: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"seconds": map[string]any{"type": "number", "minimum": 1, "maximum": api.AgentSleepMaxSeconds, "description": "Seconds to sleep"},
-					"until":   map[string]any{"type": "string", "format": "date-time", "description": "RFC 3339 time to wake at, instead of seconds"},
-					"reason":  map[string]any{"type": "string", "description": "Why the thread sleeps"},
-				},
-				"additionalProperties": false,
-			},
-			DisplayScript: `if args.until != () { "Sleeping until " + args.until } else { "Sleeping " + args.seconds + "s" }`,
-		}, runTool(), githubSubscribeTool(), browseTool(), browserTool(h.BrowserExtract, h.BrowserFormActions)},
 	}
-	// gregale_desktop is listed once desktops are on (ADR-20261124075005
-	// amendment 4).
-	if h.DesktopOpen != nil {
-		manifest.Tools = append(manifest.Tools, desktopTool(h.desktopToolOptions()))
-	}
-	// gregale_sandbox is listed once its switch is on (ADR-20261207200000).
-	if h.ExecOpen != nil {
-		manifest.Tools = append(manifest.Tools, sandboxTool())
-	}
-	if h.PipelineToolEnabled {
-		manifest.Tools = append(manifest.Tools, pipelineTool())
-	}
-	if h.TaskToolEnabled {
-		manifest.Tools = append(manifest.Tools, taskTool())
+	for _, tool := range agenttools.Catalog(h.toolOptions()) {
+		if h.toolListed(tool.Name) {
+			manifest.Tools = append(manifest.Tools, rapTool{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema,
+				DisplayScript: tool.DisplayScript})
+		}
 	}
 	httpkit.WriteJSON(w, http.StatusOK, manifest)
 }
@@ -193,6 +170,30 @@ func (h *Handler) InvokeTool(w http.ResponseWriter, r *http.Request, caller *Cal
 // which also cancels its sleeps.
 func (h *Handler) CloseThread(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
+}
+
+// toolOptions are the actions this control plane offers, as the catalog
+// declares its tools.
+func (h *Handler) toolOptions() agenttools.Options {
+	return agenttools.Options{BrowserExtract: h.BrowserExtract, BrowserFormActions: h.BrowserFormActions, Desktop: h.desktopToolOptions()}
+}
+
+// toolListed reports whether the manifest lists a catalog tool: the tools
+// behind a switch only once it is on. gregale_desktop is listed once
+// desktops are on (ADR-20261124075005 amendment 4) and gregale_sandbox once
+// its switch is on (ADR-20261207200000).
+func (h *Handler) toolListed(name string) bool {
+	switch name {
+	case toolDesktop:
+		return h.DesktopOpen != nil
+	case toolSandbox:
+		return h.ExecOpen != nil
+	case toolPipeline:
+		return h.PipelineToolEnabled
+	case toolTask:
+		return h.TaskToolEnabled
+	}
+	return true
 }
 
 func (h *Handler) toolsConfigured() bool {

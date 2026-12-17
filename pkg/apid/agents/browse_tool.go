@@ -19,14 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"unicode/utf8"
 
+	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
-const toolBrowse = "gregale_browse"
+const toolBrowse = agenttools.NameBrowse
 
 // BrowseAdmitter admits a gregale_browse task; the sandboxes handler's
 // AdmitBrowse is one.
@@ -48,49 +48,9 @@ type browseArguments struct {
 	MaxChars int    `json:"max_chars"`
 }
 
-// browseToolResult is the text of an ended browse task's tool result: the
-// page as gregale-browser fetch read it, or why it could not.
-type browseToolResult struct {
-	SandboxID string               `json:"sandbox_id"`
-	URL       string               `json:"url"`
-	FinalURL  string               `json:"final_url,omitempty"`
-	Status    int                  `json:"status,omitempty"`
-	Title     string               `json:"title,omitempty"`
-	Text      string               `json:"text,omitempty"`
-	Truncated bool                 `json:"truncated,omitempty"`
-	ResultURL string               `json:"result_url,omitempty"`
-	Error     string               `json:"error,omitempty"`
-	Outcome   *api.AgentRunOutcome `json:"outcome,omitempty"`
-}
-
-// browseFetch is gregale-browser fetch's output.
-type browseFetch struct {
-	URL       string `json:"url"`
-	FinalURL  string `json:"final_url"`
-	Status    int    `json:"status"`
-	Title     string `json:"title"`
-	Text      string `json:"text"`
-	Truncated bool   `json:"truncated"`
-}
-
-func browseTool() rapTool {
-	return rapTool{
-		Name: toolBrowse,
-		Description: "Load a public web page in a headless browser and wake this thread with its title and text. " +
-			"Long pages are shortened in the result; result_url reads the whole fetch. The invocation needs the app's credential.",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"url": map[string]any{"type": "string", "format": "uri", "description": "The http or https URL to load"},
-				"max_chars": map[string]any{"type": "integer", "minimum": 1, "maximum": api.SandboxBrowseMaxChars,
-					"description": fmt.Sprintf("The most page text to keep; %d when omitted", api.SandboxBrowseDefaultChars)},
-			},
-			"required":             []string{"url"},
-			"additionalProperties": false,
-		},
-		DisplayScript: `"Browsing " + args.url`,
-	}
-}
+// browseToolResult is the text of an ended browse task's tool result, as
+// the catalog declares it for every door.
+type browseToolResult = agenttools.BrowseResult
 
 // startBrowse admits the call's task. Refusals the agent can act on are its
 // tool result; a store failure is a 5xx, which the runtime retries.
@@ -172,64 +132,24 @@ func (h *Handler) browseEndPost(grant CallbackToken, inv rapInvocation, end agen
 	result.ResultURL = h.CallbackBaseURL + "/v1/sandboxes/" + end.SandboxID + "/task"
 	for {
 		post, problem := toolResultPost(grant, inv, browseResultText(result))
-		if problem == nil || result.Text == "" && result.Error == "" && result.Title == "" {
+		if problem == nil {
 			return post
 		}
-		// Each pass keeps three quarters, so a 256 KiB output fits in a
-		// few dozen passes. The title goes last.
-		if result.Text == "" && result.Error == "" {
-			result.Title = shorten(result.Title)
+		shorter, ok := result.Shorter()
+		if !ok {
+			return post
 		}
-		result.Text, result.Error = shorten(result.Text), shorten(result.Error)
-		result.Truncated = true
+		result = shorter
 	}
 }
 
-// browseEndResult reads what the task left: the fetch when the command
-// exited 0 with its JSON, and otherwise the command's output as the error,
-// with how the session ended.
+// browseEndResult reads what the task left.
 func browseEndResult(end agentstore.SandboxTaskEnd) browseToolResult {
-	result := browseToolResult{SandboxID: end.SandboxID, URL: end.URL}
-	var fetch browseFetch
-	if end.ExitCode != nil && *end.ExitCode == 0 && json.Unmarshal(end.Output, &fetch) == nil {
-		result.FinalURL, result.Status, result.Title, result.Text, result.Truncated = fetch.FinalURL, fetch.Status, fetch.Title,
-			fetch.Text, fetch.Truncated
-		return result
-	}
-	switch {
-	case end.ExitCode == nil:
-		result.Error = "the browser did not finish the fetch"
-	case len(end.Output) > 0:
-		result.Error = string(bytes.ToValidUTF8(bytes.TrimSpace(end.Output), nil))
-	default:
-		result.Error = fmt.Sprintf("the fetch exited %d", *end.ExitCode)
-	}
-	if end.OutcomeCode != "" {
-		message := end.OutcomeMessage
-		if len(message) > runOutcomeTextMax {
-			message = shortenTo(message, runOutcomeTextMax)
-		}
-		result.Outcome = &api.AgentRunOutcome{Code: end.OutcomeCode, Message: message}
-	}
-	return result
+	return agenttools.BrowseEnd(agenttools.BrowseTaskEnd{SandboxID: end.SandboxID, URL: end.URL, ExitCode: end.ExitCode,
+		Output: end.Output, OutcomeCode: end.OutcomeCode, OutcomeMessage: end.OutcomeMessage})
 }
 
-func browseResultText(result browseToolResult) string {
-	text, _ := json.Marshal(result)
-	return string(text)
-}
+func browseResultText(result browseToolResult) string { return result.JSON() }
 
 // shorten keeps the first three quarters of s, on a rune boundary.
-func shorten(s string) string {
-	return shortenTo(s, len(s)*3/4)
-}
-
-func shortenTo(s string, n int) string {
-	if n >= len(s) {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
-}
+func shorten(s string) string { return agenttools.Shorten(s) }
