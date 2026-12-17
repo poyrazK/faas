@@ -79,4 +79,7 @@ Environment=FAAS_SANDBOX_DESKTOP_BASE=1
 # desktop sessions (group_vars/control_plane/sandbox_presets.yml).
 Environment=FAAS_AGENT_DESKTOP_HELP={{ '1' if (faas_agent_desktop_help | default(false) | bool) else '0' }}
 Environment=FAAS_AGENT_DESKTOP_TYPE_SECRET={{ '1' if (faas_agent_desktop_type_secret | default(false) | bool) else '0' }}
+# ADR-20261215080439 §10: hosted computer-use runs, only after agentd's and
+# outboundd's run workers are on (faas_sandbox_desktop_run_workers).
+Environment=FAAS_SANDBOX_DESKTOP_RUNS={{ '1' if ((faas_sandbox_desktop_run_workers | default(false) | bool) and (faas_sandbox_desktop_runs | default(false) | bool)) else '0' }}
 {% endif %}
