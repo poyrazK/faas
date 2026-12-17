@@ -147,10 +147,10 @@ func EncodeRollbackSummary(s RollbackSummary) json.RawMessage {
 }
 
 // ApprovedRollbackApplies reports whether an approved rollback lets someone
-// who does not act directly roll back now: the release it replaces still
-// serves and it was approved within ttl.
+// who does not act directly roll back now: it was not used yet, the release
+// it replaces still serves and it was approved within ttl.
 func ApprovedRollbackApplies(c state.EnvironmentChange, currentID string, ttl time.Duration, now time.Time) bool {
-	if c.Kind != state.EnvironmentChangeRollback || c.State != state.EnvironmentChangeApproved || c.DecidedAt == nil {
+	if c.Kind != state.EnvironmentChangeRollback || c.State != state.EnvironmentChangeApproved || c.DecidedAt == nil || c.AppliedAt != nil {
 		return false
 	}
 	var summary RollbackSummary

@@ -150,6 +150,8 @@ func TestApprovedRollbackApplies(t *testing.T) {
 	pending.State, pending.DecidedAt = state.EnvironmentChangePending, nil
 	deploy := approved
 	deploy.Kind = state.EnvironmentChangeDeploy
+	used := approved
+	used.AppliedAt = &now
 	for _, tc := range []struct {
 		name    string
 		c       state.EnvironmentChange
@@ -162,6 +164,7 @@ func TestApprovedRollbackApplies(t *testing.T) {
 		{"approval window over", approved, "cur", 30 * time.Minute, false},
 		{"pending", pending, "cur", 72 * time.Hour, false},
 		{"a deploy change", deploy, "cur", 72 * time.Hour, false},
+		{"already used", used, "cur", 72 * time.Hour, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := envapproval.ApprovedRollbackApplies(tc.c, tc.current, tc.ttl, now); got != tc.want {

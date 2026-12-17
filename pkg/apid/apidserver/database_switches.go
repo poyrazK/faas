@@ -203,10 +203,7 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 	}
 	// A rollback that restores databases cannot be held yet: in a protected
 	// environment it needs an owner or admin (ADR-20261205155648).
-	if held, p := s.rollbackHoldFor(ctx, app, plan.target, plan.current.ID); p != nil || held != nil {
-		if p == nil {
-			p = rollbackNeedsApprovalProblem(held, "a rollback that restores databases")
-		}
+	if p := s.rollbackRefusalFor(ctx, app, plan.target, plan.current.ID, "a rollback that restores databases"); p != nil {
 		api.WriteProblem(w, p)
 		return
 	}

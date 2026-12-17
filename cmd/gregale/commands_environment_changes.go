@@ -169,8 +169,6 @@ func printEnvironmentChange(c api.EnvironmentChange) {
 type environmentChangeDecision struct {
 	Change api.EnvironmentChange `json:"change"`
 	// Started is set when an approved deploy's release was started.
-	// Started is set when an approved deploy's release was started or an
-	// approved rollback was run.
 	Started    bool   `json:"started"`
 	StartError string `json:"start_error,omitempty"`
 }
@@ -232,16 +230,19 @@ func heldRequestKind(kind string) bool {
 	return kind == "config" || kind == "scaling" || kind == "routing"
 }
 
+// repeatedKind reports whether an approved change of kind applies when its
+// requester repeats the command: a held request or rollback.
+func repeatedKind(kind string) bool {
+	return heldRequestKind(kind) || kind == "rollback"
+}
+
 // startApprovedChange starts what an approved change unlocks: a held
-// deploy's release through the ordinary promote, a held rollback through
-// the ordinary rollback. started is false when there is nothing to start.
+// deploy's release through the ordinary promote. started is false when
+// there is nothing to start; a rollback or request applies when its
+// requester repeats it, where the server checks it still applies.
 func startApprovedChange(ctx context.Context, client *api.Client, c api.EnvironmentChange) (started bool, err error) {
-	switch {
-	case c.Kind == "deploy" && c.Deployment != "":
+	if c.Kind == "deploy" && c.Deployment != "" {
 		_, err = client.PromoteDeploymentWithBindings(ctx, c.Deployment, api.BindingPromotionRequest{})
-		return true, err
-	case c.Kind == "rollback" && c.RollbackTo != "" && c.App != "":
-		_, err = client.RollbackTo(ctx, c.App, c.RollbackTo)
 		return true, err
 	}
 	return false, nil
@@ -254,10 +255,7 @@ func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr err
 		return 0
 	}
 	PrintOK(osStdout, "Approved change %s.", c.ID)
-	if c.Kind == "rollback" {
-		return renderApprovedRollback(out, startErr)
-	}
-	if heldRequestKind(c.Kind) {
+	if repeatedKind(c.Kind) {
 		PrintProgress(osStdout, "It applies when %s repeats the same command (with --wait-for-approval it repeats on its own).", c.RequestedBy)
 		return 0
 	}
@@ -272,42 +270,6 @@ func renderEnvironmentChangeDecision(out environmentChangeDecision, startErr err
 		PrintProgress(osStdout, "start it: gregale release traffic promote --release %s", c.Deployment)
 	}
 	return 0
-}
-
-func renderApprovedRollback(out environmentChangeDecision, startErr error) int {
-	c := out.Change
-	retry := fmt.Sprintf("gregale rollback %s --to %s", c.App, c.RollbackTo)
-	switch {
-	case out.Started:
-		PrintProgress(osStdout, "Rolling %s back to %s; follow: gregale status %s", c.App, c.RollbackTo, c.App)
-	case startErr != nil:
-		PrintFail(osStderr, "The rollback stays approved, but could not run: %v", startErr)
-		PrintProgress(osStderr, "run it later, while the release it replaces still serves: %s", retry)
-		return 1
-	default:
-		PrintProgress(osStdout, "run it while the release it replaces still serves: %s", retry)
-	}
-	return 0
-}
-
-// outputHeldRollback prints a rollback held in a protected environment and
-// reports whether it was held.
-func outputHeldRollback(dep api.DeploymentResponse) (int, bool) {
-	held := dep.HeldChange
-	if held == nil || held.Kind != "rollback" || held.State != api.EnvironmentChangePending {
-		return 0, false
-	}
-	if jsonOutput {
-		return jsonOut(writeJSON(dep)), true
-	}
-	PrintOK(osStdout, "Rollback of %s to %s waits for approval: the %s environment is protected, so an owner or admin approves it first. The current release keeps serving.", held.App, held.RollbackTo, held.Environment)
-	PrintProgress(osStdout, "change: %s (expires %s)", held.ID, held.ExpiresAt.Local().Format(time.DateTime))
-	if held.URL != "" {
-		PrintProgress(osStdout, "review: %s", held.URL)
-	}
-	PrintProgress(osStdout, "approve: gregale environment change approve %s %s %s", held.Project, held.Environment, held.ID)
-	PrintProgress(osStdout, "wait for the decision: gregale environment change get %s %s %s --wait", held.Project, held.Environment, held.ID)
-	return 0, true
 }
 
 // renderHeldChange tells the deployer their release is held in a protected

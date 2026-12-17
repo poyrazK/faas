@@ -25,41 +25,112 @@ type heldRollback struct {
 }
 
 // rollbackHoldFor decides a caller's rollback of app to target while
-// currentID serves: nil when it applies at once (the flag is off, the
-// environment is not protected, the caller acts directly, or an approved
-// rollback to target still applies), a hold otherwise. Background
-// rollbacks carry no caller and are never held (decision 5).
-func (s *server) rollbackHoldFor(ctx context.Context, app state.App, target state.Deployment, currentID string) (*heldRollback, *api.Problem) {
+// currentID serves. Both results are nil when it applies at once: the flag
+// is off, the environment is not protected or the caller acts directly.
+// approved is the approved rollback to target that lets this caller roll
+// back now; the path that applies the rollback claims it (useRollbackApproval)
+// so it is used once. Otherwise the rollback is held. Background rollbacks
+// carry no caller and are never held (decision 5).
+func (s *server) rollbackHoldFor(ctx context.Context, app state.App, target state.Deployment, currentID string) (held *heldRollback, approved *state.EnvironmentChange, problem *api.Problem) {
 	if !s.environmentApprovalsOn(app) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	store, ok := s.environmentChanges()
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if _, _, _, hasCaller := authz.PrincipalFromContext(ctx); !hasCaller {
-		return nil, nil
+		return nil, nil, nil
 	}
 	env, direct, p := s.actsDirectlyIn(ctx, app, target.Scope)
 	if p != nil || direct {
-		return nil, p
+		return nil, nil, p
 	}
-	approved, err := store.ApprovedRollback(ctx, app.ID, env.ID, target.ID)
+	held = &heldRollback{environment: env, target: target, currentID: currentID}
+	c, err := store.ApprovedRollback(ctx, app.ID, env.ID, target.ID)
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 	case err != nil:
 		logCustomerFailure(s.log, "read approved rollback", err)
-		return nil, api.ErrInternal("Gregale could not read this rollback's approval.").WithHint("Retry in a moment.")
+		return nil, nil, api.ErrInternal("Gregale could not read this rollback's approval.").WithHint("Retry in a moment.")
 	default:
 		policy, p := s.heldChangePolicy(ctx, env)
 		if p != nil {
-			return nil, p
+			return nil, nil, p
 		}
-		if envapproval.ApprovedRollbackApplies(approved, currentID, policy.TTLOrDefault(), time.Now()) {
-			return nil, nil
+		if envapproval.ApprovedRollbackApplies(c, currentID, policy.TTLOrDefault(), time.Now()) {
+			return nil, &c, nil
 		}
 	}
-	return &heldRollback{environment: env, target: target, currentID: currentID}, nil
+	return held, nil, nil
+}
+
+// rollbackRefusalFor refuses a rollback, on a path that cannot hold one,
+// that a caller who does not act directly asks for in a protected
+// environment. An approved plain rollback does not stand for it: the
+// approver never saw this kind of rollback (a project rollback, one that
+// restores databases).
+func (s *server) rollbackRefusalFor(ctx context.Context, app state.App, target state.Deployment, currentID, what string) *api.Problem {
+	held, approved, p := s.rollbackHoldFor(ctx, app, target, currentID)
+	if p != nil {
+		return p
+	}
+	if approved != nil {
+		held = &heldRollback{environment: state.ProjectEnvironment{Slug: environmentSlugForScope(target.Scope)}}
+	}
+	if held != nil {
+		return rollbackNeedsApprovalProblem(held, what)
+	}
+	return nil
+}
+
+// useRollbackApproval decides the rollback a path is about to apply: nil
+// use and problem when it applies without approval; a claimed use of the
+// approval that lets it apply, to be settled with whether it applied; else
+// the problem refusing it.
+func (s *server) useRollbackApproval(ctx context.Context, app state.App, target state.Deployment, currentID string) (*approvalUse, *api.Problem) {
+	held, approved, p := s.rollbackHoldFor(ctx, app, target, currentID)
+	switch {
+	case p != nil:
+		return nil, p
+	case held != nil:
+		return nil, rollbackNeedsApprovalProblem(held, "rolling back")
+	case approved == nil:
+		return nil, nil
+	}
+	use, err := s.claimApproval(ctx, *approved, time.Now())
+	if errors.Is(err, state.ErrEnvironmentChangeNotPending) {
+		// Another request used the approval first.
+		return nil, api.ErrProtectedChangeNeedsApprover(environmentSlugForScope(target.Scope), "rolling back").
+			WithHint("This rollback's approval was already used; roll back again to ask for approval anew.")
+	}
+	if err != nil {
+		return nil, api.ErrInternal("Gregale could not use this rollback's approval.").WithHint("Retry in a moment.")
+	}
+	return use, nil
+}
+
+// settleRollbackApproval keeps a claimed rollback approval when the
+// rollback applied and gives it back when it did not.
+func (s *server) settleRollbackApproval(ctx context.Context, use *approvalUse, applied bool) {
+	if use == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if applied {
+		if s.audit != nil {
+			c := use.change
+			s.audit.Emit(ctx, "environment.change_applied", &c.AccountID, map[string]any{
+				"change": c.ID, "environment_id": c.EnvironmentID, "kind": string(c.Kind),
+			})
+		}
+		return
+	}
+	if store, ok := s.environmentChanges(); ok {
+		if err := store.ReleaseApprovedChange(ctx, use.change.ID, use.at); err != nil {
+			logCustomerFailure(s.log, "give back rollback approval", err)
+		}
+	}
 }
 
 // rollbackNeedsApprovalProblem refuses a rollback that would need a held
@@ -68,8 +139,7 @@ func rollbackNeedsApprovalProblem(h *heldRollback, what string) *api.Problem {
 	return api.ErrProtectedChangeNeedsApprover(h.environment.Slug, what)
 }
 
-// holdRollback records h and answers 202 with the held change on the
-// target release.
+// holdRollback records h and answers 428 with the held change.
 func (s *server) holdRollback(w http.ResponseWriter, r *http.Request, acct state.Account, app state.App, h *heldRollback) {
 	ctx := r.Context()
 	store, ok := s.environmentChanges()
@@ -96,10 +166,10 @@ func (s *server) holdRollback(w http.ResponseWriter, r *http.Request, acct state
 		return
 	}
 	s.auditDeploymentHeld(r, acct, app, held)
-	response := s.deploymentResponse(ctx, h.target, app)
-	view := s.environmentChangeView(ctx, held.Created, app.Slug)
-	response.HeldChange = &view
-	writeJSON(w, http.StatusAccepted, response)
+	// A held rollback answers like a held request, 428 with the change, so a
+	// client that does not know held changes reports it as not done. The
+	// requester repeats the rollback once it is approved (amendment 6).
+	api.WriteProblem(w, s.heldRequestAnswer(r, app, held.Created))
 }
 
 func (s *server) rollbackSummary(ctx context.Context, app state.App, h *heldRollback) envapproval.RollbackSummary {
@@ -133,13 +203,13 @@ func (s *server) heldPlainRollback(w http.ResponseWriter, r *http.Request, acct 
 		// rollbackAppCore plans again and answers the same problem.
 		return false
 	}
-	held, problem := s.rollbackHoldFor(r.Context(), app, plan.target, plan.current.ID)
+	held, _, problem := s.rollbackHoldFor(r.Context(), app, plan.target, plan.current.ID)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return true
 	}
 	if held == nil {
-		return false
+		return false // rollbackAppCore claims an approval that lets it apply
 	}
 	s.holdRollback(w, r, acct, app, held)
 	return true
@@ -157,12 +227,8 @@ func (s *server) projectRollbackHoldProblem(ctx context.Context, plan state.Proj
 		if err != nil {
 			return api.ErrCapacity("could not read the project's apps")
 		}
-		held, p := s.rollbackHoldFor(ctx, app, state.Deployment{ID: step.TargetID, Scope: step.Scope}, step.CurrentID)
-		if p != nil {
+		if p := s.rollbackRefusalFor(ctx, app, state.Deployment{ID: step.TargetID, Scope: step.Scope}, step.CurrentID, what); p != nil {
 			return p
-		}
-		if held != nil {
-			return rollbackNeedsApprovalProblem(held, what)
 		}
 	}
 	return nil

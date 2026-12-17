@@ -223,27 +223,36 @@ all; only a release that never served met the held-traffic check.
 
 With the flag on, a rollback (`POST /v1/apps/{slug}/rollback`, plain or
 checked) by someone who does not act directly in a protected environment
-records a held change of kind `rollback` and answers 202 with
-`held_change`; nothing moves. The change names its target release in its
+records a held change of kind `rollback` and answers
+`428 environment_change_approval_required` with the held change, as a held
+request does (Amendment 6); nothing moves. A 428, not a 202, so a client
+that predates held changes reports the rollback as not done. The change names its target release in its
 own column (`rollback_deployment_id`, `rollback_to` in the API), so a
 release running beside this one never takes it for a held deploy, and its
 summary records the release serving when it was asked for. A newer held
-rollback of the same app and environment supersedes the older pending one.
+rollback of the same app and environment supersedes the older pending one;
+two asked for at once both land, the later superseding the earlier.
 
-Approving it lets the rollback run, as approving a deploy lets its release
-start: the approver's `gregale environment change approve` runs
-`POST /v1/apps/{slug}/rollback` to the target at once (`--no-start` skips
-it), and the ordinary rollback checks apply. Until then anyone who may roll
-back can run it, but only while the release it replaces still serves and
-within the environment's change expiry from the approval; after that the
-approval no longer applies, so it cannot be replayed later.
+Approving it does not run it. As with a held request (Amendment 6), the
+requester repeats the rollback (`--wait-for-approval` does so on its own),
+and it applies once: only while the release it replaces still serves, within
+the environment's change expiry from the approval, and only if this approval
+was not used. The rollback path claims the approval just before it applies
+(`applied_at`, audit `environment.change_applied`) and gives it back when the
+rollback fails, so a failed attempt can be retried and a finished one cannot
+be replayed, even after the replaced release serves again. The approver's
+CLI no longer runs it: a rollback run later by someone who acts directly
+would not check that the release it replaces still serves, and would drop a
+checked rollback's reason and release acknowledgement.
 
 Automatic rollbacks (the 5xx breaker, post-release watches, route monitors,
 event-watch rollbacks) carry no caller and never wait. A rollback that
 restores databases, a project rollback and a project rollback's undo cannot
 be held yet; in a protected environment they are refused with
 `project_environment_approval_required` to callers who do not act directly,
-as Amendment 4 does for configuration. With the flag off nothing changes.
+as Amendment 4 does for configuration. An approved plain rollback never
+stands for them: the approver did not see a database restore or a project
+rollback. With the flag off nothing changes.
 
 Channel notices go through the release-approval event outbox, which keeps
 one event per release and event name, so a second held rollback to the same
@@ -281,9 +290,11 @@ Amendment 4's refusal; the guard and its coverage test stay.
   change. A different body is a different request.
 - Once approved, the same requester (the person, or the account that
   minted the key) sending the same request applies it, once, within the
-  environment's change expiry from the approval; the change records
-  `applied_at` and the audit log `environment.change_applied`. Any later
-  repeat asks anew.
+  environment's change expiry from the approval. The guard claims the
+  approval (`applied_at`) before the handler runs and gives it back unless
+  the handler succeeds, so a repeat refused further in (a missing scope, a
+  validation error, a failure) can be repeated again; a success records the
+  audit event `environment.change_applied`. Any later repeat asks anew.
 - With `--wait-for-approval` the CLI waits for the decision and repeats the
   request itself, as it does for agent approvals. Without it, the developer
   runs the same command again after approval. A command whose body changes
@@ -295,6 +306,12 @@ Amendment 4's refusal; the guard and its coverage test stay.
 - Channel notices need a release (the release-approval event outbox is
   keyed by release), so held requests are announced to the requester by mail
   only; channels list them through `environment change list`.
+
+The guard reads an app route's environment from the query parameter its
+handler reads, and only that one: `scope` for variables, secrets and config
+rollback, `environment` for settings and scaling, none for route fixes. A
+parameter the handler ignores cannot make a production write look like
+staging.
 
 Protected environments other than production keep their own rule: their
 configuration changes only through an approved plan or promotion, for

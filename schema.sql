@@ -48789,7 +48789,7 @@ CREATE TABLE public.environment_changes (
     CONSTRAINT environment_changes_expiry_check CHECK ((expires_at > created_at)),
     CONSTRAINT environment_changes_kind_v2_check CHECK ((kind = ANY (ARRAY['deploy'::text, 'rollback'::text, 'config'::text, 'scaling'::text, 'routing'::text]))),
     CONSTRAINT environment_changes_principal_check CHECK (((length(requested_by_principal) >= 1) AND (length(requested_by_principal) <= 200))),
-    CONSTRAINT environment_changes_request_check CHECK ((((kind = ANY (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) = (request_fingerprint <> ''::text)) AND ((kind <> ALL (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) OR ((deployment_id IS NULL) AND (requested_by_account_id IS NOT NULL))) AND ((applied_at IS NULL) OR ((state = 'approved'::text) AND (kind = ANY (ARRAY['config'::text, 'scaling'::text, 'routing'::text])))) AND (length(request_fingerprint) <= 128))),
+    CONSTRAINT environment_changes_request_check CHECK ((((kind = ANY (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) = (request_fingerprint <> ''::text)) AND ((kind <> ALL (ARRAY['config'::text, 'scaling'::text, 'routing'::text])) OR ((deployment_id IS NULL) AND (requested_by_account_id IS NOT NULL))) AND ((applied_at IS NULL) OR ((state = 'approved'::text) AND (kind <> 'deploy'::text))) AND (length(request_fingerprint) <= 128))),
     CONSTRAINT environment_changes_rollback_check CHECK ((((kind = 'rollback'::text) = (rollback_deployment_id IS NOT NULL)) AND ((kind <> 'rollback'::text) OR ((app_id IS NOT NULL) AND (deployment_id IS NULL))))),
     CONSTRAINT environment_changes_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'superseded'::text])))
 );

@@ -79,12 +79,12 @@ func (s *PgStore) LatestRequestChange(ctx context.Context, environmentID, reques
 	return environmentChangeFromRow(row), nil
 }
 
-// ConsumeRequestChange marks an approved held request used.
-func (s *PgStore) ConsumeRequestChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error) {
+// UseApprovedChange marks an approved held request or rollback used.
+func (s *PgStore) UseApprovedChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error) {
 	if _, err := uuid.Parse(id); err != nil {
 		return EnvironmentChange{}, ErrNotFound
 	}
-	row, err := envsql.New().ConsumeRequestChange(ctx, s.pool, envsql.ConsumeRequestChangeParams{Now: pgTime(now.UTC()), ID: mustPgUUID(id)})
+	row, err := envsql.New().UseApprovedChange(ctx, s.pool, envsql.UseApprovedChangeParams{Now: pgTime(now.UTC()), ID: mustPgUUID(id)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EnvironmentChange{}, ErrEnvironmentChangeNotPending
 	}
@@ -92,6 +92,17 @@ func (s *PgStore) ConsumeRequestChange(ctx context.Context, id string, now time.
 		return EnvironmentChange{}, fmt.Errorf("state: use held request: %w", err)
 	}
 	return environmentChangeFromRow(row), nil
+}
+
+// ReleaseApprovedChange gives back a use whose change did not apply.
+func (s *PgStore) ReleaseApprovedChange(ctx context.Context, id string, appliedAt time.Time) error {
+	if _, err := uuid.Parse(id); err != nil {
+		return ErrNotFound
+	}
+	if _, err := envsql.New().ReleaseApprovedChange(ctx, s.pool, envsql.ReleaseApprovedChangeParams{ID: mustPgUUID(id), AppliedAt: pgTime(appliedAt.UTC())}); err != nil {
+		return fmt.Errorf("state: give back held change approval: %w", err)
+	}
+	return nil
 }
 
 // HoldRequest mirrors PgStore.HoldRequest.
@@ -129,19 +140,32 @@ func (m *MemStore) LatestRequestChange(_ context.Context, environmentID, request
 	return cloneEnvironmentChange(*best), nil
 }
 
-// ConsumeRequestChange mirrors PgStore.ConsumeRequestChange.
-func (m *MemStore) ConsumeRequestChange(_ context.Context, id string, now time.Time) (EnvironmentChange, error) {
+// UseApprovedChange mirrors PgStore.UseApprovedChange.
+func (m *MemStore) UseApprovedChange(_ context.Context, id string, now time.Time) (EnvironmentChange, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, ok := m.environmentChanges[strings.ToLower(id)]
 	if !ok {
 		return EnvironmentChange{}, ErrNotFound
 	}
-	if c.State != EnvironmentChangeApproved || c.RequestFingerprint == "" || c.AppliedAt != nil {
+	if c.State != EnvironmentChangeApproved || c.Kind == EnvironmentChangeDeploy || c.AppliedAt != nil {
 		return EnvironmentChange{}, ErrEnvironmentChangeNotPending
 	}
 	t := now.UTC()
 	c.AppliedAt = &t
 	m.environmentChanges[c.ID] = c
 	return cloneEnvironmentChange(c), nil
+}
+
+// ReleaseApprovedChange mirrors PgStore.ReleaseApprovedChange.
+func (m *MemStore) ReleaseApprovedChange(_ context.Context, id string, appliedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.environmentChanges[strings.ToLower(id)]
+	if !ok || c.AppliedAt == nil || !c.AppliedAt.Equal(appliedAt.UTC()) {
+		return nil
+	}
+	c.AppliedAt = nil
+	m.environmentChanges[c.ID] = c
+	return nil
 }

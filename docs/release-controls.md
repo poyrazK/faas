@@ -251,10 +251,12 @@ refused, the release stays approved and staged; start it later with
 **Rollbacks wait too.** A developer's `gregale rollback` in a protected
 environment doesn't move traffic: it records a held rollback and prints the
 change and the approve command, and the current release keeps serving.
-`approve` runs the rollback at once. If it can't run, run
-`gregale rollback <app> --to <release>` later. That works only while the
-release it replaces still serves, and only within the environment's expiry
-from the approval, so an old approval can't roll back again later. A
+Approving it doesn't run it: after approval, run the same rollback again, or
+use `gregale --wait-for-approval rollback <app>` to wait and repeat it
+automatically. The approval works once, only while the release it replaces
+still serves, and only within the environment's expiry from the approval, so
+an old approval can't roll back again later. A rollback that fails doesn't
+use up the approval. A
 rollback that restores databases (`--restore-databases`), a project rollback
 and its undo can't be held yet: in a protected environment they need an
 owner or admin.

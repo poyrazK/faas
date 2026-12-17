@@ -6,7 +6,7 @@
 -- still running beside this one never mistakes it for a held deploy's change
 -- (those are found by deployment_id). A held request keeps only its
 -- fingerprint, never its body: the requester repeats it once approved, and
--- applied_at records that it was used (amendment 6). The widened kind check
+-- applied_at records that it, or an approved rollback, was used (amendment 6). The widened kind check
 -- is added NOT VALID; the next migration validates it, drops the old one and
 -- builds the pending-rollback index.
 
@@ -44,7 +44,7 @@ BEGIN
         ALTER TABLE environment_changes ADD CONSTRAINT environment_changes_request_check CHECK (
             (kind IN ('config', 'scaling', 'routing')) = (request_fingerprint <> '')
             AND (kind NOT IN ('config', 'scaling', 'routing') OR (deployment_id IS NULL AND requested_by_account_id IS NOT NULL))
-            AND (applied_at IS NULL OR (state = 'approved' AND kind IN ('config', 'scaling', 'routing')))
+            AND (applied_at IS NULL OR (state = 'approved' AND kind <> 'deploy'))
             AND length(request_fingerprint) <= 128
         ) NOT VALID;
     END IF;

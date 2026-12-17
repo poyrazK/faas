@@ -172,17 +172,17 @@ func testEnvironmentChangeRequests(t *testing.T, changes state.EnvironmentChange
 	if _, err := changes.LatestRequestChange(ctx, base.EnvironmentID, base.RequestedByAccountID, "fp-2"); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("another fingerprint = %v, want ErrNotFound", err)
 	}
-	if _, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
+	if _, err := changes.UseApprovedChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
 		t.Fatalf("using a pending request = %v, want ErrEnvironmentChangeNotPending", err)
 	}
 	if _, err := changes.DecideEnvironmentChange(ctx, state.EnvironmentChangeDecision{ID: held.ID, Approve: true, DecidedByPrincipal: "admin", Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	used, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now())
+	used, err := changes.UseApprovedChange(ctx, held.ID, time.Now())
 	if err != nil || used.AppliedAt == nil {
 		t.Fatalf("using an approved request = %+v %v", used, err)
 	}
-	if _, err := changes.ConsumeRequestChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
+	if _, err := changes.UseApprovedChange(ctx, held.ID, time.Now()); !errors.Is(err, state.ErrEnvironmentChangeNotPending) {
 		t.Fatalf("using a request twice = %v, want ErrEnvironmentChangeNotPending", err)
 	}
 }

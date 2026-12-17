@@ -123,34 +123,47 @@ func (s *server) protectedChangeGuard(next accountHandler) accountHandler {
 			next(w, r, acct)
 			return
 		}
-		if p := s.protectedChangeProblem(r, change); p != nil {
+		p, use := s.protectedChangeProblem(r, change)
+		if p != nil {
 			api.WriteProblem(w, p)
 			return
 		}
-		next(w, r, acct)
+		if use == nil {
+			next(w, r, acct)
+			return
+		}
+		// An approval is used only by a request that applies: a refusal or
+		// failure further in gives it back.
+		rec := &statusRecorder{ResponseWriter: w}
+		next(rec, r, acct)
+		s.settleApproval(r, use, succeeded(rec.status))
 	}
 }
 
-func (s *server) protectedChangeProblem(r *http.Request, change protectedChange) *api.Problem {
-	app, environment, ok := protectedChangeTarget(r)
+func (s *server) protectedChangeProblem(r *http.Request, change protectedChange) (*api.Problem, *approvalUse) {
+	app, environment, ok := protectedChangeTarget(r, change)
 	if !ok || environmentSlugForScope(environment) != "production" || !s.environmentApprovalsOn(app) {
-		return nil
+		return nil, nil
 	}
 	if change == protectedChangeScaling && r.Method == http.MethodPatch && onlyNeverHeldSettings(r) {
-		return nil
+		return nil, nil
 	}
 	env, direct, p := s.actsDirectlyIn(r.Context(), app, environment)
 	if p != nil || direct {
-		return p
+		return p, nil
 	}
 	return s.heldRequestProblem(r, app, env, change)
 }
 
 // protectedChangeTarget names the company app (or, for a project route, a
-// stand-in carrying the project) and the environment the change lands in:
-// an app route's ?environment=, production when absent; a project route's
-// {environment}.
-func protectedChangeTarget(r *http.Request) (state.App, string, bool) {
+// stand-in carrying the project) and the environment the change lands in.
+// A project route names it in {environment}. An app route names it in the
+// query parameter its handler reads, and only that one, so a parameter the
+// handler ignores cannot steer the guard: variables, secrets and config
+// read ?scope= (scopeFromQuery), settings and scaling read ?environment=
+// (appEnvironmentSettings), and route fixes take none. An absent parameter
+// is production, as it is for the handler.
+func protectedChangeTarget(r *http.Request, change protectedChange) (state.App, string, bool) {
 	if grant, ok := projectaccess.From(r.Context()); ok && grant.Project.ID != "" {
 		environment := strings.TrimSpace(r.PathValue("environment"))
 		if environment == "" {
@@ -162,14 +175,24 @@ func protectedChangeTarget(r *http.Request) (state.App, string, bool) {
 	if !ok || grant.App.ProjectID == "" {
 		return state.App{}, "", false
 	}
-	query := r.URL.Query()
-	environment := strings.TrimSpace(query.Get("environment"))
-	if environment == "" {
-		// Variables and secrets name their environment by scope; the default
-		// scope overlays production.
-		environment = strings.TrimSpace(query.Get(scopeQueryParam))
+	environment := ""
+	if param := appChangeEnvironmentParam(change); param != "" {
+		environment = strings.TrimSpace(r.URL.Query().Get(param))
 	}
 	return grant.App, environmentSlugForScope(environment), true
+}
+
+// appChangeEnvironmentParam is the query parameter an app route's handler
+// reads its environment from, by the kind of change the route makes.
+func appChangeEnvironmentParam(change protectedChange) string {
+	switch change {
+	case protectedChangeConfig:
+		return scopeQueryParam
+	case protectedChangeScaling:
+		return "environment"
+	default:
+		return ""
+	}
 }
 
 // onlyNeverHeldSettings reports whether a PATCH body sets only fields

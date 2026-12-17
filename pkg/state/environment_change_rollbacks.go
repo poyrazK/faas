@@ -32,8 +32,18 @@ func newHeldRollback(c EnvironmentChange, now time.Time) (EnvironmentChange, err
 }
 
 // HoldRollback records a pending rollback, superseding the app's older
-// pending rollback in the same environment.
+// pending rollback in the same environment. Two holds made at once cannot
+// see each other's pending row, so the later insert meets the one-pending
+// index; it is tried once more, when it supersedes the other.
 func (s *PgStore) HoldRollback(ctx context.Context, change EnvironmentChange) (DeploymentHoldResult, error) {
+	out, err := s.holdRollbackOnce(ctx, change)
+	if isUniqueViolation(err) {
+		out, err = s.holdRollbackOnce(ctx, change)
+	}
+	return out, err
+}
+
+func (s *PgStore) holdRollbackOnce(ctx context.Context, change EnvironmentChange) (DeploymentHoldResult, error) {
 	now := time.Now().UTC()
 	c, err := newHeldRollback(change, now)
 	if err != nil {

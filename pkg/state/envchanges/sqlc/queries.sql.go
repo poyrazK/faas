@@ -208,47 +208,6 @@ func (q *Queries) ClaimExpiredChanges(ctx context.Context, db DBTX, arg ClaimExp
 	return items, nil
 }
 
-const consumeRequestChange = `-- name: ConsumeRequestChange :one
-UPDATE environment_changes SET applied_at = $1::timestamptz
-WHERE id = $2::uuid AND state = 'approved' AND request_fingerprint <> '' AND applied_at IS NULL
-RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
-`
-
-type ConsumeRequestChangeParams struct {
-	Now pgtype.Timestamptz
-	ID  pgtype.UUID
-}
-
-// An approved held request is used once.
-func (q *Queries) ConsumeRequestChange(ctx context.Context, db DBTX, arg ConsumeRequestChangeParams) (EnvironmentChange, error) {
-	row := db.QueryRow(ctx, consumeRequestChange, arg.Now, arg.ID)
-	var i EnvironmentChange
-	err := row.Scan(
-		&i.ID,
-		&i.AccountID,
-		&i.ProjectID,
-		&i.EnvironmentID,
-		&i.Kind,
-		&i.AppID,
-		&i.DeploymentID,
-		&i.Summary,
-		&i.RequestedByAccountID,
-		&i.RequestedByPrincipal,
-		&i.State,
-		&i.DecidedByAccountID,
-		&i.DecidedByPrincipal,
-		&i.DecisionComment,
-		&i.ExpiresAt,
-		&i.CreatedAt,
-		&i.DecidedAt,
-		&i.ExpiryNotifiedAt,
-		&i.RollbackDeploymentID,
-		&i.RequestFingerprint,
-		&i.AppliedAt,
-	)
-	return i, err
-}
-
 const decideChange = `-- name: DecideChange :one
 UPDATE environment_changes
 SET state = $1::text, decided_by_account_id = $2,
@@ -480,6 +439,25 @@ func (q *Queries) ListChanges(ctx context.Context, db DBTX, arg ListChangesParam
 	return items, nil
 }
 
+const releaseApprovedChange = `-- name: ReleaseApprovedChange :execrows
+UPDATE environment_changes SET applied_at = NULL
+WHERE id = $1::uuid AND applied_at = $2::timestamptz
+`
+
+type ReleaseApprovedChangeParams struct {
+	ID        pgtype.UUID
+	AppliedAt pgtype.Timestamptz
+}
+
+// A use whose change did not apply gives the approval back.
+func (q *Queries) ReleaseApprovedChange(ctx context.Context, db DBTX, arg ReleaseApprovedChangeParams) (int64, error) {
+	result, err := db.Exec(ctx, releaseApprovedChange, arg.ID, arg.AppliedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setChangePolicy = `-- name: SetChangePolicy :one
 UPDATE project_environments e
 SET change_ttl_seconds = $1::integer,
@@ -586,4 +564,45 @@ func (q *Queries) SupersedePendingRollbacks(ctx context.Context, db DBTX, arg Su
 		return nil, err
 	}
 	return items, nil
+}
+
+const useApprovedChange = `-- name: UseApprovedChange :one
+UPDATE environment_changes SET applied_at = $1::timestamptz
+WHERE id = $2::uuid AND state = 'approved' AND kind <> 'deploy' AND applied_at IS NULL
+RETURNING id, account_id, project_id, environment_id, kind, app_id, deployment_id, summary, requested_by_account_id, requested_by_principal, state, decided_by_account_id, decided_by_principal, decision_comment, expires_at, created_at, decided_at, expiry_notified_at, rollback_deployment_id, request_fingerprint, applied_at
+`
+
+type UseApprovedChangeParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+// An approved held request or rollback is used once.
+func (q *Queries) UseApprovedChange(ctx context.Context, db DBTX, arg UseApprovedChangeParams) (EnvironmentChange, error) {
+	row := db.QueryRow(ctx, useApprovedChange, arg.Now, arg.ID)
+	var i EnvironmentChange
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ProjectID,
+		&i.EnvironmentID,
+		&i.Kind,
+		&i.AppID,
+		&i.DeploymentID,
+		&i.Summary,
+		&i.RequestedByAccountID,
+		&i.RequestedByPrincipal,
+		&i.State,
+		&i.DecidedByAccountID,
+		&i.DecidedByPrincipal,
+		&i.DecisionComment,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.DecidedAt,
+		&i.ExpiryNotifiedAt,
+		&i.RollbackDeploymentID,
+		&i.RequestFingerprint,
+		&i.AppliedAt,
+	)
+	return i, err
 }

@@ -3018,7 +3018,7 @@ func rollbackTargetArtifactsReclaimed() *api.Problem {
 	return api.ErrRollbackTargetIneligible("the rollback target's build artifacts were reclaimed, so it cannot start; redeploy that release instead")
 }
 
-func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (state.Deployment, *api.RollbackOperation, *api.Problem) {
+func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.App, req api.RollbackRequest, trigger string) (_ state.Deployment, _ *api.RollbackOperation, problem *api.Problem) {
 	ctx := r.Context()
 	alertRuleID := uuid.Nil
 	if req.AlertRuleID != nil && *req.AlertRuleID != "" {
@@ -3031,12 +3031,12 @@ func (s *server) rollbackAppCore(r *http.Request, acct state.Account, app state.
 		return state.Deployment{}, nil, problem
 	}
 	if personRollbackTrigger(trigger) {
-		if held, p := s.rollbackHoldFor(ctx, app, plan.target, plan.current.ID); p != nil || held != nil {
-			if p == nil {
-				p = rollbackNeedsApprovalProblem(held, "rolling back")
-			}
+		use, p := s.useRollbackApproval(ctx, app, plan.target, plan.current.ID)
+		if p != nil {
 			return state.Deployment{}, nil, p
 		}
+		// An approval is used only by a rollback that applies.
+		defer func() { s.settleRollbackApproval(ctx, use, problem == nil) }()
 	}
 	target, current, mode, crossed := plan.target, plan.current, plan.mode, plan.crossed
 	var err error

@@ -150,9 +150,13 @@ type EnvironmentChangeStore interface {
 	// LatestRequestChange returns the latest held request a requester made
 	// with fingerprint in an environment, or ErrNotFound.
 	LatestRequestChange(ctx context.Context, environmentID, requesterAccountID, fingerprint string) (EnvironmentChange, error)
-	// ConsumeRequestChange marks an approved held request used; it returns
-	// ErrEnvironmentChangeNotPending when it was not approved or was used.
-	ConsumeRequestChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error)
+	// UseApprovedChange marks an approved held request or rollback used; it
+	// returns ErrEnvironmentChangeNotPending when it was not approved or was
+	// used.
+	UseApprovedChange(ctx context.Context, id string, now time.Time) (EnvironmentChange, error)
+	// ReleaseApprovedChange gives back a use made at appliedAt whose change
+	// did not apply, so the approval can be used again.
+	ReleaseApprovedChange(ctx context.Context, id string, appliedAt time.Time) error
 	// EnvironmentChangePolicy returns an environment's own expiry and
 	// channels for held changes; the zero policy when it set none.
 	EnvironmentChangePolicy(ctx context.Context, environmentID string) (EnvironmentChangePolicy, error)

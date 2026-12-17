@@ -16,12 +16,16 @@ type rollbackHoldServer interface {
 	RollbackHoldForTest(context.Context, state.App, state.Deployment, string) (bool, *api.Problem)
 	HoldRollbackForTest(http.ResponseWriter, *http.Request, state.App, state.Deployment, string)
 	ProjectRollbackHoldProblemForTest(context.Context, []api.ProjectRollbackStep) *api.Problem
+	UseRollbackApprovalForTest(context.Context, state.App, state.Deployment, string, bool) *api.Problem
+	RollbackRefusalForTest(context.Context, state.App, state.Deployment, string) *api.Problem
 }
 
 // A developer's rollback in a protected production waits for approval
-// (ADR-20261205155648 slice 2). Once approved it runs while the release it
-// replaces still serves, and never again after that; owners, admins and
-// background rollbacks never wait, and with the flag off nothing changes.
+// (ADR-20261205155648 slice 2, amendment 6). Once approved the developer's
+// repeat runs it, once, while the release it replaces still serves; a
+// repeat that fails gives the approval back, and it never stands for a
+// rollback that restores databases. Owners, admins and background
+// rollbacks never wait, and with the flag off nothing changes.
 func TestProtectedEnvironmentHoldsDevelopersRollbacks(t *testing.T) {
 	f, as := newHeldEnvironmentFixture(t, true)
 	srv := f.srv.(rollbackHoldServer)
@@ -57,14 +61,17 @@ func TestProtectedEnvironmentHoldsDevelopersRollbacks(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	srv.HoldRollbackForTest(w, dev, f.app, target, current.ID)
-	if w.Code != http.StatusAccepted {
-		t.Fatalf("held rollback answered %d: %s", w.Code, w.Body)
+	if w.Code != http.StatusPreconditionRequired {
+		t.Fatalf("held rollback answered %d, want 428 so older clients report it as not done: %s", w.Code, w.Body)
 	}
-	var resp api.DeploymentResponse
+	var resp api.Problem
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatal(err)
 	}
-	change := resp.HeldChange
+	if resp.Code != api.CodeEnvironmentChangeApprovalRequired || resp.EnvironmentChangePath == "" {
+		t.Fatalf("held rollback problem = %+v", resp)
+	}
+	change := resp.EnvironmentChange
 	if change == nil || change.Kind != "rollback" || change.RollbackTo != target.ID || change.Deployment != "" ||
 		change.State != api.EnvironmentChangePending || change.ApproveCommand == "" {
 		t.Fatalf("held change = %+v", change)
@@ -84,6 +91,18 @@ func TestProtectedEnvironmentHoldsDevelopersRollbacks(t *testing.T) {
 	}
 	if held, p := srv.RollbackHoldForTest(dev.Context(), f.app, target, current.ID); held || p != nil {
 		t.Fatalf("approved rollback held = %v (%+v), want it to run", held, p)
+	}
+	if p := srv.RollbackRefusalForTest(dev.Context(), f.app, target, current.ID); p == nil {
+		t.Fatal("an approved plain rollback let the developer restore databases")
+	}
+	if p := srv.UseRollbackApprovalForTest(dev.Context(), f.app, target, current.ID, false); p != nil {
+		t.Fatalf("approved rollback that fails = %+v, want it let through", p)
+	}
+	if p := srv.UseRollbackApprovalForTest(dev.Context(), f.app, target, current.ID, true); p != nil {
+		t.Fatalf("approved rollback after a failed one = %+v, want it to run: a failure gives the approval back", p)
+	}
+	if p := srv.UseRollbackApprovalForTest(dev.Context(), f.app, target, current.ID, true); p == nil {
+		t.Fatal("an approved rollback ran twice")
 	}
 	// Once another release serves, the approval no longer applies.
 	if held, _ := srv.RollbackHoldForTest(dev.Context(), f.app, target, later.ID); !held {

@@ -1,6 +1,9 @@
 package journeys
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -161,26 +164,34 @@ func TestProtectedEnvironmentApprovals(t *testing.T) {
 	s.step("developer_rollback_is_held", func(t *testing.T) {
 		eventually(t, "the developer's rollback is held", 5*time.Minute, 10*time.Second, func() (bool, string) {
 			res := tg.runAs(t, key, time.Minute, "rollback", web)
-			if res.exit != 0 {
-				return false, tg.redact(res.problem())
+			if res.exit == 0 || res.problemCode() != "environment_change_approval_required" {
+				return false, fmt.Sprintf("exit %d: %s", res.exit, tg.redact(res.problem()))
 			}
-			held, _ := object(t, res.stdout)["held_change"].(map[string]any)
-			if str(held, "kind") != "rollback" || str(held, "state") != "pending" {
-				return false, tg.redact(tail(string(res.stdout), 1500))
+			var p struct {
+				EnvironmentChange struct{ ID, Kind, State string } `json:"environment_change"`
 			}
-			rollbackID = str(held, "id")
+			if json.Unmarshal(bytes.TrimSpace(res.stderr), &p) != nil || p.EnvironmentChange.Kind != "rollback" || p.EnvironmentChange.State != "pending" {
+				return false, tg.redact(tail(string(res.stderr), 1500))
+			}
+			rollbackID = p.EnvironmentChange.ID
 			return rollbackID != "", ""
 		})
 	})
 
-	s.step("owner_approves_rollback", func(t *testing.T) {
+	s.step("developer_repeats_approved_rollback", func(t *testing.T) {
 		out := object(t, tg.ok(t, 3*time.Minute, "--org", org, "environment", "change", "approve", project, "production", rollbackID, "--comment", "journey").stdout)
-		if out["started"] != true {
-			t.Fatalf("approving the rollback did not run it: %s", compact(out))
+		if out["started"] == true {
+			t.Fatalf("approving the rollback ran it; the requester repeats it: %s", compact(out))
+		}
+		if res := tg.runAs(t, key, 3*time.Minute, "rollback", web); res.exit != 0 {
+			t.Fatalf("the developer's approved rollback did not run: %s", tg.redact(res.problem()))
 		}
 		eventually(t, "production serves after the rollback", 3*time.Minute, 3*time.Second, func() (bool, string) {
 			r := get(production + "/")
 			return r.status == 200 && strings.Contains(string(r.body), `"service":"web"`), r.String()
 		})
+		if res := tg.runAs(t, key, time.Minute, "rollback", web); res.exit == 0 {
+			t.Fatal("a second rollback ran without a new approval")
+		}
 	})
 }

@@ -29,7 +29,7 @@ func (s *server) startCheckedRollback(w http.ResponseWriter, r *http.Request, ac
 		selection, problem := s.inspectCheckedRollback(r.Context(), app, req)
 		if problem == nil {
 			var held *heldRollback
-			if held, problem = s.rollbackHoldFor(r.Context(), app, selection.target, selection.currentID); held != nil && problem == nil {
+			if held, _, problem = s.rollbackHoldFor(r.Context(), app, selection.target, selection.currentID); held != nil && problem == nil {
 				s.holdRollback(w, r, acct, app, held)
 				return
 			}
@@ -117,17 +117,17 @@ func (s *server) inspectCheckedRollback(ctx context.Context, app state.App, req 
 	return selection, nil
 }
 
-func (s *server) prepareCheckedRollback(ctx context.Context, acct state.Account, app state.App, req api.RollbackRequest) (api.RollbackOperation, state.Deployment, *api.Problem) {
+func (s *server) prepareCheckedRollback(ctx context.Context, acct state.Account, app state.App, req api.RollbackRequest) (_ api.RollbackOperation, _ state.Deployment, problem *api.Problem) {
 	selection, problem := s.inspectCheckedRollback(ctx, app, req)
 	if problem != nil {
 		return api.RollbackOperation{}, selection.target, problem
 	}
-	if held, p := s.rollbackHoldFor(ctx, app, selection.target, selection.currentID); p != nil || held != nil {
-		if p == nil {
-			p = rollbackNeedsApprovalProblem(held, "rolling back")
-		}
+	use, p := s.useRollbackApproval(ctx, app, selection.target, selection.currentID)
+	if p != nil {
 		return api.RollbackOperation{}, selection.target, p
 	}
+	// An approval is used only by a rollback that applies.
+	defer func() { s.settleRollbackApproval(ctx, use, problem == nil) }()
 	if req.AcknowledgeReleases {
 		ctx = state.WithCheckedRollbackReleaseReview(ctx, selection.crossed)
 	}

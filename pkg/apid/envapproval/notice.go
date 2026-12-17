@@ -78,7 +78,7 @@ func rollbackOutcomeMail(v api.EnvironmentChange, where, event, actor, comment s
 	switch event {
 	case state.ReleaseApprovalEventEnvironmentChangeApproved:
 		subject = "Rollback approved: " + v.App + " in " + v.Environment
-		outcome = fmt.Sprintf("%s approved your rollback of %s. The approver usually runs it at once; if not, run `gregale rollback %s --to %s` while the release it replaces still serves.",
+		outcome = fmt.Sprintf("%s approved your rollback of %s. Run `gregale rollback %s --to %s` to apply it, once, while the release it replaces still serves; with --wait-for-approval the CLI already repeats it.",
 			actor, where, v.App, v.RollbackTo)
 	case state.ReleaseApprovalEventEnvironmentChangeRejected:
 		subject = "Rollback rejected: " + v.App + " in " + v.Environment

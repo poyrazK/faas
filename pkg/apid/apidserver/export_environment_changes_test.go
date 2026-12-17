@@ -85,15 +85,26 @@ func (s *server) SweepExpiredEnvironmentChangesForTest(ctx context.Context, now 
 
 // ProtectedChangeProblemForTest runs the protected-environment change guard
 // (ADR-20261205155648 slices 3–4) for r addressed to pattern on app, as
-// appaccess hands it over for a company app.
+// appaccess hands it over for a company app, in front of a handler that
+// succeeds.
 func (s *server) ProtectedChangeProblemForTest(r *http.Request, pattern string, app state.App) *api.Problem {
+	return s.ProtectedChangeRunForTest(r, pattern, app, http.StatusOK)
+}
+
+// ProtectedChangeRunForTest is ProtectedChangeProblemForTest in front of a
+// handler that answers status.
+func (s *server) ProtectedChangeRunForTest(r *http.Request, pattern string, app state.App, status int) *api.Problem {
 	r.Pattern = pattern
 	r = r.WithContext(appaccess.WithBindingGrant(r.Context(), app, state.Account{ID: app.AccountID}))
 	change, ok := protectedChangeRoutes[protectedChangePattern(pattern)]
 	if !ok {
 		return nil
 	}
-	return s.protectedChangeProblem(r, change)
+	p, use := s.protectedChangeProblem(r, change)
+	if p == nil {
+		s.settleApproval(r, use, succeeded(status))
+	}
+	return p
 }
 
 // ProtectedChangeTablesForTest returns the guard's held and exempt routes.
@@ -109,14 +120,30 @@ func ProtectedChangeTablesForTest() (held map[string]string, exempt map[string]s
 // (ADR-20261205155648 slice 2): whether a rollback of app to target while
 // currentID serves waits for approval.
 func (s *server) RollbackHoldForTest(ctx context.Context, app state.App, target state.Deployment, currentID string) (bool, *api.Problem) {
-	held, p := s.rollbackHoldFor(ctx, app, target, currentID)
+	held, _, p := s.rollbackHoldFor(ctx, app, target, currentID)
 	return held != nil, p
+}
+
+// UseRollbackApprovalForTest decides a rollback about to apply, as the
+// rollback paths do, and settles a claimed approval with applied.
+func (s *server) UseRollbackApprovalForTest(ctx context.Context, app state.App, target state.Deployment, currentID string, applied bool) *api.Problem {
+	use, p := s.useRollbackApproval(ctx, app, target, currentID)
+	if p == nil {
+		s.settleRollbackApproval(ctx, use, applied)
+	}
+	return p
+}
+
+// RollbackRefusalForTest runs the check a rollback that restores databases
+// meets.
+func (s *server) RollbackRefusalForTest(ctx context.Context, app state.App, target state.Deployment, currentID string) *api.Problem {
+	return s.rollbackRefusalFor(ctx, app, target, currentID, "a rollback that restores databases")
 }
 
 // HoldRollbackForTest records a held rollback for r's caller and returns
 // the response it writes.
 func (s *server) HoldRollbackForTest(w http.ResponseWriter, r *http.Request, app state.App, target state.Deployment, currentID string) {
-	held, p := s.rollbackHoldFor(r.Context(), app, target, currentID)
+	held, _, p := s.rollbackHoldFor(r.Context(), app, target, currentID)
 	if p != nil || held == nil {
 		api.WriteProblem(w, api.ErrValidation("rollback is not held"))
 		return

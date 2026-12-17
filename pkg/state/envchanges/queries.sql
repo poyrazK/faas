@@ -48,11 +48,16 @@ WHERE environment_id = sqlc.arg(environment_id)::uuid
 ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
--- name: ConsumeRequestChange :one
--- An approved held request is used once.
+-- name: UseApprovedChange :one
+-- An approved held request or rollback is used once.
 UPDATE environment_changes SET applied_at = sqlc.arg(now)::timestamptz
-WHERE id = sqlc.arg(id)::uuid AND state = 'approved' AND request_fingerprint <> '' AND applied_at IS NULL
+WHERE id = sqlc.arg(id)::uuid AND state = 'approved' AND kind <> 'deploy' AND applied_at IS NULL
 RETURNING *;
+
+-- name: ReleaseApprovedChange :execrows
+-- A use whose change did not apply gives the approval back.
+UPDATE environment_changes SET applied_at = NULL
+WHERE id = sqlc.arg(id)::uuid AND applied_at = sqlc.arg(applied_at)::timestamptz;
 
 -- name: ChangeByID :one
 SELECT * FROM environment_changes WHERE id = $1;

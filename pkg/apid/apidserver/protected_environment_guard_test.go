@@ -20,6 +20,7 @@ import (
 
 type protectedChangeServer interface {
 	ProtectedChangeProblemForTest(*http.Request, string, state.App) *api.Problem
+	ProtectedChangeRunForTest(*http.Request, string, state.App, int) *api.Problem
 }
 
 // A developer's or plain key's configuration, scaling or routing change in
@@ -69,6 +70,18 @@ func TestProtectedEnvironmentHoldsDevelopersRequests(t *testing.T) {
 	staging.URL.RawQuery = "scope=staging"
 	if p := srv.ProtectedChangeProblemForTest(staging, "PUT /v1/apps/{slug}/env/{key}", f.app); p != nil {
 		t.Fatalf("staging write: %+v, want the handler's own rules", p)
+	}
+	// The guard reads the parameter each handler reads, so one the handler
+	// ignores cannot steer it away from production.
+	for _, tc := range []struct{ pattern, method, body, query string }{
+		{"PUT /v1/apps/{slug}/env/{key}", http.MethodPut, `{"value":"2"}`, "environment=staging"},
+		{"PATCH /v1/apps/{slug}", http.MethodPatch, `{"ram_mb":1024}`, "scope=staging"},
+	} {
+		r := req(tc.method, tc.body, f.developer, nil, f.asDevMem)
+		r.URL.RawQuery = tc.query
+		if p := srv.ProtectedChangeProblemForTest(r, tc.pattern, f.app); p == nil || p.EnvironmentChange == nil {
+			t.Fatalf("%s?%s = %+v, want held: the handler writes production", tc.pattern, tc.query, p)
+		}
 	}
 	off, _ := newHeldEnvironmentFixture(t, false)
 	offSrv := off.srv.(protectedChangeServer)
@@ -133,14 +146,15 @@ func TestProtectedChangeRoutesCoverHeldFamilies(t *testing.T) {
 func TestHeldRequestAppliesWhenRepeatedOnceApproved(t *testing.T) {
 	f, _ := newHeldEnvironmentFixture(t, true)
 	srv := f.srv.(protectedChangeServer)
-	put := func(body string) *api.Problem {
+	run := func(body string, status int) *api.Problem {
 		r := httptest.NewRequest(http.MethodPut, "/v1/apps/held-shop-api/env/API_URL", strings.NewReader(body))
 		r.SetPathValue("key", "API_URL")
 		ctx := authmw.WithPrincipal(r.Context(), f.developer, nil, &f.asDevMem)
 		r = r.WithContext(ctx)
 		r = r.WithContext(authz.WithRequestOnContext(ctx, r))
-		return srv.ProtectedChangeProblemForTest(r, "PUT /v1/apps/{slug}/env/{key}", f.app)
+		return srv.ProtectedChangeRunForTest(r, "PUT /v1/apps/{slug}/env/{key}", f.app, status)
 	}
+	put := func(body string) *api.Problem { return run(body, http.StatusOK) }
 	first := put(`{"value":"https://a.example"}`)
 	if first == nil || first.EnvironmentChange == nil {
 		t.Fatalf("first request = %+v, want held", first)
@@ -164,8 +178,11 @@ func TestHeldRequestAppliesWhenRepeatedOnceApproved(t *testing.T) {
 		DecidedByAccountID: f.admin.ID, DecidedByPrincipal: "admin", Now: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	if p := run(`{"value":"https://a.example"}`, http.StatusInternalServerError); p != nil {
+		t.Fatalf("approved repeat that fails = %+v, want it let through", p)
+	}
 	if p := put(`{"value":"https://a.example"}`); p != nil {
-		t.Fatalf("approved repeat = %+v, want it to apply", p)
+		t.Fatalf("approved repeat after a failed one = %+v, want it to apply: a failure gives the approval back", p)
 	}
 	if p := put(`{"value":"https://a.example"}`); p == nil || p.EnvironmentChange.ID == change.ID {
 		t.Fatalf("second repeat = %+v, want a new held change", p)
