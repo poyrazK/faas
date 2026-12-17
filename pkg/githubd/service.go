@@ -267,6 +267,7 @@ func NewService(log *slog.Logger) *Service {
 }
 
 type webhookDeliveryContextKey struct{}
+type webhookReceivedAtKey struct{}
 
 // HandleWebhookDelivery dispatches a durable inbox item. DeliveryID is kept
 // out of the GitHub JSON body and carried through context solely to stamp the
@@ -274,6 +275,7 @@ type webhookDeliveryContextKey struct{}
 func (s *Service) HandleWebhookDelivery(ctx context.Context, delivery WebhookDelivery) error {
 	if delivery.DeliveryID != "" {
 		ctx = context.WithValue(ctx, webhookDeliveryContextKey{}, delivery.DeliveryID)
+		ctx = context.WithValue(ctx, webhookReceivedAtKey{}, delivery.ReceivedAt)
 	}
 	if delivery.EventType == api.PreviewConfigurationRetryEvent {
 		return s.handlePreviewConfigurationRetry(ctx, delivery)
@@ -519,7 +521,7 @@ func (s *Service) handleAccountPush(ctx context.Context, body []byte) (reconcile
 	var boundApps []state.App
 	actionsOnly := false
 	if !isTag || !projectBound {
-		boundApps, actionsOnly, err = s.appsBoundForPush(ctx, binding, install.InstallationID, ev.Repository.FullName, branch, project.ID)
+		boundApps, actionsOnly, err = s.appsBoundForPush(ctx, binding, install.InstallationID, ev.Repository, branch, project.ID, isTag)
 		if err != nil {
 			return reconcile.Result{}, err
 		}
@@ -1682,7 +1684,7 @@ func (s *Service) handlePullRequest(ctx context.Context, body []byte) (reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	return s.dispatchRepositoryAccounts(ctx, ev.Installation.ID, ev.Repository.FullName, func(ctx context.Context, scoped *Service) (reconcile.Result, error) {
+	return s.dispatchRepositoryAccountsForPR(ctx, ev.Installation.ID, ev.Repository.FullName, ev.Number, func(ctx context.Context, scoped *Service) (reconcile.Result, error) {
 		return scoped.handleAccountPullRequest(ctx, body)
 	})
 }
@@ -1699,6 +1701,7 @@ func (s *Service) handleAccountPullRequest(ctx context.Context, body []byte) (re
 	if err != nil {
 		return reconcile.Result{WasIgnored: IsIgnored(err)}, err
 	}
+	ev.requireRepositoryIdentity = target.repositoryPreview
 	if retry, ok := previewConfigurationRetry(ctx); ok && (target.parent.ID != retry.ParentAppID ||
 		target.parent.AccountID != retry.AccountID || target.previewsOff != "") {
 		return reconcile.Result{WasIgnored: true}, ErrIgnored
@@ -1778,7 +1781,9 @@ type pullRequestTarget struct {
 	policy  state.GitHubDeployPolicy
 	// siblings are the other apps bound without a project to the parent's
 	// repository and branch; the PR's preview set previews them too.
-	siblings []state.App
+	siblings          []state.App
+	firstPreview      bool
+	repositoryPreview bool
 	// previewsOff, when set, says why previews are off for this PR's
 	// project or account.
 	previewsOff string
@@ -1791,6 +1796,23 @@ type pullRequestTarget struct {
 // the parent app. ErrNoBinding and ErrIgnored complete the delivery without
 // any GitHub write: the repository is not previewed by this account.
 func (s *Service) resolvePullRequestTarget(ctx context.Context, ev PullRequestEvent) (pullRequestTarget, error) {
+	if target, enrolled, err := s.firstGitPreviewTarget(ctx, ev, false); enrolled || err != nil {
+		return target, err
+	}
+	bound, err := s.resolveBoundPullRequestTarget(ctx, ev)
+	trackingOnly := err == nil && state.IsFirstGitTrackingBinding(bound.binding.BindingID) && bound.binding.PreviewsOff && bound.previewsOff != ""
+	if !IsNoBinding(err) && !trackingOnly {
+		return bound, err
+	}
+	// Preview enrollment supplies the private target independently of a
+	// production-only binding, including when closing an existing preview.
+	if target, enrolled, err := s.firstGitPreviewTarget(ctx, ev, true); enrolled || err != nil {
+		return target, err
+	}
+	return bound, err
+}
+
+func (s *Service) resolveBoundPullRequestTarget(ctx context.Context, ev PullRequestEvent) (pullRequestTarget, error) {
 	// 1. Resolve the (repo) binding. PR previews don't branch-
 	//    filter: any PR opened against a bound repo triggers
 	//    preview provisioning for the parent app.
@@ -1874,6 +1896,12 @@ func (s *Service) resolvePullRequestTarget(ctx context.Context, ev PullRequestEv
 			target.parent, target.siblings = members[0], members[1:]
 		}
 	}
+	// A production-only handoff does not own an existing private preview.
+	// Fall through to the separately approved preview enrollment for updates.
+	if appPreviewsOff && binding.PreviewsOff && state.IsFirstGitTrackingBinding(binding.BindingID) && ev.Action != PullRequestActionClosed {
+		return pullRequestTarget{}, ErrNoBinding
+	}
+
 	// A closed PR still tears its preview down when previews are off; any
 	// other event retires the PR's open previews (handlePullRequest).
 	switch {
@@ -1921,6 +1949,7 @@ func (s *Service) pullRequestTargetStillCurrent(ctx context.Context, ev PullRequ
 		return false
 	}
 	return fresh.previewsOff == "" && fresh.parent.ID == target.parent.ID &&
+		fresh.firstPreview == target.firstPreview && fresh.repositoryPreview == target.repositoryPreview &&
 		fresh.binding.InstallID == target.binding.InstallID && strings.EqualFold(fresh.binding.RepoFullName, target.binding.RepoFullName)
 }
 
@@ -2047,7 +2076,7 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 	closeExpiresAt := time.Time{}
 	productionReviewID := ""
 	if ev.Action == PullRequestActionClosed {
-		if ev.PullRequest.Merged && ev.PullRequest.State == "closed" && target.branchFallback == "" {
+		if !target.firstPreview && ev.PullRequest.Merged && ev.PullRequest.State == "closed" && target.branchFallback == "" {
 			if reviews, ok := s.Reconcile.Store.(state.PreviewProductionReviewWriter); ok {
 				productionReviewID, err = reviews.RecordPreviewProductionMerge(ctx, state.PreviewProductionMerge{
 					AppID: parentApp.ID, PreviewSlug: previewSlugVal, InstallationID: install.InstallationID,
@@ -2133,6 +2162,10 @@ func (s *Service) applyPullRequest(ctx context.Context, ev PullRequestEvent, tar
 		PreviewExpiresAt:    &expiresAt,
 	}
 	previewApp = withParentAccessGates(applyGitHubRootPolicy(previewApp, policy), parentApp)
+	if target.firstPreview {
+		previewApp.Visibility = api.AppVisibilityInternal
+		previewApp.PreviewPrivate = true
+	}
 	// Resolve the account server-side so the separate, bounded PR-preview
 	// allowance comes from the plan table, including dependency previews. It
 	// is the account that owns the project's resources, as for a project
