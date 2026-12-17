@@ -16,7 +16,7 @@ func TestCheckedRollbackControl(t *testing.T) {
 		store := s.(state.CheckedRollbackStore)
 		for _, mode := range []string{"preparing", "ready", "blocked", "probing", "service", "expired", "race", "committed"} {
 			t.Run(mode, func(t *testing.T) {
-				a, app, target, current := checkedRollbackFixture(t, s, mode == "service")
+				a, app, target, current := checkedRollbackFixtureContext(ctx, t, s, mode == "service")
 				seconds := int32(300)
 				if mode == "expired" {
 					seconds = 1

@@ -241,7 +241,7 @@ func (s *PgStore) commitFailedRollbackStage(ctx context.Context, tx pgx.Tx, r ap
 func (s *PgStore) failRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation, code string, blockers []api.BindingCheckFinding) error {
 	err := s.restoreRollbackSplit(ctx, tx, r)
 	if err != nil {
-		if err != ErrCheckedRollbackChanged || r.CancelledBy != "" && !RollbackCancellationPending(*r) {
+		if !errors.Is(err, ErrCheckedRollbackChanged) || r.CancelledBy != "" && !RollbackCancellationPending(*r) {
 			return err
 		}
 		r.StoppedAt = nil

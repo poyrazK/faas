@@ -94,7 +94,7 @@ func TestLegacyCheckedRollbackWriterCannotRemoveProtections(t *testing.T) {
 	ctx := t.Context()
 	for _, field := range []string{"verification", "pre_cutover_health", "cutover_deadline", "undo_on_health_failure"} {
 		t.Run(field, func(t *testing.T) {
-			a, app, target, current := checkedRollbackFixture(t, store, false)
+			a, app, target, current := checkedRollbackFixtureContext(ctx, t, store, false)
 			admit := state.WithRollbackVerification(ctx, api.DefaultDatabaseSwitchHealthPolicy(), []string{"/"}, true, true)
 			admit = state.WithRollbackCutoverWithin(admit, 60)
 			op, err := store.CreateCheckedRollback(admit, a.ID, app.ID, target.ID, current.ID, "guarded cutover")

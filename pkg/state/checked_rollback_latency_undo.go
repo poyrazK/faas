@@ -191,7 +191,7 @@ func (w rollbackHealthWrite) applyLatencyConfirmation(r *api.RollbackOperation, 
 func rollbackLatencyPredecessorBlocker(r api.RollbackOperation, comparison *api.RollbackStageComparison) string {
 	const unavailable = "auto_undo_latency_predecessor_unavailable"
 	if !r.PassedRollbackStages() || comparison == nil ||
-		(comparison.Status != "observed" && !(comparison.Status == "insufficient_evidence" && comparison.Reason == "insufficient_samples")) {
+		(comparison.Status != "observed" && (comparison.Status != "insufficient_evidence" || comparison.Reason != "insufficient_samples")) {
 		return unavailable
 	}
 	stage, g := r.Stages[1], r.LiveTraffic
