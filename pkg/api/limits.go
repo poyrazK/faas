@@ -3895,6 +3895,13 @@ const (
 	// units, so late settlements and attributions land
 	// (ADR-20261215190241 §2).
 	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentIssueFoldLag is how much further behind the fold cursor
+	// issue events are folded: an occurrence's verified customer can be
+	// attributed, or removed, until IssueAttributionRetryWindow after
+	// ingestion, with a maintenance interval more for a backlog, so a window
+	// is folded only once its attributions have settled
+	// (ADR-20261215190241 amendment 1).
+	FlagExperimentIssueFoldLag = IssueAttributionRetryWindow + 2*IssueMaintenanceInterval
 	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
 	// AI use each arm needs before the AI cost guardrail can breach
 	// (ADR-20261215190241 §5).
@@ -23613,6 +23620,17 @@ const (
 	Customer360MaxListed                = 1000
 	Customer360ListDefault              = 50
 	Customer360ListMax                  = 200
+)
+
+// apid checks each account with a negative_margin_customers rule every
+// CustomerMarginCheckInterval, CustomerMarginChecksPerPass accounts at most
+// per pass; meterd treats a check older than two intervals as no data, and a
+// notice lists at most CustomerMarginAlertMaxListed customers
+// (ADR-20261209093623 amendment 1).
+const (
+	CustomerMarginCheckInterval  = time.Hour
+	CustomerMarginChecksPerPass  = 500
+	CustomerMarginAlertMaxListed = 5
 )
 
 // AuthCustomerOrgsListed bounds the organizations GET
