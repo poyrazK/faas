@@ -3895,6 +3895,13 @@ const (
 	// units, so late settlements and attributions land
 	// (ADR-20261215190241 §2).
 	FlagExperimentSpendFoldLag = 5 * time.Minute
+	// FlagExperimentIssueFoldLag is how much further behind the fold cursor
+	// issue events are folded: an occurrence's verified customer can be
+	// attributed, or removed, until IssueAttributionRetryWindow after
+	// ingestion, with a maintenance interval more for a backlog, so a window
+	// is folded only once its attributions have settled
+	// (ADR-20261215190241 amendment 1).
+	FlagExperimentIssueFoldLag = IssueAttributionRetryWindow + 2*IssueMaintenanceInterval
 	// FlagExperimentAICostGuardrailMinCustomers is how many customers with
 	// AI use each arm needs before the AI cost guardrail can breach
 	// (ADR-20261215190241 §5).

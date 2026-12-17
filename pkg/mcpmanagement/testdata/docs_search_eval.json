@@ -223,6 +223,12 @@
     {"query": "run a request in the background and read the result later", "want": ["async-invocations#start-one", "async-invocations#read-the-result", "async-invocations"]},
     {"query": "how many times is an async invocation retried", "want": ["async-invocations#how-many-times-gregale-retries", "async-invocations"]},
     {"query": "schedule a request to my app in 30 minutes", "want": ["delayed-tasks#schedule-a-request", "delayed-tasks"]},
-    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]}
+    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]},
+    {"query": "a route got slower after my last deploy", "want": ["debug-regressions"]},
+    {"query": "why is my app still running and not scaling to zero", "want": ["debug-regressions#find-out-why-an-app-is-still-running"]},
+    {"query": "deploy a Rust function", "want": ["runtimes/binary"]},
+    {"query": "keep a Go function handler alive between requests", "want": ["runtimes/go124#persistent-handlers"]},
+    {"query": "keep paused instances ready for faster wakes", "want": ["scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool"]},
+    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]}
   ]
 }
