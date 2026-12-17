@@ -2981,6 +2981,30 @@ type AppResourceAccount struct {
 	StripeSubscriptionItem pgtype.Text
 }
 
+type AppRollbackHealthDelivery struct {
+	ID           pgtype.UUID
+	AccountID    pgtype.UUID
+	AppID        pgtype.UUID
+	DeploymentID pgtype.UUID
+	Source       string
+	Healthy      bool
+	ObservedAt   pgtype.Timestamptz
+	AvailableAt  pgtype.Timestamptz
+}
+
+type AppRollbackProtection struct {
+	DeploymentID   pgtype.UUID
+	AppID          pgtype.UUID
+	Health         string
+	ObservedAt     pgtype.Timestamptz
+	Source         string
+	AutomaticUntil pgtype.Timestamptz
+	ManualUntil    pgtype.Timestamptz
+	StorageKeys    []string
+	LayerBytes     int64
+	UndoUntil      pgtype.Timestamptz
+}
+
 type AppRoutePriority struct {
 	AppID     pgtype.UUID
 	AccountID pgtype.UUID
@@ -6328,16 +6352,18 @@ type DeploymentRollback struct {
 }
 
 type DeploymentRollbackOperation struct {
-	ID                    pgtype.UUID
-	AppID                 pgtype.UUID
-	Scope                 string
-	TargetDeploymentID    pgtype.UUID
-	CurrentDeploymentID   pgtype.UUID
-	Status                string
-	Receipt               []byte
-	UpdatedAt             pgtype.Timestamptz
-	ProjectRollbackID     pgtype.UUID
-	ProductionVerifyAfter pgtype.Timestamptz
+	ID                          pgtype.UUID
+	AppID                       pgtype.UUID
+	Scope                       string
+	TargetDeploymentID          pgtype.UUID
+	CurrentDeploymentID         pgtype.UUID
+	Status                      string
+	Receipt                     []byte
+	UpdatedAt                   pgtype.Timestamptz
+	ProjectRollbackID           pgtype.UUID
+	ProductionVerifyAfter       pgtype.Timestamptz
+	RollbackHealthAfter         pgtype.Timestamptz
+	ProgressiveRouteComparisons []byte
 }
 
 type DeploymentRolloutStage struct {
@@ -8765,6 +8791,7 @@ type GatewayTrafficRuntimeObservation struct {
 	ResponseCachePublicationBoot         pgtype.UUID
 	ResponseCacheGroupPublicationBoot    pgtype.UUID
 	ResponseCachePreparedPublicationBoot pgtype.UUID
+	ProgressiveRollbackBoot              pgtype.UUID
 }
 
 type GdprRequest struct {
@@ -15865,6 +15892,19 @@ type ProductControlBillingDocument struct {
 	CreditTarget     string
 }
 
+type ProductControlCapNotice struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	TenantID      pgtype.UUID
+	Feature       string
+	Kind          string
+	Period        string
+	CustomerKeyID pgtype.UUID
+	LimitValue    int64
+	CreatedAt     pgtype.Timestamptz
+}
+
 type ProductControlCreditNoteExport struct {
 	DocumentID           pgtype.UUID
 	AccountID            pgtype.UUID
@@ -17994,6 +18034,9 @@ type ProjectRollbackHttpRecovery struct {
 	FirstSuccessAt       pgtype.Timestamptz
 	ExpiresAt            pgtype.Timestamptz
 	NextNotifyAt         pgtype.Timestamptz
+	PredecessorID        pgtype.UUID
+	TargetPercent        pgtype.Int4
+	GatewayBootAcks      []byte
 }
 
 type ProjectRollbackOperation struct {
@@ -18238,43 +18281,63 @@ type ReleaseBundle struct {
 }
 
 type ReleaseDatabaseSwitch struct {
-	ID                   pgtype.UUID
-	AccountID            pgtype.UUID
-	AppID                pgtype.UUID
-	Scope                string
-	FromDeploymentID     pgtype.UUID
-	TargetDeploymentID   pgtype.UUID
-	UndoneDeploymentIds  []pgtype.UUID
-	SourceDatabaseID     pgtype.UUID
-	TargetDatabaseID     pgtype.UUID
-	TargetName           string
-	RestorePoint         pgtype.Timestamptz
-	CutoverID            pgtype.UUID
-	Phase                string
-	FailureCode          string
-	FailureDetail        string
-	RequestedBy          string
-	CancelRequestedAt    pgtype.Timestamptz
-	FencedAt             pgtype.Timestamptz
-	DrainRequestedAt     pgtype.Timestamptz
-	ReleaseSwitchedAt    pgtype.Timestamptz
-	ActivatedAt          pgtype.Timestamptz
-	FinishedAt           pgtype.Timestamptz
-	PhaseStartedAt       pgtype.Timestamptz
-	DrainRetired         int32
-	DrainParked          int32
-	DrainPending         int32
-	DrainBlocked         int32
-	AttemptCount         int32
-	LastErrorCode        string
-	LeaseToken           pgtype.Text
-	LeaseUntil           pgtype.Timestamptz
-	RetryAt              pgtype.Timestamptz
-	CreatedAt            pgtype.Timestamptz
-	UpdatedAt            pgtype.Timestamptz
-	MigrationOperationID pgtype.UUID
-	MigrationLeaseToken  pgtype.Text
-	MigrationLeaseUntil  pgtype.Timestamptz
+	ID                    pgtype.UUID
+	AccountID             pgtype.UUID
+	AppID                 pgtype.UUID
+	Scope                 string
+	FromDeploymentID      pgtype.UUID
+	TargetDeploymentID    pgtype.UUID
+	UndoneDeploymentIds   []pgtype.UUID
+	SourceDatabaseID      pgtype.UUID
+	TargetDatabaseID      pgtype.UUID
+	TargetName            string
+	RestorePoint          pgtype.Timestamptz
+	CutoverID             pgtype.UUID
+	Phase                 string
+	FailureCode           string
+	FailureDetail         string
+	RequestedBy           string
+	CancelRequestedAt     pgtype.Timestamptz
+	FencedAt              pgtype.Timestamptz
+	DrainRequestedAt      pgtype.Timestamptz
+	ReleaseSwitchedAt     pgtype.Timestamptz
+	ActivatedAt           pgtype.Timestamptz
+	FinishedAt            pgtype.Timestamptz
+	PhaseStartedAt        pgtype.Timestamptz
+	DrainRetired          int32
+	DrainParked           int32
+	DrainPending          int32
+	DrainBlocked          int32
+	AttemptCount          int32
+	LastErrorCode         string
+	LeaseToken            pgtype.Text
+	LeaseUntil            pgtype.Timestamptz
+	RetryAt               pgtype.Timestamptz
+	CreatedAt             pgtype.Timestamptz
+	UpdatedAt             pgtype.Timestamptz
+	MigrationOperationID  pgtype.UUID
+	MigrationLeaseToken   pgtype.Text
+	MigrationLeaseUntil   pgtype.Timestamptz
+	HealthStatus          string
+	Verification          []byte
+	ReleasePromotionEpoch pgtype.Timestamptz
+}
+
+type ReleaseDatabaseSwitchRecovery struct {
+	SwitchID          pgtype.UUID
+	SubjectID         pgtype.UUID
+	SourceID          pgtype.UUID
+	SourceProviderID  string
+	SourceResourceID  string
+	TargetID          pgtype.UUID
+	TargetResourceID  string
+	RestorePoint      pgtype.Timestamptz
+	PlanHash          string
+	CapacityMode      string
+	GraceSeconds      int64
+	ActivatedAt       pgtype.Timestamptz
+	ReleasedAt        pgtype.Timestamptz
+	ReleaseReviewHash pgtype.Text
 }
 
 type ReleaseEventExecutionReplayGuard struct {

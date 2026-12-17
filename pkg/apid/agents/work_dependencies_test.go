@@ -267,6 +267,41 @@ func TestAgentDependenciesBudgetsAndDuplicateCalls(t *testing.T) {
 	}
 }
 
+func TestAgentDependenciesCancelledSlot(t *testing.T) {
+	f, _ := newAgentQueueFixture(t)
+	parent := submitBatch(t, f, "parent").MessageIDs[0]
+	var child string
+	for i := 0; i < api.AgentWorkMaxDependents; i++ {
+		id := fmt.Sprintf("dependent-%d", i)
+		job := queueResult(t, f.call(t, "producer", "enqueue_after", id, map[string]any{"queue": "jobs", "depends_on": []string{parent}, "payload": id}), "queued")
+		child = job.MessageID
+	}
+	assertFull := func(id string) {
+		t.Helper()
+		got := f.call(t, "producer", "enqueue_after", id, map[string]any{"queue": "jobs", "depends_on": []string{parent}, "payload": id})
+		if !strings.Contains(got, "limit reached") {
+			t.Fatal(got)
+		}
+	}
+	assertFull("overflow")
+	grandchild := dependentJob(t, f, "grandchild", child)
+	ref := map[string]string{"queue": "jobs", "message_id": child}
+	queueResult(t, f.call(t, "producer", "cancel_work", "cancel", ref), "cancelled")
+	info := queueResult(t, f.call(t, "producer", "get_work_dependencies", "history", ref), "cancelled")
+	if len(info.Dependencies) != 1 || info.Dependencies[0].MessageID != parent {
+		t.Fatal(info)
+	}
+	queueResult(t, f.call(t, "producer", "get_work_result", "read-grandchild", map[string]string{"queue": "jobs", "message_id": grandchild}), "blocked")
+	var n int
+	if err := f.pool.QueryRow(t.Context(), "SELECT count(*) FROM agent_work_dependencies WHERE remaining_ids @> ARRAY[$1::uuid]", parent).Scan(&n); err != nil || n != api.AgentWorkMaxDependents-1 {
+		t.Fatalf("remaining children: %d, err %v", n, err)
+	}
+	// A cancelled child left by an older writer must also free its slot.
+	f.sql(t, "UPDATE agent_work_dependencies SET remaining_ids=prerequisite_ids WHERE message_id=$1", child)
+	dependentJob(t, f, "replacement", parent)
+	assertFull("overflow-again")
+}
+
 func TestAgentDependenciesBoundsAndExpiry(t *testing.T) {
 	f, s := newAgentQueueFixture(t)
 	parent := submitBatch(t, f, 1).MessageIDs[0]
@@ -288,6 +323,7 @@ func TestAgentDependenciesBoundsAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	queueResult(t, f.call(t, "producer", "get_work_result", "check", map[string]string{"queue": "jobs", "message_id": child}), "cancelled")
+	assertInboxCount(t, f, "SELECT count(*) FROM agent_work_dependencies WHERE cardinality(remaining_ids)>0", 0)
 	revoked := dependentJob(t, f, "revoked", parent)
 	f.sql(t, `INSERT INTO agent_callback_revocations(endpoint_id,thread_id,account_id,revoked_at) VALUES ($1,'producer',$2,now()+interval '1 hour')`, eventEndpoint, callbackAccount)
 	queueResult(t, f.call(t, "worker", "claim_work", "take", map[string]string{"queue": "jobs"}), "claimed")

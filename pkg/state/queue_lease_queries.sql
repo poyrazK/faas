@@ -55,14 +55,24 @@ WITH due AS NOT MATERIALIZED (
            WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
              AND tr.work_fairness_digest=w.work_fairness_digest AND tr.state='claimed'
              AND tr.claim_expires_at>statement_timestamp()) < w.work_fairness_limit)
-      -- Only the lane head can be claimed, even when an older row is
-      -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
-      AND (w.work_policy_name IS NULL OR NOT EXISTS (
+      -- Mirror KeyedWorkLaneHead across both sources before LIMIT. A
+      -- claimed record owns its lane even across replay. Ignore pending
+      -- heads the lane lock will expire before checking the sequence.
+      AND (w.work_policy_name IS NULL OR (
+        NOT EXISTS (
           SELECT 1 FROM invocations o
           WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
             AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
             AND o.state IN ('pending','dispatching')
-            AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
+            AND (o.state='dispatching' OR (o.work_sequence<w.work_sequence
+              AND (o.attempts>0 OR o.work_expires_at IS NULL OR o.work_expires_at>statement_timestamp()))))
+        AND NOT EXISTS (
+          SELECT 1 FROM trigger_records tr JOIN triggers t ON t.id=tr.trigger_id
+          WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
+            AND tr.work_key_digest=w.work_key_digest AND tr.state IN ('pending','retry','claimed')
+            AND (tr.state='claimed' OR (tr.work_sequence<w.work_sequence
+              AND (tr.attempts>0 OR tr.work_expires_at IS NULL OR tr.work_expires_at>statement_timestamp()))))
+      ))
 ), legacy AS NOT MATERIALIZED (
     SELECT w.* FROM due w WHERE w.queue_binding_id IS NULL
       AND w.queue_name=sqlc.arg(queue_name)::text AND w.work_policy_name IS NULL
@@ -193,14 +203,15 @@ WHERE invocation_id=sqlc.arg(invocation_id)::uuid AND attempt=sqlc.arg(attempt):
 -- ADR-20261214193800. Validate the live production endpoint and callback
 -- cutoff for both synchronous calls and resumed waiters.
 -- name: AgentQueueRoute :one
--- An accepted enqueue replays against its original binding even if the
--- request name has since been reused. The full request hash is checked
--- before returning the receipt. New calls and waiters still use the name.
+-- Replay a committed mutation against its original binding even after
+-- name reuse. The store still checks the full request hash and issuer.
+-- New calls and parked waiters resolve the requested name.
 SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
-       (prior.id IS NOT NULL)::boolean AS enqueue_replay
+       (prior.id IS NOT NULL)::boolean AS receipt_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
  LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=sqlc.arg(thread_id)
-   AND prior.tool_call_id=sqlc.narg(enqueue_call_id)::text AND prior.operation='enqueue' AND prior.receipt IS NOT NULL
+   AND prior.tool_call_id=sqlc.arg(tool_call_id) AND prior.operation=sqlc.arg(receipt_operation)::text
+   AND prior.receipt IS NOT NULL AND prior.wait_until IS NULL
    AND prior.account_id=r.account_id AND prior.app_id=r.app_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
 WHERE r.account_id=sqlc.arg(account_id) AND r.endpoint_id=sqlc.arg(endpoint_id)
@@ -452,8 +463,11 @@ INSERT INTO agent_work_checkpoints AS k(message_id,version,state_data,completed,
 -- ADR-20261215125900. Serialize dependency registration with native acks.
 -- A later statement sees any completion that raced the lock acquisition.
 -- name: LockAgentPrerequisites :many
+-- Older writers may have left links on cancelled jobs. Only a child
+-- still waiting for this parent consumes a fan-out slot.
 SELECT i.id,(SELECT count(*) FROM agent_work_dependencies d
- WHERE d.remaining_ids @> ARRAY[i.id])::int AS dependents
+ JOIN invocations child ON child.id=d.message_id AND child.state='pending'
+ WHERE d.remaining_ids @> ARRAY[i.id] AND d.expires_at>statement_timestamp())::int AS dependents
 FROM invocations i
 WHERE i.id=ANY(sqlc.arg(ids)::uuid[]) AND i.source='queue'
  AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid
@@ -469,12 +483,15 @@ UPDATE invocations SET due_at='9999-12-31 00:00:00+00'::timestamptz
  WHERE id=$1 AND state='pending' AND source='queue' AND attempts=0;
 
 -- name: ExpireHeldAgentWork :exec
-UPDATE invocations SET state='cancelled',completed_at=clock_timestamp() WHERE id IN (
- SELECT d.message_id FROM agent_work_dependencies d JOIN invocations i ON i.id=d.message_id
- WHERE cardinality(d.remaining_ids)>0 AND d.expires_at<=statement_timestamp()
- AND i.state='pending' AND i.source='queue'
- ORDER BY d.expires_at,d.message_id LIMIT 512 FOR UPDATE OF i SKIP LOCKED
-);
+WITH expired AS (
+ UPDATE invocations SET state='cancelled',completed_at=clock_timestamp() WHERE id IN (
+  SELECT d.message_id FROM agent_work_dependencies d JOIN invocations i ON i.id=d.message_id
+  WHERE cardinality(d.remaining_ids)>0 AND d.expires_at<=statement_timestamp()
+  AND i.state='pending' AND i.source='queue'
+  ORDER BY d.expires_at,d.message_id LIMIT 512 FOR UPDATE OF d,i SKIP LOCKED
+ ) RETURNING id
+)
+UPDATE agent_work_dependencies SET remaining_ids='{}' WHERE message_id IN (SELECT id FROM expired);
 
 -- name: AgentWorkRows :many
 SELECT w.message_id,w.position_index,w.result_data,w.artifact_ids,w.finished_at,
@@ -498,13 +515,28 @@ SELECT w.message_id,w.position_index,w.result_data,w.artifact_ids,w.finished_at,
  AND (c.id=sqlc.narg(batch_id)::uuid OR w.message_id=ANY(sqlc.arg(ids)::uuid[]))
  ORDER BY array_position(sqlc.arg(ids)::uuid[],w.message_id),w.position_index;
 
+-- name: LockAgentCancellationHolds :exec
+-- Use the parent completion trigger's lock order, child links before
+-- invocations. The caller has already verified the producer's selection.
+SELECT d.message_id FROM agent_work_dependencies d JOIN agent_work_items w ON w.message_id=d.message_id
+ WHERE (w.producer_id=sqlc.narg(batch_id)::uuid OR w.message_id=sqlc.narg(message_id)::uuid)
+ AND cardinality(d.remaining_ids)>0 ORDER BY d.message_id FOR UPDATE OF d;
+
 -- name: CancelAgentWork :many
-UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
+-- Retain prerequisite_ids for history. Remove only the cancelled child's
+-- outstanding links, leaving jobs which depend on it blocked.
+WITH cancelled AS (
+ UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
  FROM agent_work_items w WHERE i.id=w.message_id
  AND (w.producer_id=sqlc.narg(batch_id)::uuid OR w.message_id=sqlc.narg(message_id)::uuid)
  AND i.account_id=sqlc.arg(account_id)::uuid AND i.app_id=sqlc.arg(app_id)::uuid AND i.queue_binding_id=sqlc.arg(binding_id)::uuid
  AND i.state IN ('pending','dispatching') AND i.source='queue' AND NOT i.quota_reserved AND i.work_policy_name IS NULL
- RETURNING i.id;
+ RETURNING i.id
+), detached AS (
+ UPDATE agent_work_dependencies SET remaining_ids='{}'
+ WHERE message_id IN (SELECT id FROM cancelled) AND cardinality(remaining_ids)>0
+)
+SELECT id FROM cancelled;
 
 -- name: AgentResultCallByKey :one
 SELECT * FROM agent_result_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_call_id=$3 FOR UPDATE;

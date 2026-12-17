@@ -129,6 +129,10 @@ func cancelAgentWork(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, r sql
 	} else {
 		p.BatchID = mustPgUUID(in.BatchID)
 	}
+	if err := q.LockAgentCancellationHolds(ctx, tx, sqlc.LockAgentCancellationHoldsParams{
+		BatchID: p.BatchID, MessageID: p.MessageID}); err != nil {
+		return AgentQueueResult{}, err
+	}
 	ids, err := q.CancelAgentWork(ctx, tx, p)
 	if err != nil {
 		return AgentQueueResult{}, err

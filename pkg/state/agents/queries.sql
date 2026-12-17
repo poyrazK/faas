@@ -355,7 +355,7 @@ UPDATE agent_deliveries SET
 UPDATE agent_deliveries SET state='sending', lease_token=sqlc.arg(lease_token)::text,
   lease_expires_at=now()+make_interval(secs => sqlc.arg(ttl_seconds)::float8), attempts=attempts+1, updated_at=now()
  WHERE id IN (SELECT d.id FROM agent_deliveries d
-   WHERE d.state IN ('pending','reconciling') AND d.next_attempt_at<=now() AND d.deadline_at>now() AND d.destination<>'email' 
+   WHERE d.state IN ('pending','reconciling') AND d.next_attempt_at<=now() AND d.deadline_at>now() AND d.destination<>'email'
    AND NOT EXISTS (SELECT 1 FROM agent_deliveries o WHERE o.idempotency_key=d.idempotency_key AND o.state='sending')
    ORDER BY d.next_attempt_at, d.id LIMIT sqlc.arg(max_rows)::integer FOR UPDATE SKIP LOCKED)
  RETURNING id::text AS id,account_id::text AS account_id,run_id::text AS run_id,destination,idempotency_key,

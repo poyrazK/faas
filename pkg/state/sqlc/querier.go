@@ -204,9 +204,9 @@ type Querier interface {
 	AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error)
 	// ADR-20261214193800. Validate the live production endpoint and callback
 	// cutoff for both synchronous calls and resumed waiters.
-	// An accepted enqueue replays against its original binding even if the
-	// request name has since been reused. The full request hash is checked
-	// before returning the receipt. New calls and waiters still use the name.
+	// Replay a committed mutation against its original binding even after
+	// name reuse. The store still checks the full request hash and issuer.
+	// New calls and parked waiters resolve the requested name.
 	AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
@@ -581,6 +581,8 @@ type Querier interface {
 	// Sharing also needs the live producer checked by AgentWorkProducer.
 	CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinishAgentWorkParams) (bool, error)
 	CanaryEventLossPendingReceipts(ctx context.Context, db DBTX, arg CanaryEventLossPendingReceiptsParams) ([]CanaryEventLossPendingReceiptsRow, error)
+	// Retain prerequisite_ids for history. Remove only the cancelled child's
+	// outstanding links, leaving jobs which depend on it blocked.
 	CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error)
 	// A queued fork has no instance yet and is cancelled directly. A restoring or
 	// running fork only records the request; schedd destroys the instance and
@@ -5834,6 +5836,9 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// Use the parent completion trigger's lock order, child links before
+	// invocations. The caller has already verified the producer's selection.
+	LockAgentCancellationHolds(ctx context.Context, db DBTX, arg LockAgentCancellationHoldsParams) error
 	// An operator can hold the ledger row before locking an unkeyed job.
 	// Refuse that race instead of waiting for a lock held in reverse order.
 	LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAgentFailureEventParams) (DeadLetterEvent, error)
@@ -5844,6 +5849,8 @@ type Querier interface {
 	LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (AgentWorkerPool, error)
 	// ADR-20261215125900. Serialize dependency registration with native acks.
 	// A later statement sees any completion that raced the lock acquisition.
+	// Older writers may have left links on cancelled jobs. Only a child
+	// still waiting for this parent consumes a fan-out slot.
 	LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error)
 	LockAgentQueueCalls(ctx context.Context, db DBTX, accountID string) error
 	// ADR-20261215113800. The caller locked and verified the worker's claim
@@ -7608,6 +7615,9 @@ type Querier interface {
 	ProductControlMonthPlans(ctx context.Context, db DBTX, arg ProductControlMonthPlansParams) ([]ProductControlMonthPlansRow, error)
 	ProductControlOwnedApp(ctx context.Context, db DBTX, arg ProductControlOwnedAppParams) (pgtype.UUID, error)
 	ProductControlPutRevision(ctx context.Context, db DBTX, arg ProductControlPutRevisionParams) error
+	// ADR-20261217075549: the first refusal of a month by a plan or key cap;
+	// the insert's trigger publishes product.cap_reached.
+	ProductControlRecordCapNotice(ctx context.Context, db DBTX, arg ProductControlRecordCapNoticeParams) error
 	// Marks a customer's ended trial resolved, moving them to fallback_plan when
 	// given (ADR-20261022180921), and records the outcome the inbox reports
 	// (amendment 1).
@@ -8113,6 +8123,7 @@ type Querier interface {
 	QueueProjectBackupScheduleFirstRunOverdueWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleFirstRunOverdueWebhookParams) error
 	QueueProjectBackupScheduleFirstRunWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleFirstRunWebhookParams) error
 	QueueProjectBackupScheduleRecoveryWebhook(ctx context.Context, db DBTX, arg QueueProjectBackupScheduleRecoveryWebhookParams) error
+	QueueReleaseDatabaseSwitchVerification(ctx context.Context, db DBTX, arg QueueReleaseDatabaseSwitchVerificationParams) (ReleaseDatabaseSwitch, error)
 	// A claim the poller hands back undelivered returns the attempt the claim
 	// took (ADR-20261112200000): a message bumped out of a full batch must not
 	// lose budget, and a canary is claimable only at attempt 0.
@@ -9456,6 +9467,7 @@ type Querier interface {
 	// evaluated before waiting for a row lock must not resurrect an expired lease.
 	RenewNotificationClaim(ctx context.Context, db DBTX, arg RenewNotificationClaimParams) (int64, error)
 	RenewProjectEnvironmentCloneWorkerLease(ctx context.Context, db DBTX, arg RenewProjectEnvironmentCloneWorkerLeaseParams) (RenewProjectEnvironmentCloneWorkerLeaseRow, error)
+	RenewReleaseDatabaseSwitchCheckLease(ctx context.Context, db DBTX, arg RenewReleaseDatabaseSwitchCheckLeaseParams) (int64, error)
 	// Keeps the claims of a batch whose dispatch is still running. A claim lasts
 	// ten minutes, but a long-timeout app's batch may wait 16.5; an expired claim
 	// could be taken and run again, and its outcome could not be recorded. Only
@@ -10202,6 +10214,7 @@ type Querier interface {
 	// cancellable phase: the drain's advance to switching is not saved and the
 	// switch is due at once, so the next step aborts it.
 	SaveReleaseDatabaseSwitch(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchParams) (ReleaseDatabaseSwitch, error)
+	SaveReleaseDatabaseSwitchVerification(ctx context.Context, db DBTX, arg SaveReleaseDatabaseSwitchVerificationParams) (ReleaseDatabaseSwitch, error)
 	SaveReleaseEventExecutionWatch(ctx context.Context, db DBTX, arg SaveReleaseEventExecutionWatchParams) error
 	SaveReleaseEventHandlerCheck(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerCheckParams) (ReleaseEventHandlerCheck, error)
 	SaveReleaseEventHandlerSubscriber(ctx context.Context, db DBTX, arg SaveReleaseEventHandlerSubscriberParams) (pgtype.UUID, error)

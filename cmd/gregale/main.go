@@ -1125,7 +1125,14 @@ func printLocalCommandHelpDetail(w io.Writer, command cliCommand, showAll bool) 
 	switch command.Name {
 	case "rollback":
 		_, _ = fmt.Fprintf(w, "%s\n\nUsage:\n  %s\n", command.Short, strings.TrimPrefix(rollbackUsage, "usage: "))
+		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackCheckUsage, "usage: "))
+		_, _ = fmt.Fprintln(w, "  gregale rollback targets [<slug>|--app <slug>] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback protect [<slug>|--app <slug>] --to <deployment_id|vN> [--ttl 168h] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackStatusUsage, "usage: "))
+		_, _ = fmt.Fprintln(w, "  gregale rollback cancel <slug> --operation UUID [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback undo <slug> --operation UUID [--dry-run] [--cutover-within DURATION] [--verify [--verify-before-cutover]] [--wait] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback diagnose <slug> (<switch-id> | --operation UUID) [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale rollback verify <slug> (<switch-id> | --operation UUID) [--timeout 12m] [--poll-interval 2s] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackSwitchUsage, "usage: "))
 		if len(command.Examples) > 0 {
 			_, _ = fmt.Fprintln(w, "\nExamples:")
