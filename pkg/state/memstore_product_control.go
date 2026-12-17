@@ -36,6 +36,8 @@ type productMemory struct {
 	// creditNoteExports are credit notes issued in Stripe by document
 	// (ADR-20261215162338).
 	creditNoteExports map[string]ProductCreditNoteExport
+	// customerKeys are customer API keys by ID (ADR-20261216185411).
+	customerKeys map[string]ProductCustomerKeyRecord
 }
 
 type productMemoryPlanEntry struct {
@@ -357,6 +359,19 @@ func (m *MemStore) prepareProductOperationLocked(op *Operation, def OperationDef
 			}
 			n.unitsInUse += productcontrol.UnitsInUse(r.receipt, r.resolvedState, r.waivedAt != nil)
 			n.includedUnitsUsed += productcontrol.IncludedUnitsUsed(r.receipt, r.resolvedState, r.waivedAt != nil)
+		}
+	}
+	if id := admission.ProductCustomerKeyID; id != "" {
+		rec := m.productKeysLocked()[id]
+		if err := productKeyAdmissible(rec, op, now); err != nil {
+			return err
+		}
+		n.key = productKeyMonth{id: id, monthlyStarts: rec.Key.MonthlyStarts, monthlyUnits: rec.Key.MonthlyUnits}
+		for _, r := range d.receipts {
+			if r.receipt.CustomerKeyID == id && r.receipt.Period == productcontrol.Period(now) {
+				n.key.starts++
+				n.key.unitsInUse += productcontrol.UnitsInUse(r.receipt, r.resolvedState, r.waivedAt != nil)
+			}
 		}
 	}
 	return prepareProductReceipt(op, admission, catalog, customer, grant, n, now)

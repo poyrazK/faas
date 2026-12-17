@@ -259,6 +259,17 @@ func (p *Provider) Restore(ctx context.Context, request managedpostgres.RestoreR
 }
 
 func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request managedpostgres.RestoreRequest, accepted *managedpostgres.CreationAcknowledgement, record managedpostgres.CreationRecorder) (managedpostgres.ObservedDatabase, error) {
+	return p.RestoreWithDeferredAccounting(ctx, request, accepted, record, nil)
+}
+
+// RestoreWithDeferredAccounting makes only read-only Neon calls (find the
+// branch, map the point) before it adopts or creates the target, and calls
+// beginAccounting, when set, immediately before either
+// (managedpostgres.DeferredRestoreAccounting).
+func (p *Provider) RestoreWithDeferredAccounting(ctx context.Context, request managedpostgres.RestoreRequest, accepted *managedpostgres.CreationAcknowledgement, record managedpostgres.CreationRecorder, beginAccounting managedpostgres.AccountingHook) (managedpostgres.ObservedDatabase, error) {
+	if beginAccounting == nil {
+		beginAccounting = func(context.Context) error { return nil }
+	}
 	if p == nil {
 		return managedpostgres.ObservedDatabase{}, managedpostgres.ErrUnavailable
 	}
@@ -284,6 +295,11 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	}
 	branchName := p.restoreBranchName(request.ResourceID)
 	if accepted != nil {
+		// A recorded acknowledgement means an earlier pass already committed
+		// the obligation; committing again is idempotent.
+		if err := beginAccounting(ctx); err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
 		target, err := p.readRestoreCreation(ctx, request, *accepted)
 		if errors.Is(err, managedpostgres.ErrNotFound) {
 			err = managedpostgres.ErrUnavailable
@@ -300,6 +316,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		return managedpostgres.ObservedDatabase{}, err
 	}
 	if existing.ID != "" {
+		if err := beginAccounting(ctx); err != nil {
+			return managedpostgres.ObservedDatabase{}, err
+		}
 		return p.awaitRestoredBranch(ctx, source.projectID, parentID, branchName, existing, request)
 	}
 	payload := createBranchRequest{}
@@ -343,6 +362,11 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 	// Branch endpoints otherwise inherit today's project defaults. Those can
 	// differ from the immutable configuration selected for an environment clone.
 	payload.Endpoints = []createBranchEndpoint{{Type: "read_write", endpointSettings: p.endpointSettingsForSpec(request.Spec)}}
+	// The first provider mutation: commit the obligation before it, under
+	// the lease, so a lost reply still leaves an accountable reservation.
+	if err := beginAccounting(ctx); err != nil {
+		return managedpostgres.ObservedDatabase{}, err
+	}
 	var created createdBranchResponse
 	path := "/projects/" + url.PathEscape(source.projectID) + "/branches"
 	createStarted := time.Now()

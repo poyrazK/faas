@@ -65,6 +65,7 @@ const (
 	runtimeConfigFrontendHostingDomains             = "frontend_hosting_domains_enabled"
 	runtimeConfigAPIMonetization                    = "api_monetization_enabled"
 	runtimeConfigSandboxRunningBillingMode          = "sandbox_running_billing_mode"
+	runtimeConfigSandboxRunningBillingLiveDate      = "sandbox_running_billing_live_date"
 	runtimeConfigProductControlPlanPricing          = "product_control_plan_pricing_enabled"
 	runtimeConfigProductControlUsagePricing         = "product_control_usage_pricing_enabled"
 	runtimeConfigProductControlSignup               = "product_control_signup_enabled"
@@ -238,6 +239,7 @@ var runtimeConfigCatalog = []runtimeConfigDefinition{
 	{Key: "listen_addr", Label: "API listen address", Description: "Bootstrap listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`"127.0.0.1:8081"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "metrics_addr", Label: "Metrics listen address", Description: "Bootstrap metrics listener address; changes use a rolling listener transition.", Category: "Bootstrap", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: runtimeConfigSandboxRunningBillingMode, Label: "Sandbox running-time billing", Description: "What apid does with a running sandbox session's measured use (ADR-20261214155209 amendment 1). off only records how far it has metered; shadow records it as would-have-been-billed on statements; live bills it at k = 1 against the plan's included GB-hours, then as overage. Use measured under one mode is never billed under another.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"off"`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSandboxRunningBillingMode},
+	{Key: runtimeConfigSandboxRunningBillingLiveDate, Label: "Sandbox billing live date", Description: "The UTC date (YYYY-MM-DD) sandbox sessions start billing (ADR-20261214155209 amendment 1 rollout). While sandbox_running_billing_mode is shadow and the date is at least 14 days away, apid emails every account with sandbox use in the last 30 days the price and this date, once per account and date. Empty sends nothing. Setting it does not switch billing on: set sandbox_running_billing_mode to live on the day.", Category: "Billing", Kind: "string", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyHot, ControllerEnabled: true, Mutable: true, Validate: validateSandboxRunningBillingLiveDate},
 	{Key: "billing_provider", Label: "Billing provider", Description: "Provider selection is changed through a rolling deployment with credential preflight.", Category: "Billing", Kind: "enum", Default: json.RawMessage(`"polar"`), ApplyMode: state.RuntimeConfigApplyRolling, Mutable: false},
 	{Key: "db_url", Label: "Database endpoint", Description: "Database endpoint and credentials are bootstrap secrets and are never edited in the web console.", Category: "Bootstrap", Kind: "secret_reference", Default: json.RawMessage(`""`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false, Sensitive: true},
 	{Key: "role", Label: "Daemon role", Description: "Daemon topology identity is deployment-managed.", Category: "Bootstrap", Kind: "enum", Default: json.RawMessage(`"single_box"`), ApplyMode: state.RuntimeConfigApplyBreakGlass, Mutable: false},
@@ -840,6 +842,31 @@ func validateSandboxRunningBillingMode(value json.RawMessage) error {
 		return fmt.Errorf("%q is not off, shadow or live", mode)
 	}
 	return nil
+}
+
+func validateSandboxRunningBillingLiveDate(value json.RawMessage) error {
+	date, err := runtimeconfig.String(value)
+	if err != nil {
+		return err
+	}
+	if date == "" {
+		return nil
+	}
+	if _, err := time.Parse(time.DateOnly, date); err != nil {
+		return fmt.Errorf("%q is not a YYYY-MM-DD date", date)
+	}
+	return nil
+}
+
+// sandboxRunningBillingLiveDate is the announced live date; ok is false
+// while none is set or the value is unreadable.
+func (m *runtimeConfigManager) sandboxRunningBillingLiveDate() (time.Time, bool) {
+	date, err := runtimeconfig.String(m.Value(runtimeConfigSandboxRunningBillingLiveDate))
+	if err != nil || date == "" {
+		return time.Time{}, false
+	}
+	at, err := time.Parse(time.DateOnly, date)
+	return at, err == nil
 }
 
 // sandboxRunningBillingMode is the mode in effect; an unreadable value

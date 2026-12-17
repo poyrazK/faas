@@ -3902,6 +3902,9 @@ type Querier interface {
 	InsertProjectEnvironmentCloneConsumerPlan(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneConsumerPlanParams) error
 	// A copied cron starts disabled; clone_paused marks one the source ran.
 	InsertProjectEnvironmentCloneCron(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneCronParams) error
+	// ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+	// provider I/O and records no obligation yet; adopting a restore that may
+	// already exist upstream records one. Callers state which.
 	InsertProjectEnvironmentCloneDatabase(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneDatabaseParams) (ManagedPostgresDatabase, error)
 	// A copied subscription starts disabled; clone_paused marks one the source
 	// ran. The scope guard resolves the stage's environment ID.
@@ -7522,6 +7525,16 @@ type Querier interface {
 	// Operations or Auth journals are read; no signed reviews, inputs or result payloads are returned.
 	// Source IDs identify retained receipts; kind disambiguates their milestones.
 	ProductCustomerActivity(ctx context.Context, db DBTX, arg ProductCustomerActivityParams) ([]ProductCustomerActivityRow, error)
+	ProductCustomerKeyByPrefix(ctx context.Context, db DBTX, prefix string) (ProductControlCustomerKey, error)
+	ProductCustomerKeyCountLive(ctx context.Context, db DBTX, arg ProductCustomerKeyCountLiveParams) (int64, error)
+	ProductCustomerKeyGet(ctx context.Context, db DBTX, arg ProductCustomerKeyGetParams) (ProductControlCustomerKey, error)
+	ProductCustomerKeyInsert(ctx context.Context, db DBTX, arg ProductCustomerKeyInsertParams) error
+	ProductCustomerKeyList(ctx context.Context, db DBTX, arg ProductCustomerKeyListParams) ([]ProductControlCustomerKey, error)
+	ProductCustomerKeyRevoke(ctx context.Context, db DBTX, arg ProductCustomerKeyRevokeParams) (int64, error)
+	ProductCustomerKeyTouch(ctx context.Context, db DBTX, arg ProductCustomerKeyTouchParams) error
+	// A key's month at admission, counted like the plan's caps: every start, and
+	// units as ProductControlUnitsInUse holds them (ADR-20261216185411).
+	ProductCustomerKeyUsage(ctx context.Context, db DBTX, arg ProductCustomerKeyUsageParams) (ProductCustomerKeyUsageRow, error)
 	ProductCustomerWorkSummary(ctx context.Context, db DBTX, arg ProductCustomerWorkSummaryParams) (ProductCustomerWorkSummaryRow, error)
 	ProductHelpCount(ctx context.Context, db DBTX, arg ProductHelpCountParams) (ProductHelpCountRow, error)
 	ProductHelpGet(ctx context.Context, db DBTX, arg ProductHelpGetParams) (ProductControlHelpRequest, error)

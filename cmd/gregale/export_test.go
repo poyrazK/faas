@@ -1933,6 +1933,8 @@ var RenderSummaryHeader = renderSummaryHeader
 var RenderTestComparisonMarkdown = renderTestComparisonMarkdown
 var RenderTriggerClassSummary = renderTriggerClassSummary
 var RenderUsageSummary = renderUsageSummary
+var SandboxChargeText = sandboxChargeText
+var UsageAppLabel = usageAppLabel
 var RenderWakeTimelinePage = renderWakeTimelinePage
 var RenderWakeTimelinePageWithOptions = renderWakeTimelinePageWithOptions
 var RenderWorkflowRunDiagnostics = renderWorkflowRunDiagnostics
@@ -3808,6 +3810,8 @@ var (
 	ReportDataAPIScaleOut         = reportDataAPIScaleOut
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
+
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
 
 // RenderIssueDetail is `debug issue get` without --json.
 var RenderIssueDetail = renderIssueDetail

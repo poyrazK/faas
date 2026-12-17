@@ -86,6 +86,10 @@ type Handler struct {
 	// CreatorCaps returns the open-session caps a session the calling key
 	// starts counts against (ADR-20261213183141 §1–§2); nil caps nothing.
 	CreatorCaps func(ctx context.Context, acct state.Account) (agentstore.CreatorCaps, *api.Problem)
+	// UsageCharge prices a session's billable MB-seconds against the
+	// account's month (ADR-20261214155209 amendment 1); nil prices it all
+	// at the overage rate, unbilled.
+	UsageCharge func(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error)
 	Log         *slog.Logger
 	Now         func() time.Time
 	// PreviewDomain is FAAS_SANDBOX_PREVIEW_DOMAIN: preview hosts are
@@ -124,6 +128,9 @@ type Handler struct {
 	// (ADR-20261210083758 §7), once outboundd runs its extraction worker.
 	// Off, extract is sandbox_extract_unavailable.
 	BrowserExtract bool
+	// DesktopRuns is FAAS_SANDBOX_DESKTOP_RUNS: hosted computer-use runs on
+	// desktop sessions (ADR-20261215080439 §10).
+	DesktopRuns bool
 	// BrowserFormActions is FAAS_SANDBOX_BROWSER_FORM_ACTIONS: drag, check,
 	// CSS selectors, click buttons and counts, and the selector and
 	// network_idle waits (ADR-20261211201414 §8), once vmmd and the agent

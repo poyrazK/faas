@@ -539,8 +539,9 @@ shell-quoting-check-test: ## Exercise the shell-quoting gate against fixture tre
 	python3 scripts/ci/check_shell_quoting_test.py
 
 .PHONY: deploy-action-head-check
-deploy-action-head-check: ## Verify stale branch and invalid release-tag pushes cannot submit Action deployments
+deploy-action-head-check: ## Verify stale branch and invalid release-tag pushes cannot submit Action deployments, and that the Action reads the deployment id
 	@bash scripts/ci/test_deploy_action_head.sh
+	@bash scripts/ci/deploy_action_deployment_id_test.sh
 
 .PHONY: cli-install-check
 cli-install-check: ## Hermetic curl installer tests and the cli-channel pointer job (ADR-20261025092617)
@@ -1929,10 +1930,41 @@ test-langchain-gregale: ## langchain-gregale (Deep Agents sandbox backend, ADR-2
 	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
 
+.PHONY: test-openai-agents-gregale
+test-openai-agents-gregale: ## openai-agents-gregale (OpenAI Agents SDK sandbox client for Python, ADR-20261027090013 §12) unit tests against the pinned openai-agents; needs Python 3.12+ and network for pip
+	@cd sdk/openai-agents-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
 .PHONY: test-mastra-sandbox
 test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-20261027090013 §12) unit tests against the pinned @mastra/core; needs Node 22.13+ and npm
 	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
 	@cd sdk/mastra-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
+
+SANDBOX_SMOKE_ADAPTERS ?= langchain-gregale openai-agents-gregale deepagents-sandbox mastra-sandbox
+
+.PHONY: sandbox-adapters-smoke
+sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against a deployed Gregale: opens and closes real sessions; needs GREGALE_API_KEY (GREGALE_API_BASE, GREGALE_SMOKE_LABEL, ADAPTERS="a b" optional), Python 3.12+, Node 22.13+
+	@test -n "$$GREGALE_API_KEY" || { echo "sandbox-adapters-smoke: set GREGALE_API_KEY" >&2; exit 2; }
+	@set -e; for a in $(or $(ADAPTERS),$(SANDBOX_SMOKE_ADAPTERS)); do \
+	  echo "== $$a"; \
+	  case $$a in \
+	  langchain-gregale|openai-agents-gregale) \
+	    ( cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	      .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py ) || exit 1 ;; \
+	  deepagents-sandbox|mastra-sandbox) \
+	    ( cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null ) || exit 1; \
+	    ( cd sdk/$$a && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run -s test:build && \
+	      node dist-test/test/live-smoke.js ) || exit 1 ;; \
+	  *) echo "sandbox-adapters-smoke: unknown adapter $$a" >&2; exit 2 ;; \
+	  esac; \
+	done
+
+.PHONY: test-deepagents-sandbox
+test-deepagents-sandbox: ## @gregale/deepagents-sandbox (Deep Agents TypeScript backend, ADR-20261027090013 §12) unit tests against the pinned deepagents; needs Node 22.13+ and npm
+	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null
+	@cd sdk/deepagents-sandbox && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm test
 
 .PHONY: auth-staging-check auth-staging-canary
 auth-staging-check: ## Application Auth canary harness contracts without provider calls (ADR-1190)

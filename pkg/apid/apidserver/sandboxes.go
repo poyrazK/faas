@@ -78,6 +78,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261210083758 §7: extract actions are on once outboundd runs
 		// its extraction worker.
 		BrowserExtract: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_EXTRACT")) == "1",
+		// ADR-20261215080439 §10: desktop runs are on once agentd and
+		// outboundd work them and the desktop image has help-status.
+		DesktopRuns: strings.TrimSpace(getenv("FAAS_SANDBOX_DESKTOP_RUNS")) == "1",
 		// ADR-20261211201414 §8: form and page actions are on once vmmd and
 		// the agent base image carry them.
 		BrowserFormActions: strings.TrimSpace(getenv("FAAS_SANDBOX_BROWSER_FORM_ACTIONS")) == "1",
@@ -205,6 +208,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	// hold a capped number of open sessions.
 	h.CreatorCaps = s.sandboxCreatorCaps
 	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
+	// ADR-20261214155209 amendment 1: a session's usage shows its charge.
+	s.sandboxBilling, _ = h.Store.(sandboxBillingStore)
+	h.UsageCharge = s.sandboxUsageCharge
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
 	// sessions, under the same switches and plan limits.

@@ -12,7 +12,7 @@ import (
 )
 
 const productRunDetails = `-- name: ProductRunDetails :one
-SELECT r.feature,r.plan,r.period,r.admitted_at,r.resolved_state,r.resolved_at,
+SELECT r.feature,r.plan,r.period,r.admitted_at,r.resolved_state,r.resolved_at,r.customer_key_id,
  (CASE WHEN r.admission_evidence IS NOT NULL AND r.admission_evidence<>'null'::jsonb
  THEN jsonb_build_object('monthly_starts',r.admission_evidence->'monthly_starts','starts_before',r.admission_evidence->'starts_before') ELSE NULL END)::jsonb AS allowance,
  coalesce(o.state,'')::text AS live_state,
@@ -49,6 +49,7 @@ type ProductRunDetailsRow struct {
 	AdmittedAt            pgtype.Timestamptz
 	ResolvedState         string
 	ResolvedAt            pgtype.Timestamptz
+	CustomerKeyID         pgtype.UUID
 	Allowance             []byte
 	LiveState             string
 	ResultAvailable       bool
@@ -82,6 +83,7 @@ func (q *Queries) ProductRunDetails(ctx context.Context, db DBTX, arg ProductRun
 		&i.AdmittedAt,
 		&i.ResolvedState,
 		&i.ResolvedAt,
+		&i.CustomerKeyID,
 		&i.Allowance,
 		&i.LiveState,
 		&i.ResultAvailable,

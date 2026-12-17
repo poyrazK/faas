@@ -419,6 +419,7 @@ var ProductControlContract = productControlContract
 var ProductIncludedStartsContract = productIncludedStartsContract
 var ProductDeploymentPilot = productDeploymentPilot
 var ProductHelpContract = productHelpContract
+var ProductCustomerKeysContract = productCustomerKeysContract
 var ProductNotificationAttention = productNotificationAttention
 var ProductNotificationBounds = productNotificationBounds
 var ProductNotificationContract = productNotificationContract
@@ -1264,4 +1265,9 @@ func (s *PgStore) SubjectDigestInRolledBackTx(ctx context.Context, event APICons
 func (s *PgStore) SubjectKeyCached(accountID string) bool {
 	_, ok := s.subjectKeys.cache.Load(accountID)
 	return ok
+}
+
+// APIConsumerBreakingTools exposes the notice tool list (ADR-20261209184217 §5).
+func APIConsumerBreakingTools(changes json.RawMessage) []string {
+	return apiConsumerBreakingTools(changes)
 }
