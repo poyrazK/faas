@@ -304,7 +304,7 @@ func TestSwitchRecoveryProtectsLiveCopy(t *testing.T) {
 	check(now.Add(24*time.Hour), "")
 }
 
-func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
+func TestLegacySwitchClaimKeepsUnattributedCheckpointFenced(t *testing.T) {
 	s, ps, c, live, node := activationFixture(t)
 	ctx := t.Context()
 	target, err := s.Get(ctx, c.AccountID, c.Target.ID)
@@ -365,11 +365,12 @@ func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
 		lease_token='fixture-publisher',lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1`, sw.ID, c.Target.ID, fence.FencedAt, checkpoint)
 	owns(false)
 
-	// A claim also refuses a serving epoch that started after the checkpoint.
+	// A serving epoch that started after the checkpoint cannot establish ownership.
 	epoch(checkpoint.Add(time.Second))
 	owns(false)
 
-	// Simulate a valid pre-upgrade checkpoint whose epoch was never recorded.
+	// A serving epoch between the fence and the checkpoint is still ambiguous
+	// when the legacy publisher did not record ownership.
 	promotion := fence.FencedAt.Add(time.Second)
 	epoch(promotion)
 	exec("UPDATE release_database_switches SET lease_until=$2 WHERE id=$1", sw.ID, checkpoint)
@@ -378,7 +379,7 @@ func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
 	if err != nil || len(claimed) != 1 || claimed[0].ID != sw.ID {
 		t.Fatalf("claim legacy switch: %+v %v", claimed, err)
 	}
-	owns(true)
+	owns(false)
 
 	plan, err := ps.ReserveManagedPostgresDrainPlan(ctx, c.ID, node.ID)
 	if err != nil {
@@ -392,6 +393,12 @@ func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
 		}
 	}
 	a := CutoverActivation{AccountID: c.AccountID, CutoverID: c.ID, FencedAt: fence.FencedAt, LiveDeploymentID: live.ID, Now: now}
+	_, err = s.ActivateCutover(ctx, a)
+	activationBlockedWith(t, err, ActivationReleaseChanged)
+
+	// Model a switch that recorded its own publication in the same transaction.
+	exec("UPDATE release_database_switches SET release_promotion_epoch=$2 WHERE id=$1", sw.ID, promotion)
+	owns(true)
 	// The provider rechecks the exact epoch while it holds the app lock.
 	epoch(checkpoint.Add(time.Second))
 	_, err = s.ActivateCutover(ctx, a)
