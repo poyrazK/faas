@@ -112,8 +112,9 @@ type githubdBridge struct {
 	preparePostgresChanges bridgePostgresChangesPreparer
 	// previewDatabases sets up a PR preview build's managed PostgreSQL
 	// databases (ADR-20261102123523); nil sets up none.
-	previewDatabases     func(context.Context, state.Account, api.Plan, state.App) error
-	previewConfiguration bridgePreviewConfiguration
+	previewDatabases           func(context.Context, state.Account, api.Plan, state.App) error
+	previewConfiguration       bridgePreviewConfiguration
+	previewVerificationAllowed func(context.Context, state.App) bool
 	// prBranches serves branch-backed PR previews (ADR-20261113121342); nil
 	// answers their RPCs Unimplemented, so githubd falls back to app
 	// previews.
@@ -1104,7 +1105,7 @@ func deploymentKindToWireLabel(k state.DeploymentKind) string {
 // allowlist-checks req.SourcePath against. Empty stagingRoot
 // disables the check (test-only path; production wiring MUST set
 // it).
-func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration) {
+func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githubdBridgeNotifier, log *slog.Logger, ops *wire.OpsMetrics, spool string, stagingRoot string, agentSteps func(state.Account) bool, releasePhaseOff bool, applySettings bridgeSettingsApplier, preparePostgresChanges bridgePostgresChangesPreparer, previewDatabases func(context.Context, state.Account, api.Plan, state.App) error, githubSubscriptions func(context.Context, string, string, api.GitHubPullRequestEvent) error, prBranches pullRequestBranches, postgresMigrationPRs func(context.Context, state.Account, api.GitHubPullRequestEvent) error, pushHold bridgePushHolder, previewConfiguration bridgePreviewConfiguration, previewVerificationAllowed func(context.Context, state.App) bool) {
 	githubdpb.RegisterGithubdServer(s, &githubdBridge{
 		store:       store,
 		notif:       notif,
@@ -1115,11 +1116,12 @@ func registerGithubdBridge(s *grpc.Server, store githubdBridgeStore, notif githu
 		spoolRoot:   spool,
 		agentSteps:  agentSteps,
 
-		releasePhaseOff:        releasePhaseOff,
-		applySettings:          applySettings,
-		preparePostgresChanges: preparePostgresChanges,
-		previewDatabases:       previewDatabases,
-		previewConfiguration:   previewConfiguration,
+		releasePhaseOff:            releasePhaseOff,
+		applySettings:              applySettings,
+		preparePostgresChanges:     preparePostgresChanges,
+		previewDatabases:           previewDatabases,
+		previewConfiguration:       previewConfiguration,
+		previewVerificationAllowed: previewVerificationAllowed,
 
 		githubSubscriptions:  githubSubscriptions,
 		prBranches:           prBranches,
