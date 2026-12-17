@@ -19821,6 +19821,14 @@ type SandboxPort struct {
 	TcpPublicPort pgtype.Int4
 }
 
+// ADR-20261214155209 amendment 1: sandbox billing notices sent, one per account and live date; apid is the only writer.
+type SandboxRunningBillingNotice struct {
+	AccountID pgtype.UUID
+	LiveDate  pgtype.Date
+	MailID    pgtype.UUID
+	SentAt    pgtype.Timestamptz
+}
+
 // ADR-20261214155209 amendment 1: billable sandbox MB-seconds metered while sandbox_running_billing_mode was shadow; never billed. apid is the only writer.
 type SandboxRunningShadowUsage struct {
 	AccountID pgtype.UUID

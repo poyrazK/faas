@@ -184,12 +184,16 @@ func cmdDataAPIHealth(args []string) int {
 }
 
 // dataAPIHealthPartialCounts reports a partial health report that should fail
-// the command. An unknown connection budget alone does not: no production
-// placement has a capacity observer yet, so every ready API reported it and
-// `data-api health` exited 1 (owner decision 2026-12-09). It stays listed.
+// the command. Two reasons do not; both stay listed:
+//   - an unknown connection budget: no production placement has a capacity
+//     observer yet, so every ready API reported it and `data-api health`
+//     exited 1 (owner decision 2026-12-09);
+//   - a partial recent-log sample: it covers past requests, not the current
+//     observation, and a log stream that lagged after a deploy kept a healthy
+//     API exiting 1 for minutes (owner decision 2026-12-17).
 func dataAPIHealthPartialCounts(report dataAPIHealthReport) bool {
 	for _, reason := range report.PartialReasons {
-		if reason != "connection_budget_unknown" {
+		if reason != "connection_budget_unknown" && reason != "recent_diagnostics_partial" {
 			return true
 		}
 	}
