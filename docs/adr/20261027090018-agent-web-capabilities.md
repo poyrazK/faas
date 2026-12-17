@@ -141,3 +141,122 @@ All steps stay on local branches, behind the internal `agents` capability. Web a
 1. Which search, scrape and crawl providers get first-class presets.
 2. A Gregale-run render pool for JavaScript pages, decided after measuring tier 2 cost.
 3. Whether monitors may run more often than the cron minimum on Scale.
+
+## Amendment · Opt-in web search for agent runs (2026-12-17)
+
+**Status** — dark implementation of the search portion of §3. The remaining
+proposal is unchanged. No deployment configuration turns this on.
+
+The capability gateway exposes `web_search` to VM agent runs over their
+existing relay. Presets discover it through the same MCP server as
+`web_fetch`. Stateless RAP tools and the management MCP server are separate.
+Search has no dependency on direct fetching. It does not open the returned URLs.
+
+### Gates and rollback
+
+- The existing internal agents entitlement and agent-run relay are prerequisites.
+- `FAAS_AGENT_WEB_SEARCH=1` on apid admits a new agent or version with
+  `web.search`. Other values leave the previous validation and discovery in place.
+- The same switch on outboundd registers the tool and its metrics. An agent
+  also needs a live lease, a usable integration and an explicit grant on its
+  immutable version. Only `allow` and `approve` expose a tool.
+- The CLI switch `GREGALE_EXPERIMENTAL_WEB_SEARCH=1` adds the setup command
+  to CLI dispatch and discovery. It uses the existing outbound integration
+  endpoints. The CLI switch alone can provision a generic integration,
+  but cannot grant an agent access.
+- For an isolated test cell, restart outboundd with the switch first, then
+  apid. To stop new provider requests, unset it on all outboundd instances
+  and restart them, then disable admission on apid. In-flight calls may
+  finish. Stored policies remain readable. Remove the CLI opt-in to hide
+  setup. No production secrets, unit changes or migrations are required.
+
+### Configure an integration
+
+These examples are for an isolated test account with outbound integration
+access and credential sealing enabled. Each invocation prints the policy
+fragment to use in a new agent version. Pass `--json` for just that object.
+
+```sh
+export GREGALE_EXPERIMENTAL_WEB_SEARCH=1
+gregale add search --provider brave --key-env BRAVE_API_KEY --daily-limit 500 --json
+gregale add search --provider tavily --key-stdin
+gregale add search --provider exa --key-file "$KEY_FILE"
+gregale add search --provider searxng --endpoint https://search.example.org
+gregale add search --provider custom --endpoint https://research.example.org --key-env RESEARCH_KEY
+```
+
+The hosted defaults read `BRAVE_API_KEY`, `TAVILY_API_KEY` or `EXA_API_KEY`.
+Self-hosted adapters accept public HTTPS origins on the default port. Gregale
+validates the destination on creation and on new connections. The service must
+support POST to `/search`. SearXNG needs JSON enabled, accepts form data and
+can run without a key. The custom adapter uses a bearer token, accepts JSON
+`{"query":"example","limit":5}` and returns
+`{"results":[{"title":"Example","url":"https://example.org/","snippet":"Example text"}]}`.
+
+The search binding uses a dedicated customer integration named
+`search-<provider>` or `search-<provider>-<suffix>` with `--name <suffix>`.
+Its only route is POST to the adapter's path. Brave uses
+`/res/v1/web/search`. Other providers use `/search`. The account owns the
+key and pays the provider. No app binding or agent environment secret is
+created. Rerunning the same setup after a failed credential upload finishes
+the upload. An explicit key flag rotates an existing key, an ambient variable
+keeps it. Use a different name for another origin or daily budget.
+
+### Agent policy
+
+Example value of `capability_policy` in a new agent version, replacing both
+example IDs with the account's integration IDs. To keep queries with one
+provider, omit `fallback`.
+
+```json
+{
+  "tools": [{"name": "web_search", "mode": "approve"}],
+  "budgets": {"tool_calls": 20},
+  "web": {
+    "search": {
+      "provider": "brave",
+      "integration_id": "11111111-1111-1111-1111-111111111111",
+      "max_results": 5,
+      "allow_domains": ["example.org"],
+      "deny_domains": ["archive.example.org"],
+      "fallback": {
+        "provider": "searxng",
+        "integration_id": "22222222-2222-2222-2222-222222222222",
+        "anonymous": true
+      }
+    }
+  }
+}
+```
+
+- At version creation apid checks both account-owned integrations, fixed
+  paths, origins, daily limits and key presence inside the version transaction.
+  On every attempt outboundd resolves current configuration and reads the
+  latest sealed key when required. Removing a required key stops dispatch.
+- One logical call uses the existing atomic per-run tool budget. Each
+  admitted attempt also consumes its integration's UTC-day quota, shared
+  across all users of that integration. Use separate integrations for
+  independent agent quotas. Default CLI limit is 500 per day, subject to
+  plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
+- Only an explicit HTTP 429 or 5xx response can send the query to the one
+  configured fallback. The gateway checks the lease again. Local limits,
+  revocation, redirects, invalid bodies and transport errors do not trigger it.
+  No automatic retries, result cache or model-provider fallback.
+- The model supplies only `query` (1–512 UTF-8 bytes) and optional `limit`
+  (1–10, default 5). The version may lower the maximum. An attempt has at most
+  10 seconds and a 1 MiB response. Titles, URLs and snippets are bounded at
+  256, 2048 and 768 bytes respectively. Up to 32 combined domain rules filter
+  returned citations including subdomains. Deny takes precedence. These rules
+  neither limit the provider's underlying crawl nor authorize subsequent fetches.
+- The MCP text result contains JSON with a `provider:<adapter>` source, the
+  provider, result_count, untrusted, optional truncated and ranked results. Treat all titles, links and snippets
+  as untrusted. Send only public queries. The selected services receive the
+  query, and approval mode retains the existing argument digest and bounded
+  summary for operator review. Search metrics record adapter and outcome only.
+  Use `outbound_agent_web_search_seconds_count` and the histogram buckets to
+  track volume, rejection and latency. Integration usage reports admissions.
+
+For dark verification use the adapter fixtures, mock HTTP transport, MCP
+gateway tests and isolated Postgres grant tests. Confirm that an unflagged
+CLI rejects setup, unflagged apid rejects policy writes, and a gateway with
+no registered search tool cannot list or invoke it even with a saved grant.

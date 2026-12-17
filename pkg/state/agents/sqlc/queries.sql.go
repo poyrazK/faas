@@ -204,6 +204,44 @@ func (q *Queries) AgentRunQueueStats(ctx context.Context, db DBTX) (AgentRunQueu
 	return i, err
 }
 
+const agentSearchIntegration = `-- name: AgentSearchIntegration :one
+SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
+ EXISTS (SELECT 1 FROM outbound_integration_credentials c
+         WHERE c.integration_id=i.id AND c.account_id=i.account_id) AS has_key
+ FROM outbound_integrations i
+ WHERE i.id=$1::text::uuid AND i.account_id=$2::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+ AND i.daily_request_limit>0
+`
+
+type AgentSearchIntegrationParams struct {
+	ID        string
+	AccountID string
+}
+
+type AgentSearchIntegrationRow struct {
+	Name                string
+	Origin              string
+	AllowedMethods      []string
+	AllowedPathPrefixes []string
+	HasKey              bool
+}
+
+// A search grant never accepts an AI integration or exposes sealed data.
+func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg AgentSearchIntegrationParams) (AgentSearchIntegrationRow, error) {
+	row := db.QueryRow(ctx, agentSearchIntegration, arg.ID, arg.AccountID)
+	var i AgentSearchIntegrationRow
+	err := row.Scan(
+		&i.Name,
+		&i.Origin,
+		&i.AllowedMethods,
+		&i.AllowedPathPrefixes,
+		&i.HasKey,
+	)
+	return i, err
+}
+
 const agentVersionPrivatePeak = `-- name: AgentVersionPrivatePeak :one
 SELECT count(*)::integer AS runs,
        coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY h.peak_private_mb), 0)::bigint AS peak_mb

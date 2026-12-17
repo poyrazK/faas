@@ -39,7 +39,7 @@ const capabilitySourceBuiltin = "builtin"
 
 // CapabilityTool is one tool the gateway can execute.
 type CapabilityTool interface {
-	// Name is the tool's MCP name, one of api.AgentCapabilityTools.
+	// Name is the tool's MCP name as used by the version policy.
 	Name() string
 	Description() string
 	// InputSchema is the tool's JSON Schema for its arguments.
@@ -178,12 +178,18 @@ func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // listed are the tools the run may call: switched on, and allowed or
 // approve-mode by policy.
-func (g *CapabilityGateway) listed(caps AgentRunCapabilities) []CapabilityTool {
+func (g *CapabilityGateway) listed(ctx context.Context, cr capabilityRun) []CapabilityTool {
 	var out []CapabilityTool
 	for _, tool := range g.Tools {
-		if tool.Enabled() && caps.Policy.Lists(tool.Name()) {
-			out = append(out, tool)
+		if !tool.Enabled() || !cr.caps.Policy.Lists(tool.Name()) {
+			continue
 		}
+		if t, ok := tool.(interface {
+			available(context.Context, AgentRunIdentity, AgentRunCapabilities) bool
+		}); ok && !t.available(ctx, cr.run, cr.caps) {
+			continue
+		}
+		out = append(out, tool)
 	}
 	return out
 }
@@ -193,7 +199,7 @@ func (g *CapabilityGateway) listed(caps AgentRunCapabilities) []CapabilityTool {
 func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	cr, _ := r.Context().Value(capabilityRunKey{}).(capabilityRun)
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-capabilities", Version: "1"}, nil)
-	listed := g.listed(cr.caps)
+	listed := g.listed(r.Context(), cr)
 	for _, tool := range listed {
 		description := tool.Description()
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {

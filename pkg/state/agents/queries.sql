@@ -50,6 +50,17 @@ SELECT id::text AS id, ai_provider::text AS ai_provider FROM outbound_integratio
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id::text=ANY(sqlc.arg(ids)::text[]) AND enabled AND owner_kind='customer'
   AND ai_provider IS NOT NULL;
 
+-- name: AgentSearchIntegration :one
+-- A search grant never accepts an AI integration or exposes sealed data.
+SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
+ EXISTS (SELECT 1 FROM outbound_integration_credentials c
+         WHERE c.integration_id=i.id AND c.account_id=i.account_id) AS has_key
+ FROM outbound_integrations i
+ WHERE i.id=sqlc.arg(id)::text::uuid AND i.account_id=sqlc.arg(account_id)::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+ AND i.daily_request_limit>0;
+
 -- name: CountLiveAgentRuns :one
 SELECT count(*)::integer FROM agent_runs
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid

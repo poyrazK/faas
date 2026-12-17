@@ -1,0 +1,130 @@
+package main_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestCmdAddSearchDiscovery(t *testing.T) {
+	for _, value := range []string{"", "true", "1", "0"} {
+		t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", value)
+		found := 0
+		for _, command := range main.VisibleCliCommands() {
+			if command.Name != "add" {
+				continue
+			}
+			for _, sub := range command.Subcommands {
+				if sub.Name == "search" {
+					found++
+				}
+			}
+		}
+		if (found == 1) != (value == "1") || found > 1 {
+			t.Fatalf("found %d search commands with flag %q", found, value)
+		}
+	}
+}
+
+func TestCmdAddSearchDark(t *testing.T) {
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "")
+	t.Setenv("BRAVE_API_KEY", "test-key")
+	f := &fakeAddAIAPI{}
+	f.serve(t)
+	if main.CmdAdd([]string{"search", "--provider", "brave"}) == 0 || len(f.calls) > 0 {
+		t.Fatal("dark search made a change")
+	}
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+	for _, args := range [][]string{{"search", "--provider", "brave", "--endpoint", "https://bad.example"}, {"search", "--provider", "custom", "--endpoint", "http://bad.example"}, {"search", "--provider", "brave", "--daily-limit", "0"}} {
+		if main.CmdAdd(args) == 0 || len(f.calls) > 0 {
+			t.Fatal("invalid configuration accepted")
+		}
+	}
+}
+
+func TestCmdAddSearchReuseAndRotate(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	limit := int64(api.AgentSearchDefaultDailyLimit)
+	f := &fakeAddAIAPI{offers: []api.OutboundIntegrationOffer{{
+		ID: id, Name: "search-tavily", Origin: "https://api.tavily.com", DailyRequestLimit: &limit,
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/search"},
+		OwnerKind: "customer", CredentialSource: "customer_sealed", Enabled: true, CredentialConfigured: true,
+	}}}
+	f.serve(t)
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+	t.Setenv("TAVILY_API_KEY", "test-ambient-key")
+	t.Setenv("SEARCH_ROTATION", "test-rotated-key")
+	out := captureAddDatadogStdout(t)
+	args := []string{"search", "--provider", "tavily"}
+	if main.CmdAdd(args) != 0 || len(f.calls) != 0 {
+		t.Fatal("an ambient key must never overwrite a stored credential")
+	}
+	if main.CmdAdd(append(args, "--key-env", "SEARCH_ROTATION")) != 0 || len(f.calls) != 1 ||
+		f.calls[0] != "PUT /v1/outbound/integrations/"+id+"/credential" || f.bodies[0]["authorization"] != "Bearer test-rotated-key" {
+		t.Fatal("explicit rotation did not target the expected credential")
+	}
+	if main.CmdAdd(append(args, "--daily-limit", "400", "--key-env", "SEARCH_ROTATION")) == 0 || len(f.calls) != 1 {
+		t.Fatal("existing integration with different limits reused")
+	}
+	if strings.Contains(out.String(), "test-rotated-key") || strings.Contains(out.String(), "test-ambient-key") {
+		t.Fatal("key in setup output")
+	}
+}
+
+func TestCmdAddSearch(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	for _, provider := range []string{"brave", "searxng"} {
+		t.Run(provider, func(t *testing.T) {
+			var puts, posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v1/outbound/integrations":
+					_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOfferList{})
+				case "POST /v1/outbound/integrations":
+					posts.Add(1)
+					var req api.CreateOutboundIntegrationRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.DailyRequestLimit == nil || *req.DailyRequestLimit != 500 || req.Name != "search-"+provider || req.AIProvider != "" {
+						t.Error("bad integration")
+						w.WriteHeader(400)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(api.OutboundIntegrationOffer{ID: id, Name: req.Name, Origin: req.Origin, AllowedMethods: req.AllowedMethods, AllowedPathPrefixes: req.AllowedPathPrefixes, Enabled: true, OwnerKind: "customer", CredentialSource: "customer_sealed", DailyRequestLimit: req.DailyRequestLimit})
+				case "PUT /v1/outbound/integrations/" + id + "/credential":
+					puts.Add(1)
+					var key api.PutOutboundCredentialRequest
+					if err := json.NewDecoder(r.Body).Decode(&key); err != nil || key.Authorization != "Bearer test-key" {
+						t.Error("bad key upload")
+					}
+					w.WriteHeader(204)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(400)
+				}
+			}))
+			defer server.Close()
+			t.Setenv("FAAS_API", server.URL)
+			t.Setenv("FAAS_TOKEN", "fp_live_test")
+			t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+			t.Setenv("BRAVE_API_KEY", "test-key")
+			out := captureAddDatadogStdout(t)
+			args := []string{"search", "--provider", provider}
+			want := int32(1)
+			if provider == "searxng" {
+				args = append(args, "--endpoint", "https://search.example.org")
+				want = 0
+			}
+			if main.CmdAdd(args) != 0 || posts.Load() != 1 || puts.Load() != want {
+				t.Fatal("setup failed")
+			}
+			if !strings.Contains(out.String(), id) || !strings.Contains(out.String(), "web_search") || strings.Contains(out.String(), "test-key") {
+				t.Fatal("unsafe or incomplete output")
+			}
+		})
+	}
+}

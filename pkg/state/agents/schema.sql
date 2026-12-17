@@ -61,7 +61,18 @@ CREATE TABLE github_installations (
  installation_id bigint NOT NULL,
  sealed_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE outbound_integration_credentials (
+ integration_id uuid NOT NULL,
+ account_id uuid NOT NULL
+);
 CREATE TABLE outbound_integrations (
+ name text NOT NULL,
+ origin text NOT NULL,
+ provider_auth_mode text NOT NULL,
+ credential_source text NOT NULL,
+ allowed_methods text[] NOT NULL,
+ allowed_path_prefixes text[] NOT NULL,
+ daily_request_limit bigint,
  id uuid NOT NULL,
  account_id uuid NOT NULL,
  enabled boolean NOT NULL DEFAULT true,

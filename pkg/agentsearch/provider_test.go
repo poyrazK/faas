@@ -1,0 +1,99 @@
+package agentsearch
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const testID = "10000000-1111-2222-3333-444444444444"
+
+func TestSearchPolicies(t *testing.T) {
+	valid := "\"provider\":\"tavily\",\"integration_id\":\"" + testID + "\""
+	for _, raw := range []string{
+		"{}", `{"search":{}}`, `{"search":{"provider":"brave","integration_id":"bad"}}`,
+		`{"search":{` + valid + `,"anonymous":true}}`, `{"search":{` + valid + `,"max_results":11}}`,
+		`{"search":{` + valid + `,"endpoint":"https://example.org"}}`,
+		`{"search":{` + valid + `,"allow_domains":["*.example.org"]}}`,
+		`{"search":{` + valid + `,"fallback":{` + valid + `}}}`,
+	} {
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("allowed %s", raw)
+		}
+	}
+	p, err := Parse([]byte(`{"search":{` + valid + `,"max_results":2,"allow_domains":["EXAMPLE.ORG"],"deny_domains":["blocked.example.org"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"badexample.org", "example.org.evil.org", "blocked.example.org", "sub.blocked.example.org", "localhost", "127.0.0.1"} {
+		if p.Allows(host) {
+			t.Errorf("allowed %s", host)
+		}
+	}
+	if !p.Allows("www.example.org") {
+		t.Fatal("denied subdomain")
+	}
+	for _, raw := range []string{`{}`, `{"query":"   "}`, `{"query":"a","url":"https://other"}`, `{"query":"a","limit":0}`, `{"query":"a","limit":11}`, `{"query":"a"}{}`, `{"query":"` + strings.Repeat("a", 513) + `"}`} {
+		if _, err := p.Decode([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if q, err := p.Decode([]byte(`{"query":"  test "}`)); err != nil || q.Query != "test" || q.Limit != 2 {
+		t.Errorf("query %+v %v", q, err)
+	}
+	for _, raw := range []string{"http://search.example.org", "https://localhost", "https://127.0.0.1", "https://user@search.example.org", "https://search.example.org/path", "https://search.example.org?q=x"} {
+		if _, _, err := Route(Custom, raw); err == nil {
+			t.Errorf("accepted origin %s", raw)
+		}
+	}
+	if _, _, err := Route(Brave, "https://example.org"); err == nil {
+		t.Fatal("overrode Brave")
+	}
+}
+
+func TestSearchAdapters(t *testing.T) {
+	for _, tc := range []struct{ provider, origin, header, key, part, wire string }{
+		{Brave, "https://api.search.brave.com", "X-Subscription-Token", "secret-key", `"result_filter":["web"]`, `{"web":{"results":[{"title":"A","url":"https://a.example","description":"abc"}]}}`},
+		{Tavily, "https://api.tavily.com", "Authorization", "Bearer secret-key", `"max_results":2`, `{"results":[{"title":"A","url":"https://a.example","content":"abc"}]}`},
+		{Exa, "https://api.exa.ai", "X-Api-Key", "secret-key", `"numResults":2`, `{"results":[{"title":"A","url":"https://a.example","highlights":["abc"]}]}`},
+		{SearXNG, "https://s.example", "Authorization", "", "format=json&q=a+test", `{"results":[{"title":"A","url":"https://a.example","content":"abc"}]}`},
+		{Custom, "https://c.example", "Authorization", "Bearer secret-key", `"limit":2`, `{"results":[{"title":"A","url":"https://a.example","snippet":"abc"}]}`},
+	} {
+		t.Run(tc.provider, func(t *testing.T) {
+			b := Binding{Provider: tc.provider, Anonymous: tc.provider == SearXNG}
+			r, err := b.Request(context.Background(), tc.origin, "Bearer secret-key", Query{"a test", 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get(tc.header) != tc.key || !strings.Contains(string(data), tc.part) || strings.Contains(string(data), "secret-key") {
+				t.Fatalf("bad provider request %v %s", r.URL, data)
+			}
+			policy := Policy{Binding: b}
+			text, err := policy.Normalize(tc.provider, 2, []byte(tc.wire), "Bearer secret-key")
+			var out Response
+			if err != nil || json.Unmarshal([]byte(text), &out) != nil || out.Source != "provider:"+tc.provider || !out.Untrusted || out.ResultCount != 1 || out.Results[0].Snippet != "abc" || out.Results[0].Rank != 1 {
+				t.Errorf("response %s %v", text, err)
+			}
+		})
+	}
+}
+
+func TestSearchBoundedResults(t *testing.T) {
+	p := Policy{AllowDomains: []string{"example.org"}}
+	input := `{"results":[{"url":"javascript:x"},{"url":"https://evil.org"},{"url":"https://user@example.org"},{"url":"https://example.org/leak","snippet":"secret-key"},{"url":"https://example.org/doc#section","title":"guide","snippet":"` + strings.Repeat("a", 3000) + `"},{"url":"https://example.org/doc"},{"url":"https://example.org/new"}]}`
+	text, err := p.Normalize(Custom, 1, []byte(input), "Bearer secret-key")
+	var out Response
+	if err != nil || json.Unmarshal([]byte(text), &out) != nil || out.ResultCount != 1 || !out.Truncated || out.Results[0].URL != "https://example.org/doc" || len(out.Results[0].Snippet) > api.AgentSearchMaxSnippetBytes || strings.Contains(text, "secret-key") {
+		t.Fatalf("response %s %v", text, err)
+	}
+	for _, bad := range []string{"{}", `{"error":"secret-key"}`, `{"results":[]}` + strings.Repeat(" ", api.AgentSearchMaxResponseBytes)} {
+		if _, err := p.Normalize(Custom, 1, []byte(bad), ""); err == nil {
+			t.Fatal("accepted malformed or oversized response")
+		}
+	}
+}
