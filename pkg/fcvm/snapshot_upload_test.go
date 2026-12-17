@@ -1,3 +1,4 @@
+// adr: 159 — A published capture must describe one immutable pause boundary.
 package fcvm
 
 import (

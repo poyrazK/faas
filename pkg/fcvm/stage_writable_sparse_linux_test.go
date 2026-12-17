@@ -1,3 +1,4 @@
+// adr: 633 — The writable drive stays private and keeps holes across filesystems.
 package fcvm
 
 import (

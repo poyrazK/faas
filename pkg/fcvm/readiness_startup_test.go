@@ -1,4 +1,5 @@
-// adr: 057, 064
+// adr: 057 — The runtime probe must succeed within its startup deadline.
+// adr: 064 — Readiness completes the startup timeline.
 package fcvm
 
 import (

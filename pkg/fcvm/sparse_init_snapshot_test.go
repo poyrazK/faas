@@ -1,3 +1,4 @@
+// adr: 159 — The first capture must restore independently of earlier memory images.
 package fcvm
 
 import (
