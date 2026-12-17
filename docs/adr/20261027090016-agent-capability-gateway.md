@@ -535,7 +535,8 @@ works beside the previous release:
 ## Amendment 4 (2026-12-16, proposed) · One tool catalog behind three doors
 
 Status: proposed. The owner settled its four open points on 2026-12-16
-(see "Owner decisions" below). Each rollout step lands as its own PR.
+(see "Owner decisions" below). Rollout steps 1 to 5 land together in one
+PR, one commit per step (owner decision, 2026-12-17).
 Steps 4 and 5 need `make test-metal` and `make leakcheck` on a native KVM
 host before their switches go on in production.
 
@@ -728,7 +729,8 @@ No new metric names. `outbound_capability_calls_total{source,decision}` and
 
 ### Rollout
 
-Each step is one small PR behind the internal `agents` capability.
+Each step is one commit behind the internal `agents` capability. Steps 1
+to 5 land together in one PR (owner decision, 2026-12-17).
 
 1. This amendment.
 2. `pkg/agenttools`, with apid's RAP manifest generated from it. A golden
