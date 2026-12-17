@@ -87,8 +87,10 @@ type Execution struct {
 	Usage            api.ExecutionUsage
 	StartedAt        *time.Time
 	FinishedAt       *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// OutputExpiredAt is set when the retention sweep cleared the output.
+	OutputExpiredAt *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 // ExecutionClaim is returned only to the schedd claim path. The encrypted
