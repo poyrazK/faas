@@ -19,6 +19,8 @@ T = TypeVar("T", bound="AppRollbackUndoPreview")
 
 @_attrs_define
 class AppRollbackUndoPreview:
+    """The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback."""
+
     operation_id: UUID
     app_id: UUID
     current_deployment_id: UUID

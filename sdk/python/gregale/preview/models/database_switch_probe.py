@@ -15,6 +15,8 @@ T = TypeVar("T", bound="DatabaseSwitchProbe")
 
 @_attrs_define
 class DatabaseSwitchProbe:
+    """One HTTP probe and its deployment attribution during production verification."""
+
     path: str
     status: str
     """Gateway observation. One of verified, failed, unavailable or superseded."""

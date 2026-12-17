@@ -18,6 +18,8 @@ T = TypeVar("T", bound="AppRollbackTargets")
 
 @_attrs_define
 class AppRollbackTargets:
+    """The currently serving revision and the checked rollback targets available for the app."""
+
     app_id: UUID
     current_deployment_id: UUID
     current_revision: int

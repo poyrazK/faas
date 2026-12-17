@@ -53,6 +53,7 @@ class DatabaseSwitch:
     """Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent
     for older switches and switches that keep the release."""
     verification: DatabaseSwitchVerification | Unset = UNSET
+    """The captured verification policy, current attempt, and bounded history of prior attempts."""
     from_deployment_id: UUID | Unset = UNSET
     """The release serving when the switch was requested; the switch aborts if another one serves before it
     switches."""

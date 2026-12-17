@@ -105,6 +105,7 @@ class RollbackOperation:
     """Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh
     evidence for every saved path."""
     verification: DatabaseSwitchVerification | Unset = UNSET
+    """The captured verification policy, current attempt, and bounded history of prior attempts."""
     verification_paths: list[str] | Unset = UNSET
     """Production GET paths captured at admission. Routing can be complete while verification is still checking."""
     verification_path: str | Unset = UNSET

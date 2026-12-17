@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * One HTTP probe and its deployment attribution during production verification.
+ */
 export type DatabaseSwitchProbe = {
   path: string;
   /**

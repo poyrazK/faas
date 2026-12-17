@@ -19,6 +19,8 @@ T = TypeVar("T", bound="AppRollbackTarget")
 
 @_attrs_define
 class AppRollbackTarget:
+    """A candidate revision with its latest known production health, retention, readiness, and blockers."""
+
     deployment_id: UUID
     layer_bytes: int
     revision: int

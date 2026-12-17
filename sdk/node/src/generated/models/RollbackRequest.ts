@@ -16,7 +16,7 @@ export type RollbackRequest = {
    */
   guard_regressions?: boolean;
   /**
-   * Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions when nonzero.
+   * Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires progressive and guard_regressions.
    */
   traffic_window_seconds?: number;
   /**
@@ -28,15 +28,15 @@ export type RollbackRequest = {
    */
   verify_latency?: boolean;
   /**
-   * With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the same route again.
+   * Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same route.
    */
   undo_on_live_traffic_failure?: boolean;
   /**
-   * Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same p95 breach and the predecessor met that route budget in both accepted 50% windows.
+   * Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the predecessor was within budget in both accepted 50% windows.
    */
   undo_on_latency_failure?: boolean;
   /**
-   * With verify, allow one protected undo after the first production verification fails with a confirmed 5xx from the target revision. Disabled by default.
+   * Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target revision. Requires verify and defaults to false.
    */
   undo_on_health_failure?: boolean;
   /**

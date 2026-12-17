@@ -2081,7 +2081,7 @@ export class DeploymentsService {
    * Retain a production deployment and its signed cold-boot layers.
    * Extends a manual hold without shortening an existing one or changing traffic.
    * @returns AppRollbackProtection Protected release and retained layer bytes.
-   * @returns Problem The rollback target request failed.
+   * @returns Problem Rollback artifact protection could not be updated.
    * @throws ApiError
    */
   public static protectAppRollback({
@@ -2107,7 +2107,7 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The deployment or its artifacts are unavailable or have changed.`,
+        409: `The selected target or its retained artifacts changed before protection could be saved.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -2336,7 +2336,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The completed checked rollback operation UUID.
+     * UUID of the completed rollback to reverse.
      */
     operation: string,
     requestBody: AppRollbackUndoRequest,
@@ -2355,7 +2355,7 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
-        409: `The reviewed routing audit, deployment pair or undo eligibility changed.`,
+        409: `The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
@@ -2387,7 +2387,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The completed checked rollback operation UUID.
+     * UUID of the completed rollback whose failed health run will be retried.
      */
     operation: string,
     requestBody: RollbackHealthRecheckRequest,
@@ -2441,7 +2441,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The completed checked rollback operation UUID.
+     * UUID of the completed rollback to verify against the recorded regression.
      */
     operation: string,
     requestBody: RegressionRollbackVerificationRequest,

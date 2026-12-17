@@ -15,6 +15,8 @@ T = TypeVar("T", bound="AppRollbackProtection")
 
 @_attrs_define
 class AppRollbackProtection:
+    """The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size."""
+
     deployment_id: UUID
     manual_until: datetime.datetime
     layer_bytes: int

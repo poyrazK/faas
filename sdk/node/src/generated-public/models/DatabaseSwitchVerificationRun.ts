@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { DatabaseSwitchProbe } from './DatabaseSwitchProbe.js';
+/**
+ * A production verification attempt with its outcome, observation window, and latest probe results.
+ */
 export type DatabaseSwitchVerificationRun = {
   id: string;
   /**

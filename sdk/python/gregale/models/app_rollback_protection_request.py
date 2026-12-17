@@ -11,6 +11,8 @@ T = TypeVar("T", bound="AppRollbackProtectionRequest")
 
 @_attrs_define
 class AppRollbackProtectionRequest:
+    """The deployment to protect and how long to retain its rollback artifacts."""
+
     target_deployment_id: str
     """Deployment UUID or vN revision."""
     ttl_seconds: int

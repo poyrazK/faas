@@ -12,6 +12,8 @@ T = TypeVar("T", bound="AppRollbackUndoRequest")
 
 @_attrs_define
 class AppRollbackUndoRequest:
+    """The reviewed routing audit ID and cutover options for reversing a checked rollback."""
+
     expected_audit_id: str
     """Routing audit ID of the original checked rollback from the preview."""
     cutover_within_seconds: int | Unset = UNSET

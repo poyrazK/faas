@@ -18,9 +18,12 @@ T = TypeVar("T", bound="DatabaseSwitchVerification")
 
 @_attrs_define
 class DatabaseSwitchVerification:
+    """The captured verification policy, current attempt, and bounded history of prior attempts."""
+
     policy: DatabaseSwitchHealthPolicy
     """Health criteria fixed at the start of a coordinated rollback. Omit the policy to use the defaults."""
     current: DatabaseSwitchVerificationRun | Unset = UNSET
+    """A production verification attempt with its outcome, observation window, and latest probe results."""
     history: list[DatabaseSwitchVerificationRun] | Unset = UNSET
     """Original failed verification and up to four prior rechecks, oldest first."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)

@@ -4,6 +4,9 @@
 /* eslint-disable */
 import type { DatabaseSwitchHealthPolicy } from './DatabaseSwitchHealthPolicy.js';
 import type { DatabaseSwitchVerificationRun } from './DatabaseSwitchVerificationRun.js';
+/**
+ * The captured verification policy, current attempt, and bounded history of prior attempts.
+ */
 export type DatabaseSwitchVerification = {
   policy: DatabaseSwitchHealthPolicy;
   current?: DatabaseSwitchVerificationRun;

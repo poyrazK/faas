@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BindingCheckFinding } from './BindingCheckFinding.js';
+/**
+ * A candidate revision with its latest known production health, retention, readiness, and blockers.
+ */
 export type AppRollbackTarget = {
   deployment_id: string;
   manual_until?: string;

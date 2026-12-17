@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AppRollbackTarget } from './AppRollbackTarget.js';
+/**
+ * The currently serving revision and the checked rollback targets available for the app.
+ */
 export type AppRollbackTargets = {
   app_id: string;
   current_deployment_id: string;

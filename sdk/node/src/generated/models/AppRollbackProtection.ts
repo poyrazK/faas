@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size.
+ */
 export type AppRollbackProtection = {
   deployment_id: string;
   manual_until: string;

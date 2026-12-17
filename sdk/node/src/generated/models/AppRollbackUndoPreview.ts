@@ -3,6 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { BindingCheckFinding } from './BindingCheckFinding.js';
+/**
+ * The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback.
+ */
 export type AppRollbackUndoPreview = {
   operation_id: string;
   app_id: string;

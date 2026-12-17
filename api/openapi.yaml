@@ -39133,14 +39133,14 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The deployment or its artifacts are unavailable or have changed.
+          description: The selected target or its retained artifacts changed before protection could be saved.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
         default:
-          description: The rollback target request failed.
+          description: Rollback artifact protection could not be updated.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -39333,7 +39333,7 @@ paths:
       - name: operation
         in: path
         required: true
-        description: The completed checked rollback operation UUID.
+        description: UUID of the completed rollback to reverse.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -39356,7 +39356,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: The reviewed routing audit, deployment pair or undo eligibility changed.
+          description: The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -39368,7 +39368,7 @@ paths:
       - name: operation
         in: path
         required: true
-        description: The completed checked rollback operation UUID.
+        description: UUID of the completed rollback whose failed health run will be retried.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -39408,7 +39408,7 @@ paths:
       - name: operation
         in: path
         required: true
-        description: The completed checked rollback operation UUID.
+        description: UUID of the completed rollback to verify against the recorded regression.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -131197,6 +131197,7 @@ components:
             $ref: '#/components/schemas/DatabaseSwitchProbe'
     AppRollbackUndoPreview:
       type: object
+      description: The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback.
       required: [operation_id, app_id, current_deployment_id, target_deployment_id, ready]
       properties:
         operation_id: { type: string, format: uuid }
@@ -131217,6 +131218,7 @@ components:
           items: { $ref: '#/components/schemas/BindingCheckFinding' }
     AppRollbackUndoRequest:
       type: object
+      description: The reviewed routing audit ID and cutover options for reversing a checked rollback.
       additionalProperties: false
       required: [expected_audit_id]
       properties:
@@ -131236,6 +131238,7 @@ components:
           description: Probe the prepared revision before moving traffic. Requires verify.
     RollbackHealthRecheckRequest:
       type: object
+      description: The failed verification run to retry with its original health policy.
       required: [expected_run_id]
       properties:
         expected_run_id:
@@ -131612,12 +131615,14 @@ components:
 
     AppRollbackProtectionRequest:
       type: object
+      description: The deployment to protect and how long to retain its rollback artifacts.
       required: [target_deployment_id, ttl_seconds]
       properties:
         target_deployment_id: { type: string, description: Deployment UUID or vN revision. }
         ttl_seconds: { type: integer, minimum: 1, maximum: 604800 }
     AppRollbackProtection:
       type: object
+      description: The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size.
       required: [deployment_id, manual_until, layer_bytes]
       properties:
         deployment_id: { type: string, format: uuid }
@@ -131627,6 +131632,7 @@ components:
         layer_bytes: { type: integer, format: int64 }
     AppRollbackTarget:
       type: object
+      description: A candidate revision with its latest known production health, retention, readiness, and blockers.
       required: [deployment_id, revision, health, ready, layer_bytes]
       properties:
         deployment_id: { type: string, format: uuid }
@@ -131648,6 +131654,7 @@ components:
           items: { $ref: '#/components/schemas/BindingCheckFinding' }
     AppRollbackTargets:
       type: object
+      description: The currently serving revision and the checked rollback targets available for the app.
       required: [app_id, current_deployment_id, current_revision, targets]
       properties:
         app_id: { type: string, format: uuid }
@@ -131670,7 +131677,7 @@ components:
         traffic_window_seconds:
           type: integer
           format: int32
-          description: Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions when nonzero.
+          description: Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires progressive and guard_regressions.
         verify_live_traffic:
           type: boolean
           description: With verify, require two settled windows within configured production route budgets after gateway acknowledgement. By default only 5xx budgets apply.
@@ -131679,13 +131686,13 @@ components:
           description: With verify and verify_live_traffic, also check configured p95 budgets. Requires at least one latency budget and 100 eligible requests per window.
         undo_on_live_traffic_failure:
           type: boolean
-          description: With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the same route again.
+          description: Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same route.
         undo_on_latency_failure:
           type: boolean
-          description: Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same p95 breach and the predecessor met that route budget in both accepted 50% windows.
+          description: Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the predecessor was within budget in both accepted 50% windows.
         undo_on_health_failure:
           type: boolean
-          description: With verify, allow one protected undo after the first production verification fails with a confirmed 5xx from the target revision. Disabled by default.
+          description: Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target revision. Requires verify and defaults to false.
         cutover_within_seconds:
           type: integer
           format: int32
@@ -155369,6 +155376,7 @@ components:
         consecutive_successes: {type: integer, minimum: 2, maximum: 12, description: "Minimum number of consecutive successful rounds. Defaults to 3."}
     DatabaseSwitchProbe:
       type: object
+      description: One HTTP probe and its deployment attribution during production verification.
       required: [path, status, duration_ms, checked_at]
       properties:
         path: {type: string}
@@ -155379,6 +155387,7 @@ components:
         checked_at: {type: string, format: date-time}
     DatabaseSwitchVerificationRun:
       type: object
+      description: A production verification attempt with its outcome, observation window, and latest probe results.
       required: [id, status, started_at, rounds, successes]
       properties:
         id: {type: string, format: uuid}
@@ -155397,6 +155406,7 @@ components:
         last_failure: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
     DatabaseSwitchVerification:
       type: object
+      description: The captured verification policy, current attempt, and bounded history of prior attempts.
       required: [policy]
       properties:
         policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}

@@ -32,8 +32,8 @@ class RollbackRequest:
     """Require healthy comparisons against the predecessor during both partial splits. Requires progressive. A
     sustained relative 5xx or p95 regression or a stage that times out withdraws the split."""
     traffic_window_seconds: int | Unset = UNSET
-    """Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions
-    when nonzero."""
+    """Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires
+    progressive and guard_regressions."""
     verify_live_traffic: bool | Unset = UNSET
     """With verify, require two settled windows within configured production route budgets after gateway
     acknowledgement. By default only 5xx budgets apply."""
@@ -41,14 +41,14 @@ class RollbackRequest:
     """With verify and verify_live_traffic, also check configured p95 budgets. Requires at least one latency budget
     and 100 eligible requests per window."""
     undo_on_live_traffic_failure: bool | Unset = UNSET
-    """With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the
-    same route again."""
+    """Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same
+    route."""
     undo_on_latency_failure: bool | Unset = UNSET
-    """Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same
-    p95 breach and the predecessor met that route budget in both accepted 50% windows."""
+    """Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the
+    predecessor was within budget in both accepted 50% windows."""
     undo_on_health_failure: bool | Unset = UNSET
-    """With verify, allow one protected undo after the first production verification fails with a confirmed 5xx
-    from the target revision. Disabled by default."""
+    """Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target
+    revision. Requires verify and defaults to false."""
     cutover_within_seconds: int | Unset = UNSET
     """Server-side time limit in seconds from admission to routing for a checked code rollback. Includes partial
     stages through 100% for progressive routing. Omit to leave the cutover period unlimited."""

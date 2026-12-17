@@ -19,6 +19,8 @@ T = TypeVar("T", bound="DatabaseSwitchVerificationRun")
 
 @_attrs_define
 class DatabaseSwitchVerificationRun:
+    """A production verification attempt with its outcome, observation window, and latest probe results."""
+
     id: UUID
     status: str
     """One of checking, passed, failed or skipped."""
@@ -32,6 +34,7 @@ class DatabaseSwitchVerificationRun:
     probes: list[DatabaseSwitchProbe] | Unset = UNSET
     """Observations from the latest round."""
     last_failure: DatabaseSwitchProbe | Unset = UNSET
+    """One HTTP probe and its deployment attribution during production verification."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+/**
+ * The reviewed routing audit ID and cutover options for reversing a checked rollback.
+ */
 export type AppRollbackUndoRequest = {
   /**
    * Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the cutover period unlimited.
