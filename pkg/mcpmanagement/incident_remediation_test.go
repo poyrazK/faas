@@ -308,6 +308,45 @@ func TestIncidentRemediationProductionScaling(t *testing.T) {
 	}
 }
 
+func TestIncidentScalingNativeTrafficConflict(t *testing.T) {
+	m, f := newOperationFixture(t)
+	const serving = "2ca47640-622d-4d8a-9189-5878ef49f4f5"
+	appID := f.base.app.ID
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v1/apps/alpha/health":
+			_ = json.NewEncoder(w).Encode(api.AppHealthResponse{AppID: appID, Scope: api.DefaultEnvScope,
+				EvaluatedAt: time.Now().UTC().Format(time.RFC3339Nano), ValidForSeconds: 60, ServingDeploymentIDs: []string{serving}})
+		case r.URL.Path == "/v1/apps/alpha/scaling" && r.Method == http.MethodPost:
+			attempts.Add(1)
+			var req api.ApplyAppScalingRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ExpectedCurrentDeploymentID != serving {
+				t.Errorf("missing serving guard: %q %v", req.ExpectedCurrentDeploymentID, err)
+			}
+			api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeTrafficServingChanged, "Serving deployment changed", "recapture"))
+		default:
+			f.serveHTTP(w, r)
+		}
+	}))
+	defer server.Close()
+	m.client = api.NewClient(server.URL, testToken)
+	ram := 512
+	value, err := m.planScale(t.Context(), scalePlanArgs{App: "alpha", Reason: "increase memory", RAMMB: &ram, ExpectedAppID: appID, ExpectedCurrentDeploymentID: serving})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := value.(releasePlan).ID
+	for range 2 {
+		if _, err := m.applyOperation(t.Context(), applyArgs{PlanID: id}); !knownScalingRefusal(err) {
+			t.Fatalf("unexpected conflict result: %v", err)
+		}
+	}
+	if attempts.Load() != 1 || m.plans[id].failure == nil || m.plans[id].failure.Status != "refused" {
+		t.Fatal("a traffic conflict must be terminal for the reviewed request")
+	}
+}
+
 func TestIncidentRemediationScaleIdentity(t *testing.T) {
 	m, f := newOperationFixture(t)
 	ram := 512

@@ -42882,7 +42882,7 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Scaling revision changed, request ID reused, or environment protected.
+          description: Scaling revision or serving deployment changed, request ID reused, or environment protected.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -122744,6 +122744,7 @@ components:
         cpu_millicores: { type: integer, minimum: 1 }
         max_concurrency: { type: integer, minimum: 1 }
         min_instances: { type: integer, minimum: 0 }
+        expected_current_deployment_id: { type: string, format: uuid, description: Require this deployment to serve all traffic in the selected scope at commit time. }
     AppScalingReceipt:
       description: Original atomic scaling configuration commit; does not establish runtime readiness.
       allOf:

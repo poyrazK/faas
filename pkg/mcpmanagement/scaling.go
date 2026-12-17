@@ -28,6 +28,7 @@ func scalingRequest(p *releasePlan) (api.ApplyAppScalingRequest, error) {
 	req.ExpectedRevision, req.RequestID = &revision, scalingRequestID(p)
 	req.ExpectedEnvironmentID = p.EnvironmentID
 	req.ExpectedAppID = p.AppID
+	req.ExpectedCurrentDeploymentID = p.ExpectedCurrentID
 	return req, nil
 }
 
@@ -137,5 +138,5 @@ func (m *management) verifyScaling(ctx context.Context, t verificationTarget, v 
 
 func knownScalingRefusal(err error) bool {
 	var native *api.APIError
-	return errors.As(err, &native) && native.Problem.Status == http.StatusConflict && (native.Problem.Code == "scaling_revision_conflict" || native.Problem.Code == "scaling_request_conflict")
+	return errors.As(err, &native) && native.Problem.Status == http.StatusConflict && (native.Problem.Code == "scaling_revision_conflict" || native.Problem.Code == "scaling_request_conflict" || native.Problem.Code == api.CodeTrafficServingChanged)
 }

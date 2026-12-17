@@ -13506,7 +13506,7 @@ export class AppsService {
         401: `code: unauthorized`,
         403: `Write permission, MFA, capability or plan admission denied.`,
         404: `code: not_found`,
-        409: `Scaling revision changed, request ID reused, or environment protected.`,
+        409: `Scaling revision or serving deployment changed, request ID reused, or environment protected.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
