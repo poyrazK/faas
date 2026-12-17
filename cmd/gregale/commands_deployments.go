@@ -210,6 +210,7 @@ func cmdDeployments(args []string) int {
 		return printErr("Not logged in", err)
 	}
 	ctx := context.Background()
+	var nextBefore string
 	items, next, err := collectListPages(ctx, *before, *all, func(ctx context.Context, cursor string) ([]api.DeploymentResponse, string, error) {
 		var page api.DeploymentListResponse
 		var err error
@@ -218,7 +219,12 @@ func cmdDeployments(args []string) int {
 		} else {
 			page, err = client.ListDeployments(ctx, cursor, *limit)
 		}
-		return page.Items, page.NextBefore, err
+		if err != nil {
+			return nil, "", err
+		}
+		nextBefore = page.NextBefore
+		continuation, err := page.Continuation(cursor)
+		return page.Items, continuation, err
 	})
 	if *failedOnly {
 		failed := make([]api.DeploymentResponse, 0)
@@ -229,7 +235,7 @@ func cmdDeployments(args []string) int {
 		}
 		items = failed
 	}
-	page := api.DeploymentListResponse{Items: items, NextBefore: next}
+	page := api.DeploymentListResponse{Items: items, NextBefore: nextBefore, NextCursor: next}
 	if err != nil {
 		return printErr("Could not list deployments", err)
 	}
@@ -238,10 +244,7 @@ func cmdDeployments(args []string) int {
 		if *all {
 			return jsonOut(writeNDJSON(items))
 		}
-		return jsonOut(writeJSON(struct {
-			api.DeploymentListResponse
-			NextCursor string `json:"next_cursor,omitempty"`
-		}{page, next}))
+		return jsonOut(writeJSON(page))
 	}
 	if *failedOnly {
 		return renderFailedDeploymentHistory(page, *app, *limit, *wide)
@@ -267,8 +270,8 @@ func cmdDeployments(args []string) int {
 		if *before != "" {
 			_, _ = fmt.Fprintln(osStdout, "This page is empty; it does not mean deployment history is empty. The next command starts at the newest page.")
 		}
-		if page.NextBefore != "" {
-			_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextBefore)
+		if page.NextCursor != "" {
+			_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextCursor)
 		}
 		return 0
 	}
@@ -291,8 +294,8 @@ func cmdDeployments(args []string) int {
 			renderDeploymentRow(osStdout, d)
 		}
 	}
-	if page.NextBefore != "" {
-		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextBefore)
+	if page.NextCursor != "" {
+		_, _ = fmt.Fprintf(osStdout, "... more — pass --cursor %s\n", page.NextCursor)
 	}
 	for _, parkedApp := range orderedParkedApps(page.Items, parked) {
 		writeParkedNotice(osStdout, parkedApp)
