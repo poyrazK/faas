@@ -12,6 +12,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -35,7 +36,9 @@ func (h *HostedMCP) proposalReceipt(ctx context.Context, row mcpdb.AgentMcpActio
 // The lease covers only delivery of a status. It never authorizes a tool
 // execution. A lost acknowledgement retries with the same inbox message ID.
 func (h *HostedMCP) DeliverNotifications(ctx context.Context, send agentmcp.Send) error {
-	rows, err := h.q.ClaimNotifications(ctx, h.pool, hostedMCPDispatchSeconds)
+	rows, err := h.q.ClaimNotifications(ctx, h.pool, mcpdb.ClaimNotificationsParams{
+		DispatchSeconds: hostedMCPDispatchSeconds, MaxCallbackSeconds: api.AgentCallbackTokenTTLSec,
+	})
 	if err != nil {
 		return err
 	}
@@ -49,6 +52,9 @@ func (h *HostedMCP) DeliverNotifications(ctx context.Context, send agentmcp.Send
 }
 
 func (h *HostedMCP) notify(ctx context.Context, row mcpdb.AgentMcpAction, send agentmcp.Send) error {
+	if row.NotifyAfter.InfinityModifier == pgtype.Infinity {
+		return nil
+	}
 	p, err := h.decode(ctx, row)
 	if err != nil || p.EventCall == "" {
 		return state.ErrNotFound

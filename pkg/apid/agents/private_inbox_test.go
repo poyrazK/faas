@@ -114,6 +114,39 @@ func TestAgentInboxMaxSizeAndConflict(t *testing.T) {
 	}
 }
 
+func TestPrivateAgentInboxEventRequiresLiveCallback(t *testing.T) {
+	f := newInputFixture(t)
+	pg := state.NewPgStore(f.pool).WithAgentPayloadKeys(f.keys)
+	f.h.Revocations = f.store
+	now := time.Now()
+	const thread = "mcp-notice"
+	ctx := state.WithPrivateAgentInbox(t.Context(), state.AgentInboxGrant{AccountID: callbackAccount, IssuedAt: now.Add(-time.Minute)})
+	appendEvent := func(id string, expiresAt time.Time) error {
+		md := map[string]string{"thread_id": thread, "message_id": id, "kind": api.AgentCallbackKindEvent}
+		_, err := pg.AppendManagedRealtimeChannelMetadata(state.WithAgentInboxEventDeadline(ctx, expiresAt),
+			eventEndpoint, api.AgentInboxChannel, []byte(`{"status":"denied"}`), false, id, md)
+		return err
+	}
+	if err := appendEvent("evt-live", now.Add(time.Hour)); err != nil {
+		t.Fatal("publish live event", err)
+	}
+	if err := appendEvent("evt-expired", now.Add(-time.Second)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("expired event", err)
+	}
+	if f.revoke(t, callbackAccount, eventEndpoint, thread) != 200 {
+		t.Fatal("revoke failed")
+	}
+	if err := appendEvent("evt-revoked", now.Add(time.Hour)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("revoked event", err)
+	}
+	var messages, payloads int
+	err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
+		(SELECT count(*) FROM agent_inbox_payloads)`).Scan(&messages, &payloads)
+	if err != nil || messages != 1 || payloads != 1 {
+		t.Fatalf("expected one published event and payload, got %d and %d: %v", messages, payloads, err)
+	}
+}
+
 func TestPrivateAgentInboxToolResults(t *testing.T) {
 	f, pg := newAgentQueueFixture(t)
 	id := handoffID(t, f.call(t, "source", "handoff", "send", map[string]string{

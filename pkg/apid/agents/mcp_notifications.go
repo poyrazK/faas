@@ -8,6 +8,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state"
 )
 
 func (h *Handler) publishMCPSubscription(ctx context.Context, g CallbackToken, inv rapInvocation, sub agentmcp.Subscription) *api.Problem {
@@ -42,7 +43,10 @@ func (h *Handler) sendMCPNotice(ctx context.Context, t agentmcp.Thread, call str
 	if err != nil {
 		return err
 	}
-	if problem := h.publishSubscriptionEvent(ctx, grant, "mcp-"+n.ID, call, "terminal", body); problem != nil {
+	publication, cancel := context.WithDeadline(ctx, grant.ExpiresAt)
+	defer cancel()
+	publication = state.WithAgentInboxEventDeadline(publication, grant.ExpiresAt)
+	if problem := h.publishSubscriptionEvent(publication, grant, "mcp-"+n.ID, call, "terminal", body); problem != nil {
 		return errors.New(problem.Title)
 	}
 	return nil

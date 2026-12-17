@@ -36,6 +36,45 @@ func WithPrivateAgentInbox(ctx context.Context, grant AgentInboxGrant) context.C
 	return context.WithValue(ctx, agentInboxKey{}, grant)
 }
 
+type agentInboxEventDeadlineKey struct{}
+
+// WithAgentInboxEventDeadline requires the private inbox append to verify the
+// original callback's revocation and deadline in its publication transaction.
+func WithAgentInboxEventDeadline(ctx context.Context, expiresAt time.Time) context.Context {
+	return context.WithValue(ctx, agentInboxEventDeadlineKey{}, expiresAt)
+}
+
+var errAgentInboxCallbackBusy = errors.New("agent inbox callback is busy")
+
+func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAddress, issuedAt, expiresAt time.Time) error {
+	// Publication already holds the channel lock. Retry if a revocation or
+	// another writer holds the callback lock, avoiding a lock-order cycle.
+	var locked bool
+	err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(`+agentCallbackThreadKeySQL+`)`, a.EndpointID, a.ThreadID).Scan(&locked)
+	if err != nil {
+		return mapErr(err)
+	}
+	if !locked {
+		return errAgentInboxCallbackBusy
+	}
+	// Start a new statement so a revocation committed before acquiring the
+	// lock is visible. The lock stays held through publication.
+	var live bool
+	err = tx.QueryRow(ctx, `SELECT $6::timestamptz > clock_timestamp()
+		AND EXISTS (SELECT 1 FROM managed_realtime_endpoints
+			WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled)
+		AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
+			WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz)`,
+		a.EndpointID, a.AccountID, a.AppID, a.ThreadID, issuedAt, expiresAt).Scan(&live)
+	if err != nil {
+		return mapErr(err)
+	}
+	if !live {
+		return ErrNotFound
+	}
+	return nil
+}
+
 type AgentInboxPayload struct {
 	Grant AgentInboxGrant
 	Data  []byte

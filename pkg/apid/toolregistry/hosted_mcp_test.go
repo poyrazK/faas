@@ -255,6 +255,16 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if result := status(first.ID); result.Status != "completed" || !bytes.Contains(result.Result, []byte("done")) || provider.calls.Load() != 1 {
 		t.Fatal("execution", result.Status)
 	}
+	held := propose("held-account")
+	if placed, err := store.SetAccountAbuseHold(ctx, f.Account.ID, state.AccountAbuseHoldOperator, time.Now()); err != nil || !placed {
+		t.Fatalf("place account hold: %v, %v", placed, err)
+	}
+	if review(held)("approve", held.Digest) != 303 || status(held.ID).Status != "failed" || provider.calls.Load() != 1 {
+		t.Fatal("held account dispatched")
+	}
+	if released, err := store.ReleaseAccountAbuseHold(ctx, f.Account.ID); err != nil || !released {
+		t.Fatalf("release account hold: %v, %v", released, err)
+	}
 	if got := propose("one"); got.ID != first.ID || got.Status != "pending" || len(got.Result) != 0 {
 		t.Fatal("result-only proposal replay changed the initial receipt", got)
 	}
@@ -473,6 +483,19 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO agent_callback_revocations (account_id, endpoint_id, thread_id, revoked_at)
 		VALUES ($1, $2, $3, clock_timestamp())`, thread.Account, thread.Endpoint, thread.ThreadID); err != nil {
+		t.Fatal(err)
+	}
+	checkNotice(true)
+
+	if _, err := pool.Exec(ctx, `UPDATE agent_mcp_actions
+		SET notify_after=clock_timestamp(), sealed_request=decode('01','hex') WHERE id=$1`, closedNotice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DeliverNotifications(ctx, undeliverable); err == nil {
+		t.Fatal("expected unreadable notice to remain retryable before its deadline")
+	}
+	if _, err := pool.Exec(ctx, `UPDATE agent_mcp_actions
+		SET notify_after=clock_timestamp(), created_at=clock_timestamp()-interval '25 hours' WHERE id=$1`, closedNotice.ID); err != nil {
 		t.Fatal(err)
 	}
 	checkNotice(true)

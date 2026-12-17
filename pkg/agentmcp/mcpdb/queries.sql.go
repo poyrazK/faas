@@ -103,21 +103,31 @@ func (q *Queries) Binding(ctx context.Context, db DBTX, arg BindingParams) (Agen
 
 const claimNotifications = `-- name: ClaimNotifications :many
 WITH due AS (
-    SELECT a.account_id,a.id FROM agent_mcp_actions a
+    SELECT a.account_id,a.id,
+           a.created_at + make_interval(secs => $1::integer) AS retry_until
+    FROM agent_mcp_actions a
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
-      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => $1::integer) <= now())
+      AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => $2::integer) <= now())
     ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_mcp_actions AS target
-SET notify_after=now()+interval '30 seconds',
+SET notify_after=CASE WHEN due.retry_until<=now() THEN 'infinity'::timestamptz
+                      ELSE least(now()+interval '30 seconds',due.retry_until) END,
     status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.account_id, target.id, target.connection_id, target.request_key, target.request_sha256, target.sealed_request, target.status, target.created_at, target.expires_at, target.decided_at, target.sealed_result, target.notify_after
 `
 
-func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX, dispatchSeconds int32) ([]AgentMcpAction, error) {
-	rows, err := db.Query(ctx, claimNotifications, dispatchSeconds)
+type ClaimNotificationsParams struct {
+	MaxCallbackSeconds int32
+	DispatchSeconds    int32
+}
+
+// A proposal predates the latest possible callback expiry by at most one
+// callback lifetime. Settle overdue rows even if their receipt cannot open.
+func (q *Queries) ClaimNotifications(ctx context.Context, db DBTX, arg ClaimNotificationsParams) ([]AgentMcpAction, error) {
+	rows, err := db.Query(ctx, claimNotifications, arg.MaxCallbackSeconds, arg.DispatchSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -216,11 +226,13 @@ const dispatchAllowed = `-- name: DispatchAllowed :one
 SELECT EXISTS (
     SELECT 1
     FROM agent_mcp_actions a
+    JOIN accounts owner ON owner.id=a.account_id
     JOIN agent_mcp_bindings b ON b.account_id=a.account_id AND b.connection_id=a.connection_id
     JOIN tool_oauth_connections c ON c.account_id=b.account_id AND c.id=b.connection_id
     JOIN managed_realtime_endpoints e ON e.account_id=b.account_id AND e.id=b.endpoint_id AND e.app_id=c.app_id
     WHERE a.account_id=$1::uuid AND a.id=$2::uuid
       AND a.connection_id=$3::uuid AND a.status='dispatching'
+      AND owner.status IN ('active','past_due') AND owner.abuse_hold_at IS NULL
       AND a.expires_at>clock_timestamp()
       AND a.decided_at + make_interval(secs => $4::integer)>clock_timestamp()
       AND b.endpoint_id=$5::uuid AND e.enabled
@@ -249,7 +261,7 @@ type DispatchAllowedParams struct {
 	IssuedAt        pgtype.Timestamptz
 }
 
-// Confirm the revocation cutoff, inbox, credentials and decision in the same
+// Confirm account standing, the revocation cutoff, inbox, credentials and decision in the same
 // snapshot, after any other liveness checks and immediately before the body.
 func (q *Queries) DispatchAllowed(ctx context.Context, db DBTX, arg DispatchAllowedParams) (bool, error) {
 	row := db.QueryRow(ctx, dispatchAllowed,

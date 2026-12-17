@@ -60,16 +60,18 @@ SELECT floor(extract(epoch FROM
 FROM agent_mcp_actions WHERE account_id=$1 AND id=$2 AND status='dispatching';
 
 -- name: DispatchAllowed :one
--- Confirm the revocation cutoff, inbox, credentials and decision in the same
+-- Confirm account standing, the revocation cutoff, inbox, credentials and decision in the same
 -- snapshot, after any other liveness checks and immediately before the body.
 SELECT EXISTS (
     SELECT 1
     FROM agent_mcp_actions a
+    JOIN accounts owner ON owner.id=a.account_id
     JOIN agent_mcp_bindings b ON b.account_id=a.account_id AND b.connection_id=a.connection_id
     JOIN tool_oauth_connections c ON c.account_id=b.account_id AND c.id=b.connection_id
     JOIN managed_realtime_endpoints e ON e.account_id=b.account_id AND e.id=b.endpoint_id AND e.app_id=c.app_id
     WHERE a.account_id=sqlc.arg(account_id)::uuid AND a.id=sqlc.arg(action_id)::uuid
       AND a.connection_id=sqlc.arg(connection_id)::uuid AND a.status='dispatching'
+      AND owner.status IN ('active','past_due') AND owner.abuse_hold_at IS NULL
       AND a.expires_at>clock_timestamp()
       AND a.decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer)>clock_timestamp()
       AND b.endpoint_id=sqlc.arg(endpoint_id)::uuid AND e.enabled
@@ -95,14 +97,19 @@ WHERE account_id=$1 AND id=$2 AND notify_after IS NULL;
 
 -- name: ClaimNotifications :many
 WITH due AS (
-    SELECT a.account_id,a.id FROM agent_mcp_actions a
+    SELECT a.account_id,a.id,
+           a.created_at + make_interval(secs => sqlc.arg(max_callback_seconds)::integer) AS retry_until
+    FROM agent_mcp_actions a
     WHERE a.notify_after<=now()
       AND (a.status<>'pending' OR a.expires_at<=now())
       AND (a.status<>'dispatching' OR a.decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) <= now())
     ORDER BY a.notify_after, a.id LIMIT 16 FOR UPDATE SKIP LOCKED
 )
 UPDATE agent_mcp_actions AS target
-SET notify_after=now()+interval '30 seconds',
+-- A proposal predates the latest possible callback expiry by at most one
+-- callback lifetime. Settle overdue rows even if their receipt cannot open.
+SET notify_after=CASE WHEN due.retry_until<=now() THEN 'infinity'::timestamptz
+                      ELSE least(now()+interval '30 seconds',due.retry_until) END,
     status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.*;

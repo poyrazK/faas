@@ -115,6 +115,10 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 		return ManagedRealtimeChannelMessage{}, err
 	}
 	grant, private := ctx.Value(agentInboxKey{}).(AgentInboxGrant)
+	eventDeadline, guardedEvent := ctx.Value(agentInboxEventDeadlineKey{}).(time.Time)
+	if guardedEvent && (!private || metadata["kind"] != api.AgentCallbackKindEvent || eventDeadline.IsZero()) {
+		return ManagedRealtimeChannelMessage{}, ErrInvalidArgument
+	}
 	var address AgentInboxAddress
 	if private {
 		var err error
@@ -365,6 +369,11 @@ func (s *PgStore) appendManagedRealtimeChannel(ctx context.Context, endpointID, 
 	var key any
 	if idempotencyKey != "" {
 		key = idempotencyKey
+	}
+	if guardedEvent {
+		if err := checkAgentInboxEventCallback(ctx, tx, address, grant.IssuedAt, eventDeadline); err != nil {
+			return ManagedRealtimeChannelMessage{}, err
+		}
 	}
 	if err := tx.QueryRow(ctx, `
 		insert into managed_realtime_channel_messages

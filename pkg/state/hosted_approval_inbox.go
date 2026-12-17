@@ -23,11 +23,12 @@ type HostedApprovalScope struct {
 	IssuedAt, ExpiresAt                                  time.Time
 }
 
+const agentCallbackThreadKeySQL = `hashtextextended('agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0)`
+
 // LockAgentCallbackThread orders hosted write admission against callback
 // revocation, including the first revocation of a thread with no row yet.
 func LockAgentCallbackThread(ctx context.Context, tx pgx.Tx, endpoint, thread string) error {
-	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
-		'agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0))`, endpoint, thread)
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(`+agentCallbackThreadKeySQL+`)`, endpoint, thread)
 	return err
 }
 
