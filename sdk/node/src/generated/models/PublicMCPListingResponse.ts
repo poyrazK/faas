@@ -5,6 +5,7 @@
 import type { ConsumerSignupPlan } from './ConsumerSignupPlan.js';
 import type { MCPContractChangelogEntry } from './MCPContractChangelogEntry.js';
 import type { MCPListingInstall } from './MCPListingInstall.js';
+import type { MCPListingStatus } from './MCPListingStatus.js';
 import type { MCPListingTool } from './MCPListingTool.js';
 import type { MCPToolScanBadge } from './MCPToolScanBadge.js';
 /**
@@ -38,5 +39,6 @@ export type PublicMCPListingResponse = {
    */
   changelog?: Array<MCPContractChangelogEntry>;
   tool_scan?: MCPToolScanBadge;
+  status?: MCPListingStatus;
 };
 

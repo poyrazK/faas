@@ -208,6 +208,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	// hold a capped number of open sessions.
 	h.CreatorCaps = s.sandboxCreatorCaps
 	s.sandboxKeys, _ = h.Store.(sandboxKeyGuardStore)
+	// ADR-20261214155209 amendment 1: a session's usage shows its charge.
+	s.sandboxBilling, _ = h.Store.(sandboxBillingStore)
+	h.UsageCharge = s.sandboxUsageCharge
 	s.sandboxAPI = h
 	// ADR-20261116182615 §4: gregale_browse admits its tasks as browser
 	// sessions, under the same switches and plan limits.
