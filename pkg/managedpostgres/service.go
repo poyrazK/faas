@@ -708,11 +708,26 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 	// any verification it returns is a confirmation, not a new proof.
 	hadVerification := false
 	if database.ProviderResourceID == "" {
-		if err := s.store.BeginAccounting(ctx, database.ID, leaseToken, s.now()); err != nil {
-			return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
+		beginAccounting := func(ctx context.Context) error {
+			writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultStoreTimeout)
+			defer cancel()
+			if err := s.store.BeginAccounting(writeCtx, database.ID, leaseToken, s.now()); err != nil {
+				return err
+			}
+			database.AccountingRequired = true
+			return ctx.Err()
 		}
-		database.AccountingRequired = true
-		if err := providerContext.Err(); err != nil {
+		// A restore through a provider that defers accounting commits the
+		// obligation itself, just before it can create or adopt the target
+		// (ADR-581 amendment 2026-12-17). Every other path commits it here,
+		// before the first provider call.
+		_, deferred := backend.Provider.(DeferredRestoreAccounting)
+		deferred = deferred && database.RestoreSourceResourceID != "" && !database.AccountingRequired
+		if !deferred {
+			if err := beginAccounting(providerContext); err != nil {
+				return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
+			}
+		} else if err := providerContext.Err(); err != nil {
 			return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)
 		}
 		if database.RestoreSourceResourceID != "" {
@@ -721,7 +736,11 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 				FromRecoveryArchive: database.RestoreFromRecovery, RecoveryTimeline: database.RestoreRecoveryTimeline}
 			restoreStarted := time.Now()
 			if receipts, ok := backend.Provider.(RestoreCreationProvider); ok {
-				observed, err = s.reconcileRestoreCreation(providerContext, receipts, database, request)
+				hook := AccountingHook(nil)
+				if deferred {
+					hook = beginAccounting
+				}
+				observed, err = s.reconcileRestoreCreation(providerContext, receipts, database, request, hook)
 			} else {
 				observed, err = backend.Provider.Restore(providerContext, request)
 			}
@@ -760,6 +779,9 @@ func (s *Service) Reconcile(ctx context.Context, accountID, databaseID string) (
 		if err == nil && observed.ProviderResourceID != database.ProviderResourceID {
 			err = ErrUnavailable
 		}
+	}
+	if errors.Is(err, ErrRestoreSourceHeld) {
+		return Database{}, s.releaseKnownError(ctx, database, StateFailed, "restore_source_held", withLoggableReason(normalizeProviderError(err), err), time.Hour)
 	}
 	if err != nil {
 		return Database{}, s.releaseProviderError(ctx, database, StateProvisioning, err)

@@ -19,6 +19,7 @@ is what every framework has in common. The guides cover each one:
 - [Laravel](deploy-laravel.md) (PHP; from a `Dockerfile`)
 - [Spring Boot](deploy-spring-boot.md) (Java; from a `Dockerfile`)
 - [Phoenix](deploy-phoenix.md) (Elixir; from a `Dockerfile`)
+- [ASP.NET Core](https://gregale.dev/docs/deploy-aspnet-core-postgres) (.NET 10; from a `Dockerfile`)
 - [An AI agent behind an HTTP API](deploy-ai-agent.md) (Python)
 
 [Guides by stack](stacks.md) lists every guide and example repository by

@@ -26,7 +26,7 @@ class PreviewReleaseLookup:
     """Canonical GitHub owner and repository name."""
     commit_sha: str
     preview: ReleasePreview | Unset = UNSET
-    """One exact PR preview deployment with its readiness and retained evidence."""
+    """One exact repository or PR preview deployment with its readiness and retained evidence."""
     preview_choices: list[PreviewReleaseChoice] | Unset = UNSET
     more: bool | Unset = UNSET
     source_url: str | Unset = UNSET

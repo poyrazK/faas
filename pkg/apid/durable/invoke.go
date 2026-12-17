@@ -91,7 +91,7 @@ func (s *Service) ResolveIdentity(r *http.Request, acct state.Account, app state
 		id.EnvironmentID = env.ID
 	}
 	if request.PlatformTenantID != "" {
-		if !inspect && acct.Plan.ConsumerKeysPerApp() <= 0 {
+		if !inspect && !acct.Plan.APIProductsAllowed() {
 			return id, scope, api.ErrPlanFeatureGated("platform_tenants", acct.Plan)
 		}
 		store, ok := s.Host.Store().(state.PlatformTenantStore)

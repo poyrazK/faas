@@ -132,13 +132,29 @@ func UnitSchedd() daemonunit.Unit {
 			{Name: "faas_sign_pub", Path: "/etc/faas/secrets/sign-pub.pem"},
 		},
 
-		NoNewPrivileges:       true,
-		ProtectSystem:         "strict",
-		ProtectHome:           true,
-		PrivateTmp:            daemonunit.BoolPtr(false), // inherits /run/faas via vmmd's bind-mount
-		ProtectKernelTunables: true,
-		ProtectKernelModules:  true,
-		ProtectControlGroups:  true,
+		NoNewPrivileges:         true,
+		ProtectSystem:           "strict",
+		ProtectHome:             true,
+		PrivateTmp:              daemonunit.BoolPtr(false), // inherits /run/faas via vmmd's bind-mount
+		PrivateDevices:          true,
+		ProtectKernelTunables:   true,
+		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		ProtectControlGroups:    true,
+		SystemCallArchitectures: "native",
+		LockPersonality:         true,
+		RestrictNamespaces:      true,
+		RestrictRealtime:        true,
+		RestrictSUIDSGID:        true,
+		// AF_NETLINK is load-bearing: `conntrack -L` (pkg/sched/flowcount)
+		// and the `ip`/`tc` calls in schedd-brokerq-apply talk to the
+		// kernel over netlink. The flow counter fails open, so dropping
+		// this family would not stop schedd; it would silently reap
+		// instances that still hold open connections.
+		RestrictAddressFamilies: []string{"AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"},
+		ProtectHostname:         true,
+		ProtectClock:            true,
+		ProtectProc:             "invisible",
 
 		ReadOnlyPaths:  []string{"/etc/faas"},
 		ReadWritePaths: []string{"/run/faas", "/var/lib/faas", "/var/log/faas"},

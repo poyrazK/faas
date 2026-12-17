@@ -2216,11 +2216,12 @@ gregale release rebuild DEPLOYMENT_ID --rebuild REBUILD_ID --apply
 
 Follow a GitHub commit to its exact production or preview deployment
 
-`gregale release follow [--preview] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
+`gregale release follow [--preview] [--verify] [--repo <REPO>] [--logs] [--build-id <ID>] [--after-seq <SEQ>] [--app <SLUG>] [--commit <SHA>] [--branch <BRANCH>] [--release <ID>] [--run-id <ID>] [--run-attempt <N>] [--deploy-run-id <ID>] [--deploy-run-attempt <N>] [--no-wait] [--timeout <DURATION>]`
 
 | Flag | Meaning | |
 |---|---|---|
 | `--preview` | follow a GitHub pull request preview |  |
+| `--verify` | verify the exact response on the canonical production URL |  |
 | `--repo <REPO>` | GitHub repository for --preview (defaults to origin) |  |
 | `--logs` | follow exact preview build output |  |
 | `--build-id <ID>` | pinned build ID for --logs |  |
@@ -2240,6 +2241,7 @@ Examples:
 
 ```sh
 gregale release follow
+gregale release follow --verify
 gregale release follow --preview --logs
 gregale release follow --preview --repo owner/repo --commit SHA --no-wait
 ```
@@ -2375,6 +2377,41 @@ Compare recorded HTTP checks, browser checks, or builds for a failed preview and
 Reads the stored checks without sending requests to either deployment.
 
 Reuse recheck from --json to compare the same releases after the PR advances. A fix wait returns its latest selectors on timeout or interrupt.
+
+### preview first
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first --check-path /ready https://github.com/acme/api
+gregale preview first --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first --resume OPERATION_ID --yes
+gregale preview first --resume OPERATION_ID
+gregale preview first --resume OPERATION_ID --enable-previews
+gregale preview first --resume OPERATION_ID --enable-repository-previews
+gregale preview first --resume OPERATION_ID --activate-production
+gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
 
 ### preview create
 
@@ -4259,7 +4296,7 @@ gregale app health my-api --wait --timeout 2m
 
 Preview or change resources and settings
 
-`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
+`gregale app scale [--interactive] [--plan] [--out <PATH>] [--postgres-pool-max <N>] [--apply <PATH>] [--confirm] [--env <SLUG>] [--size <SIZE>] [--profile <SIZE>] [--ram <MB>] [--suggest] [--apply-split] [--split-status] [--undo-split <ID>] [--cpu-millicores <250|500|1000>] [--max-concurrency <N>] [--concurrency-overflow <POLICY>] [--max-queue-depth <N>] [--max-queue-wait <DURATION>] [--max-queue-wait-ms <MS>] [--wake-max-queue-depth <N>] [--wake-max-queue-wait-seconds <SECONDS>] [--idle <SECONDS>] [--request-timeout <SECONDS>] [--min <N>] [--autoscale-target-rps <N>] [--autoscale-target-cpu-pct <1..100>] [--warm-snapshot] [--no-warm-snapshot] [--warm-snapshot-min-requests <N>] [--warm-snapshot-min-ms <MS>] [--warm-pool-size <N>] [--require-authn] [--no-require-authn] [--head-wakes[=true|false]] [--crawler-policy <POLICY>] [--health-path <PATH>] [--health-path-wakes] [--no-health-path-wakes] [--app-protocol <PROTOCOL>] [<app>]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -4273,6 +4310,10 @@ Preview or change resources and settings
 | `--size <SIZE>` | RAM/CPU resource size | one of `micro` · `small` · `medium` · `large` · `xlarge` |
 | `--profile <SIZE>` | deprecated: use --size |  |
 | `--ram <MB>` | RAM in MB |  |
+| `--suggest` | suggest moving a heavy route to its own app, from route resource peaks |  |
+| `--apply-split` | with --suggest: create the route&#39;s app, route the path to it and size the app down |  |
+| `--split-status` | show the app&#39;s route splits |  |
+| `--undo-split <ID>` | reverse a finished route split |  |
 | `--cpu-millicores <250|500|1000>` | cap CPU at 250 or 500 millicores; 1000 (the default) leaves it uncapped | one of `250` · `500` · `1000` |
 | `--max-concurrency <N>` | maximum instances (replicas) the app scales to |  |
 | `--concurrency-overflow <POLICY>` | saturated concurrency behavior | one of `queue` · `drop` |
@@ -11809,6 +11850,17 @@ Break down past requests by route, country, referrer or status
 | `--since <WINDOW>` | lookback window |  |
 | `--until <TIMESTAMP>` | exclusive RFC3339 end |  |
 | `--by <DIMENSION>` | grouping dimension | one of `route` · `country` · `referrer_host` · `ua_family` · `status` · `consumer_id` |
+| `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
+
+### metric resources
+
+Show which routes an app&#39;s memory and CPU peaks come from
+
+`gregale metric resources [--since <WINDOW>] [--range <WINDOW>] [<slug>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <WINDOW>` | lookback window, at most 336h |  |
 | `--range <WINDOW>` | lookback window; same as --since (gregale metric --range) |  |
 
 

@@ -4,6 +4,8 @@ import (
 	"context"
 	"slices"
 	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 type PreviewReleaseLookupStore interface {
@@ -21,9 +23,10 @@ func (s *PgStore) FindPreviewReleases(ctx context.Context, parentIDs []string, r
 		from apps parent
 		join apps preview on preview.preview_of_slug=parent.slug and preview.account_id=parent.account_id
 		  and preview.org_id is not distinct from parent.org_id and preview.project_id is not distinct from parent.project_id
-		join deployments d on d.app_id=preview.id and d.pr_number=preview.preview_pr_number
+		join deployments d on d.app_id=preview.id and d.pr_number is not distinct from preview.preview_pr_number
 		where parent.id=any($1::uuid[]) and parent.status<>'deleted'
 		  and preview.status<>'deleted' and d.kind='preview' and d.scope='default' and d.deleted_at is null
+		  and (d.pr_number is not null or (preview.slug ~ '^repo-preview-[0-9a-f]{20}$' and preview.visibility = 'internal'))
 		  and case when d.commit_sha=$2 then lower(d.source_url) in ($3,$4)
 		  else lower(d.source_url) in ($6 || d.commit_sha, $7 || d.commit_sha) and (exists (
 		    select 1 from pr_preview_reused_releases r where r.deployment_id=d.id and r.pr_head_sha=$2
@@ -88,6 +91,9 @@ func (m *MemStore) FindPreviewReleases(_ context.Context, parentIDs []string, re
 		}
 		preview := m.apps[dep.AppID]
 		parent, ok := parents[preview.PreviewOfSlug]
+		if dep.PRNumber == 0 && (!api.ValidRepositoryPreviewSlug(preview.Slug) || preview.Visibility != api.AppVisibilityInternal) {
+			continue
+		}
 		if ok && preview.Status != AppDeleted && preview.PreviewPrNumber == dep.PRNumber && preview.AccountID == parent.AccountID &&
 			preview.OrgID == parent.OrgID && preview.ProjectID == parent.ProjectID {
 			matches = append(matches, dep)

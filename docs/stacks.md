@@ -41,14 +41,14 @@ covers them once for every stack.
 
 ### Other languages
 
-| Stack | Guide | Example repository |
+| Stack | Guide | Starter |
 | --- | --- | --- |
 | Go (`net/http`, Gin) | [Deploy a Go app](deploy-go.md) | [go-postgres](https://github.com/gregale-dev/go-postgres) |
 | Rust (Axum, Actix Web) | [Deploy a Rust app](deploy-rust.md) | [rust-axum-postgres](https://github.com/gregale-dev/rust-axum-postgres) |
 | PHP (Laravel) | [Deploy a Laravel app](deploy-laravel.md) | [laravel-postgres](https://github.com/gregale-dev/laravel-postgres) |
 | Java (Spring Boot) | [Deploy a Spring Boot app](deploy-spring-boot.md) | [spring-boot-postgres](https://github.com/gregale-dev/spring-boot-postgres) |
 | Kotlin (Ktor) | [Deploy a Spring Boot app](deploy-spring-boot.md) (same JVM setup) | [ktor-postgres](https://github.com/gregale-dev/ktor-postgres) |
-| C# (ASP.NET Core) | [Container compatibility](container-compatibility.md) | [aspnet-postgres](https://github.com/gregale-dev/aspnet-postgres) |
+| C# (ASP.NET Core) | [Deploy an ASP.NET Core API with PostgreSQL](https://gregale.dev/docs/deploy-aspnet-core-postgres) | [aspnet-postgres](https://github.com/gregale-dev/aspnet-postgres), [Starter ZIP](https://gregale.dev/examples/aspnet-core-postgres.zip) |
 | Elixir (Phoenix) | [Deploy a Phoenix app](deploy-phoenix.md) | [phoenix-postgres](https://github.com/gregale-dev/phoenix-postgres) |
 | Ruby on Rails | [Deploy Rails with PostgreSQL](https://gregale.dev/articles/deploy-rails-postgres) | [rails-postgres](https://github.com/gregale-dev/rails-postgres) |
 | Anything with a `Dockerfile` | [Container compatibility](container-compatibility.md) | |

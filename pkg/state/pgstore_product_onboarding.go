@@ -74,7 +74,7 @@ func previewProductOnboardingPG(ctx context.Context, tx pgx.Tx, account, app str
 	if err != nil {
 		return api.ProductOnboardingPreview{}, err
 	}
-	if plan.ConsumerKeysPerAccount() == 0 {
+	if !plan.APIProductsAllowed() {
 		return api.ProductOnboardingPreview{}, ErrProductAccess
 	}
 	if _, err = onboardingPGAuthApp(ctx, tx, account, req); err != nil {
