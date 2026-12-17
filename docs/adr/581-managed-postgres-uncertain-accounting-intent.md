@@ -56,3 +56,47 @@ legacy tombstones, ownership fences, bounded fleet scheduling, and shared restor
 roots. HTTP fixtures verify read-only Neon lookup, namespace/parent selection,
 and ambiguous or absent results. The migration test exercises populated upgrade,
 legacy-writer defaults, irreversible flags, guarded downgrade, and replay.
+
+## Amendment 2026-12-17: restores commit the obligation at the first mutation
+
+**Context.** On 2026-12-16 an environment clone's restore on production failed
+its point mapping on every pass. A Neon restore maps the point and looks up
+its target branch with read-only calls before it creates anything, but the
+worker had committed `accounting_required` at the start of each pass, and the
+clone row was inserted with the column's default `true`. The obligation never
+got an identity (nothing was ever created), so for more than three hours the
+account's usage snapshot was stale and every create, restore and resize was
+refused as `managed_postgres_usage_stale`. Deleting the clone did not help:
+uncertain deletion waits for an identity that cannot appear. A second fault
+hid the cause: the provider read its mapping deadline after cancelling it, so
+every mapping error, permanent ones included, was reported as a retryable
+"mapping before the fork timed out".
+
+**Decision.**
+
+1. A provider that implements `DeferredRestoreAccounting` (Neon) commits a
+   restore's obligation itself, under the worker's lease, immediately before
+   its first provider mutation (the branch create) and before adopting a
+   branch that already exists. The service passes it the commit as a hook
+   and does not commit first. Every other provider, and every provision,
+   still commits before the first provider call. The rule above, "the active
+   provisioning lease commits true before any provider mutation", is unchanged:
+   only the read-only calls before it no longer create an obligation.
+2. A pass that fails before that point owes nothing. Its reservation is not
+   in the usage snapshot, does not hold admission, and retires without a
+   provider call (the existing rule for reservations that never began
+   provider I/O).
+3. New environment clone and copy-target reservations record
+   `accounting_required = false` explicitly, like other new reservations.
+   Adopting a snapshot restore that may already exist upstream still records
+   `true`.
+4. The Neon point mapping classifies a timeout before cancelling its context,
+   so a permanent mapping error keeps its own cause.
+
+**Consequences.** A lost create reply still leaves an accountable obligation,
+because the commit precedes the POST. Rows that committed under the old rule
+keep their obligation; a stuck one still needs operator reconciliation.
+
+**Tests.** `TestRestoreMappingFailureKeepsItsCauseAndCommitsNoObligation`,
+`TestRestoreCommitsTheObligationBeforeTheCreate` (Neon) and
+`TestDeferredRestoreAccountingOwesNothingBeforeTheCreate` (service).

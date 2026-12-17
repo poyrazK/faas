@@ -1,7 +1,9 @@
 package apidserver_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 const analyticsSourcesBase = "/v1/projects/flags-events/environments/production/insights"
@@ -145,5 +148,38 @@ func TestRequestEventsFromTelemetry(t *testing.T) {
 	}
 	if got[3].Flags != nil {
 		t.Fatalf("unreadable evidence flags = %v; want none", got[3].Flags)
+	}
+}
+
+// ingestKeyLookupFault fails every ingest key read.
+type ingestKeyLookupFault struct {
+	MemStore *state.MemStore
+}
+
+func (f *ingestKeyLookupFault) AnalyticsIngestKeyByHash(context.Context, []byte) (state.AnalyticsIngestKey, error) {
+	return state.AnalyticsIngestKey{}, errors.New("database unavailable")
+}
+
+// A failed key read is a retryable 503, never 401: a 401 counts toward the
+// per-IP auth-failure limit on /v1/events, and the prod load run of
+// 2026-12-16 showed a few of them locking every valid key out for a minute.
+func TestAnalyticsIngestKeyLookupFailureIsRetryable(t *testing.T) {
+	e, _, customer := flagEventsRuntime(t, api.PlanPro)
+	(*e.S()).EnablePlatformFlagForAll(platformflags.ProductAnalytics)
+	key := createIngestKey(t, e, api.CreateAnalyticsIngestKeyRequest{Name: "backend", Kind: "server"})
+	batch := api.IngestEventsRequest{Events: []api.IngestEvent{{FlagEvent: api.FlagEvent{Name: "order_completed", CustomerID: customer, At: time.Now().UTC()}}}}
+	headers := map[string]string{"Authorization": "Bearer " + key.Key}
+
+	base := *e.Store()
+	*(*e.S()).Store() = statetest.NewMem(&ingestKeyLookupFault{MemStore: base})
+	for i := range 15 {
+		res := e.Do(t, http.MethodPost, "/v1/events", batch, headers)
+		if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") == "" {
+			t.Fatalf("attempt %d with the key read failing = %d %s %v; want 503 with Retry-After", i+1, res.Code, res.Body.String(), res.Header())
+		}
+	}
+	*(*e.S()).Store() = base
+	if res := e.Do(t, http.MethodPost, "/v1/events", batch, headers); res.Code != http.StatusOK {
+		t.Fatalf("after the store recovers = %d %s; want 200 (the failures must not count as auth failures)", res.Code, res.Body.String())
 	}
 }
