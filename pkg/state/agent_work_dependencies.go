@@ -106,10 +106,11 @@ func readClaimDependencies(ctx context.Context, tx pgx.Tx, in AgentQueueRequest,
 	if err = json.Unmarshal(submission.Routing, &owner); err != nil {
 		return out, err
 	}
-	if owner.AccountID != in.AccountID || owner.Queue != in.Queue || owner.Operation != AgentEnqueue {
+	if owner.AccountID != in.AccountID || owner.Operation != AgentEnqueue {
 		return out, ErrAgentWorkMissing
 	}
-	owner.payloads = in.payloads
+	// readWorkDependencies checks the binding ID on the child and parents.
+	owner.Queue, owner.payloads = in.Queue, in.payloads
 	owner.Operation, owner.MessageIDs, owner.After = AgentGetDependencyResults, []string{inv.ID}, in.After
 	result, err := readWorkDependencies(ctx, tx, owner, r)
 	if err != nil {

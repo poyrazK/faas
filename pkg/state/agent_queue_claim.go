@@ -21,8 +21,8 @@ func queueLeaseFingerprint(r sqlc.InvocationQueueLeaseReceipt) []byte {
 	return sum[:]
 }
 
-func agentQueuePayload(inv Invocation) (json.RawMessage, error) {
-	body, err := json.Marshal(json.RawMessage(inv.Payload))
+func agentQueuePayload(payload json.RawMessage) (json.RawMessage, error) {
+	body, err := json.Marshal(payload)
 	if err != nil || len(body) > api.AgentQueuePayloadBytes {
 		return nil, ErrAgentQueuePayload
 	}
@@ -47,7 +47,7 @@ func claimAgentMessage(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, in
 		return out, nil, nil
 	}
 	inv := leases[0].Invocation
-	payload, err := agentQueuePayload(inv)
+	payload, err := agentQueuePayload(inv.Payload)
 	// The hosted lease skips oversized payloads. Keep the check so a
 	// payload that changed shape can never reach an inbox.
 	if err != nil {
@@ -126,7 +126,7 @@ func replayAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 		if err != nil {
 			return AgentQueueResult{}, err
 		}
-		out.Payload, err = agentQueuePayload(inv)
+		out.Payload, err = agentQueuePayload(inv.Payload)
 		return out, err
 	}
 	return out, nil
@@ -165,6 +165,7 @@ func (s *PgStore) settleAgentMessage(ctx context.Context, tx pgx.Tx, in AgentQue
 	if err != nil {
 		return out, err
 	}
+	out.Queue = in.Queue
 	out.ExpiresAt = nil
 	out.InputArtifactIDs = nil
 	var applied bool

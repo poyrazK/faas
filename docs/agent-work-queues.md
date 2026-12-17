@@ -456,6 +456,10 @@ consumes a worker-pool attempt.
   A background worker checks periodically, so wake-ups can take a few
   seconds. No model polling is needed. A claim handles one job. Make a new
   claim to get the next one.
+- After a queue rename, use the new name to settle existing claims and
+  read results. The binding ID stays the same. If the old name disappears
+  or points to another binding, parked claims and result waits receive
+  an unavailable response. Start a new call with the new name.
 - Visibility defaults to 30 seconds. Only the claiming thread can extend,
   complete or retry its live claim. If the worker stops, native queue
   recovery can redeliver the job under a new claim ID. Delivery is at least
@@ -472,6 +476,7 @@ consumes a worker-pool attempt.
   complete or retry an existing claim at the limit.
 - Use JSONB-compatible payloads up to 1,024 bytes of compact escaped JSON.
   Keep credentials out of payloads, results and retry reasons. If a native producer
-  sends a larger message, a native worker must handle it. The agent claim
-  rolls back without consuming an attempt. For large files, enqueue a
+  sends a larger message, a native worker must handle it. Hosted claims and
+  worker pools skip these messages without consuming attempts and continue
+  looking for eligible work in queue order. For large files, enqueue a
   reference the worker can already access.

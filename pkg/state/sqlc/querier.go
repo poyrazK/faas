@@ -8069,9 +8069,10 @@ type Querier interface {
 	QueueLeaseBindingForQueue(ctx context.Context, db DBTX, arg QueueLeaseBindingForQueueParams) (pgtype.UUID, error)
 	// The binding's own messages and legacy messages under its name, each read in
 	// due order from its own index (invocations_queue_lease_binding_idx and
-	// _name_idx), so a lease reads about candidate_limit rows whatever the
-	// backlog, its own or another app's (ADR-20261022105723 amendment
-	// 2026-10-24). The due bound uses statement_timestamp(): it is stable, so it
+	// _name_idx). Hosted claims advance both scans past the last candidate
+	// examined when the exact wire size rules out an entire page. Only hosted
+	// callers need the payload for that check. The due bound uses
+	// statement_timestamp(): it is stable, so it
 	// bounds the index range, where volatile clock_timestamp() left only a filter
 	// and the planner walked the global due index instead.
 	QueueLeaseCandidates(ctx context.Context, db DBTX, arg QueueLeaseCandidatesParams) ([]QueueLeaseCandidatesRow, error)
