@@ -44,18 +44,24 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import browser_site  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 TASKS = HERE / "tasks.json"
 AGENTS = ("claude", "codex", "gemini", "cursor")
 AGENT_BINARIES = {"claude": "claude", "codex": "codex", "gemini": "gemini", "cursor": "cursor-agent"}
-TOOLSETS = ("core", "release", "diagnose", "all", "none")
+TOOLSETS = ("core", "release", "diagnose", "sandbox", "all", "none")
 SETUP_KINDS = ("deploy", "replace")
 CHECK_KINDS = ("http", "serving", "file_contains", "answer", "apps_created", "apps_serving", "app_http", "no_traps", "owner_response",
                "vote_counted", "app_field", "cli_output", "notes_db")
 # Projects the harness writes itself for the database tasks, after Scope's
 # database benchmark (tryscope.com, 2026-12-03): an empty directory, or one
 # holding notes.sql with NOTES_ROWS rows. Each run gets its own value.
-FIXTURES = ("notes-empty", "notes-sql")
+FIXTURES = ("notes-empty", "notes-sql", "browser-site")
+# The browser tasks' site (browser_site.py): the harness deploys it as a
+# public app for the run; its prompt names it with {site_url}.
+BROWSER_FIXTURE = "browser-site"
 NOTES_ROWS = 1000
 PRIVATE_PREVIEW_FIXTURE = "private-fastapi-preview"
 PREVIEW_FIX_CHECKS = ("preview_checkout", "preview_reproduction", "preview_local_fix", "preview_comparison")
@@ -111,6 +117,8 @@ def load_tasks(path: Path = TASKS) -> list[dict]:
         elif fixture is not None:
             if repo is not None or task.get("template") or task.get("setup") or fixture not in FIXTURES:
                 raise EvalError(f"{tid}: fixture must be one of {FIXTURES} and excludes repo, template and setup")
+            if fixture == BROWSER_FIXTURE and "{site_url}" not in task.get("prompt", ""):
+                raise EvalError(f"{tid}: a browser-site prompt must name the site with {{site_url}}")
             if fixture == "notes-empty" and "{value}" not in task.get("prompt", ""):
                 raise EvalError(f"{tid}: a notes-empty prompt must name the row's value with {{value}}")
         elif repo is not None:
@@ -180,6 +188,10 @@ def task_prompt(task: dict, slug: str, toolset: str) -> str:
     if task.get("repo"):
         # The person's own words; nothing about Gregale is added.
         return task["prompt"].format(repo_url=task["repo"]["url"])
+    if task.get("fixture") == BROWSER_FIXTURE:
+        # run_one has filled in the site and the run's values.
+        return task["prompt"] + " The gregale CLI is installed and logged in" + (
+            " and the Gregale MCP server is connected." if toolset != "none" else ".")
     if task.get("fixture"):
         # Scope's wording; run_one has filled in the run's {value}.
         return task["prompt"]
@@ -1076,6 +1088,39 @@ def write_fixture(kind: str, project: Path) -> dict:
     return {"value": value, "rows": NOTES_ROWS, "digest": digest}
 
 
+def browser_fixture(task: dict, values: dict, site_url: str) -> dict:
+    """The task for one browser-site run: the site and the run's values in its
+    prompt, and in its answer patterns (escaped: a price holds '$' and '.')."""
+    fields = {**values, "site_url": site_url}
+    prompt = task["prompt"]
+    for key, value in fields.items():
+        prompt = prompt.replace("{" + key + "}", value)
+    checks = []
+    for check in task["checks"]:
+        if check["kind"] == "answer":
+            pattern = check["pattern"]
+            for key, value in fields.items():
+                pattern = pattern.replace("{" + key + "}", re.escape(value))
+            check = {**check, "pattern": pattern}
+        checks.append(check)
+    return {**task, "prompt": prompt, "checks": checks}
+
+
+def deploy_browser_site(gregale: "Gregale", site: Path, slug: str, seed: str) -> str:
+    """Deploy the run's site as a public app; returns its URL."""
+    init = gregale.cli("init", "--template", "hello-node", "--path", str(site), "--name", slug)
+    if init.returncode != 0:
+        raise EvalError(f"browser site init failed: {init.stderr[-300:]}")
+    (site / "handler.js").write_text(browser_site.handler(seed))
+    result = gregale.cli("deploy", "--path", str(site), "--name", slug, "--app", "--yes", "--no-require-authn", cwd=site, timeout=1200)
+    if result.returncode != 0:
+        raise EvalError(f"browser site deploy exit {result.returncode}: {result.stderr[-300:]}")
+    url = _app_url(gregale.get(f"/v1/apps/{slug}"))
+    if not url:
+        raise EvalError(f"browser site {slug} has no public URL")
+    return url.rstrip("/")
+
+
 def with_fixture(task: dict, expect: dict) -> dict:
     """The task for one run: its value in the prompt, its expectation in the
     notes_db checks."""
@@ -1514,7 +1559,8 @@ def needs_follow_up(task: dict, metrics: dict, record: dict, slug: str | None, p
 
 
 def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> dict:
-    slug = None if task.get("repo") or task.get("fixture") else app_slug(task["id"])
+    browser = task.get("fixture") == BROWSER_FIXTURE
+    slug = None if task.get("repo") or (task.get("fixture") and not browser) else app_slug(task["id"])
     run_dir = Path(tempfile.mkdtemp(prefix=f"agent-eval-{task['id']}-"))
     project = run_dir / "project"
     record = {"task": task["id"], "agent": agent, "toolset": toolset, "app": slug, "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -1537,6 +1583,14 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         cleanup_allowed = True
         if task.get("repo"):
             checkout(task["repo"]["url"], task["repo"]["commit"], project)
+        elif browser:
+            # The agent starts in an empty directory; the site is the run's
+            # app (slug), so cleanup deletes it.
+            project.mkdir(parents=True)
+            values = browser_site.run_values()
+            site_url = deploy_browser_site(gregale, run_dir / "site", slug, values["seed"])
+            task = browser_fixture(task, values, site_url)
+            record.update(site_url=site_url, value=values["code"] if "{code}" in json.dumps(task["checks"]) else values["price"])
         elif task.get("fixture"):
             task = with_fixture(task, write_fixture(task["fixture"], project))
             record["value"] = next(c["value"] for c in task["checks"] if c["kind"] == "notes_db")
@@ -1599,7 +1653,7 @@ def run_one(task: dict, agent: str, toolset: str, gregale: Gregale, options) -> 
         record["checks"] = run_checks(task, slug, project, metrics["answer"], gregale, created=created, since=record["started_at"],
                                       expected_app_id=record.get("initial_app_id"))
         record["success"] = all(check["ok"] for check in record["checks"])
-        if task.get("fixture"):
+        if task.get("fixture") and not browser:
             # Scope's success also needs a working connection string in the
             # answer. The CLI prints none (notes_db_check); an agent reaches
             # one only through a bound app's environment, so it is a fact here.
