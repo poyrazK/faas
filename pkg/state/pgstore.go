@@ -8846,12 +8846,8 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
-	rate, err := deliveryRateForCreate(ctx, created.ID)
-	if err != nil {
-		return Deployment{}, 0, err
-	}
-	if rate.deploymentID != "" {
-		if err := checkDeliveryRate(reserveAccountDeployRateTx(ctx, tx, rate.accountID, rate.limit, 1, rate.now)); err != nil {
+	if claim, ok := ctx.Value(deliveryClaimKey{}).(DeliveryClaim); ok {
+		if err := consumeDeliveryTx(ctx, tx, created.ID, claim); err != nil {
 			return Deployment{}, 0, err
 		}
 	}
@@ -14853,7 +14849,7 @@ func (s *PgStore) BuildByID(ctx context.Context, id string) (Build, error) {
 		`select id, deployment_id, kind, source_bytes, status, coalesce(failure_class,''), coalesce(log_path,''),
 		        started_at, finished_at, enqueued_at,
 		        cancelled_at, cancelled_by_deployment_cascade,
-		        coalesce(cache_status,''), coalesce(cache_key_sha256,''), preemptions
+		        coalesce(cache_status,''), coalesce(cache_key_sha256,''), preemptions, was_requeued
 		 from builds where id = $1`, id)
 	return scanBuildRow(row, true)
 }
@@ -15443,7 +15439,7 @@ func (s *PgStore) RecordRecentBuildClaim(ctx context.Context, accountID, buildID
 func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL
+		   set status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and status = 'running'`,
 		id)
 	if err != nil {
@@ -15461,7 +15457,7 @@ func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 func (s *PgStore) RequeueBuildIfClaim(ctx context.Context, claim Build) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL
+		   set status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and deployment_id = $2 and status = 'running' and started_at = $3`,
 		claim.ID, claim.DeploymentID, claim.StartedAt)
 	if err != nil {
@@ -28572,7 +28568,7 @@ func scanBuild(row pgx.Row) (Build, error) {
 	return scanBuildRow(row, false)
 }
 
-func scanBuildRow(row pgx.Row, withPreemptions bool) (Build, error) {
+func scanBuildRow(row pgx.Row, withAttemptHistory bool) (Build, error) {
 	b := Build{}
 	var kind, statusStr, fc, cacheStatus, cacheKeySHA256 string
 	// pgtype.Timestamptz is the canonical nullable timestamptz
@@ -28592,8 +28588,8 @@ func scanBuildRow(row pgx.Row, withPreemptions bool) (Build, error) {
 	// flag.
 	var startedAt, finishedAt, cancelledAt pgtype.Timestamptz
 	dest := []any{&b.ID, &b.DeploymentID, &kind, &b.SourceBytes, &statusStr, &fc, &b.LogPath, &startedAt, &finishedAt, &b.EnqueuedAt, &cancelledAt, &b.CancelledByDeploymentCascade, &cacheStatus, &cacheKeySHA256}
-	if withPreemptions {
-		dest = append(dest, &b.Preemptions)
+	if withAttemptHistory {
+		dest = append(dest, &b.Preemptions, &b.WasRequeued)
 	}
 	if err := row.Scan(dest...); err != nil {
 		return Build{}, mapErr(err)

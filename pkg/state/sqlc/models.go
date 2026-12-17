@@ -3412,6 +3412,7 @@ type Build struct {
 	CoalescedWith                pgtype.UUID
 	BuilderNodeName              pgtype.Text
 	Preemptions                  int32
+	WasRequeued                  bool
 }
 
 type BuildExportPublication struct {

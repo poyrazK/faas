@@ -217,3 +217,19 @@ func TestSourceDeployMetadataFailureDoesNotCharge(t *testing.T) {
 		t.Fatalf("metadata failure charged quota: %+v, %v, %v", rate, err, headers)
 	}
 }
+
+func TestProjectRefusalsBeforeRateReservation(t *testing.T) {
+	dependent := func(id, dependency string) state.App {
+		return state.App{ID: id, WorkloadName: id, Manifest: state.AppManifest{
+			ProjectDependencyConditions: map[string]string{dependency: api.ComposeDependencyHealthy},
+		}}
+	}
+	apps := []state.App{dependent("web", "api"), dependent("api", "db"), {ID: "db", WorkloadName: "DB"}, dependent("worker", "external")}
+	refused := map[string]string{"db": "missing secret"}
+	selected := map[string]bool{"api": true, "web": true, "db": true, "worker": true}
+	propagateProjectRefusals(apps, selected, refused)
+	if len(apps)-len(refused) != 1 || refused["db"] != "missing secret" || refused["worker"] != "" ||
+		!strings.Contains(refused["api"], "db") || !strings.Contains(refused["web"], "api") {
+		t.Fatalf("only worker should consume quota, refusals = %v", refused)
+	}
+}

@@ -73,3 +73,13 @@ func TestProjectPreemptedBuild(t *testing.T) {
 		t.Fatalf("expected only the last execution, got %+v", got)
 	}
 }
+
+func TestInterruptedWorkerDoesNotInflateQueue(t *testing.T) {
+	base := time.Unix(1700000000, 0).UTC()
+	d := state.Deployment{ID: "d", BuildID: "b"}
+	b := state.Build{ID: "b", DeploymentID: "d", WasRequeued: true, EnqueuedAt: base,
+		StartedAt: base.Add(time.Minute), FinishedAt: base.Add(61 * time.Second)}
+	if got := Project(d, b); got == nil || got.BuildQueueMS != nil || got.BuildExecutionMS == nil || *got.BuildExecutionMS != 1000 {
+		t.Fatalf("reclaimed build timing = %+v", got)
+	}
+}

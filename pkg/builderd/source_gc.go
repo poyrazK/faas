@@ -56,8 +56,12 @@ func SourceGCSweepOnce(ctx context.Context, backend storage.StorageBackend, stor
 	var deleteErrs []error
 	deleted := 0
 	for _, key := range candidates {
-		if err := backend.Delete(ctx, key); err != nil {
+		removed, err := state.DeleteSourceArchive(ctx, store, key, now, maxAge, func() error { return backend.Delete(ctx, key) })
+		if err != nil {
 			deleteErrs = append(deleteErrs, fmt.Errorf("%s: %w", key, err))
+			continue
+		}
+		if !removed {
 			continue
 		}
 		deleted++

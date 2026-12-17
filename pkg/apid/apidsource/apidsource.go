@@ -172,6 +172,7 @@ type EnqueueParams struct {
 	// one current preview policy snapshot before granting this batch.
 	OperationAdmissionEnabled bool
 	DeliveryID                string
+	DeliveryRate              *state.DeliveryRate
 	// OperationID is a trusted APID workflow identity, persisted before enqueue.
 	// It is separate from authenticated GitHub delivery identities.
 	OperationID string
@@ -513,15 +514,8 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 			return prior, err
 		}
 	}
-	if p.ImageRef != "" && p.AdmitDelivery != nil {
-		var err error
-		ctx, err = p.AdmitDelivery(ctx, &p)
-		if err != nil {
-			return EnqueueResult{}, err
-		}
-	}
 	if p.ImageRef != "" {
-		return enqueueProjectImage(ctx, store, notif, p)
+		return enqueueDeliveryImage(ctx, store, notif, p)
 	}
 	if p.ImagePort < 0 || p.ImagePort > 65535 {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: port %d out of range", p.ImagePort)
@@ -573,7 +567,55 @@ func buildMinutesProblem(ctx context.Context, reader BuildMinutesStore, p Enqueu
 	return api.ErrPlanLimitBuildMinutes(limits, used)
 }
 
-func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, p EnqueueParams, sourceStorage storage.StorageBackend) (EnqueueResult, error) {
+// Resolve a race with the fast replay lookup before staging any settings
+// or overwriting the deterministic archive. Busy deliveries retry via githubd.
+func claimDelivery(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (state.DeliveryClaim, EnqueueResult, error) {
+	admissions, ok := store.(state.DeliveryAdmissionStore)
+	if !ok {
+		return state.DeliveryClaim{}, EnqueueResult{}, errors.New("apidsource.Enqueue: delivery admission unavailable")
+	}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	claim, err := admissions.BeginDelivery(ctx, id, buildID, p.DeliveryRate)
+	if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrDeliveryInProgress) {
+		if prior, readErr := resumeDelivery(ctx, store, notif, p); readErr != nil || prior.DeploymentID != "" {
+			return state.DeliveryClaim{}, prior, readErr
+		}
+	}
+	return claim, EnqueueResult{}, err
+}
+
+func releaseDelivery(ctx context.Context, store Store, p EnqueueParams, claim state.DeliveryClaim) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := store.(state.DeliveryAdmissionStore).ReleaseDelivery(cleanup, claim); err != nil && p.Log != nil {
+		p.Log.Warn("could not release delivery reservation", "app_id", p.AppID, "err", err)
+	}
+}
+
+func enqueueDeliveryImage(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (result EnqueueResult, retErr error) {
+	if p.DeliveryID != "" {
+		claim, prior, err := claimDelivery(ctx, store, notif, p)
+		if err != nil || prior.DeploymentID != "" {
+			return prior, err
+		}
+		defer func() {
+			if retErr != nil {
+				releaseDelivery(ctx, store, p, claim)
+			}
+		}()
+		ctx = claim.Context(ctx)
+	}
+	if p.AdmitDelivery != nil {
+		admitted, err := p.AdmitDelivery(ctx, &p)
+		if err != nil {
+			return EnqueueResult{}, err
+		}
+		ctx = admitted
+	}
+	return enqueueProjectImage(ctx, store, notif, p)
+}
+
+func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, p EnqueueParams, sourceStorage storage.StorageBackend) (result EnqueueResult, retErr error) {
 	// Publish before creating any durable work. Polling workers can claim a
 	// queued row without receiving its notification.
 	id, err := uuid.NewV7()
@@ -749,6 +791,21 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				return EnqueueResult{SourceRejected: true}, problem
 			}
 		}
+		var claim state.DeliveryClaim
+		if p.DeliveryID != "" {
+			var prior EnqueueResult
+			claim, prior, err = claimDelivery(ctx, store, notif, p)
+			if err != nil || prior.DeploymentID != "" {
+				return prior, err
+			}
+			cleanupCtx := ctx
+			defer func() {
+				if retErr != nil {
+					releaseDelivery(cleanupCtx, store, p, claim)
+				}
+			}()
+			ctx = claim.Context(ctx)
+		}
 		if p.AdmitDelivery != nil {
 			ctx, err = p.AdmitDelivery(ctx, &p)
 			if err != nil {
@@ -756,7 +813,16 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 			}
 		}
 		buildRegistryScope = sourceBuildRegistryScope(p)
-		sourceErr = publishSourceWithDeadline(ctx, sourceStorage, buildID, p.SourcePath, p.OperationID != "")
+		publishCtx := ctx
+		if p.DeliveryID != "" {
+			var cancel context.CancelFunc
+			publishCtx, cancel = context.WithDeadline(reqbudget.WithoutBudget(context.WithoutCancel(ctx)), claim.PublishDeadline())
+			defer cancel()
+			if err := publishCtx.Err(); err != nil {
+				return EnqueueResult{}, err
+			}
+		}
+		sourceErr = publishSourceWithDeadline(publishCtx, sourceStorage, buildID, p.SourcePath, replayable)
 	}
 	if err := sourceErr; err != nil {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: source handoff: %w", err)

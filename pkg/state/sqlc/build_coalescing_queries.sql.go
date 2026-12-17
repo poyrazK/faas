@@ -13,7 +13,7 @@ import (
 
 const deferBuildBehind = `-- name: DeferBuildBehind :execrows
 UPDATE builds
-   SET status = 'queued', started_at = NULL, cache_status = NULL, cache_key_sha256 = NULL,
+   SET status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL,
        coalesced_with = $1::uuid
  WHERE id = $2::uuid
    AND deployment_id = $3::uuid

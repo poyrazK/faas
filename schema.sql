@@ -43615,6 +43615,7 @@ CREATE TABLE public.builds (
     coalesced_with uuid,
     builder_node_name text,
     preemptions integer DEFAULT 0 NOT NULL,
+    was_requeued boolean DEFAULT false NOT NULL,
     CONSTRAINT builds_cache_key_sha256_check CHECK (((cache_key_sha256 IS NULL) OR (cache_key_sha256 ~ '^[a-f0-9]{64}$'::text))),
     CONSTRAINT builds_cache_status_rebuild_check CHECK (((cache_status IS NULL) OR (cache_status = ANY (ARRAY['hit'::text, 'miss'::text, 'invalidated'::text, 'bypassed'::text])))),
     CONSTRAINT builds_failure_class_check CHECK (((failure_class IS NULL) OR (failure_class = ANY (ARRAY['oom'::text, 'timeout'::text, 'user_error'::text, 'infra'::text])))),
@@ -52685,6 +52686,20 @@ CREATE TABLE public.github_connection_verifications (
     installation_id bigint NOT NULL,
     verified_at timestamp with time zone NOT NULL,
     access jsonb NOT NULL
+);
+
+
+--
+-- Name: github_delivery_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.github_delivery_admissions (
+    deployment_id uuid NOT NULL,
+    build_id uuid NOT NULL,
+    token uuid,
+    account_id uuid,
+    window_start timestamp with time zone,
+    touched_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -84704,6 +84719,22 @@ ALTER TABLE ONLY public.github_ci_release_handoffs
 
 ALTER TABLE ONLY public.github_connection_verifications
     ADD CONSTRAINT github_connection_verifications_pkey PRIMARY KEY (account_id, installation_id);
+
+
+--
+-- Name: github_delivery_admissions github_delivery_admissions_build_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_delivery_admissions
+    ADD CONSTRAINT github_delivery_admissions_build_id_key UNIQUE (build_id);
+
+
+--
+-- Name: github_delivery_admissions github_delivery_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.github_delivery_admissions
+    ADD CONSTRAINT github_delivery_admissions_pkey PRIMARY KEY (deployment_id);
 
 
 --

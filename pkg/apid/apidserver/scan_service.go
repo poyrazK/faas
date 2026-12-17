@@ -1080,6 +1080,7 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	// The whole selection deploys or none of it: a budget that runs out
 	// part-way left the project on mixed releases.
 	admissions, refused := s.projectBuildSecretAdmissions(ctx, r, touched, environment, scanDir, cronPlans)
+	propagateProjectRefusals(touched, selected, refused)
 	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched)-len(refused), timeNow().UTC())
 	// service:<name> build contexts wait for the build of the service whose
 	// image they read (ADR-20261209221722).
@@ -1546,6 +1547,32 @@ func composeDockerBuildContext(scanDir string, workload reposcan.Workload, app s
 	}
 	info, err := fs.Stat(os.DirFS(scanDir), path.Join(root, dockerfile))
 	return err == nil && info.Mode().IsRegular()
+}
+
+// Exclude known failures from the batch charge. Keep the later admission
+// check too, since staging can still fail after the reservation.
+func propagateProjectRefusals(apps []state.App, selected map[string]bool, refused map[string]string) {
+	if len(refused) == 0 {
+		return
+	}
+	eligible := make(map[string]bool, len(apps))
+	for _, app := range apps {
+		eligible[strings.ToLower(app.WorkloadName)] = refused[app.ID] == ""
+	}
+	// Usually dependency order resolves the whole chain in one pass.
+	for changed := true; changed; {
+		changed = false
+		for _, app := range apps {
+			if refused[app.ID] != "" {
+				continue
+			}
+			if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, eligible); blocker != "" {
+				refused[app.ID] = blocker
+				eligible[strings.ToLower(app.WorkloadName)] = false
+				changed = true
+			}
+		}
+	}
 }
 
 // A batch reserves capacity before the first service is staged. Exclude

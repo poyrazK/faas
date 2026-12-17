@@ -65,7 +65,7 @@ func testInterruptedBuildRequeue(t *testing.T, ctx context.Context, store interr
 		t.Fatal(err)
 	}
 	queued, err := store.BuildByID(ctx, build.ID)
-	if err != nil || queued.Status != state.BuildQueued || !queued.StartedAt.IsZero() || !queued.EnqueuedAt.Equal(claim.EnqueuedAt) {
+	if err != nil || queued.Status != state.BuildQueued || !queued.WasRequeued || !queued.StartedAt.IsZero() || !queued.EnqueuedAt.Equal(claim.EnqueuedAt) {
 		t.Fatalf("want original build queued at its original position: %+v, %v", queued, err)
 	}
 	if err := store.RequeueInterruptedBuild(ctx, claim, notice); !errors.Is(err, state.ErrNotFound) {

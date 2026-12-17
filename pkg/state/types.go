@@ -3613,6 +3613,8 @@ type Build struct {
 	FinishedAt   time.Time
 	// Preemptions is populated by BuildByID alongside the timing fields.
 	Preemptions int
+	// WasRequeued means StartedAt refers to a later attempt. Populated by BuildByID.
+	WasRequeued bool
 	EnqueuedAt  time.Time // set at CreateBuild; builderd measures queue wait against it (ADR-030)
 	// CancelledAt is the wall-clock at which the build row
 	// transitioned to BuildCancelled. Set by MarkBuildCancelled

@@ -647,6 +647,7 @@ type MemStore struct {
 	orgResourcePolicies       map[string]Account
 	freeQuotaSuspended        map[string]bool
 	accountDeployRates        map[string]accountDeployRateRow
+	deliveryClaims            map[string]DeliveryClaim
 	keys                      map[string]APIKey
 	agentClients              map[string]AgentClient // ADR-20261030133644
 	keyDisplayPrefixes        map[string]string
@@ -9688,14 +9689,14 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 			}
 		}
 	}
-	rate, err := deliveryRateForCreate(ctx, d.ID)
-	if err != nil {
-		return Deployment{}, 0, err
-	}
-	if rate.deploymentID != "" {
-		if err := checkDeliveryRate(m.reserveAccountDeployRateLocked(rate.accountID, rate.limit, 1, rate.now)); err != nil {
-			return Deployment{}, 0, err
+	if claim, ok := ctx.Value(deliveryClaimKey{}).(DeliveryClaim); ok {
+		if claim.deploymentID != d.ID {
+			return Deployment{}, 0, ErrInvalidArgument
 		}
+		if claim.token == "" || m.deliveryClaims[d.ID].token != claim.token {
+			return Deployment{}, 0, ErrDeliveryInProgress
+		}
+		delete(m.deliveryClaims, d.ID)
 	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {

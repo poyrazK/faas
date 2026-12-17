@@ -22,9 +22,9 @@ func Project(d state.Deployment, b state.Build) *api.DeploymentTimings {
 	var t api.DeploymentTimings
 	ownBuild := d.BuildID != "" && b.ID == d.BuildID && d.ID != "" && b.DeploymentID == d.ID
 	if ownBuild {
-		// Giving a borrowed slot back preserves the original enqueue time
-		// but replaces the worker start. Prior execution is not queue time.
-		if b.Preemptions == 0 {
+		// A requeue keeps the original enqueue time but replaces the start.
+		// Preemptions also identify older rows from before was_requeued.
+		if !b.WasRequeued && b.Preemptions == 0 {
 			t.BuildQueueMS = elapsed(b.EnqueuedAt, b.StartedAt)
 		}
 		t.BuildExecutionMS = elapsed(b.StartedAt, b.FinishedAt)

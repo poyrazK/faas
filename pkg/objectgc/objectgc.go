@@ -160,7 +160,30 @@ func (w *Worker) decide(ctx context.Context, d state.StorageObjectDeletion, now 
 		}
 		return w.outcome(ctx, d, class, OutcomeDeleted, "")
 	}
-	if err := w.backend.Delete(ctx, d.StorageKey); err != nil && !storage.IsNotFound(err) {
+	remove := func() error {
+		err := w.backend.Delete(ctx, d.StorageKey)
+		if storage.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	if class == state.StorageObjectClassSource {
+		builds, ok := w.store.(interface {
+			BuildByID(context.Context, string) (state.Build, error)
+		})
+		if !ok {
+			return w.retry(ctx, d, class, now, "source reference check unavailable")
+		}
+		deleted, err := state.DeleteSourceArchive(ctx, builds, d.StorageKey, now, state.SourceOrphanGrace, remove)
+		if err != nil {
+			return w.retry(ctx, d, class, now, fmt.Sprintf("delete source: %v", err))
+		}
+		if !deleted {
+			return w.retry(ctx, d, class, now, "source in use")
+		}
+		return w.outcome(ctx, d, class, OutcomeDeleted, "")
+	}
+	if err := remove(); err != nil {
 		return w.retry(ctx, d, class, now, fmt.Sprintf("delete: %v", err))
 	}
 	return w.outcome(ctx, d, class, OutcomeDeleted, "")

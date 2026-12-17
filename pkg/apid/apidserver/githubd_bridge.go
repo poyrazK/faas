@@ -672,36 +672,26 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 	// secrets have been checked. A redelivery resumes the accepted handoff
 	// without spending another slot or applying the settings twice.
 	admitted := false
+	// Reserve the owner's slot before settings or sibling addresses can
+	// change. Preview builds share a smaller portion of the same window.
+	limit, limitName := resource.Plan.DeploysPerHour(), "account deploy rate limit"
+	if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview {
+		limit, limitName = resource.Plan.PreviewDeploysPerHour(), "PR preview share of the account deploy rate limit"
+	}
+	owner := resource.ResourceOwnerID()
+	if params.DeliveryID != "" {
+		params.DeliveryRate = &state.DeliveryRate{AccountID: owner, Limit: limit, Now: timeNow().UTC()}
+	}
 	params.AdmitDelivery = func(ctx context.Context, submission *apidsource.EnqueueParams) (context.Context, error) {
-		// PR preview builds stop at their share of the window, so a busy pull
-		// request cannot spend the deploys production needs (ADR-20261028100000).
-		// The window belongs to the app's resource owner, as on the API path.
-		limit, limitName := resource.Plan.DeploysPerHour(), "account deploy rate limit"
-		if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview {
-			limit, limitName = resource.Plan.PreviewDeploysPerHour(), "PR preview share of the account deploy rate limit"
-		}
-		owner, now := resource.ResourceOwnerID(), timeNow().UTC()
-		var rate state.AccountDeployRateSnapshot
-		var err error
 		if submission.DeliveryID == "" {
-			rate, err = g.store.ConsumeAccountDeployRate(ctx, owner, limit, now)
-		} else {
-			// Refuse a full window before staging settings. Only the store's
-			// deployment transaction can consume the slot for this delivery.
-			reader, ok := g.store.(state.AccountDeployRateStore)
-			if !ok {
-				return nil, status.Error(codes.Unavailable, "EnqueueBuild: could not read deploy rate")
+			rate, err := g.store.ConsumeAccountDeployRate(ctx, owner, limit, timeNow().UTC())
+			if err != nil {
+				return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
 			}
-			rate, err = reader.ReadAccountDeployRate(ctx, owner, limit, now)
-			rate.Allowed = rate.Remaining > 0
-		}
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
-		}
-		if !rate.Allowed {
-			return nil, status.Errorf(codes.ResourceExhausted,
-				"EnqueueBuild: %s %d reached; resets at %s",
-				limitName, rate.Limit, rate.WindowResetsAt.UTC().Format(time.RFC3339))
+			if !rate.Allowed {
+				return nil, status.Errorf(codes.ResourceExhausted,
+					"EnqueueBuild: %s %d reached; resets at %s", limitName, rate.Limit, rate.WindowResetsAt.UTC().Format(time.RFC3339))
+			}
 		}
 		ctx, _, cronProblem := g.prepareDeliveryCrons(ctx, req, resource, app, manifest, kind, *submission)
 		if cronProblem != nil {
@@ -737,10 +727,6 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			if len(imported) > 0 {
 				g.log.Info("githubd bridge: imported sibling service addresses", notifyAppField, app.ID, "keys", imported)
 			}
-		}
-		if submission.DeliveryID != "" {
-			id, _ := apidsource.GitHubDeliveryIDs(submission.DeliveryID, submission.AppID)
-			ctx = state.ContextWithDeliveryRate(ctx, id, owner, limit, now)
 		}
 		admitted = true
 		return ctx, nil
@@ -1046,6 +1032,9 @@ func (g *githubdBridge) storeActivity(ctx context.Context, store githubdBridgeAc
 func (g *githubdBridge) asGRPC(op string, err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, state.ErrDeliveryInProgress) {
+		return status.Error(codes.Unavailable, "delivery admission in progress")
 	}
 	var rate *state.DeliveryRateLimitError
 	if errors.As(err, &rate) {

@@ -6,37 +6,216 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-type deliveryRateKey struct{}
-type deliveryRate struct {
-	deploymentID, accountID string
-	limit                   int
-	now                     time.Time
+// DeliveryRate specifies the owner's fixed window. A nil rate still requires
+// exclusive publication for an unmetered idempotent submission.
+type DeliveryRate struct {
+	AccountID string
+	Limit     int
+	Now       time.Time
 }
 
-// ContextWithDeliveryRate binds one charge to creation of the deterministic
-// delivery/app deployment. A failed upload never reaches it. A concurrent
-// duplicate loses the unique insert and cannot commit another charge.
-func ContextWithDeliveryRate(ctx context.Context, deploymentID, accountID string, limit int, now time.Time) context.Context {
-	return context.WithValue(ctx, deliveryRateKey{}, deliveryRate{deploymentID, accountID, limit, now})
+type DeliveryAdmissionStore interface {
+	BeginDelivery(context.Context, string, string, *DeliveryRate) (DeliveryClaim, error)
+	ReleaseDelivery(context.Context, DeliveryClaim) error
 }
 
-func deliveryRateForCreate(ctx context.Context, id string) (deliveryRate, error) {
-	r, ok := ctx.Value(deliveryRateKey{}).(deliveryRate)
-	if !ok {
-		return deliveryRate{}, nil
+// One token owns both the quota reservation and the deterministic source key.
+// Only committing the matching deployment can turn the reservation into usage.
+type DeliveryClaim struct {
+	deploymentID, buildID, token, accountID string
+	windowStart, touched                    time.Time
+}
+
+type deliveryClaimKey struct{}
+
+var ErrDeliveryInProgress = errors.New("delivery admission already in progress")
+
+// Leave ample room for settings and a full-size source upload. The uploader
+// has a shorter deadline than recovery, so a stale worker cannot publish.
+const deliveryLease = 10 * time.Minute
+
+func (c DeliveryClaim) Context(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deliveryClaimKey{}, c)
+}
+
+func (c DeliveryClaim) PublishDeadline() time.Time {
+	return c.touched.Add(deliveryLease - time.Minute)
+}
+
+func newDeliveryClaim(id, buildID string, rate *DeliveryRate) (DeliveryClaim, error) {
+	if id == "" || buildID == "" {
+		return DeliveryClaim{}, ErrInvalidArgument
 	}
-	if id == "" || id != r.deploymentID {
-		return deliveryRate{}, ErrInvalidArgument
+	c := DeliveryClaim{deploymentID: id, buildID: buildID, token: uuid.NewString(), touched: time.Now().UTC()}
+	if rate != nil {
+		if _, err := validateDeployRateInput(rate.AccountID, rate.Limit, rate.Now); err != nil {
+			return DeliveryClaim{}, err
+		}
+		c.accountID = rate.AccountID
 	}
-	var err error
-	r.now, err = validateDeployRateInput(r.accountID, r.limit, r.now)
-	return r, err
+	return c, nil
+}
+
+func (m *MemStore) BeginDelivery(ctx context.Context, id, buildID string, rate *DeliveryRate) (DeliveryClaim, error) {
+	c, err := newDeliveryClaim(id, buildID, rate)
+	if err != nil {
+		return DeliveryClaim{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.checkOrgAccessLocked(ctx); err != nil {
+		return DeliveryClaim{}, err
+	}
+	if _, exists := m.deployments[id]; exists {
+		return DeliveryClaim{}, ErrConflict
+	}
+	if m.deliveryClaims == nil {
+		m.deliveryClaims = make(map[string]DeliveryClaim)
+	}
+	old := m.deliveryClaims[id]
+	if old.token != "" && time.Since(old.touched) < deliveryLease {
+		return DeliveryClaim{}, ErrDeliveryInProgress
+	}
+	if old.token != "" {
+		m.releaseDeliveryLocked(old)
+	}
+	if rate != nil {
+		snapshot, err := m.reserveAccountDeployRateLocked(rate.AccountID, rate.Limit, 1, rate.Now.UTC())
+		if err := checkDeliveryRate(snapshot, err); err != nil {
+			return DeliveryClaim{}, err
+		}
+		c.windowStart = snapshot.WindowStart
+	}
+	m.deliveryClaims[id] = c
+	return c, nil
+}
+
+func (m *MemStore) ReleaseDelivery(_ context.Context, c DeliveryClaim) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.releaseDeliveryLocked(c)
+	return nil
+}
+
+func (m *MemStore) releaseDeliveryLocked(c DeliveryClaim) {
+	if c.token == "" || m.deliveryClaims[c.deploymentID].token != c.token {
+		return
+	}
+	if row := m.accountDeployRates[c.accountID]; row.Used > 0 && row.WindowStart.Equal(c.windowStart) {
+		row.Used--
+		m.accountDeployRates[c.accountID] = row
+	}
+	m.deliveryClaims[c.deploymentID] = DeliveryClaim{deploymentID: c.deploymentID, buildID: c.buildID, touched: time.Now().UTC()}
+}
+
+func (s *PgStore) BeginDelivery(ctx context.Context, id, buildID string, rate *DeliveryRate) (DeliveryClaim, error) {
+	c, err := newDeliveryClaim(id, buildID, rate)
+	if err != nil {
+		return DeliveryClaim{}, err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return DeliveryClaim{}, mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize contenders before checking the deployment. A prior writer may
+	// have committed and removed its token since the caller's replay lookup.
+	var busy, stale bool
+	err = tx.QueryRow(ctx, `INSERT INTO github_delivery_admissions AS a (deployment_id,build_id)
+		VALUES ($1,$2) ON CONFLICT (deployment_id) DO UPDATE SET build_id=a.build_id
+		WHERE a.build_id=excluded.build_id
+		RETURNING token IS NOT NULL AND touched_at > clock_timestamp() - $3::interval,
+		          account_id IS NOT NULL`, id, buildID, deliveryLease).Scan(&busy, &stale)
+	if err != nil {
+		return DeliveryClaim{}, mapErr(err)
+	}
+	if busy {
+		return DeliveryClaim{}, ErrDeliveryInProgress
+	}
+	var exists bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM deployments WHERE id=$1)`, id).Scan(&exists); err != nil {
+		return DeliveryClaim{}, mapErr(err)
+	}
+	if exists {
+		return DeliveryClaim{}, ErrConflict
+	}
+	if stale {
+		if err = refundDeliveryTx(ctx, tx, id); err != nil {
+			return DeliveryClaim{}, err
+		}
+	}
+	if rate != nil {
+		snapshot, err := reserveAccountDeployRateTx(ctx, tx, rate.AccountID, rate.Limit, 1, rate.Now.UTC())
+		if err := checkDeliveryRate(snapshot, err); err != nil {
+			return DeliveryClaim{}, err
+		}
+		c.windowStart = snapshot.WindowStart
+	}
+	if _, err = tx.Exec(ctx, `UPDATE github_delivery_admissions SET token=$2, account_id=$3,
+		window_start=$4,touched_at=clock_timestamp() WHERE deployment_id=$1`, id, c.token, nullString(c.accountID), nullTime(c.windowStart)); err != nil {
+		return DeliveryClaim{}, mapErr(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return DeliveryClaim{}, mapErr(err)
+	}
+	return c, nil
+}
+
+// Never credit a later window if the previous one rolled over during upload.
+func refundDeliveryTx(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `UPDATE account_deploy_rate_limits r SET deploys_used=r.deploys_used-1,updated_at=clock_timestamp()
+		FROM github_delivery_admissions a WHERE a.deployment_id=$1 AND a.account_id=r.account_id
+		AND a.window_start=r.deploys_window_start AND r.deploys_used>0`, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	return nil
+}
+
+func (s *PgStore) ReleaseDelivery(ctx context.Context, c DeliveryClaim) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// A lost commit response is safe: successful creation already consumed
+	// the token. Keep the orphan timestamp for the source retention sweep.
+	tag, err := tx.Exec(ctx, `UPDATE github_delivery_admissions SET token=NULL,touched_at=clock_timestamp()
+		WHERE deployment_id=$1 AND token=$2`, c.deploymentID, c.token)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
+	if err = refundDeliveryTx(ctx, tx, c.deploymentID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(ctx, `UPDATE github_delivery_admissions SET account_id=NULL,window_start=NULL WHERE deployment_id=$1`, c.deploymentID); err != nil {
+		return mapErr(err)
+	}
+	return mapErr(tx.Commit(ctx))
+}
+
+func consumeDeliveryTx(ctx context.Context, tx pgx.Tx, id string, c DeliveryClaim) error {
+	if c.deploymentID != id {
+		return ErrInvalidArgument
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM github_delivery_admissions WHERE deployment_id=$1 AND token=$2`, id, c.token)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrDeliveryInProgress
+	}
+	return nil
 }
 
 // DeliveryRateLimitError reports a refusal before any deployment is committed.
@@ -70,7 +249,7 @@ func (e *deliveryWriteError) Error() string { return e.cause.Error() }
 func (e *deliveryWriteError) Unwrap() error { return e.cause }
 
 func deliveryWriteFailure(ctx context.Context, err error, commitAttempted bool) error {
-	if err == nil || ctx.Value(deliveryRateKey{}) == nil {
+	if err == nil || ctx.Value(deliveryClaimKey{}) == nil {
 		return err
 	}
 	var failure *deliveryWriteError
@@ -95,4 +274,59 @@ func DeploymentCreateRejected(err error) bool {
 		errors.Is(err, ErrReleaseReviewChanged) || errors.Is(err, ErrInvalidArgument) ||
 		errors.Is(err, ErrNotFound) || errors.Is(err, pgx.ErrTxCommitRollback) ||
 		(errors.As(err, &pgErr) && (pgErr.Code == pgerrcode.SerializationFailure || pgErr.Code == pgerrcode.DeadlockDetected))
+}
+
+// A missing build is collectible only with positive evidence of an abandoned
+// handoff. Successful creation removes this receipt even if queueing fails.
+func (m *MemStore) collectDeliverySource(_ context.Context, buildID string, cutoff time.Time, remove func() error) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, c := range m.deliveryClaims {
+		if c.buildID != buildID {
+			continue
+		}
+		if _, exists := m.deployments[id]; exists || c.touched.After(cutoff) || c.token != "" && time.Since(c.touched) < deliveryLease {
+			return false, nil
+		}
+		if remove != nil {
+			if err := remove(); err != nil {
+				return false, err
+			}
+			delete(m.deliveryClaims, id)
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *PgStore) collectDeliverySource(ctx context.Context, buildID string, cutoff time.Time, remove func() error) (bool, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id string
+	err = tx.QueryRow(ctx, `SELECT deployment_id FROM github_delivery_admissions a
+		WHERE build_id=$1 AND touched_at <= $2 AND (token IS NULL OR touched_at <= clock_timestamp() - $3::interval)
+		AND NOT EXISTS (SELECT 1 FROM deployments d WHERE d.id=a.deployment_id)
+		FOR UPDATE`, buildID, cutoff, deliveryLease).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapErr(err)
+	}
+	if remove == nil {
+		return true, nil
+	}
+	if err = remove(); err != nil {
+		return false, err
+	}
+	if _, err = tx.Exec(ctx, `DELETE FROM github_delivery_admissions WHERE deployment_id=$1`, id); err != nil {
+		return false, mapErr(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return false, mapErr(err)
+	}
+	return true, nil
 }

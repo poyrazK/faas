@@ -45,6 +45,7 @@ func validateBuildCacheOutcome(status, keySHA256 string) error {
 // A queued build has no current decision. Clear it on claim as well, since
 // a worker from before this change may have requeued the same build ID.
 func (b *Build) requeue() {
+	b.WasRequeued = true
 	b.Status, b.StartedAt = BuildQueued, time.Time{}
 	b.CacheStatus, b.CacheKeySHA256 = "", ""
 }
