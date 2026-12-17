@@ -28,6 +28,7 @@ type fakeSandboxKeys struct {
 
 	mu     sync.Mutex
 	closed []closedByKey
+	modes  []api.SandboxRunningBillingMode
 }
 
 func (f *fakeSandboxKeys) CloseSandboxesCreatedByKey(_ context.Context, keyID, code, _ string) ([]agentstore.SandboxRef, error) {
@@ -43,6 +44,13 @@ func (f *fakeSandboxKeys) DeadKeysWithOpenSandboxes(context.Context, int) ([]str
 
 func (f *fakeSandboxKeys) ChargeSandboxBudgets(context.Context, int64, string, string) ([]agentstore.SandboxBudgetCharge, error) {
 	return f.charges, nil
+}
+
+func (f *fakeSandboxKeys) MeterSandboxRunningUse(_ context.Context, mode api.SandboxRunningBillingMode, _ int) (agentstore.SandboxRunningMetered, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.modes = append(f.modes, mode)
+	return agentstore.SandboxRunningMetered{}, nil
 }
 
 func (f *fakeSandboxKeys) closes() []closedByKey {
@@ -95,6 +103,11 @@ func TestSandboxKeyGuard(t *testing.T) {
 		if got := fake.closes(); !slices.Equal(got, want) {
 			t.Fatalf("closes = %+v, want %+v", got, want)
 		}
+		// Each pass meters running sessions too, off until an operator
+		// sets sandbox_running_billing_mode (ADR-20261214155209 am. 1).
+		if !slices.Equal(fake.modes, []api.SandboxRunningBillingMode{api.SandboxRunningBillingOff}) {
+			t.Fatalf("metered under %v, want [off]", fake.modes)
+		}
 	})
 
 	t.Run("refuses a new session at the budget", func(t *testing.T) {
@@ -114,4 +127,15 @@ func TestSandboxKeyGuard(t *testing.T) {
 			t.Fatalf("a non-agent key refused for budget: %+v", prob)
 		}
 	})
+}
+
+func TestSandboxRunningBillingModeSetting(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		ok    bool
+	}{{`"off"`, true}, {`"shadow"`, true}, {`"live"`, true}, {`"on"`, false}, {`true`, false}} {
+		if err := apidserver.ValidateSandboxRunningBillingModeForTest(json.RawMessage(tc.value)); (err == nil) != tc.ok {
+			t.Errorf("%s: err = %v, want ok %t", tc.value, err, tc.ok)
+		}
+	}
 }

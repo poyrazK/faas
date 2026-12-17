@@ -60,6 +60,8 @@ not affected: it reads the usage outbox, not request telemetry.
      creates again, so the gateway side reads low (prod, 7 days to 2026-12-15:
      36,041 received, 35,383 counted). Received below counted by more than
      about a minute of traffic per restart is loss.
+     [FaasRequestTelemetryUnaccounted](FaasRequestTelemetryUnaccounted.md)
+     alerts on this comparison.
    - Free plan rows count as received (outcome `not_retained`) although apid
      keeps none: compare against the counter, not against `request_telemetry`.
 

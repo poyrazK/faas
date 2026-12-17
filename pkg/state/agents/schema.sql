@@ -581,6 +581,49 @@ CREATE TABLE sandbox_extractions (
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+-- ADR-20261215080439 §1–§7 (migration 20261216191258100).
+CREATE TABLE sandbox_desktop_runs (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ idempotency_key text NOT NULL,
+ goal text NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ max_steps integer NOT NULL,
+ typed_credentials jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps integer NOT NULL DEFAULT 0,
+ state text NOT NULL DEFAULT 'queued',
+ claimed_at timestamptz,
+ help_reason text,
+ help_asked_at timestamptz,
+ answer text,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ calls integer NOT NULL DEFAULT 0,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ cache_read_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_desktop_run_steps (
+ run_id uuid NOT NULL,
+ n integer NOT NULL,
+ content jsonb NOT NULL,
+ results jsonb,
+ note text NOT NULL DEFAULT '',
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ acted_at timestamptz,
+ PRIMARY KEY (run_id, n)
+);
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -855,4 +898,30 @@ CREATE TABLE sandbox_cli_apps (
  app_id uuid NOT NULL,
  issuer_key_id uuid,
  issued_by_account_session boolean NOT NULL DEFAULT false
+);
+
+-- ADR-20261214155209 amendment 1: the running-time billing sweep.
+CREATE TABLE sandbox_session_billing (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ metered_mb_ms bigint NOT NULL DEFAULT 0,
+ shadow_mb_ms bigint NOT NULL DEFAULT 0,
+ billed_mb_ms bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_running_shadow_usage (
+ account_id uuid NOT NULL,
+ month date NOT NULL,
+ mb_seconds bigint NOT NULL DEFAULT 0,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, month)
+);
+CREATE TABLE usage_minutes (
+ account_id uuid NOT NULL,
+ instance_id uuid NOT NULL,
+ minute timestamptz NOT NULL,
+ mb_seconds bigint NOT NULL,
+ meter_kind text NOT NULL DEFAULT 'app',
+ sandbox_id uuid,
+ PRIMARY KEY (instance_id, minute)
 );

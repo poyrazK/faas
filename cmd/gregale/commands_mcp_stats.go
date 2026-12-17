@@ -42,6 +42,12 @@ func cmdMCPStats(args []string) int {
 		return jsonOut(writeJSON(resp))
 	}
 	renderMCPStats(osStdout, resp)
+	// The uptime line is best effort: an account without the status
+	// release, or a read that fails, leaves it out.
+	if status, err := c.GetMCPServerStatus(context.Background(), *slug, api.APIStatusDefaultDays); err == nil {
+		_, _ = fmt.Fprintln(osStdout)
+		renderMCPUptime(osStdout, status, false)
+	}
 	return 0
 }
 
