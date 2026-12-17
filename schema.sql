@@ -22463,7 +22463,8 @@ BEGIN
     IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
        AND current_setting('faas.database_switch_recovery_worker', true) IS DISTINCT FROM 'on'
        AND (EXISTS (SELECT FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
-            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0))
+            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0)
+            OR OLD.health_status = 'checking')
     THEN
         RETURN NULL;
     END IF;

@@ -155,13 +155,26 @@ func (w *Worker) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Run advances due switches every api.DatabaseSwitchCheckInterval until ctx
-// ends.
+// Run polls lifecycle steps and serving verification independently. A slow
+// database operation can hold its own lease without delaying other apps' probes.
 func (w *Worker) Run(ctx context.Context) {
+	checks := databaseSwitchChecks{active: make(chan struct{}, api.DatabaseSwitchBatch)}
+	var verificationLoop sync.WaitGroup
+	verificationLoop.Go(func() {
+		defer checks.workers.Wait()
+		pollSwitches(ctx, func() { w.startChecks(ctx, &checks) })
+	})
+	defer verificationLoop.Wait()
+	pollSwitches(ctx, func() {
+		w.advanceSteps(ctx, w.claim(ctx, api.DatabaseSwitchBatch, false))
+	})
+}
+
+func pollSwitches(ctx context.Context, tick func()) {
 	ticker := time.NewTicker(api.DatabaseSwitchCheckInterval)
 	defer ticker.Stop()
-	for {
-		w.Tick(ctx)
+	for ctx.Err() == nil {
+		tick()
 		select {
 		case <-ctx.Done():
 			return
@@ -170,32 +183,60 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// Tick claims the due switches and advances each one step.
+// Tick advances one batch from each queue and waits for them to finish.
 func (w *Worker) Tick(ctx context.Context) {
+	steps := w.claim(ctx, api.DatabaseSwitchBatch, false)
+	checks := databaseSwitchChecks{active: make(chan struct{}, api.DatabaseSwitchBatch)}
+	defer checks.workers.Wait()
+	w.startChecks(ctx, &checks)
+	w.advanceSteps(ctx, steps)
+}
+
+func (w *Worker) claim(ctx context.Context, limit int, verification bool) []state.DatabaseSwitch {
+	claim := w.Store.ClaimDueDatabaseSwitchSteps
+	if verification {
+		claim = w.Store.ClaimDueDatabaseSwitchChecks
+	}
 	now := w.now()
-	due, err := w.Store.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(api.DatabaseSwitchLease), api.DatabaseSwitchBatch)
+	due, err := claim(ctx, uuid.NewString(), now, now.Add(api.DatabaseSwitchLease), limit)
 	if err != nil {
 		if ctx.Err() == nil {
-			w.log().Warn("database switch: claim due switches", "err", err)
+			w.log().Warn("database switch: claim due work", "verification", verification, "err", err)
 			w.report(false, now)
 		}
-		return
+		return nil
 	}
-	w.report(true, now)
-	// Overlap independent gateway waits within the claimed batch. Serial
-	// probe timeouts could consume another app's entire health window.
-	// Keep database work sequential and join all checks before the next tick.
-	var checks sync.WaitGroup
-	defer checks.Wait()
+	if !verification {
+		w.report(true, now)
+	}
+	return due
+}
+
+func (w *Worker) advanceSteps(ctx context.Context, due []state.DatabaseSwitch) {
 	for _, sw := range due {
 		if ctx.Err() != nil {
 			return
 		}
-		if len(due) > 1 && (sw.HealthStatus == "checking" || sw.RecheckingHealth()) {
-			checks.Go(func() { w.Advance(ctx, sw) })
-			continue
-		}
 		w.Advance(ctx, sw)
+	}
+}
+
+type databaseSwitchChecks struct {
+	active  chan struct{}
+	workers sync.WaitGroup
+}
+
+func (w *Worker) startChecks(ctx context.Context, checks *databaseSwitchChecks) {
+	available := cap(checks.active) - len(checks.active)
+	if available == 0 {
+		return
+	}
+	for _, sw := range w.claim(ctx, available, true) {
+		checks.active <- struct{}{}
+		checks.workers.Go(func() {
+			defer func() { <-checks.active }()
+			w.Advance(ctx, sw)
+		})
 	}
 }
 
@@ -210,7 +251,7 @@ func (w *Worker) Advance(ctx context.Context, sw state.DatabaseSwitch) state.Dat
 	defer cancel()
 	stepParent = state.WithDatabaseSwitchLease(stepParent, sw)
 	var next state.DatabaseSwitch
-	if (sw.Phase == state.DatabaseSwitchResuming && sw.HealthStatus == "checking") || sw.RecheckingHealth() {
+	if sw.CheckingHealth() {
 		// The HTTP observer validates the app itself. No managed database
 		// calls remain, so their ownership retries must not extend the deadline.
 		next = w.checkHealth(stepParent, sw)

@@ -47,6 +47,7 @@ UPDATE release_database_switches sw
     SELECT id FROM release_database_switches
      WHERE (phase NOT IN ('completed', 'failed', 'cancelled') OR
             (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+       AND coalesce(sqlc.narg(verification_only)::boolean = (health_status = 'checking' OR phase = 'completed'), true)
        AND retry_at <= sqlc.arg(now)::timestamptz
        AND coalesce(CASE WHEN migration_operation_id IS NULL THEN lease_until ELSE migration_lease_until END
                     <= sqlc.arg(now)::timestamptz, true)

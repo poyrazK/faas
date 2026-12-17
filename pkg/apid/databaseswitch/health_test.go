@@ -128,6 +128,61 @@ func TestDatabaseSwitchHealthSharesBatchWithoutBlocking(t *testing.T) {
 	}
 }
 
+func TestDatabaseSwitchRunVerifiesWhileLifecycleStepIsBlocked(t *testing.T) {
+	h := checkingSwitch(t)
+	slow := newHarness(t).sw
+	slow.CreatedAt = h.sw.RetryAt.Add(-time.Second)
+	ctx := t.Context()
+	if _, err := h.store.CreateApp(ctx, state.App{ID: slow.AppID, AccountID: slow.AccountID, Slug: "slow"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.CreateDatabaseSwitch(ctx, slow); err != nil {
+		t.Fatal(err)
+	}
+	// The older lifecycle step is due first. Its provider work will only
+	// return on shutdown, so it must not hold up another app's probe.
+	h.clock = h.clock.Add(api.DatabaseSwitchCheckInterval)
+	databaseStarted := make(chan struct{})
+	probeStarted := make(chan struct{})
+	h.worker.Ownership = func(ctx context.Context, sw state.DatabaseSwitch) (context.Context, error) {
+		if sw.ID != slow.ID {
+			t.Errorf("verification entered the database lifecycle: %s", sw.ID)
+			return ctx, errors.New("unexpected lifecycle step")
+		}
+		close(databaseStarted)
+		<-ctx.Done()
+		return ctx, ctx.Err()
+	}
+	h.worker.CheckHealth = func(ctx context.Context, sw state.DatabaseSwitch) databaseswitch.HealthReport {
+		if sw.ID != h.sw.ID {
+			t.Errorf("unexpected switch in verification: %s", sw.ID)
+			return databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
+		}
+		select {
+		case <-databaseStarted:
+			close(probeStarted)
+			return databaseswitch.HealthReport{Result: databaseswitch.HealthPassed}
+		case <-ctx.Done():
+			return databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
+		}
+	}
+	runCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.worker.Run(runCtx)
+	}()
+	defer func() {
+		stop()
+		<-done
+	}()
+	select {
+	case <-probeStarted:
+	case <-runCtx.Done():
+		t.Fatal("another app's database step prevented the probe from starting")
+	}
+}
+
 func TestDatabaseSwitchHealthFailurePreservesActivation(t *testing.T) {
 	for _, tc := range []struct {
 		result databaseswitch.HealthResult

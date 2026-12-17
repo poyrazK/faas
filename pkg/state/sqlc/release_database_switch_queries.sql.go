@@ -22,11 +22,12 @@ UPDATE release_database_switches sw
     SELECT id FROM release_database_switches
      WHERE (phase NOT IN ('completed', 'failed', 'cancelled') OR
             (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+       AND coalesce($4::boolean = (health_status = 'checking' OR phase = 'completed'), true)
        AND retry_at <= $3::timestamptz
        AND coalesce(CASE WHEN migration_operation_id IS NULL THEN lease_until ELSE migration_lease_until END
                     <= $3::timestamptz, true)
      ORDER BY retry_at, id
-     LIMIT $4::integer
+     LIMIT $5::integer
      FOR UPDATE SKIP LOCKED
   ) due
  WHERE sw.id = due.id
@@ -34,10 +35,11 @@ RETURNING sw.id, sw.account_id, sw.app_id, sw.scope, sw.from_deployment_id, sw.t
 `
 
 type ClaimDueReleaseDatabaseSwitchesParams struct {
-	Token      string
-	LeaseUntil pgtype.Timestamptz
-	Now        pgtype.Timestamptz
-	MaxRows    int32
+	Token            string
+	LeaseUntil       pgtype.Timestamptz
+	Now              pgtype.Timestamptz
+	VerificationOnly pgtype.Bool
+	MaxRows          int32
 }
 
 // Leases due active switches. SKIP LOCKED keeps two apid workers from
@@ -47,6 +49,7 @@ func (q *Queries) ClaimDueReleaseDatabaseSwitches(ctx context.Context, db DBTX, 
 		arg.Token,
 		arg.LeaseUntil,
 		arg.Now,
+		arg.VerificationOnly,
 		arg.MaxRows,
 	)
 	if err != nil {

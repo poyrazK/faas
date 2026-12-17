@@ -69,10 +69,12 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 		CREATE TABLE release_database_switches (
 			id uuid PRIMARY KEY, app_id uuid, cutover_id uuid, phase text, fenced_at timestamptz,
 			target_deployment_id uuid, undone_deployment_ids uuid[], activated_at timestamptz,
-			release_switched_at timestamptz, lease_token text, lease_until timestamptz
+			release_switched_at timestamptz, lease_token text, lease_until timestamptz,
+			failure_code text NOT NULL DEFAULT ''
 		);
 		CREATE TABLE release_database_switch_recoveries (switch_id uuid, activated_at timestamptz);
 	`)
+	apply("20261217093213020_release_database_switch_health.sql")
 	apply("20261217093213030_release_database_switch_verification.sql")
 	apply("20261217093213160_guard_rollback_worker_compatibility.sql")
 	apply("20261217093213170_preserve_rollback_upgrade_handoffs.sql")
@@ -207,4 +209,22 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 		FROM deployments d WHERE d.id=sw.target_deployment_id;
 	`)
 	exec("UPDATE managed_postgres_cutovers SET state='activated'")
+
+	// A new worker can start verification for an old, unreserved switch.
+	exec(`UPDATE release_database_switches SET phase='resuming', activated_at=now(), health_status='checking',
+		lease_token=NULL, lease_until=NULL`)
+	oldClaim := "UPDATE release_database_switches SET lease_token='old-worker', lease_until=now()+interval '2 minutes'"
+	if tag := exec(oldClaim); tag.RowsAffected() != 0 {
+		t.Fatal("old worker leased an in-progress health check")
+	}
+	if tag := exec(`
+		SELECT set_config('faas.database_switch_recovery_worker','on',true);
+		UPDATE release_database_switches SET lease_token='verification-worker', lease_until=now()+interval '2 minutes'
+	`); tag.RowsAffected() != 1 {
+		t.Fatal("new worker could not lease the health check")
+	}
+	exec("UPDATE release_database_switches SET health_status='', lease_token=NULL, lease_until=NULL")
+	if tag := exec(oldClaim); tag.RowsAffected() != 1 {
+		t.Fatal("old worker could not lease ordinary resume work")
+	}
 }

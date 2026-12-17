@@ -216,6 +216,18 @@ func (s *PgStore) ListDatabaseSwitches(ctx context.Context, accountID, appID str
 }
 
 func (s *PgStore) ClaimDueDatabaseSwitches(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return s.claimDueDatabaseSwitches(ctx, token, now, until, limit, pgtype.Bool{})
+}
+
+func (s *PgStore) ClaimDueDatabaseSwitchSteps(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return s.claimDueDatabaseSwitches(ctx, token, now, until, limit, pgtype.Bool{Valid: true})
+}
+
+func (s *PgStore) ClaimDueDatabaseSwitchChecks(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return s.claimDueDatabaseSwitches(ctx, token, now, until, limit, pgtype.Bool{Bool: true, Valid: true})
+}
+
+func (s *PgStore) claimDueDatabaseSwitches(ctx context.Context, token string, now, until time.Time, limit int, verificationOnly pgtype.Bool) ([]DatabaseSwitch, error) {
 	if token == "" || !until.After(now) || limit <= 0 || limit > 1000 {
 		return nil, ErrInvalidArgument
 	}
@@ -228,7 +240,9 @@ func (s *PgStore) ClaimDueDatabaseSwitches(ctx context.Context, token string, no
 		return nil, mapErr(err)
 	}
 	rows, err := sqlc.New().ClaimDueReleaseDatabaseSwitches(ctx, tx, sqlc.ClaimDueReleaseDatabaseSwitchesParams{
-		Token: token, LeaseUntil: pgTimestamptzUTC(until), Now: pgTimestamptzUTC(now), MaxRows: int32(limit)}) //nolint:gosec // bounded above
+		Token: token, LeaseUntil: pgTimestamptzUTC(until), Now: pgTimestamptzUTC(now), MaxRows: int32(limit), //nolint:gosec // bounded above
+		VerificationOnly: verificationOnly,
+	})
 	if err != nil {
 		return nil, mapErr(err)
 	}

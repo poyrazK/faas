@@ -4,7 +4,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- Old workers can finish preparing an existing switch. Take over before
--- publication or compensation, where release ownership must be durable.
+-- publication, compensation or serving verification.
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION guard_reserved_database_switch_lease() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -12,7 +12,8 @@ BEGIN
     IF NEW.lease_token IS NOT NULL AND NEW.lease_token IS DISTINCT FROM OLD.lease_token
        AND current_setting('faas.database_switch_recovery_worker', true) IS DISTINCT FROM 'on'
        AND (EXISTS (SELECT FROM release_database_switch_recoveries WHERE switch_id = OLD.id)
-            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0))
+            OR (OLD.phase IN ('switching', 'aborting') AND cardinality(OLD.undone_deployment_ids) > 0)
+            OR OLD.health_status = 'checking')
     THEN
         RETURN NULL;
     END IF;

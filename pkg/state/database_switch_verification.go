@@ -20,6 +20,11 @@ func (sw DatabaseSwitch) RecheckingHealth() bool {
 	return sw.Phase == DatabaseSwitchCompleted && sw.HealthStatus == "failed" && sw.Verification != nil && sw.Verification.Current != nil && sw.Verification.Current.Status == "checking"
 }
 
+// CheckingHealth covers both automatic verification and an explicit recheck.
+func (sw DatabaseSwitch) CheckingHealth() bool {
+	return sw.Phase == DatabaseSwitchResuming && sw.HealthStatus == "checking" || sw.RecheckingHealth()
+}
+
 func (sw DatabaseSwitch) WorkPending() bool {
 	return !DatabaseSwitchTerminal(sw.Phase) || sw.RecheckingHealth()
 }

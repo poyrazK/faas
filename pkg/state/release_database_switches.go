@@ -115,6 +115,10 @@ type DatabaseSwitchStore interface {
 	// ClaimDueDatabaseSwitches leases up to limit active switches whose
 	// retry time has come and whose lease is free or expired.
 	ClaimDueDatabaseSwitches(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	// Lifecycle steps and HTTP verification have independent claim loops and
+	// share the same lease so each switch has only one worker at a time.
+	ClaimDueDatabaseSwitchSteps(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
+	ClaimDueDatabaseSwitchChecks(ctx context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error)
 	// SaveDatabaseSwitch writes a leased switch's progress and releases the
 	// lease. It returns ErrConflict when the lease was lost. A cancellation
 	// request recorded meanwhile is kept.
@@ -288,6 +292,18 @@ func (m *MemStore) ListDatabaseSwitches(_ context.Context, accountID, appID stri
 }
 
 func (m *MemStore) ClaimDueDatabaseSwitches(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, nil)
+}
+
+func (m *MemStore) ClaimDueDatabaseSwitchSteps(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, new(false))
+}
+
+func (m *MemStore) ClaimDueDatabaseSwitchChecks(_ context.Context, token string, now, until time.Time, limit int) ([]DatabaseSwitch, error) {
+	return m.claimDueDatabaseSwitches(token, now, until, limit, new(true))
+}
+
+func (m *MemStore) claimDueDatabaseSwitches(token string, now, until time.Time, limit int, verificationOnly *bool) ([]DatabaseSwitch, error) {
 	if token == "" || !until.After(now) || limit <= 0 {
 		return nil, ErrInvalidArgument
 	}
@@ -295,7 +311,8 @@ func (m *MemStore) ClaimDueDatabaseSwitches(_ context.Context, token string, now
 	defer m.mu.Unlock()
 	var due []DatabaseSwitch
 	for _, sw := range m.databaseSwitches {
-		if !sw.WorkPending() || sw.RetryAt.After(now) || (sw.LeaseUntil != nil && sw.LeaseUntil.After(now)) {
+		if !sw.WorkPending() || sw.RetryAt.After(now) || (sw.LeaseUntil != nil && sw.LeaseUntil.After(now)) ||
+			(verificationOnly != nil && sw.CheckingHealth() != *verificationOnly) {
 			continue
 		}
 		due = append(due, sw)

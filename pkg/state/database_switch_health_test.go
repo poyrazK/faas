@@ -1,13 +1,14 @@
 package state_test
 
 import (
+	"context"
 	"errors"
-	"github.com/onebox-faas/faas/pkg/api"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -24,15 +25,24 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		claim := func() state.DatabaseSwitch {
+		checks := switches.ClaimDueDatabaseSwitchChecks
+		steps := switches.ClaimDueDatabaseSwitchSteps
+		claim := func(queue func(context.Context, string, time.Time, time.Time, int) ([]state.DatabaseSwitch, error)) state.DatabaseSwitch {
 			t.Helper()
-			rows, err := switches.ClaimDueDatabaseSwitches(ctx, uuid.NewString(), now, now.Add(time.Minute), 1)
+			rows, err := queue(ctx, uuid.NewString(), now, now.Add(time.Minute), 1)
 			if err != nil || len(rows) != 1 || rows[0].ID != sw.ID {
 				t.Fatalf("claim: %+v %v", rows, err)
 			}
 			return rows[0]
 		}
-		claimed := claim()
+		expectEmpty := func(queue func(context.Context, string, time.Time, time.Time, int) ([]state.DatabaseSwitch, error)) {
+			t.Helper()
+			if rows, err := queue(ctx, uuid.NewString(), now, now.Add(time.Minute), 1); err != nil || len(rows) != 0 {
+				t.Fatalf("unexpected claim: %+v %v", rows, err)
+			}
+		}
+		expectEmpty(checks)
+		claimed := claim(steps)
 		claimed.Phase, claimed.HealthStatus = state.DatabaseSwitchResuming, "checking"
 		claimed.ReleaseSwitchedAt, claimed.ActivatedAt = &now, &now
 		claimed.CutoverID, claimed.TargetDatabaseID = sw.ID, uuid.NewString()
@@ -48,7 +58,9 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 			}
 		}
 		checkGuard()
-		next := claim()
+		expectEmpty(steps)
+		next := claim(checks)
+		expectEmpty(checks)
 		if next.HealthStatus != "checking" || !next.PhaseStartedAt.Equal(now) {
 			t.Fatalf("lost check: %+v", next)
 		}
@@ -74,7 +86,8 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		if _, err := verifier.QueueDatabaseSwitchVerification(ctx, got, now); !errors.Is(err, state.ErrConflict) {
 			t.Fatalf("stale queue: %v", err)
 		}
-		retry := claim()
+		expectEmpty(steps)
+		retry := claim(checks)
 		run := retry.Verification.Current
 		run.Rounds = 1
 		run.Probes = []api.DatabaseSwitchProbe{{Path: "/ready", HTTPStatus: 503, Status: "failed", CheckedAt: now}}
@@ -84,7 +97,7 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 		run.Probes[0].Path = "/edited"
-		retry = claim()
+		retry = claim(checks)
 		run = retry.Verification.Current
 		if run.Rounds != 1 || run.Probes[0].Path != "/ready" || run.LastFailure.HTTPStatus != 503 {
 			t.Fatalf("persisted evidence: %+v", run)
@@ -99,7 +112,7 @@ func TestDatabaseSwitchHealthRoundTrip(t *testing.T) {
 		if err != nil || !again.RecheckingHealth() || len(again.Verification.History) != 2 {
 			t.Fatalf("new recheck: %+v %v", again, err)
 		}
-		last := claim()
+		last := claim(checks)
 		last.Verification.Current.Status, last.Verification.Current.FinishedAt = "passed", &now
 		saved, err = switches.SaveDatabaseSwitch(ctx, last, now)
 		if err != nil || saved.WorkPending() || saved.HealthStatus != "failed" || saved.Verification.Current.Status != "passed" || !saved.FinishedAt.Equal(*got.FinishedAt) {
