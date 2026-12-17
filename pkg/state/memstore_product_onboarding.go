@@ -40,7 +40,7 @@ func (m *MemStore) previewProductOnboardingLocked(account, app string, req api.P
 	if err != nil {
 		return api.ProductOnboardingPreview{}, err
 	}
-	if a.Plan.ConsumerKeysPerAccount() == 0 {
+	if !a.Plan.APIProductsAllowed() {
 		return api.ProductOnboardingPreview{}, ErrProductAccess
 	}
 	if _, err := m.onboardingAuthAppLocked(account, req); err != nil {

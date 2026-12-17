@@ -157,6 +157,9 @@ type jobRegistryCredentialKey struct {
 }
 
 type MemStore struct {
+	// consumerQuotaMu serializes CreateAPIConsumerUnderQuota's count and
+	// insert.
+	consumerQuotaMu sync.Mutex
 	// customerEmailBindings are keyless email bindings (created lazily).
 	customerEmailBindings map[memCustomerEmailBindingKey]time.Time
 	previewReviewLinks    map[string]PreviewReviewLink
