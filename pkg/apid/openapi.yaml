@@ -153992,6 +153992,7 @@ components:
           additionalProperties: { type: string, minLength: 1 }
 
     AgentMCPOAuthBinding:
+      description: Immutable delegation of a guided OAuth connection and its allowed tools to one hosted agent inbox.
       type: object
       required: [endpoint_id, binding_sha256, tools]
       additionalProperties: false
