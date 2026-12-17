@@ -113,3 +113,20 @@ func writeProfileArchiveBytes(t *testing.T, entries map[string][]byte) string {
 	}
 	return path
 }
+
+func TestDiscoverFastAPIInTarball(t *testing.T) {
+	entries := map[string]string{
+		"fixture/README.md":            "Repository fixture",
+		"fixture/api/requirements.txt": "fastapi\nuvicorn\n",
+		"fixture/api/main.py":          "from fastapi import FastAPI\n\napp = FastAPI()\n",
+	}
+	root, profile, err := DiscoverFastAPIInTarball(writeProfileArchive(t, entries))
+	if err != nil || root != "api" || profile.StartCommand != "uvicorn main:app --host 0.0.0.0 --port $PORT" {
+		t.Fatalf("expected the nested FastAPI workload, got %q %+v %v", root, profile, err)
+	}
+	entries["fixture/worker/requirements.txt"] = entries["fixture/api/requirements.txt"]
+	entries["fixture/worker/main.py"] = entries["fixture/api/main.py"]
+	if root, _, err := DiscoverFastAPIInTarball(writeProfileArchive(t, entries)); err == nil {
+		t.Fatalf("selected %q from two FastAPI workloads", root)
+	}
+}

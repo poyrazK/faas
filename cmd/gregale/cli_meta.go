@@ -2459,6 +2459,7 @@ var cliCommands = []cliCommand{
 		Short: "Follow a GitHub commit to its exact production or preview deployment",
 		Flags: []cliFlag{
 			{Name: "preview", Bool: true, Short: "follow a GitHub pull request preview"},
+			{Name: "verify", Bool: true, Short: "verify the exact response on the canonical production URL"},
 			{Name: "repo", Value: "REPO", Short: "GitHub repository for --preview (defaults to origin)"},
 			{Name: "logs", Bool: true, Short: "follow exact preview build output"},
 			{Name: "build-id", Value: "ID", Short: "pinned build ID for --logs"},
@@ -2474,7 +2475,7 @@ var cliCommands = []cliCommand{
 			{Name: "no-wait", Bool: true, Short: "read one snapshot"},
 			{Name: "timeout", Value: "DURATION", Short: "maximum wait (default 10m)"},
 		},
-		Examples: []string{"gregale release follow", "gregale release follow --preview --logs", "gregale release follow --preview --repo owner/repo --commit SHA --no-wait"},
+		Examples: []string{"gregale release follow", "gregale release follow --verify", "gregale release follow --preview --logs", "gregale release follow --preview --repo owner/repo --commit SHA --no-wait"},
 	},
 	{
 		Name: "release-open", DocSlug: "release-open",
@@ -4130,8 +4131,23 @@ var cliCommands = []cliCommand{
 	{
 		Name:    "preview",
 		DocSlug: "preview",
-		Short:   "Manage preview environments for pull requests",
+		Short:   "Manage preview environments for GitHub repositories and pull requests",
 		Subcommands: []cliSub{
+			{Name: "first", Short: "Review and verify the first private preview of a GitHub repository or pull request", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first --check-path /ready https://github.com/acme/api", "gregale preview first --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first --resume OPERATION_ID --yes", "gregale preview first --resume OPERATION_ID", "gregale preview first --resume OPERATION_ID --enable-previews", "gregale preview first --resume OPERATION_ID --enable-repository-previews", "gregale preview first --resume OPERATION_ID --activate-production", "gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
+				{Name: "source-root", Short: "repository-relative FastAPI root", Value: "DIR"},
+				{Name: "check-path", Short: "application GET path to verify", Value: "PATH"},
+				{Name: "resume", Short: "operation ID from the review", Value: "OPERATION_ID"},
+				{Name: "yes", Short: "submit the reviewed preview, production stage, or activation", Bool: true},
+				{Name: "enable-previews", Short: "enable automatic private previews for this pull request", Bool: true},
+				{Name: "stage-production", Short: "review or resume the first zero-traffic production build from the verified repository preview", Bool: true},
+				{Name: "activate-production", Short: "review or resume public activation of the exact staged production build", Bool: true},
+				{Name: "activation-review", Short: "review token required when approving public activation", Value: "TOKEN"},
+				{Name: "track-production", Short: "review or follow production branch tracking after verified activation", Bool: true},
+				{Name: "tracking-review", Short: "review token required when approving production branch tracking", Value: "TOKEN"},
+				{Name: "follow-commit", Short: "full SHA of a production push to inspect", Value: "SHA"},
+				{Name: "follow-deployment", Short: "deployment ID to pin when following a production push", Value: "ID"},
+				{Name: "enable-repository-previews", Short: "enable private previews on future pull requests into the reviewed base branch", Bool: true},
+			}},
 			{Name: "create", Short: "Create and deploy a pull-request preview from a GitHub ref", Examples: []string{"gregale preview create --app my-api --repo acme/my-api --ref feature/cache --pr-number 42 --open", "gregale preview create --app my-api --repo acme/my-api --ref feature/cache --pr-number 42 --no-wait"}, Flags: []cliFlag{
 				{Name: "app", Short: "parent app slug (defaults to the linked app)", Value: "slug"},
 				{Name: "repo", Short: "GitHub repository OWNER/NAME", Req: true, Value: "OWNER/NAME"},
