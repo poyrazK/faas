@@ -296,10 +296,14 @@ type FlagExperimentBanditArm struct {
 // everyone else, with Benjamini–Hochberg adjusted p-values. Segments are
 // exploratory and never drive the recommendation.
 type FlagExperimentSegment struct {
-	Cohort   string                        `json:"cohort"`
-	Members  bool                          `json:"members"`
-	Control  FlagExperimentArm             `json:"control"`
-	Variants []FlagExperimentVariantResult `json:"variants"`
+	Cohort  string `json:"cohort"`
+	Members bool   `json:"members"`
+	// SegmentBasis is "current_plan" for a plan:NAME segment: customers
+	// are split by the plan they are on now, not at exposure
+	// (ADR-20261217171317 §4).
+	SegmentBasis string                        `json:"segment_basis,omitempty"`
+	Control      FlagExperimentArm             `json:"control"`
+	Variants     []FlagExperimentVariantResult `json:"variants"`
 }
 
 // FlagExperimentResults is GET .../experiments/{key}/results.

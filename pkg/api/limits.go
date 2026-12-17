@@ -23523,6 +23523,15 @@ const (
 	CustomerMarginAlertMaxListed = 5
 )
 
+// A tenant plan rename is refused while an enabled flag rule names the plan
+// (ADR-20261217171317 §1): apid scans the latest configuration of at most
+// FlagsMaxEnvironmentsScanned environments of the account and names at most
+// FlagsTenantPlanRenameListed of the flags in the refusal.
+const (
+	FlagsMaxEnvironmentsScanned = 1000
+	FlagsTenantPlanRenameListed = 5
+)
+
 // AuthCustomerOrgsListed bounds the organizations GET
 // /v1/apps/{slug}/auth-customers returns; its counts cover every
 // organization (ADR-20261209093623 slice 2).

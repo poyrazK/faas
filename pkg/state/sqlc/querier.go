@@ -2580,6 +2580,9 @@ type Querier interface {
 	// standby VM ran (now promoted), else parked with its promotion pending.
 	FailoverDatabaseVM(ctx context.Context, db DBTX, databaseID pgtype.UUID) (int64, error)
 	FeatureFlagCustomerOwned(ctx context.Context, db DBTX, arg FeatureFlagCustomerOwnedParams) (bool, error)
+	// Each project environment's latest published flag configuration for the
+	// account, most recently published first (ADR-20261217171317 §1, §3).
+	FeatureFlagLatestConfigsForAccount(ctx context.Context, db DBTX, arg FeatureFlagLatestConfigsForAccountParams) ([]FeatureFlagLatestConfigsForAccountRow, error)
 	// Keep a sentinel row so the API can report when a busy flag has more than
 	// the bounded response can display. Most flags have at most 16 live variants.
 	FeatureFlagRequestOutcomes(ctx context.Context, db DBTX, arg FeatureFlagRequestOutcomesParams) ([]FeatureFlagRequestOutcomesRow, error)
@@ -2957,6 +2960,10 @@ type Querier interface {
 	// FlagExperimentMeanArms' winsorized unit values with each unit's
 	// pre-period value, summed per variant for CUPED.
 	FlagExperimentMeanCupedArms(ctx context.Context, db DBTX, arg FlagExperimentMeanCupedArmsParams) ([]FlagExperimentMeanCupedArmsRow, error)
+	// Exposed and converted counted units by variant and whether the unit's
+	// customer is now on the named plan (ADR-20261217171317 §4); plan "-"
+	// means customers without a plan in effect.
+	FlagExperimentPlanSegmentArms(ctx context.Context, db DBTX, arg FlagExperimentPlanSegmentArmsParams) ([]FlagExperimentPlanSegmentArmsRow, error)
 	// Per-variant sums a ratio metric's delta method needs: the numerator and
 	// denominator value of each unit (folded plus open days), with their
 	// squares and cross products (ADR 20261119173702 §3).
@@ -2975,6 +2982,9 @@ type Querier interface {
 	// The account's notification channels among ids; a deleted channel is
 	// skipped.
 	FlagNotificationChannels(ctx context.Context, db DBTX, arg FlagNotificationChannelsParams) ([]NotificationChannel, error)
+	// The name of the customer's tenant plan in effect: the plan of its latest
+	// assignment that has taken effect (ADR-20261217171317 §1). No row: none.
+	FlagTenantPlanForCustomer(ctx context.Context, db DBTX, customerID pgtype.UUID) ([]string, error)
 	// Adds the AI gateway use of minutes in [window_from, window_until) to each
 	// customer unit: calls from the experiment's project's apps, from the
 	// minute of first exposure on (ADR-20261215190241 §1). Calls from outside
