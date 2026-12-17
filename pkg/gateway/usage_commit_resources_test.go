@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -107,5 +108,35 @@ func TestAdmitJWTTenantBillingRoute(t *testing.T) {
 	r = r.WithContext(withAuthenticated(r.Context(), Authenticated{PlatformTenantID: uuid.NewString(), PlatformTenantJWTAuthorizationRuleID: uuid.NewString()}))
 	if got := billingRouteFrom(h.admitJWTTenantBillingRoute(r, app)); got != "GET /items/{id}" {
 		t.Fatalf("JWT-rule request route = %q", got)
+	}
+}
+
+// adr: 20261209093623 amendment 1 — an unbilled tenant request carries its
+// execution time in UnbilledComputeMS, never in the billed ComputeMS; a
+// billed one is the other way round, and a request with no tenant has none.
+func TestUsageEventUnbilledComputeForTenants(t *testing.T) {
+	h := &Handler{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	tenant, consumer := uuid.NewString(), uuid.NewString()
+	for _, tc := range []struct {
+		name               string
+		attr               usageAttribution
+		overhead           bool
+		billed, unbilledMS int64
+	}{
+		{"billed tenant request", usageAttribution{ConsumerID: consumer, PlatformTenantID: tenant}, false, 300, 0},
+		{"unbilled tenant request", usageAttribution{ConsumerID: consumer, PlatformTenantID: tenant}, true, 0, 300},
+		{"unbilled consumer without tenant", usageAttribution{ConsumerID: consumer}, true, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			if tc.overhead {
+				r = r.WithContext(context.WithValue(r.Context(), mcpProtocolOverheadKey{}, true))
+			}
+			e := h.usageEvent(r, usageEventInput{eventID: uuid.New(), accountID: uuid.New(), appID: uuid.New(),
+				attr: tc.attr, status: http.StatusOK, computeMS: 300})
+			if e.ComputeMS != tc.billed || e.UnbilledComputeMS != tc.unbilledMS {
+				t.Fatalf("compute = %d billed, %d unbilled; want %d and %d", e.ComputeMS, e.UnbilledComputeMS, tc.billed, tc.unbilledMS)
+			}
+		})
 	}
 }
