@@ -34303,6 +34303,10 @@ paths:
           in: query
           schema: { type: boolean, default: false }
           description: Include observed rollout windows and any reason they cannot be compared.
+        - name: include_runtime
+          in: query
+          schema: { type: boolean, default: false }
+          description: Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
         - name: compare_success
           in: query
           schema: { type: boolean, default: false }
@@ -170822,6 +170826,19 @@ components:
         status: { type: integer, minimum: 500, maximum: 599 }
         received_at: { type: string, format: date-time }
 
+    DebugRouteRuntimeEvent:
+      type: object
+      description: Terminal scheduler observation for an instance in the route sample. Excludes the event body.
+      required: [at, kind, app_id, deployment_id, instance_id]
+      properties:
+        at: { type: string, format: date-time }
+        kind: { type: string, enum: [instances.workload_oom_failed, instances.liveness_failed] }
+        app_id: { type: string, format: uuid }
+        deployment_id: { type: string, format: uuid }
+        instance_id: { type: string }
+        peak_mb: { type: integer }
+        plan_mb: { type: integer }
+
     DebugRouteRecoveryEvidence:
       type: object
       description: Request counts and retained evidence for one route and window.
@@ -170848,6 +170865,11 @@ components:
           items: { $ref: '#/components/schemas/DebugRouteRecoveryExample' }
         rollout_comparison: { $ref: '#/components/schemas/DebugRouteRolloutComparison' }
         successful_sample: { $ref: '#/components/schemas/DebugRouteSuccessfulSample' }
+        runtime_events:
+          type: array
+          maxItems: 6
+          description: Matching terminal events, newest first. Omitted when unavailable or incomplete.
+          items: { $ref: '#/components/schemas/DebugRouteRuntimeEvent' }
         latency: { $ref: '#/components/schemas/DebugRouteLatencyWindow' }
         latency_sample: { $ref: '#/components/schemas/DebugRouteLatencySample' }
         startup_breakdown: { $ref: '#/components/schemas/DebugRouteLatencyStartupWindow' }
