@@ -46,7 +46,7 @@ func TestFeatureFlagCustomerRefsAndTenantPlans(t *testing.T) {
 		{Key: "export", Enabled: true, Default: false, Rules: []flags.Rule{{ID: "named", Customers: []string{"ref:acme"}, Value: true}}},
 		{Key: "plan-tools", Enabled: true, Default: false, Rules: []flags.Rule{planRule("enterprise")}},
 	}}
-	if code, body := put(0, cfg); code != http.StatusUnprocessableEntity || !strings.Contains(string(body), "enterprise") {
+	if code, body := put(0, cfg); code != http.StatusBadRequest || !strings.Contains(string(body), "enterprise") {
 		t.Fatalf("unknown plan saved: %d %s", code, body)
 	}
 	cfg.Flags[1].Rules[0] = planRule("pro", "-")
