@@ -33,7 +33,7 @@ type qualificationWork struct {
 	FinishedAt                                        *time.Time
 }
 
-func (r qualificationRun) preflight(ctx context.Context, e *QualificationEvidence) error {
+func (r *qualificationRun) preflight(ctx context.Context, e *QualificationEvidence) error {
 	if err := r.Placement.CheckVersioning(ctx, r.policy); err != nil {
 		return err
 	}
@@ -64,16 +64,17 @@ func (r qualificationRun) preflight(ctx context.Context, e *QualificationEvidenc
 	if err != nil {
 		return err
 	}
-	if !catalog.Enabled || catalog.MaxUploadBytes < qualificationMultipartSize ||
-		catalog.MaxSinglePutBytes != 0 && catalog.MaxSinglePutBytes < qualificationMultipartSize {
-		return errors.New("qualification needs a signed source PUT above the replication multipart threshold")
+	if !catalog.Enabled || catalog.MaxUploadBytes < qualificationMultipartSize || catalog.MaxSinglePutBytes <= 0 {
+		return errors.New("qualification needs a 65 MiB object and an advertised signed PUT limit")
 	}
-	for _, b := range catalog.Items {
-		if b.ID == r.policy.TargetBucket && b.State == "ready" && b.ConditionalMultipart && b.MultipartChecksumSHA256 {
-			return nil
-		}
+	if !hasGuardedMultipart(catalog, r.policy.TargetBucket) {
+		return errors.New("qualification target does not advertise conditional SHA-256 multipart uploads")
 	}
-	return errors.New("qualification target does not advertise conditional SHA-256 multipart uploads")
+	if catalog.MaxSinglePutBytes < qualificationMultipartSize && !hasGuardedMultipart(catalog, r.policy.SourceBucket) {
+		return errors.New("qualification source needs conditional SHA-256 multipart uploads when its signed PUT limit is below 65 MiB")
+	}
+	r.sourcePutLimit = catalog.MaxSinglePutBytes
+	return nil
 }
 
 func (r qualificationRun) checkEnrolledBackends(ctx context.Context, e QualificationEvidence) error {
@@ -119,7 +120,12 @@ func (r qualificationRun) putOn(ctx context.Context, bucket, key, priorETag stri
 	}}
 	policy := r.policy
 	policy.TargetBucket = bucket
-	prepared, err := r.Placement.prepare(ctx, Work{Policy: policy, Key: key, Size: size}, obj.Proof, file, priorETag)
+	work := Work{Policy: policy, Key: key, Size: size, Proof: obj.Proof, Prior: Head{TargetETag: priorETag}}
+	if bucket == r.policy.SourceBucket && r.sourcePutLimit > 0 && size > r.sourcePutLimit {
+		obj.Version, err = r.putMultipart(ctx, work, file)
+		return obj, err
+	}
+	prepared, err := r.Placement.prepare(ctx, work, obj.Proof, file, priorETag)
 	if err != nil {
 		return obj, err
 	}
@@ -143,6 +149,70 @@ func (r qualificationRun) putOn(ctx context.Context, bucket, key, priorETag stri
 		return true, nil
 	})
 	return obj, err
+}
+
+// putMultipart seeds a source fixture through the same guarded multipart
+// capabilities used by the replica. Settlement publishes the live capture event.
+func (r qualificationRun) putMultipart(ctx context.Context, work Work, file io.ReaderAt) (Version, error) {
+	upload, err := r.Placement.BeginMultipart(ctx, work, work.Proof)
+	if err != nil {
+		return Version{}, err
+	}
+	work.UploadID = upload.ID
+	work.Multipart = &MultipartCheckpoint{PartSize: upload.PartSizeBytes}
+	upload, err = r.waitMultipartState(ctx, work, upload, "active")
+	if err != nil {
+		return Version{}, err
+	}
+
+	parts := make([]api.ObjectMultipartCompletedPart, 0, upload.PartCount)
+	for number := int32(1); number <= upload.PartCount; number++ {
+		offset, size := multipartPartRange(work, number)
+		digest, err := partDigest(ctx, file, offset, size)
+		if err != nil {
+			return Version{}, err
+		}
+		part, err := r.Placement.SendPart(ctx, work, number, io.NewSectionReader(file, offset, size), size, digest)
+		if err != nil {
+			return Version{}, err
+		}
+		parts = append(parts, api.ObjectMultipartCompletedPart{PartNumber: number, ETag: part.ETag, ChecksumSHA256: part.SHA256})
+	}
+	done, completeErr := r.Placement.CompleteMultipart(ctx, work, parts)
+	if completeErr != nil {
+		// Completion could have settled before the response was lost.
+		done, err = r.Placement.GetMultipart(ctx, work)
+		if err != nil {
+			return Version{}, errors.Join(completeErr, err)
+		}
+	}
+	done, err = r.waitMultipartState(ctx, work, done, "completed")
+	if err != nil {
+		return Version{}, errors.Join(completeErr, err)
+	}
+	if !immutableID(done.VersionID) || !validETag(done.ETag) {
+		return Version{}, errors.New("qualification multipart upload did not settle with an immutable version")
+	}
+	return Version{ID: done.VersionID, ETag: done.ETag}, nil
+}
+
+func (r qualificationRun) waitMultipartState(ctx context.Context, work Work, upload api.ObjectMultipartUpload, wanted string) (api.ObjectMultipartUpload, error) {
+	err := waitQualification(ctx, func() (bool, error) {
+		if !matchesMultipart(work, upload) || upload.CompletionErrorCode != "" {
+			return false, errors.New("qualification multipart session does not match the admitted fixture")
+		}
+		if upload.State == wanted {
+			return true, nil
+		}
+		if !(wanted == "active" && upload.State == "initiating" ||
+			wanted == "completed" && (upload.State == "completing" || upload.State == "completing_conditional")) {
+			return false, fmt.Errorf("qualification multipart session reached %s while waiting for %s", upload.State, wanted)
+		}
+		var err error
+		upload, err = r.Placement.GetMultipart(ctx, work)
+		return false, err
+	})
+	return upload, err
 }
 
 func (r qualificationRun) readWork(ctx context.Context, key, sourceVersion string) (qualificationWork, error) {

@@ -78,11 +78,22 @@ RETURNING r.id::text AS id, r.object_key, r.source_version_id::text AS source_ve
     coalesce(r.corruption_target_etag,'')::text AS corruption_target_etag,
     coalesce(r.upload_id::text,'')::text AS upload_id, r.payload_proof,
     coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint)::jsonb AS multipart_checkpoint,
-    (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)::boolean AS is_multipart,
     r.attempts, r.confirmed_failures, r.error_code, r.retry_streak;
 
 -- name: SaveReplicationRepairAttempt :execrows
+-- Admit a single PUT from either lane after the live limit permits it and no
+-- multipart checkpoint remains. Restore ordinary scheduling in the same write.
 UPDATE object_replication_repairs r SET upload_id=sqlc.arg(upload_id)::text::uuid,payload_proof=sqlc.arg(proof)::jsonb,
+    size_bytes=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NULL
+        THEN coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes) ELSE r.size_bytes END,
+    available_at=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NULL
+        THEN coalesce(r.multipart_available_at,r.available_at) ELSE r.available_at END,
+    corruption_available_at=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NULL
+        THEN coalesce(r.multipart_corruption_available_at,r.corruption_available_at) ELSE r.corruption_available_at END,
+    multipart_size_bytes=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NOT NULL THEN r.multipart_size_bytes END,
+    multipart_available_at=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NOT NULL THEN r.multipart_available_at END,
+    multipart_corruption_size_bytes=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NOT NULL THEN r.multipart_corruption_size_bytes END,
+    multipart_corruption_available_at=CASE WHEN sqlc.narg(multipart_checkpoint)::jsonb IS NOT NULL THEN r.multipart_corruption_available_at END,
     multipart_checkpoint=CASE WHEN r.multipart_size_bytes IS NOT NULL THEN sqlc.narg(multipart_checkpoint)::jsonb END,
     multipart_corruption_checkpoint=CASE WHEN r.multipart_corruption_size_bytes IS NOT NULL THEN sqlc.narg(multipart_checkpoint)::jsonb END
 FROM object_replication_policies p

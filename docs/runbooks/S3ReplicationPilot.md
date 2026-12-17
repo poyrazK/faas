@@ -106,11 +106,12 @@ to confirm enrollment.
 Deploy the candidate control API and build the worker from the same candidate
 commit. Use two empty, private, disposable versioned buckets on different
 backends in the same app and scope. The source needs guarded signed PUTs with
-SHA-256 for a 65 MiB fixture. The destination needs conditional multipart
-uploads with SHA-256, ordinary delete markers, and exact-version deletion of
-the disposable fixtures. Supply the operator database using the variables
-above. Give the staging token read
-and write access to both disposable buckets.
+SHA-256 for the small fixtures. The command uses conditional SHA-256 multipart
+uploads to seed the 65 MiB source fixture when it exceeds the signed PUT limit,
+including on the proxied profile. The destination needs conditional SHA-256
+multipart uploads, ordinary delete markers, and exact-version deletion of the
+disposable fixtures. Supply the operator database using the variables above.
+Give the staging token read and write access to both disposable buckets.
 
 ```sh
 GREGALE_REPLICATION_LIVE_TEST=1 ./s3-bucket-replicator qualify \

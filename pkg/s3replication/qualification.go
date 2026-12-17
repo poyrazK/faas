@@ -21,8 +21,9 @@ type QualificationRunner struct {
 
 type qualificationRun struct {
 	QualificationRunner
-	policy Policy
-	worker Worker
+	policy         Policy
+	worker         Worker
+	sourcePutLimit int64
 }
 
 func (r QualificationRunner) Run(ctx context.Context, policy Policy, commit string) (e QualificationEvidence, err error) {

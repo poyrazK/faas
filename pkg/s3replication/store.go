@@ -81,7 +81,7 @@ func claimReplicationItem(ctx context.Context, tx pgx.Tx, w *Work) error {
 	repair, err := q.ClaimReplicationRepair(ctx, tx, w.ID)
 	switch {
 	case err == nil:
-		w.Repair = &RepairIdentity{ID: repair.ID, MissingTargetVersion: repair.MissingTargetVersion, Multipart: repair.IsMultipart}
+		w.Repair = &RepairIdentity{ID: repair.ID, MissingTargetVersion: repair.MissingTargetVersion}
 		if repair.CorruptionDigest != "" {
 			w.Repair.Corruption = &CorruptionRepairIdentity{
 				TargetETag: repair.CorruptionTargetEtag, SHA256: repair.CorruptionDigest,

@@ -90,14 +90,13 @@ type Work struct {
 }
 
 func (w Work) plannedMultipart() bool {
-	return w.Multipart != nil || w.Size > singlePutLimit || (w.Repair != nil && w.Repair.Multipart)
+	return w.Multipart != nil || w.Size > singlePutLimit
 }
 
 type RepairIdentity struct {
 	ID                   string
 	MissingTargetVersion string
 	Corruption           *CorruptionRepairIdentity
-	Multipart            bool
 }
 
 type CorruptionRepairIdentity struct {

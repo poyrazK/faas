@@ -194,12 +194,9 @@ func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy P
 		}
 		probe, stop := context.WithTimeout(ctx, auditProbeTimeout)
 		head, found, err := r.Placement.head(probe, policy.App, policy.SourceBucket, key, "", "")
-		currentNull := false
-		if err == nil && found && !immutableID(version.VersionID) {
-			if current, currentErr := r.Placement.Current(probe, policy.App, policy.SourceBucket, key); currentErr == nil {
-				version.VersionID = current.ID
-				currentNull = current.ID == "null" && !current.Deleted && current.ETag == head.ETag
-			}
+		var current api.ObjectVersion
+		if err == nil && found {
+			current, _ = r.Placement.currentVersion(probe, policy.App, policy.SourceBucket, key)
 		}
 		stop()
 		if err := ctx.Err(); err != nil {
@@ -209,9 +206,18 @@ func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy P
 		if err == nil && !found {
 			continue
 		}
-		if currentNull {
-			page.skipped++
+		if found && !current.DeleteMarker && current.ETag == head.ETag && current.SizeBytes == *head.SizeBytes {
+			if current.VersionID == "null" || current.SizeBytes > MaxPilotObjectBytes || !validKey(key) {
+				page.skipped++
+			} else {
+				page.candidates = append(page.candidates, sourceVersionCandidate{
+					Key: key, Version: current.VersionID, ETag: current.ETag, Size: current.SizeBytes,
+				})
+			}
 			continue
+		}
+		if immutableID(current.VersionID) {
+			version.VersionID = current.VersionID
 		}
 		if !immutableID(version.VersionID) {
 			return fmt.Errorf("source audit cannot verify the current version of %q from the listed history", key)

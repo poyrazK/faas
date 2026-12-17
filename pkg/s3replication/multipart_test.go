@@ -532,3 +532,106 @@ WHERE r.id=$1`, job.ID).Scan(&size, &nativeVersion); err != nil || size != int64
 		t.Fatalf("small corruption repair lost its guarded journal: size=%d native=%q %v", size, nativeVersion, err)
 	}
 }
+
+type noConditionalMultipartFixture struct {
+	*limitedSinglePutFixture
+}
+
+func (f noConditionalMultipartFixture) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	catalog, err := f.limitedSinglePutFixture.ListObjectBuckets(ctx, app)
+	for i := range catalog.Items {
+		if catalog.Items[i].ID == f.policy.TargetBucket {
+			catalog.Items[i].ConditionalMultipart = false
+		}
+	}
+	return catalog, err
+}
+
+func TestSmallMultipartRepairUsesPUTAfterLimitRestored(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newFixturePlacement(t, pool, policy, account, app)
+	multipart := newMultipartFixture(t, fixture)
+	client := &limitedSinglePutFixture{multipartFixture: multipart, limit: singlePutLimit}
+	placement := APIPlacement{Client: noConditionalMultipartFixture{client}, ScratchDir: t.TempDir()}
+	worker := Worker{Store: store, Placement: placement}
+	const size = 17 << 20
+	fixture.publishBytes(ctx, t, "recoverable-via-put", true, bytes.Repeat([]byte("x"), size))
+	runRepairTestWorker(t, worker, policy.ID)
+	fixture.mu.Lock()
+	missing := fixture.dstHead
+	delete(fixture.dst, missing)
+	fixture.dstHead = ""
+	fixture.mu.Unlock()
+	if missing == "" || multipart.creates != 0 {
+		t.Fatalf("original copy should use one PUT, target=%q creates=%d", missing, multipart.creates)
+	}
+
+	client.limit = 16 << 20
+	repair := RepairRunner{Store: store, Placement: placement}
+	req := RepairRequest{PolicyID: policy.ID, AuditID: completedMissingAudit(t, store, placement, policy.ID), Key: "docs/file"}
+	job, err := repair.Plan(ctx, req, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retryWithPUT := func(jobID string) {
+		t.Helper()
+		runRepairTestWorker(t, worker, policy.ID)
+		var code string
+		var clean bool
+		var multipartSize int64
+		if err := pool.QueryRow(ctx, `
+SELECT error_code, upload_id IS NULL AND payload_proof IS NULL
+       AND multipart_checkpoint IS NULL AND multipart_corruption_checkpoint IS NULL,
+       coalesce(multipart_size_bytes,multipart_corruption_size_bytes)
+FROM object_replication_repairs WHERE id=$1`, jobID).Scan(&code, &clean, &multipartSize); err != nil || code != "multipart_unsupported" || !clean || multipart.creates != 0 || multipartSize != size {
+			t.Fatalf("expected a block before any upload: code=%s clean=%t creates=%d size=%d err=%v",
+				code, clean, multipart.creates, multipartSize, err)
+		}
+		client.limit = singlePutLimit
+		if err := store.RetryRepair(ctx, policy.ID, jobID); err != nil {
+			t.Fatal(err)
+		}
+		runRepairTestWorker(t, worker, policy.ID)
+		var restored bool
+		if err := pool.QueryRow(ctx, `
+SELECT state='completed' AND size_bytes=$2 AND multipart_size_bytes IS NULL AND multipart_corruption_size_bytes IS NULL
+FROM object_replication_repairs WHERE id=$1`, jobID, size).Scan(&restored); err != nil || !restored {
+			t.Fatalf("repair did not complete with ordinary PUT scheduling: restored=%t err=%v", restored, err)
+		}
+	}
+
+	retryWithPUT(job.ID)
+	got, err := repair.Plan(ctx, req, false)
+	if err != nil || got.State != "completed" || got.TargetVersion == missing {
+		t.Fatalf("missing replica should be replaced after the cap is restored: %+v, %v", got, err)
+	}
+	fixture.mu.Lock()
+	damaged := fixture.dst[got.TargetVersion]
+	damaged.data[0] ^= 1
+	fixture.mu.Unlock()
+
+	scrub := ScrubRunner{Store: store, Placement: placement}
+	scrubID, err := scrub.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scrub.RunBatch(ctx, policy.ID, scrubID, size+1); err != nil {
+		t.Fatal(err)
+	}
+	corruption := CorruptionRepairRequest{PolicyID: policy.ID, ScrubID: scrubID, Key: req.Key}
+	job, err = repair.PlanCorruption(ctx, corruption, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.limit = 16 << 20
+	retryWithPUT(job.ID)
+	got, err = repair.PlanCorruption(ctx, corruption, false)
+	if err != nil || got.State != "completed" || got.TargetVersion == damaged.version.ID {
+		t.Fatalf("damaged replica should be replaced after the cap is restored: %+v, %v", got, err)
+	}
+}

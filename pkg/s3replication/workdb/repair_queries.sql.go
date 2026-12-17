@@ -129,7 +129,6 @@ RETURNING r.id::text AS id, r.object_key, r.source_version_id::text AS source_ve
     coalesce(r.corruption_target_etag,'')::text AS corruption_target_etag,
     coalesce(r.upload_id::text,'')::text AS upload_id, r.payload_proof,
     coalesce(r.multipart_corruption_checkpoint,r.multipart_checkpoint)::jsonb AS multipart_checkpoint,
-    (r.multipart_size_bytes IS NOT NULL OR r.multipart_corruption_size_bytes IS NOT NULL)::boolean AS is_multipart,
     r.attempts, r.confirmed_failures, r.error_code, r.retry_streak
 `
 
@@ -145,7 +144,6 @@ type ClaimReplicationRepairRow struct {
 	UploadID             string
 	PayloadProof         []byte
 	MultipartCheckpoint  []byte
-	IsMultipart          bool
 	Attempts             int32
 	ConfirmedFailures    int32
 	ErrorCode            string
@@ -167,7 +165,6 @@ func (q *Queries) ClaimReplicationRepair(ctx context.Context, db DBTX, policyID 
 		&i.UploadID,
 		&i.PayloadProof,
 		&i.MultipartCheckpoint,
-		&i.IsMultipart,
 		&i.Attempts,
 		&i.ConfirmedFailures,
 		&i.ErrorCode,
@@ -1186,6 +1183,16 @@ func (q *Queries) RetryBlockedReplicationRepair(ctx context.Context, db DBTX, ar
 
 const saveReplicationRepairAttempt = `-- name: SaveReplicationRepairAttempt :execrows
 UPDATE object_replication_repairs r SET upload_id=$1::text::uuid,payload_proof=$2::jsonb,
+    size_bytes=CASE WHEN $3::jsonb IS NULL
+        THEN coalesce(r.multipart_corruption_size_bytes,r.multipart_size_bytes,r.size_bytes) ELSE r.size_bytes END,
+    available_at=CASE WHEN $3::jsonb IS NULL
+        THEN coalesce(r.multipart_available_at,r.available_at) ELSE r.available_at END,
+    corruption_available_at=CASE WHEN $3::jsonb IS NULL
+        THEN coalesce(r.multipart_corruption_available_at,r.corruption_available_at) ELSE r.corruption_available_at END,
+    multipart_size_bytes=CASE WHEN $3::jsonb IS NOT NULL THEN r.multipart_size_bytes END,
+    multipart_available_at=CASE WHEN $3::jsonb IS NOT NULL THEN r.multipart_available_at END,
+    multipart_corruption_size_bytes=CASE WHEN $3::jsonb IS NOT NULL THEN r.multipart_corruption_size_bytes END,
+    multipart_corruption_available_at=CASE WHEN $3::jsonb IS NOT NULL THEN r.multipart_corruption_available_at END,
     multipart_checkpoint=CASE WHEN r.multipart_size_bytes IS NOT NULL THEN $3::jsonb END,
     multipart_corruption_checkpoint=CASE WHEN r.multipart_corruption_size_bytes IS NOT NULL THEN $3::jsonb END
 FROM object_replication_policies p
@@ -1210,6 +1217,8 @@ type SaveReplicationRepairAttemptParams struct {
 	Token               string
 }
 
+// Admit a single PUT from either lane after the live limit permits it and no
+// multipart checkpoint remains. Restore ordinary scheduling in the same write.
 func (q *Queries) SaveReplicationRepairAttempt(ctx context.Context, db DBTX, arg SaveReplicationRepairAttemptParams) (int64, error) {
 	result, err := db.Exec(ctx, saveReplicationRepairAttempt,
 		arg.UploadID,

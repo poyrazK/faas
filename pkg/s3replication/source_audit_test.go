@@ -672,3 +672,56 @@ func TestSourceAuditSkipsConfirmedNullAtKeyOnlyContinuation(t *testing.T) {
 		t.Fatalf("resume cannot get past a live null version: %+v, %v", next, err)
 	}
 }
+
+func TestSourceAuditReplaysCurrentVersionOmittedAtContinuation(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: fixture}
+	if done, err := (BackfillRunner{Store: store, Placement: placement}).RunPage(ctx, policy.ID); !done || err != nil {
+		t.Fatalf("empty baseline: done=%t err=%v", done, err)
+	}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	missed := publishSourceReplayGap(t, seed, "docs/missed")
+	cursorVersion := uuid.NewString()
+	auditPlacement := APIPlacement{Client: sourceAuditListing{objectClient: fixture, list: func(
+		ctx context.Context, app, bucket string, req api.ObjectVersionListRequest,
+	) (api.ObjectVersionList, error) {
+		if req.Limit != auditPageSize || bucket != policy.SourceBucket {
+			return fixture.ListObjectBucketVersions(ctx, app, bucket, req)
+		}
+		switch {
+		case req.KeyMarker == "":
+			return api.ObjectVersionList{
+				Items:         []api.ObjectVersion{{Key: "docs/a", VersionID: uuid.NewString(), DeleteMarker: true, IsLatest: true}},
+				NextKeyMarker: missed.Key, NextVersionIDMarker: cursorVersion,
+			}, nil
+		case req.KeyMarker == missed.Key && req.VersionIDMarker == cursorVersion:
+			return api.ObjectVersionList{Items: []api.ObjectVersion{
+				{Key: missed.Key, VersionID: uuid.NewString(), ETag: `"older"`, SizeBytes: 5},
+			}}, nil
+		default:
+			return api.ObjectVersionList{}, errors.New("unexpected audit cursor")
+		}
+	}}}
+	audit := SourceAuditRunner{Store: store, Placement: auditPlacement}
+	id, err := audit.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if done, err := audit.RunPage(ctx, policy.ID, id); err != nil || done != (i == 1) {
+			t.Fatalf("audit page %d: done=%t err=%v", i, done, err)
+		}
+	}
+
+	replay := SourceReplayRunner{Store: store, Placement: placement}
+	report, err := replay.PlanBatch(ctx, SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}, true)
+	if err != nil || len(report.Items) != 1 || report.Items[0].SourceVersionID != missed.ID || report.Items[0].Disposition != "enqueued" {
+		t.Fatalf("confirmed current version was not replayable: %+v, %v", report, err)
+	}
+}

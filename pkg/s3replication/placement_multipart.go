@@ -35,11 +35,7 @@ func (p APIPlacement) BeginMultipart(ctx context.Context, w Work, proof Proof) (
 	if err != nil {
 		return api.ObjectMultipartUpload{}, err
 	}
-	if !catalog.Enabled || catalog.MaxUploadBytes < w.Size ||
-		!slices.ContainsFunc(catalog.Items, func(bucket api.ObjectBucket) bool {
-			return bucket.ID == w.TargetBucket && bucket.State == "ready" &&
-				bucket.ConditionalMultipart && bucket.MultipartChecksumSHA256
-		}) {
+	if !catalog.Enabled || catalog.MaxUploadBytes < w.Size || !hasGuardedMultipart(catalog, w.TargetBucket) {
 		return api.ObjectMultipartUpload{}, errMultipartUnsupported
 	}
 	conditions := multipartConditions(w)
@@ -50,6 +46,12 @@ func (p APIPlacement) BeginMultipart(ctx context.Context, w Work, proof Proof) (
 		ResumeFingerprint: multipartFingerprint(w, proof), IfMatch: conditions.IfMatch, IfNoneMatch: conditions.IfNoneMatch,
 	}
 	return p.Client.CreateObjectMultipartUpload(ctx, w.App, w.TargetBucket, req)
+}
+
+func hasGuardedMultipart(catalog api.ObjectBucketList, bucketID string) bool {
+	return slices.ContainsFunc(catalog.Items, func(bucket api.ObjectBucket) bool {
+		return bucket.ID == bucketID && bucket.State == "ready" && bucket.ConditionalMultipart && bucket.MultipartChecksumSHA256
+	})
 }
 
 func (p APIPlacement) GetMultipart(ctx context.Context, w Work) (api.ObjectMultipartUpload, error) {
