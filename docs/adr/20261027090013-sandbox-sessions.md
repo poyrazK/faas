@@ -504,7 +504,7 @@ Each step is one PR on a local branch until the owner asks for PRs, all behind t
      - `sandbox_workspace_archive_bytes` is not emitted yet.
 8. Exposed ports and preview URLs: the preview domain, the vsock relay, the gateway host route, tokens, and rate limits (§11).
    - **As built (local branch, no PR yet).** The owner chose three things on 2026-11-05: the preview domain is configuration, the transport is a vsock relay, and routing is a cached lookup.
-   - **Domain.** `FAAS_SANDBOX_PREVIEW_DOMAIN` (apid and gatewayd-internal). While it is unset, previews are off: the port routes answer `503 sandbox_previews_off`, and gatewayd-internal serves no preview hosts. The domain's name is still open question 3. So are its wildcard DNS, the wildcard certificate at the upstream TLS edge, and its Public Suffix List entry.
+   - **Domain.** `FAAS_SANDBOX_PREVIEW_DOMAIN` (apid and gatewayd-internal). While it is unset, previews are off: the port routes answer `503 sandbox_previews_off`, and gatewayd-internal serves no preview hosts. The domain's name was open question 3; since 2026-12-15 production uses the apps domain, `gregale.app`, whose wildcard DNS and certificate already serve apps (#8835).
    - **Store.** `sandbox_ports(sandbox_id, account_id, port, visibility)` (migration `20261110153935586`, expand). apid is its only writer. A port is added under the live session's row lock, within the plan's `SandboxExposedPortsMax`, and exposing an exposed port again changes its visibility. Rows go when the session row goes.
    - **API** (apid, agents capability): `POST /v1/sandboxes/{id}/ports {port, visibility}`, `GET …/ports`, `GET` and `DELETE …/ports/{port}`. A port's view carries `url`, and for a private port of a live session a preview token (`SandboxPreviewTokenTTLSec`, 1 h, at most the session's lifetime). The list carries no tokens. Ports in `SandboxReservedPorts` are refused. `public` needs `SandboxPublicPreview`; without it the request gets `402 plan_feature_gated`. Create takes `ports` (`[{port, visibility}]`, 2026-11-11): each is checked as the route checks it, once, and within `SandboxExposedPortsMax`, and the rows are written in the session's transaction. A list or a read of a port gives its token.
    - **Tokens.** A preview token is its own format (`sbxp1`), signed by the same apid Ed25519 key, and grants one port of one session. A data-plane verifier refuses one by its prefix, old gateways included, and the preview handler refuses data tokens.
@@ -674,8 +674,8 @@ Long-lived paused sessions (E2B-style memory pause) need their own ADR.
 
 1. Whether sessions share the agent-run concurrency pool (proposed) or get their own.
 2. ~~A Python client for the Agents SDK. Adapters for LangGraph and Mastra.~~ Built in rollout step 10, part five (2026-12-16): Deep Agents backends for Python and TypeScript, a Mastra workspace sandbox and `openai-agents-gregale`.
-3. The preview domain's name.
+3. ~~The preview domain's name.~~ Decided for now (2026-12-15, #8835): previews use the apps domain (`gatewayd_apps_domain`, `gregale.app` in production). A dedicated zone, with its own Public Suffix List entry, remains the long-term choice.
 4. Sessions that outlive `SandboxIdleExpirySec` with their memory kept, which depend on single-use per-VM snapshots.
 5. ~~A stateful Python-kernel preset (Jupyter protocol) for code-interpreter users, and the shim's `runCode`.~~ Built in rollout step 14; other languages remain open.
-6. Docker inside the guest, which needs the guest kernel's cgroup and overlay support for nested containers.
-7. Raw TCP ports, for databases and language servers.
+6. ~~Docker inside the guest, which needs the guest kernel's cgroup and overlay support for nested containers.~~ Built: `"docker": true` sessions and jobs (ADR-20261207161113).
+7. ~~Raw TCP ports, for databases and language servers.~~ Built in rollout step 17 (amendment "TCP ports").

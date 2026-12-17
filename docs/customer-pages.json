@@ -49,6 +49,7 @@
     {"path": "postgres-migration-role-vs-app-role", "external": true},
     {"path": "product-control", "source": "docs/product-control.md", "unpublished": "internal capability (product_control platform flag); publish at beta"},
     {"path": "apps", "source": "docs/apps.md"},
+    {"path": "route-splits", "source": "docs/route-splits.md"},
     {"path": "app-restart", "source": "docs/app-restart.md"},
     {"path": "app-instances", "source": "docs/app-instances.md"},
     {"path": "app-sizing", "source": "docs/app-sizing.md"},

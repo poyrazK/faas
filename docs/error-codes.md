@@ -3220,7 +3220,7 @@ See [Secrets](secrets.md#project-environment-secrets).
 
 HTTP 403 Forbidden · RAM over plan limit
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Route resource peaks and route splits](route-splits.md).
 
 ### `plan_limit_secret_group_keys`
 
@@ -4602,9 +4602,13 @@ HTTP 409 Conflict · Route health gate blocked
 
 HTTP 409 Conflict · Binding changed; Suggestion changed
 
+See [Route resource peaks and route splits](route-splits.md).
+
 ### `route_split_in_flight`
 
 HTTP 409 Conflict · Split in flight; Undo in progress
+
+See [Route resource peaks and route splits](route-splits.md).
 
 ### `route_split_route_app`
 
@@ -4614,9 +4618,13 @@ HTTP 409 Conflict · App serves a route of another app
 
 HTTP 409 Conflict · Rule conflicts with a route split
 
+See [Route resource peaks and route splits](route-splits.md).
+
 ### `route_split_unsupported`
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
+
+See [Route resource peaks and route splits](route-splits.md).
 
 ### `routing_receipt_watch_limit`
 
