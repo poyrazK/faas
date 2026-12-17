@@ -9086,11 +9086,14 @@ SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(p.org_id,r.account_id)=sqlc.arg(account_id)::uuid
  AND r.state<>'deleted' AND r.adopted_database_id IS NULL))::bigint AS count;
 
+-- ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+-- provider I/O and records no obligation yet; adopting a restore that may
+-- already exist upstream records one. Callers state which.
 -- name: InsertProjectEnvironmentCloneDatabase :one
 INSERT INTO managed_postgres_databases(id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero,
     storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, restore_source_database_id, restore_source_resource_id,
-    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17) RETURNING *;
+    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role, accounting_required)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17,sqlc.arg(accounting_required)::boolean) RETURNING *;
 
 -- name: ReadProjectEnvironmentClonePostgresBindingLedger :one
 SELECT * FROM project_environment_clone_postgres_bindings WHERE operation_id=$1 AND source_binding_id=$2 FOR UPDATE;
