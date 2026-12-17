@@ -1852,6 +1852,62 @@ INSERT INTO agent_sandbox_task_calls (sandbox_id, account_id, endpoint_id, threa
 VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(endpoint_id)::text::uuid,
   sqlc.arg(thread_id)::text, sqlc.arg(tool_call_id)::text, sqlc.arg(issued_at)::timestamptz);
 
+-- name: RunCapabilityPolicy :one
+-- The capability policy of a run that is running under the caller's lease
+-- (ADR-20261027090016 amendment 4): the check outboundd makes for every
+-- gateway call, made again by apid before it admits a tool's session.
+SELECT v.capability_policy
+  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+ AND r.agent_version=sqlc.arg(agent_version)::integer AND coalesce(r.tenant_id::text, '')=sqlc.arg(tenant_id)::text
+ AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL;
+
+-- name: RunSandboxTaskCallByCall :one
+-- The task a run's gateway call admitted, if it admitted one.
+SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_task_calls
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND call_id=sqlc.arg(call_id)::text;
+
+-- name: InsertRunSandboxTaskCall :execrows
+-- Links a task to a run's gateway call while the run is still running under
+-- the caller's lease; no row means the run ended since it was checked.
+INSERT INTO agent_run_sandbox_task_calls (sandbox_id, account_id, run_id, call_id, tool)
+SELECT sqlc.arg(sandbox_id)::text::uuid, r.account_id, r.id, sqlc.arg(call_id)::text, sqlc.arg(tool)::text
+  FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL;
+
+-- name: GetRunSandboxTaskResult :one
+-- A task a run's gateway call admitted, read by that run only: the link is
+-- the proof, so no ID a run sends can name another run's task.
+SELECT sb.state, coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.outcome_message, '')::text AS outcome_message,
+  coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url, sb.task_exit_code, sb.task_output
+ FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id=c.sandbox_id
+ WHERE c.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND c.run_id=sqlc.arg(run_id)::text::uuid
+ AND c.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
+-- ADR-20261027090016 amendment 4: a session a run opened through the
+-- gateway ends with the run. A queued one has no VM, so it closes here.
+UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
+  outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
+  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.sandbox_id=sb.id AND sb.state='queued' AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL);
+
+-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
+-- A claimed session is its agentd's: this asks for the close, with the
+-- reason its end records, and the holder tears the VM down. A session a run
+-- opens is ephemeral and never pauses, so the live states are all it can be
+-- in; they are also what sandbox_sessions_live_idx covers, which keeps this
+-- pass off the ended sessions.
+UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
+  close_reason_message='the agent run that opened this session ended', updated_at=now()
+  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.sandbox_id=sb.id AND sb.close_requested_at IS NULL
+ AND sb.state IN ('starting','ready','frozen')
+ AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL);
+
 -- name: ListUndeliveredSandboxTaskCalls :many
 -- Ended gregale_browse tasks whose result apid has not yet published into
 -- their thread. The mark is written after the publish, which is

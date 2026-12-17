@@ -38533,6 +38533,29 @@ COMMENT ON TABLE public.agent_run_outputs IS 'ADR-20261027090010 agent run outpu
 
 
 --
+-- Name: agent_run_sandbox_task_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_run_sandbox_task_calls (
+    sandbox_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    run_id uuid NOT NULL,
+    call_id text NOT NULL,
+    tool text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_run_sandbox_task_calls_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_run_sandbox_task_calls_tool_check CHECK ((tool = 'gregale_browse'::text))
+);
+
+
+--
+-- Name: TABLE agent_run_sandbox_task_calls; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_run_sandbox_task_calls IS 'ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.';
+
+
+--
 -- Name: agent_run_usage; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -78241,6 +78264,22 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 
 --
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_pkey PRIMARY KEY (sandbox_id);
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_call_id_key UNIQUE (run_id, call_id);
+
+
+--
 -- Name: agent_run_usage agent_run_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -95907,6 +95946,13 @@ CREATE INDEX agent_run_capability_decisions_run_idx ON public.agent_run_capabili
 --
 
 CREATE INDEX agent_run_outputs_account_idx ON public.agent_run_outputs USING btree (account_id, created_at DESC);
+
+
+--
+-- Name: agent_run_sandbox_task_calls_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_run_sandbox_task_calls_account_idx ON public.agent_run_sandbox_task_calls USING btree (account_id);
 
 
 --
@@ -119677,6 +119723,30 @@ ALTER TABLE ONLY public.agent_run_outputs
 
 ALTER TABLE ONLY public.agent_run_outputs
     ADD CONSTRAINT agent_run_outputs_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_run_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.agent_runs(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_run_sandbox_task_calls agent_run_sandbox_task_calls_sandbox_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_run_sandbox_task_calls
+    ADD CONSTRAINT agent_run_sandbox_task_calls_sandbox_id_fkey FOREIGN KEY (sandbox_id) REFERENCES public.sandbox_sessions(id) ON DELETE CASCADE;
 
 
 --

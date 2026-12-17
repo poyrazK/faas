@@ -93,6 +93,14 @@ type Handler struct {
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.

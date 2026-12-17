@@ -32,6 +32,9 @@ const (
 	CodeAgentBusy        = "agent_busy"
 	CodeAgentRunNotFound = "agent_run_not_found"
 	CodeAgentRunFinished = "agent_run_finished"
+	// CodeAgentToolDenied: the run's version policy does not let it call
+	// the tool (ADR-20261027090016 §3: a tool it does not name is denied).
+	CodeAgentToolDenied = "agent_tool_denied"
 	// CodeAgentRunApprovalNotFound: the run has no such approval;
 	// CodeAgentRunApprovalClosed: it already has a decision or expired
 	// (ADR-20261027090016 amendment 2).
@@ -202,6 +205,11 @@ const (
 	AgentCapabilityMCPURLEnv = "GREGALE_CAPABILITY_MCP_URL"
 )
 
+// AgentRunToolCallsPath is apid's route that admits a run's catalog tool
+// call for the capability gateway (ADR-20261027090016 amendment 4). It is
+// host-to-host: the run's lease authenticates it.
+const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
+
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
@@ -254,6 +262,40 @@ func (p *AgentCapabilityPolicy) Allows(tool string) bool { return p.Mode(tool) =
 func (p *AgentCapabilityPolicy) Lists(tool string) bool {
 	m := p.Mode(tool)
 	return m == AgentCapabilityAllow || m == AgentCapabilityApprove
+}
+
+// AgentRunToolCallRequest asks apid to admit one tool call of an agent run
+// (ADR-20261027090016 amendment 4). It is host-to-host: the capability
+// gateway sends it after it has verified the run, applied the version's
+// policy and counted the call.
+type AgentRunToolCallRequest struct {
+	Run AgentRunToolCaller `json:"run"`
+	// Tool is a catalog tool of class call (pkg/agenttools).
+	Tool string `json:"tool"`
+	// CallID is the gateway's ID of the call, unique in the run: a retry
+	// with the same ID finds what the first attempt admitted.
+	CallID    string          `json:"call_id"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// AgentRunToolCaller is the run a gateway call belongs to, as the gateway
+// verified it. LeaseToken is agentd's lease on the run: internal capability
+// material that never reaches a guest and is never logged.
+type AgentRunToolCaller struct {
+	AccountID    string `json:"account_id"`
+	RunID        string `json:"run_id"`
+	LeaseToken   string `json:"lease_token"`
+	TenantID     string `json:"platform_tenant_id,omitempty"`
+	AgentID      string `json:"agent_id"`
+	AgentVersion int    `json:"agent_version"`
+}
+
+// AgentRunToolCall is what a run's tool call admitted: the sandbox session
+// whose end is the call's result. Existing is set when a retried call found
+// what its first attempt admitted.
+type AgentRunToolCall struct {
+	SandboxID string `json:"sandbox_id"`
+	Existing  bool   `json:"existing"`
 }
 
 // Agent run approval states and decisions (ADR-20261027090016 amendment 2).

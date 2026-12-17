@@ -951,6 +951,23 @@ func (q *Queries) CloseQueuedSandboxSessionsByKey(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const closeQueuedSandboxSessionsOfEndedRuns = `-- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
+UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
+  outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
+  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.sandbox_id=sb.id AND sb.state='queued' AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
+`
+
+// ADR-20261027090016 amendment 4: a session a run opened through the
+// gateway ends with the run. A queued one has no VM, so it closes here.
+func (q *Queries) CloseQueuedSandboxSessionsOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, closeQueuedSandboxSessionsOfEndedRuns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const completeSandboxBrowserRecordingSegment = `-- name: CompleteSandboxBrowserRecordingSegment :one
 WITH seg AS (
   UPDATE sandbox_browser_recording_segments g SET state='stored', bytes=$1::bigint, sha256=$3::text
@@ -3182,6 +3199,47 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 	return i, err
 }
 
+const getRunSandboxTaskResult = `-- name: GetRunSandboxTaskResult :one
+SELECT sb.state, coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.outcome_message, '')::text AS outcome_message,
+  coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url, sb.task_exit_code, sb.task_output
+ FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id=c.sandbox_id
+ WHERE c.sandbox_id=$1::text::uuid AND c.run_id=$2::text::uuid
+ AND c.account_id=$3::text::uuid
+`
+
+type GetRunSandboxTaskResultParams struct {
+	SandboxID string
+	RunID     string
+	AccountID string
+}
+
+type GetRunSandboxTaskResultRow struct {
+	State          string
+	OutcomeCode    string
+	OutcomeMessage string
+	TaskKind       string
+	TaskUrl        string
+	TaskExitCode   pgtype.Int4
+	TaskOutput     []byte
+}
+
+// A task a run's gateway call admitted, read by that run only: the link is
+// the proof, so no ID a run sends can name another run's task.
+func (q *Queries) GetRunSandboxTaskResult(ctx context.Context, db DBTX, arg GetRunSandboxTaskResultParams) (GetRunSandboxTaskResultRow, error) {
+	row := db.QueryRow(ctx, getRunSandboxTaskResult, arg.SandboxID, arg.RunID, arg.AccountID)
+	var i GetRunSandboxTaskResultRow
+	err := row.Scan(
+		&i.State,
+		&i.OutcomeCode,
+		&i.OutcomeMessage,
+		&i.TaskKind,
+		&i.TaskUrl,
+		&i.TaskExitCode,
+		&i.TaskOutput,
+	)
+	return i, err
+}
+
 const getSandboxAction = `-- name: GetSandboxAction :one
 SELECT a.kind, a.args, a.state, a.exit_code, a.output, coalesce(a.screenshot_key, '')::text AS screenshot_key,
   coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes, coalesce(a.pdf_key, '')::text AS pdf_key,
@@ -4548,6 +4606,41 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.CapabilityPolicy,
 	)
 	return i, err
+}
+
+const insertRunSandboxTaskCall = `-- name: InsertRunSandboxTaskCall :execrows
+INSERT INTO agent_run_sandbox_task_calls (sandbox_id, account_id, run_id, call_id, tool)
+SELECT $1::text::uuid, r.account_id, r.id, $2::text, $3::text
+  FROM agent_runs r
+ WHERE r.id=$4::text::uuid AND r.account_id=$5::text::uuid
+ AND r.lease_token=$6::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL
+`
+
+type InsertRunSandboxTaskCallParams struct {
+	SandboxID  string
+	CallID     string
+	Tool       string
+	RunID      string
+	AccountID  string
+	LeaseToken string
+}
+
+// Links a task to a run's gateway call while the run is still running under
+// the caller's lease; no row means the run ended since it was checked.
+func (q *Queries) InsertRunSandboxTaskCall(ctx context.Context, db DBTX, arg InsertRunSandboxTaskCallParams) (int64, error) {
+	result, err := db.Exec(ctx, insertRunSandboxTaskCall,
+		arg.SandboxID,
+		arg.CallID,
+		arg.Tool,
+		arg.RunID,
+		arg.AccountID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertSandboxAPIAction = `-- name: InsertSandboxAPIAction :one
@@ -10627,6 +10720,28 @@ func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX,
 	return items, nil
 }
 
+const requestSandboxSessionsCloseOfEndedRuns = `-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
+UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
+  close_reason_message='the agent run that opened this session ended', updated_at=now()
+  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+ WHERE c.sandbox_id=sb.id AND sb.close_requested_at IS NULL
+ AND sb.state IN ('starting','ready','frozen')
+ AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
+`
+
+// A claimed session is its agentd's: this asks for the close, with the
+// reason its end records, and the holder tears the VM down. A session a run
+// opens is ephemeral and never pauses, so the live states are all it can be
+// in; they are also what sandbox_sessions_live_idx covers, which keeps this
+// pass off the ended sessions.
+func (q *Queries) RequestSandboxSessionsCloseOfEndedRuns(ctx context.Context, db DBTX) (int64, error) {
+	result, err := db.Exec(ctx, requestSandboxSessionsCloseOfEndedRuns)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requestSandboxSnapshotDelete = `-- name: RequestSandboxSnapshotDelete :execrows
 UPDATE sandbox_workspace_snapshots SET delete_requested_at=coalesce(delete_requested_at, now())
  WHERE id=$1::text::uuid AND account_id=$2::text::uuid
@@ -11020,6 +11135,60 @@ func (q *Queries) RevokeSandboxJobSecret(ctx context.Context, db DBTX, arg Revok
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const runCapabilityPolicy = `-- name: RunCapabilityPolicy :one
+SELECT v.capability_policy
+  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=$1::text::uuid AND r.account_id=$2::text::uuid
+ AND r.lease_token=$3::text AND r.agent_id=$4::text::uuid
+ AND r.agent_version=$5::integer AND coalesce(r.tenant_id::text, '')=$6::text
+ AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL
+`
+
+type RunCapabilityPolicyParams struct {
+	RunID        string
+	AccountID    string
+	LeaseToken   string
+	AgentID      string
+	AgentVersion int32
+	TenantID     string
+}
+
+// The capability policy of a run that is running under the caller's lease
+// (ADR-20261027090016 amendment 4): the check outboundd makes for every
+// gateway call, made again by apid before it admits a tool's session.
+func (q *Queries) RunCapabilityPolicy(ctx context.Context, db DBTX, arg RunCapabilityPolicyParams) ([]byte, error) {
+	row := db.QueryRow(ctx, runCapabilityPolicy,
+		arg.RunID,
+		arg.AccountID,
+		arg.LeaseToken,
+		arg.AgentID,
+		arg.AgentVersion,
+		arg.TenantID,
+	)
+	var capability_policy []byte
+	err := row.Scan(&capability_policy)
+	return capability_policy, err
+}
+
+const runSandboxTaskCallByCall = `-- name: RunSandboxTaskCallByCall :one
+SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_task_calls
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND call_id=$3::text
+`
+
+type RunSandboxTaskCallByCallParams struct {
+	RunID     string
+	AccountID string
+	CallID    string
+}
+
+// The task a run's gateway call admitted, if it admitted one.
+func (q *Queries) RunSandboxTaskCallByCall(ctx context.Context, db DBTX, arg RunSandboxTaskCallByCallParams) (string, error) {
+	row := db.QueryRow(ctx, runSandboxTaskCallByCall, arg.RunID, arg.AccountID, arg.CallID)
+	var sandbox_id string
+	err := row.Scan(&sandbox_id)
+	return sandbox_id, err
 }
 
 const sandboxActionByCall = `-- name: SandboxActionByCall :one

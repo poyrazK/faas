@@ -28,6 +28,12 @@ type TaskStore interface {
 	CreateSandboxTask(ctx context.Context, a agentstore.SandboxAdmission, call agentstore.SandboxTaskCall) (agentstore.Sandbox, bool, error)
 }
 
+// RunTaskStore admits sandbox tasks for agent runs; *agentstore.Store
+// implements it.
+type RunTaskStore interface {
+	CreateRunSandboxTask(ctx context.Context, a agentstore.SandboxAdmission, call agentstore.RunToolCall) (agentstore.Sandbox, bool, error)
+}
+
 // browseTaskSlack is the part of a browse task's lifetime spent booting the
 // session and starting the browser, beyond the task's own timeout.
 const browseTaskSlack = 3 * time.Minute
@@ -44,6 +50,35 @@ func (h *Handler) AdmitBrowse(ctx context.Context, acct state.Account, url strin
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("sandbox tasks are unavailable on this control-plane host")
 	}
+	return h.admitBrowse(ctx, acct, url, maxChars, func(a agentstore.SandboxAdmission) (agentstore.Sandbox, bool, error) {
+		return store.CreateSandboxTask(ctx, a, call)
+	})
+}
+
+// AdmitRunBrowse admits a gregale_browse task for an agent run's call
+// through the capability gateway (ADR-20261027090016 amendment 4): the same
+// task under the same switches, plan limits and concurrency, linked to the
+// run and its call. A run that is no longer running under the call's lease
+// admits nothing and answers like an unknown route.
+func (h *Handler) AdmitRunBrowse(ctx context.Context, acct state.Account, url string, maxChars int,
+	call agentstore.RunToolCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	store, ok := h.Store.(RunTaskStore)
+	if !ok || h.Store == nil {
+		return sb, false, api.ErrCapacity("sandbox tasks are unavailable on this control-plane host")
+	}
+	return h.admitBrowse(ctx, acct, url, maxChars, func(a agentstore.SandboxAdmission) (agentstore.Sandbox, bool, error) {
+		sb, existing, err := store.CreateRunSandboxTask(ctx, a, call)
+		if errors.Is(err, agentstore.ErrRunNotRunning) {
+			return sb, false, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "")
+		}
+		return sb, existing, err
+	})
+}
+
+// admitBrowse checks a browse task's arguments, builds its admission and
+// has create admit and link it.
+func (h *Handler) admitBrowse(ctx context.Context, acct state.Account, url string, maxChars int,
+	create func(agentstore.SandboxAdmission) (agentstore.Sandbox, bool, error)) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
 	switch {
 	case !api.ValidSandboxBrowseURL(url):
 		return sb, false, api.ErrValidation("url must be an http or https URL of a public host on port 80 or 443, without credentials, at most 2048 bytes")
@@ -66,7 +101,7 @@ func (h *Handler) AdmitBrowse(ctx context.Context, acct state.Account, url strin
 	// A task is read by its result, not over a preview.
 	a.Ports = nil
 	a.Task = &agentstore.SandboxTask{Kind: agentstore.SandboxTaskBrowse, URL: url, MaxChars: maxChars}
-	sb, existing, err := store.CreateSandboxTask(ctx, a, call)
+	sb, existing, err := create(a)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.task.create", err)
 	}

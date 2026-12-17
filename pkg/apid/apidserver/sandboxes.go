@@ -216,6 +216,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	// sessions, under the same switches and plan limits.
 	if s.agentAPI != nil && h.Store != nil {
 		s.agentAPI.Browse = h.AdmitBrowse
+		// ADR-20261027090016 amendment 4: an agent run's gregale_browse
+		// through the capability gateway admits the same task.
+		s.agentAPI.RunBrowse = h.AdmitRunBrowse
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession
