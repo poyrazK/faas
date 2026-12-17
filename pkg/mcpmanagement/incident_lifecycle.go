@@ -100,6 +100,24 @@ func (h *incidentHistory) begin(f *incidentFrame) *incidentFrame {
 	return h.frames[f.scope]
 }
 
+// Reconcile an authorized response before delivery. A later commit can
+// correct cached history but cannot change an already delivered response.
+func (h *incidentHistory) commitScan(frame *incidentFrame, out *incidentSignals) {
+	h.commit(frame)
+	if frame == nil || len(out.FollowUp) == 0 {
+		return
+	}
+	out.FollowUp = frame.followUp
+	for _, s := range out.FollowUp {
+		if s.Trend == "inconclusive" {
+			out.Partial = true
+			if out.Status == "no_signals" {
+				out.Status = "inconclusive"
+			}
+		}
+	}
+}
+
 func (f *incidentFrame) newerThanBaseline(gap *incidentFrame) bool {
 	return f.end.After(gap.previousEnd) || f.end.Equal(gap.previousEnd) && f.seq > gap.previousSeq
 }
@@ -152,15 +170,39 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 // to its reader, and any follow-up depended on the old comparison.
 func (f *incidentFrame) replaySamples() {
 	for _, sample := range f.samples {
-		if _, known := f.current[sample.IncidentID]; known || len(f.current) < incidentTrackLimit {
-			f.observe(&sample, true)
+		f.observe(&sample, true)
+	}
+}
+
+// During reconciliation two bounded frames can briefly exceed the track
+// limit. Keep the latest reader's direct evidence, then the most recent
+// retained measurements. Break ties by ID independently of map iteration.
+func (f *incidentFrame) trimHistory() {
+	if len(f.current) <= incidentTrackLimit {
+		return
+	}
+	direct := make(map[string]bool, len(f.samples))
+	for _, sample := range f.samples {
+		direct[sample.IncidentID] = true
+	}
+	ids := slices.Collect(maps.Keys(f.current))
+	slices.SortFunc(ids, func(a, b string) int {
+		if direct[a] != direct[b] {
+			if direct[a] {
+				return -1
+			}
+			return 1
 		}
+		return cmp.Or(f.current[b].last.WindowEnd.Compare(f.current[a].last.WindowEnd), cmp.Compare(a, b))
+	})
+	for _, id := range ids[incidentTrackLimit:] {
+		delete(f.current, id)
 	}
 }
 
 // A scan can finish after another scan has committed a newer baseline.
 // Even a complete ranking cannot resolve a route the reader did not yet
-// know to recheck. Reconcile retained history without changing its response.
+// know to recheck. Never mutate a previously published response.
 func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 	if prior.end.Equal(f.end) {
 		f.previous, f.previousEnd, f.previousSeq = prior.previous, prior.previousEnd, prior.previousSeq
@@ -175,15 +217,35 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 		return f.end.Sub(t.last.WindowEnd) > incidentHistoryTTL ||
 			t.route.Method == "" && f.healthCheck == "clear"
 	})
-	// One signal can have a confirmed resolution while another is sparse.
-	for _, s := range f.followUp {
-		if s.Trend == "resolved" {
-			delete(current, s.IncidentID)
+	// A late failure may have moved the start of the recovery window.
+	// Reconcile on a copy: a prior reader may still be using its response.
+	f.followUp = slices.Clone(f.followUp)
+	for i, s := range f.followUp {
+		if s.Trend != "resolved" {
+			continue
 		}
+		t, known := current[s.IncidentID]
+		if fresh, ok := f.current[s.IncidentID]; ok && fresh.last.WindowEnd.Equal(f.end) {
+			t, known = fresh, true
+		}
+		if !known {
+			continue
+		}
+		if s.Previous != nil && *s.Previous == t.last && f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow &&
+			(t.kind != "route_latency" || s.BeforeP95MS == t.baselineP95) {
+			delete(current, s.IncidentID)
+			continue
+		}
+		reason := "recheck_deferred"
+		if f.end.Sub(t.last.WindowEnd) < api.AppHealthMetricsWindow {
+			reason = "awaiting_full_window"
+		}
+		f.followUp[i] = incidentSignal{IncidentID: s.IncidentID, Kind: t.kind, Route: &t.route,
+			Trend: "inconclusive", Severity: "unknown", NextAction: "rescan", Previous: &t.last, Reason: reason}
 	}
 	for id, track := range f.current {
 		prev, known := current[id]
-		if track.last.WindowEnd.Equal(f.end) && (known || len(current) < incidentTrackLimit) {
+		if track.last.WindowEnd.Equal(f.end) {
 			current[id] = track
 		} else if known && track.checked.After(prev.checked) {
 			prev.checked = track.checked
@@ -192,6 +254,7 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 	}
 	f.current = current
 	f.replaySamples()
+	f.trimHistory()
 }
 
 func (f *incidentFrame) id(s incidentSignal) string {

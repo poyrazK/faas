@@ -119,7 +119,7 @@ func (m *management) readIncidentSignals(ctx context.Context, args appArgs, pin 
 			return invalid("app_access_denied", "incident signal scope or diagnostic consent changed during the scan")
 		}
 		out.RouteFreshness = incidentWindowFreshness(out.WindowEnd, time.Now())
-		m.incidentHistory.commit(frame)
+		m.incidentHistory.commitScan(frame, out)
 		return nil
 	}}, nil
 }

@@ -39,7 +39,7 @@ func recordSignals(t *testing.T, m *management, s *incidentSignals) [32]byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.incidentHistory.commit(frame)
+	m.incidentHistory.commitScan(frame, s)
 	digest, err := s.digest()
 	if err != nil {
 		t.Fatal(err)
@@ -378,6 +378,94 @@ func TestIncidentLifecycleOverlappingBaselineChanges(t *testing.T) {
 				t.Fatalf("lost corrected observation: %+v", got)
 			}
 		})
+	}
+}
+
+func TestIncidentLifecycleOverlappingResolution(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	end := at.Add(5 * time.Minute)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(api.DebugRouteRecoveryEvidence{
+			AppID: "app-one", Scope: "default", Route: api.DebugRouteSelector{Method: "POST", Path: "/checkout"},
+			ServingDeploymentIDs: []string{"current-release"}, Coverage: "observed_only", RequestCount: 100,
+			WindowStart: at, WindowEnd: end,
+		})
+	}))
+	defer server.Close()
+	for _, clearFirst := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clearFirst=%t", clearFirst), func(t *testing.T) {
+			m := &management{client: api.NewClient(server.URL, testToken)}
+			initial := lifecycleScan(at, 10, 0)
+			initial.Findings[0].RequestCount = 200
+			recordSignals(t, m, initial)
+			failure := lifecycleScan(end.Add(-time.Minute), 10, 0)
+			clear := lifecycleScan(end, 0, 0)
+			clear.Status = "no_signals"
+			pending := func(out *incidentSignals) *incidentFrame {
+				t.Helper()
+				f, err := m.trackIncidentSignals(t.Context(), out, appArgs{App: "alpha"})
+				if err != nil || f == nil {
+					t.Fatalf("pending scan: %v", err)
+				}
+				return f
+			}
+			active, check := pending(failure), pending(clear)
+			if len(clear.FollowUp) != 1 || clear.FollowUp[0].Trend != "resolved" {
+				t.Fatalf("expected preliminary resolution: %+v", clear)
+			}
+			if clearFirst {
+				m.incidentHistory.commitScan(check, clear)
+				m.incidentHistory.commitScan(active, failure)
+				if clear.FollowUp[0].Trend != "resolved" {
+					t.Fatal("modified a delivered response")
+				}
+			} else {
+				m.incidentHistory.commitScan(active, failure)
+				m.incidentHistory.commitScan(check, clear)
+				if clear.FollowUp[0].Trend != "inconclusive" || !clear.Partial || clear.Status != "inconclusive" {
+					t.Fatalf("stale resolution delivered: %+v", clear)
+				}
+			}
+			reread := lifecycleScan(end, 0, 0)
+			recordSignals(t, m, reread)
+			if len(reread.FollowUp) != 1 || reread.FollowUp[0].Reason != "awaiting_full_window" || !reread.Partial {
+				t.Fatalf("stale cached check: %+v", reread.FollowUp)
+			}
+			next := lifecycleScan(end.Add(time.Minute), 15, 0)
+			recordSignals(t, m, next)
+			if got := next.Findings[0]; got.Trend != "worsening" || got.NextAction != "capture_now" || got.Previous == nil || !got.Previous.WindowEnd.Equal(failure.WindowEnd) {
+				t.Fatalf("lost active incident: %+v", got)
+			}
+		})
+	}
+}
+
+func TestIncidentLifecycleAtCapacityKeepsDirectSamples(t *testing.T) {
+	m := new(management)
+	at := time.Now().UTC().Truncate(time.Minute)
+	scan := func(minute, first, count int, errors int64) *incidentSignals {
+		t.Helper()
+		out := lifecycleScan(at.Add(time.Duration(minute)*time.Minute), 0, 0)
+		out.Partial = true
+		for i := range count {
+			s := lifecycleScan(out.WindowEnd, errors, 0).Findings[0]
+			s.Route.Path = fmt.Sprintf("/shop/%d", first+i)
+			out.Findings = append(out.Findings, s)
+		}
+		recordSignals(t, m, out)
+		return out
+	}
+	scan(0, 1, 10, 10)
+	scan(1, 11, 10, 10)
+	scan(2, 21, 4, 10)
+	fresh := scan(2, 25, 1, 10)
+	key := incidentScope{fresh.AppID, fresh.ProjectID, fresh.EnvironmentID, fresh.Scope}
+	tracks := m.incidentHistory.load(key).current
+	if len(tracks) != incidentTrackLimit || !tracks[fresh.Findings[0].IncidentID].last.WindowEnd.Equal(fresh.WindowEnd) {
+		t.Fatal("latest sample lost at capacity")
+	}
+	if got := scan(3, 25, 1, 15).Findings[0]; got.Trend != "worsening" || got.NextAction != "capture_now" {
+		t.Fatalf("unexpected escalation: %+v", got)
 	}
 }
 
