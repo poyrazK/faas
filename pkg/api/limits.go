@@ -13748,6 +13748,15 @@ const (
 	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
 	// overage, break-even is about 0.4. Agent runs share it when they bill.
 	AgentUsedRAMConversion = 1
+	// SandboxRunningBillingNoticeDays is how far ahead of the live date the
+	// sandbox billing notice is mailed at least (ADR-20261214155209
+	// amendment 1 rollout); with fewer days left it is not sent.
+	// SandboxRunningBillingNoticeRecentDays is the look-back that picks the
+	// accounts mailed: those with sandbox use in it.
+	// SandboxRunningBillingNoticeBatch bounds the emails one sweep sends.
+	SandboxRunningBillingNoticeDays       = 14
+	SandboxRunningBillingNoticeRecentDays = 30
+	SandboxRunningBillingNoticeBatch      = 50
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
