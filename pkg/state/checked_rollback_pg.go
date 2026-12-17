@@ -604,8 +604,8 @@ func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.Rollba
 
 	// A lock wait, service handoff or artifact check may have used up the
 	// remaining budget. Roll back every staged write, including notifications.
-	if r.CutoverDeadline != nil && !time.Now().Before(*r.CutoverDeadline) {
-		return snapshot, ErrRollbackCutoverExpired
+	if err := checkRollbackPublicationDeadline(r, stage); err != nil {
+		return snapshot, err
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return r, fmt.Errorf("commit checked rollback: %w", err)
@@ -624,8 +624,9 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		}
 	}
 	q := sqlc.New()
-	if c, ok := ctx.Value(cancelRollbackKey{}).(rollbackCancellation); ok {
-		if _, err = q.LockCheckedRollbackApp(ctx, tx, sqlc.LockCheckedRollbackAppParams{AppID: mustPgUUID(snapshot.AppID), AccountID: mustPgUUID(c.account)}); err != nil {
+	cancel, cancelling := ctx.Value(cancelRollbackKey{}).(rollbackCancellation)
+	if cancelling {
+		if _, err = q.LockCheckedRollbackApp(ctx, tx, sqlc.LockCheckedRollbackAppParams{AppID: mustPgUUID(snapshot.AppID), AccountID: mustPgUUID(cancel.account)}); err != nil {
 			return mapErr(err)
 		}
 	} else if err = s.lockRollbackApp(ctx, tx, snapshot.AppID); err != nil {
@@ -640,11 +641,13 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return err
 	}
 	if r.ActiveRollbackStage() != nil {
-		if ctx.Value(deferStageRestoreKey{}) == true {
-			if !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
+		if cancel.deferRestore || ctx.Value(deferStageRestoreKey{}) == true {
+			if !cancelling && !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
 				return ErrCheckedRollbackChanged
 			}
-			r.StoppedAt = nil
+			if r.CancelledBy == "" {
+				r.StoppedAt = nil
+			}
 			r = blockedRollback(r, "blocked", code, blockers)
 			if err = saveCheckedRollback(ctx, tx, r); err != nil {
 				return err

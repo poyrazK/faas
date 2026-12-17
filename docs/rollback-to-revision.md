@@ -96,20 +96,23 @@ gregale rollback cancel my-api --operation 35af7fb2-b40a-4b19-a3ef-03e65ad40f99
 gregale rollback status my-api --operation 35af7fb2-b40a-4b19-a3ef-03e65ad40f99 --json
 ```
 
-Cancelling a progressive rollback at 10% or 50% commits the return to the
-previous revision. Check `restoration.status` for `applied` to confirm
-that the gateways installed the change. Repeating the cancellation
-returns the same operation with its latest acknowledgement counts.
+Cancelling a progressive rollback at 10% or 50% records the stop before
+attempting to return traffic to the previous revision. If restoration is
+blocked, the operation stays `blocked` with `rollback_cancelled` and retries
+only the return. Check `restoration.status` for `applied` to confirm that
+the gateways installed the change. Repeating the cancellation returns
+the same operation with its latest restoration status.
 If full cutover or a service handoff wins the race, cancellation returns a
 conflict.
 Wait for the result and review `rollback undo` if the release needs to change.
 
-In JSON, both cancellation and expiry use the terminal `failed` status.
-Check `code` for `rollback_cancelled` or `rollback_cutover_expired` and
-`stopped_at` for the time Gregale recorded the stop. A cancellation also
-includes the actor's account ID in `cancelled_by`. The cancel command
-succeeds when cancellation is confirmed. A waiter on the stopped rollback
-exits nonzero. To try again, submit a new checked rollback.
+In JSON, cancellation and expiry use the terminal `failed` status once
+any required traffic restoration has been committed. Check `code` for
+`rollback_cancelled` or `rollback_cutover_expired` and `stopped_at` for
+the time Gregale recorded the stop. A cancellation also includes the
+actor's account ID in `cancelled_by`. The cancel command succeeds when
+the stop is recorded. A waiter on the stopped rollback exits nonzero.
+To try again, submit a new checked rollback.
 
 API clients can pass `cutover_within_seconds` on a checked code rollback
 or undo, and call `POST /v1/apps/{slug}/rollbacks/{operation}/cancel`

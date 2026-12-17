@@ -27,10 +27,10 @@ func rollbackStageExpired(stage *api.RollbackStage, now time.Time) bool {
 }
 
 func (s *server) checkedRollbackCheck(ctx context.Context, operation api.RollbackOperation) (string, string, []api.BindingCheckFinding, error) {
-	if operation.CutoverExpired(time.Now()) {
+	stage := operation.ActiveRollbackStage()
+	if operation.CutoverExpired(time.Now()) && !state.RollbackCancellationPending(operation) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
 	}
-	stage := operation.ActiveRollbackStage()
 	expectedCurrent := 100
 	if stage != nil {
 		if operation.Status == "blocked" {
@@ -217,6 +217,9 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	}
 	if errors.Is(err, state.ErrRollbackCutoverExpired) {
 		return "failed", api.CodeRollbackCutoverExpired, nil, nil
+	}
+	if stage != nil && errors.Is(err, state.ErrRollbackStageCutoverExpired) {
+		return "failed", stage.TimeoutCode(), nil, nil
 	}
 	if errors.Is(err, state.ErrProgressiveRollbackGatewaysUnavailable) {
 		return "failed", api.CodeRollbackProgressiveGatewaysUnavailable, []api.BindingCheckFinding{{

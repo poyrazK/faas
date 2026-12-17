@@ -83,10 +83,15 @@ func (s *server) runRollbackHealthWorker(ctx context.Context) {
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	pool := rollbackHealthPool{active: make(chan struct{}, promotionCheckBatch)}
+	defer pool.workers.Wait()
 	for ctx.Err() == nil {
-		pass, cancel := context.WithTimeout(ctx, 40*time.Second)
-		s.runRollbackHealthPass(pass, store)
-		cancel()
+		err := pool.fill(ctx, store.ClaimRollbackHealth, func(work context.Context, claim state.RollbackHealthClaim) {
+			s.runRollbackHealthRound(work, store, claim)
+		})
+		if err != nil && ctx.Err() == nil {
+			logCustomerFailure(s.log, "claim production rollback health checks", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -95,21 +100,39 @@ func (s *server) runRollbackHealthWorker(ctx context.Context) {
 	}
 }
 
-func (s *server) runRollbackHealthPass(ctx context.Context, store state.RollbackHealthStore) {
-	claims, err := store.ClaimRollbackHealth(ctx, promotionCheckBatch)
+type rollbackHealthPool struct {
+	active  chan struct{}
+	workers sync.WaitGroup
+}
+
+// Claim only work that can start immediately. A slow round holds its slot
+// and lease while later ticks can use the slots that have already freed up.
+func (p *rollbackHealthPool) fill(ctx context.Context, claimWork func(context.Context, int) ([]state.RollbackHealthClaim, error), check func(context.Context, state.RollbackHealthClaim)) error {
+	available := cap(p.active) - len(p.active)
+	if available == 0 {
+		return nil
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	claims, err := claimWork(readCtx, available)
+	cancel()
 	if err != nil {
-		logCustomerFailure(s.log, "claim production rollback health checks", err)
-		return
+		return err
 	}
-	var wg sync.WaitGroup
 	for _, claim := range claims {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			s.runRollbackHealthRound(ctx, store, claim)
-		}()
+		p.active <- struct{}{}
+		p.workers.Go(func() {
+			defer func() { <-p.active }()
+			deadline := time.Now().Add(40 * time.Second)
+			// Leave the same margin as the worker's 40-second budget on a 45-second lease.
+			if lease := claim.LeaseUntil.Add(-5 * time.Second); lease.Before(deadline) {
+				deadline = lease
+			}
+			work, cancel := context.WithDeadline(ctx, deadline)
+			defer cancel()
+			check(work, claim)
+		})
 	}
-	wg.Wait()
+	return nil
 }
 
 func (s *server) runRollbackHealthRound(ctx context.Context, store state.RollbackHealthStore, claim state.RollbackHealthClaim) {

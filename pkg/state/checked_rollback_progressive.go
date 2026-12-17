@@ -69,9 +69,22 @@ func notifyRollbackWeights(ctx context.Context, tx pgx.Tx, r api.RollbackOperati
 	})
 }
 
+// Check the deadline of the split being replaced after all publication writes.
+func checkRollbackPublicationDeadline(r api.RollbackOperation, previous *api.RollbackStage) error {
+	now := time.Now()
+	if r.CutoverDeadline != nil && !now.Before(*r.CutoverDeadline) {
+		return ErrRollbackCutoverExpired
+	}
+	if previous != nil && (previous.Traffic.Deadline == nil || !now.Before(*previous.Traffic.Deadline)) {
+		return ErrRollbackStageCutoverExpired
+	}
+	return nil
+}
+
 // Adjust both weights, the stage marker and the receipt in one transaction.
 // No deployment is retired, no undo is armed and no final audit is emitted here.
 func startRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation, percent int) error {
+	previous := r.ActiveRollbackStage()
 	var start time.Time
 	if err := tx.QueryRow(ctx, `UPDATE deployments SET traffic_percent=$2,canary_step_started_at=clock_timestamp()
 		WHERE id=$1 RETURNING canary_step_started_at`, r.TargetDeploymentID, percent).Scan(&start); err != nil {
@@ -105,8 +118,8 @@ func startRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation
 	if err := saveCheckedRollback(ctx, tx, *r); err != nil {
 		return err
 	}
-	if r.CutoverExpired(time.Now()) {
-		return ErrRollbackCutoverExpired
+	if err := checkRollbackPublicationDeadline(*r, previous); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -149,10 +162,11 @@ func (s *PgStore) restoreRollbackSplit(ctx context.Context, tx pgx.Tx, r *api.Ro
 func (s *PgStore) failRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation, code string, blockers []api.BindingCheckFinding) error {
 	err := s.restoreRollbackSplit(ctx, tx, r)
 	if err != nil {
-		if err != ErrCheckedRollbackChanged || r.CancelledBy != "" {
+		if err != ErrCheckedRollbackChanged || r.CancelledBy != "" && !RollbackCancellationPending(*r) {
 			return err
 		}
 		r.StoppedAt = nil
+		r.CancelledBy = ""
 		code = "rollback_deployment_changed"
 	} else {
 		if err = sqlc.New().FailCheckedRollbackTarget(ctx, tx, mustPgUUID(r.TargetDeploymentID)); err != nil {

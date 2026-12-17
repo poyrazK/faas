@@ -14,6 +14,76 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
+func (s *server) runRollbackHealthPass(ctx context.Context, store state.RollbackHealthStore) {
+	pool := rollbackHealthPool{active: make(chan struct{}, promotionCheckBatch)}
+	err := pool.fill(ctx, store.ClaimRollbackHealth, func(work context.Context, claim state.RollbackHealthClaim) {
+		s.runRollbackHealthRound(work, store, claim)
+	})
+	if err != nil {
+		logCustomerFailure(s.log, "claim production rollback health checks", err)
+	}
+	pool.workers.Wait()
+}
+
+func TestRollbackHealthPoolClaimsNewRoundsAroundSlowWork(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	pool := rollbackHealthPool{active: make(chan struct{}, 2)}
+	defer pool.workers.Wait()
+	defer cancel()
+
+	slowStarted := make(chan struct{})
+	fastCompleted := make(chan struct{}, 2)
+	check := func(work context.Context, claim state.RollbackHealthClaim) {
+		if claim.Operation.ID == "slow" {
+			close(slowStarted)
+			<-work.Done()
+			return
+		}
+		fastCompleted <- struct{}{}
+	}
+	lease := time.Now().Add(45 * time.Second)
+	fast := state.RollbackHealthClaim{Operation: api.RollbackOperation{ID: "fast"}, LeaseUntil: lease}
+	slow := state.RollbackHealthClaim{Operation: api.RollbackOperation{ID: "slow"}, LeaseUntil: lease}
+	if err := pool.fill(ctx, func(_ context.Context, limit int) ([]state.RollbackHealthClaim, error) {
+		if limit != 2 {
+			t.Fatalf("claim limit = %d, want 2", limit)
+		}
+		return []state.RollbackHealthClaim{slow, fast}, nil
+	}, check); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-slowStarted:
+	case <-ctx.Done():
+		t.Fatal("slow check did not start")
+	}
+	select {
+	case <-fastCompleted:
+	case <-ctx.Done():
+		t.Fatal("fast check did not finish")
+	}
+	// Wait until the first fast round releases its slot.
+	for len(pool.active) != 1 && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("completed round did not release its slot")
+	}
+	if err := pool.fill(ctx, func(_ context.Context, limit int) ([]state.RollbackHealthClaim, error) {
+		if limit != 1 {
+			t.Fatalf("claim limit = %d, want 1 while the slow check is in flight", limit)
+		}
+		return []state.RollbackHealthClaim{fast}, nil
+	}, check); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-fastCompleted:
+	case <-ctx.Done():
+		t.Fatal("next fast round was blocked by the slow check")
+	}
+}
+
 func TestCodeRollbackHealthAPI(t *testing.T) {
 	t.Run("recheck", func(t *testing.T) { testCodeRollbackHealth(t, false) })
 	t.Run("superseded", func(t *testing.T) { testCodeRollbackHealth(t, true) })

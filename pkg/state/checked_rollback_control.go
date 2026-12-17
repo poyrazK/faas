@@ -9,11 +9,17 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-var ErrRollbackCutoverExpired = errors.New("state: rollback cutover deadline expired")
+var (
+	ErrRollbackCutoverExpired      = errors.New("state: rollback cutover deadline expired")
+	ErrRollbackStageCutoverExpired = errors.New("state: rollback stage deadline expired before cutover")
+)
 
 type cutoverWithinKey struct{}
 type cancelRollbackKey struct{}
-type rollbackCancellation struct{ account, actor string }
+type rollbackCancellation struct {
+	account, actor string
+	deferRestore   bool
+}
 
 // WithRollbackCutoverWithin applies a relative limit only at admission.
 // Retries, readiness changes and worker restarts use the original absolute time.
@@ -41,27 +47,43 @@ func bindRollbackCutover(ctx context.Context, r *api.RollbackOperation) error {
 // CancelCheckedRollback writes through the same locked transition and target
 // cleanup as other failures. A duplicate returns the first actor's receipt.
 func CancelCheckedRollback(ctx context.Context, store CheckedRollbackStore, account, app, id, actor string) (api.RollbackOperation, bool, error) {
+	return cancelCheckedRollback(ctx, store, app, id, rollbackCancellation{account: account, actor: actor})
+}
+
+// RollbackCancellationPending reports a durable stop whose split still needs restoration.
+func RollbackCancellationPending(op api.RollbackOperation) bool {
+	return op.Status == "blocked" && op.Code == api.CodeRollbackCancelled && op.StoppedAt != nil &&
+		op.CancelledBy != "" && op.ActiveRollbackStage() != nil
+}
+
+// RequestCheckedRollbackCancellation records the stop before attempting to restore
+// an active split. The caller or a later sweep can then restore the predecessor.
+func RequestCheckedRollbackCancellation(ctx context.Context, store CheckedRollbackStore, account, app, id, actor string) (api.RollbackOperation, bool, error) {
+	return cancelCheckedRollback(ctx, store, app, id, rollbackCancellation{account: account, actor: actor, deferRestore: true})
+}
+
+func cancelCheckedRollback(ctx context.Context, store CheckedRollbackStore, app, id string, cancel rollbackCancellation) (api.RollbackOperation, bool, error) {
 	var zero api.RollbackOperation
-	if u, err := uuid.Parse(actor); err != nil || u == uuid.Nil {
+	if u, err := uuid.Parse(cancel.actor); err != nil || u == uuid.Nil {
 		return zero, false, ErrInvalidArgument
 	}
-	op, err := store.GetCheckedRollback(ctx, account, app, id)
+	op, err := store.GetCheckedRollback(ctx, cancel.account, app, id)
 	if err != nil {
 		return zero, false, err
 	}
-	if op.Status == "failed" && op.Code == api.CodeRollbackCancelled {
+	if RollbackCancellationPending(op) || op.Status == "failed" && op.Code == api.CodeRollbackCancelled {
 		return op, false, nil
 	}
-	write := context.WithValue(ctx, cancelRollbackKey{}, rollbackCancellation{account, actor})
+	write := context.WithValue(ctx, cancelRollbackKey{}, cancel)
 	err = store.UpdateCheckedRollback(write, op, "failed", api.CodeRollbackCancelled, nil)
 	if err != nil && !errors.Is(err, ErrCheckedRollbackChanged) {
 		return zero, false, err
 	}
-	got, readErr := store.GetCheckedRollback(ctx, account, app, id)
+	got, readErr := store.GetCheckedRollback(ctx, cancel.account, app, id)
 	if readErr != nil {
 		return zero, false, readErr
 	}
-	if got.Status != "failed" || got.Code != api.CodeRollbackCancelled {
+	if !RollbackCancellationPending(got) && (got.Status != "failed" || got.Code != api.CodeRollbackCancelled) {
 		return got, false, ErrCheckedRollbackChanged
 	}
 	return got, err == nil, nil
@@ -74,6 +96,13 @@ func checkedRollbackTransition(ctx context.Context, r *api.RollbackOperation, sn
 	cancel, cancelling := ctx.Value(cancelRollbackKey{}).(rollbackCancellation)
 	if rollbackTerminal(*r) || r.AppID != snapshot.AppID || r.ID != snapshot.ID {
 		return "", "", nil, ErrCheckedRollbackChanged
+	}
+	if RollbackCancellationPending(*r) {
+		if cancelling || r.Status != snapshot.Status || !r.UpdatedAt.Equal(snapshot.UpdatedAt) ||
+			code != api.CodeRollbackCancelled || (status != "failed" && status != "blocked") {
+			return "", "", nil, ErrCheckedRollbackChanged
+		}
+		return status, api.CodeRollbackCancelled, blockers, nil
 	}
 	now := time.Now().UTC()
 	expired := r.CutoverExpired(now)

@@ -19,6 +19,7 @@ func TestCheckedRollbackControlCLI(t *testing.T) {
 	path := "/v1/apps/shop/rollbacks/" + op.ID
 	writes := 0
 	bad := false
+	pendingRestore := false
 	serve := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		write := json.NewEncoder(w).Encode
@@ -39,6 +40,10 @@ func TestCheckedRollbackControlCLI(t *testing.T) {
 		case "POST " + path + "/cancel":
 			writes++
 			result.Status, result.Code, result.CancelledBy, result.StoppedAt = "failed", api.CodeRollbackCancelled, actor, &now
+			if pendingRestore {
+				result.Status, result.Progressive = "blocked", true
+				result.Stages = []api.RollbackStage{{TrafficPercent: 10}}
+			}
 			if bad {
 				result.ID = uuid.NewString()
 			}
@@ -69,11 +74,14 @@ func TestCheckedRollbackControlCLI(t *testing.T) {
 	run(true, "Cutover deadline", "--cutover-within", "5m", "shop", "--to", checkTargetID, "--expected-current", checkCurrentID)
 	run(true, "Cancelled by "+actor, "cancel", "shop", "--operation", op.ID)
 	run(true, "rollback_cancelled", "cancel", "shop", "--operation", op.ID, "--json")
+	pendingRestore = true
+	run(true, "Cancellation recorded", "cancel", "shop", "--operation", op.ID)
+	pendingRestore = false
 	run(false, "rollback_cutover_expired", "status", "shop", "--operation", op.ID, "--wait")
 	bad = true
 	run(false, "Invalid cancellation receipt", "cancel", "shop", "--operation", op.ID)
 	run(false, "did not confirm", "shop", "--cutover-within=5m", "--to", checkTargetID, "--expected-current", checkCurrentID)
-	if writes != 5 {
+	if writes != 6 {
 		t.Fatalf("unexpected writes %d", writes)
 	}
 }

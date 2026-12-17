@@ -43,7 +43,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -65,6 +65,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			rev, budget := int64(0), int64(500)
 			guarded := strings.HasPrefix(scenario, "guard_")
 			long := strings.HasPrefix(scenario, "guard_long_")
+			latePublish := strings.HasPrefix(scenario, "publish")
 			if guarded {
 				admit = state.WithRollbackRegressionGuard(admit)
 				budget = 1000
@@ -342,6 +343,54 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				}
 			}
 			switch scenario {
+			case "cancel_pending":
+				before := read()
+				held, changed, err := state.RequestCheckedRollbackCancellation(ctx, s, a.ID, app.ID, op.ID, a.ID)
+				if err != nil || !changed || !state.RollbackCancellationPending(held) || held.CancelledBy != a.ID {
+					t.Fatalf("missing cancellation intent: %+v %v", held, err)
+				}
+				weights(10)
+				for _, snapshot := range []api.RollbackOperation{before, held} {
+					if _, err := s.CommitRollbackStage(ctx, snapshot, probes()); !errors.Is(err, state.ErrCheckedRollbackChanged) {
+						t.Fatalf("cancelled split could advance: %v", err)
+					}
+				}
+				func() {
+					exec(`CREATE FUNCTION test_block_rollback_restore() RETURNS trigger LANGUAGE plpgsql AS $$
+					BEGIN RAISE EXCEPTION 'test blocked restoration'; END;
+					$$;
+					CREATE TRIGGER test_block_rollback_restore BEFORE UPDATE OF traffic_percent ON deployments
+					FOR EACH ROW WHEN (OLD.traffic_percent < 100 AND NEW.traffic_percent = 100)
+					EXECUTE FUNCTION test_block_rollback_restore()`)
+					defer exec("DROP TRIGGER test_block_rollback_restore ON deployments; DROP FUNCTION test_block_rollback_restore()")
+					if err := s.UpdateCheckedRollback(ctx, held, "failed", held.Code, nil); err == nil {
+						t.Fatal("restoration unexpectedly succeeded")
+					}
+				}()
+
+				// A later expiry or retry cannot replace the recorded actor or stop time.
+				held.CutoverDeadline = new(time.Now().Add(-time.Second))
+				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, held)
+				again, changed, err := state.RequestCheckedRollbackCancellation(ctx, s, a.ID, app.ID, op.ID, uuid.NewString())
+				if err != nil || changed || !state.RollbackCancellationPending(again) || again.CancelledBy != a.ID ||
+					!again.StoppedAt.Equal(*held.StoppedAt) {
+					t.Fatalf("lost the original cancellation: %+v %v", again, err)
+				}
+				if err := state.DeferRollbackStageRestore(ctx, s, again, again.Code, nil); err != nil {
+					t.Fatal(err)
+				}
+				retry := read()
+				if !state.RollbackCancellationPending(retry) || !retry.StoppedAt.Equal(*held.StoppedAt) {
+					t.Fatalf("restoration retry lost cancellation intent: %+v", retry)
+				}
+				if err := s.UpdateCheckedRollback(ctx, retry, "failed", retry.Code, nil); err != nil {
+					t.Fatal(err)
+				}
+				stop(api.CodeRollbackCancelled)
+				if restored := read(); restored.CancelledBy != a.ID || restored.StoppedAt == nil || !restored.StoppedAt.Equal(*held.StoppedAt) {
+					t.Fatalf("restoration changed cancellation metadata: %+v", restored)
+				}
+				return
 			case "defer":
 				before := read()
 				if err = state.DeferRollbackStageRestore(ctx, s, before, "rollback_stage_health_failed", nil); err != nil {
@@ -505,7 +554,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				predecessorMS = 750
 			}
 			sampleWindows := windows
-			if scenario == "pass" {
+			if scenario == "pass" || latePublish {
 				// The next minute can settle while the test is moving between stages.
 				start := windows[len(windows)-1].End
 				sampleWindows = append(windows, api.RouteHealthWindowEvidence{Start: start, End: start.Add(api.RouteHealthWindow)})
@@ -561,7 +610,44 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				}
 				anchor = longWindows[0].Start.Add(-time.Second)
 			}
+			rejectLatePublication := func(from, to int) {
+				t.Helper()
+				exec(`CREATE FUNCTION test_delay_rollback_publication() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					IF NEW.id::text = TG_ARGV[0] AND NEW.traffic_percent = TG_ARGV[1]::integer THEN
+						PERFORM pg_sleep_until(
+							(SELECT (receipt#>>'{stages,-1,traffic,deadline}')::timestamptz
+							FROM deployment_rollback_operations WHERE id = TG_ARGV[2]::uuid) + interval '10 milliseconds'
+						);
+					END IF;
+					RETURN NEW;
+				END;
+				$$;`)
+				exec(fmt.Sprintf(`CREATE TRIGGER test_delay_rollback_publication BEFORE UPDATE OF traffic_percent ON deployments
+					FOR EACH ROW EXECUTE FUNCTION test_delay_rollback_publication('%s','%d','%s')`, target.ID, to, op.ID))
+				defer exec("DROP TRIGGER test_delay_rollback_publication ON deployments; DROP FUNCTION test_delay_rollback_publication()")
+
+				snapshot := read()
+				snapshot.ActiveRollbackStage().Traffic.Deadline = new(time.Now().Add(3 * time.Second))
+				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, snapshot)
+				if _, err := s.CommitRollbackStage(ctx, read(), probes()); !errors.Is(err, state.ErrRollbackStageCutoverExpired) {
+					t.Fatalf("publication from %d%% to %d%% after the stage deadline: %v", from, to, err)
+				}
+				weights(from)
+				got := read()
+				if stage := got.ActiveRollbackStage(); stage == nil || stage.TrafficPercent != from || got.AuditID != "" {
+					t.Fatalf("late stage published its receipt: %+v", got)
+				}
+				if err := s.UpdateCheckedRollback(ctx, got, "failed", got.ActiveRollbackStage().TimeoutCode(), nil); err != nil {
+					t.Fatal(err)
+				}
+				stop("rollback_stage_timeout")
+			}
 			ageStage()
+			if scenario == "publish50_after_deadline" {
+				rejectLatePublication(10, 50)
+				return
+			}
 			r := check()
 			if scenario == "latency" || scenario == "5xx" {
 				stop("rollback_stage_" + scenario + "_budget_exceeded")
@@ -674,6 +760,10 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			}
 			weights(50)
 			ageStage()
+			if scenario == "publish100_after_deadline" {
+				rejectLatePublication(50, 100)
+				return
+			}
 			r = check()
 			if r.Status != "complete" || !r.PassedRollbackStages() || r.AuditID == "" || r.Verification.Current == nil || r.LiveTraffic.Status != "pending" || r.VerifiedProduction() {
 				t.Fatalf("100 percent %+v", r)

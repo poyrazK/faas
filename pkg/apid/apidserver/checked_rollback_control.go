@@ -28,21 +28,7 @@ func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, a
 	}
 	ctx := r.Context()
 	actor := actorAccount(r, acct)
-	var op api.RollbackOperation
-	var changed bool
-	cancel := func(writeCtx context.Context) error {
-		var cancelErr error
-		op, changed, cancelErr = state.CancelCheckedRollback(writeCtx, store, app.AccountID, app.ID, id.String(), actor.ID)
-		return cancelErr
-	}
-	pending, err := store.GetCheckedRollback(ctx, app.AccountID, app.ID, id.String())
-	if err == nil {
-		if pending.ActiveRollbackStage() != nil {
-			err = s.withRollbackRestore(ctx, pending, cancel)
-		} else {
-			err = cancel(ctx)
-		}
-	}
+	op, changed, err := state.RequestCheckedRollbackCancellation(ctx, store, app.AccountID, app.ID, id.String(), actor.ID)
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		s.notFound(w, "checked rollback")
@@ -62,6 +48,24 @@ func (s *server) cancelCheckedRollback(w http.ResponseWriter, r *http.Request, a
 	}
 	if changed && s.audit != nil {
 		s.audit.Emit(ctx, "app.rollback.cancelled", &acct.ID, map[string]any{"app_id": app.ID, "operation_id": op.ID, "target_deployment_id": op.TargetDeploymentID, "cancelled_by": op.CancelledBy, "stopped_at": op.StoppedAt})
+	}
+	if state.RollbackCancellationPending(op) {
+		// The stop is already durable. Leave a blocked restoration for the
+		// worker if the predecessor cannot receive traffic right now.
+		restoreErr := s.withRollbackRestore(ctx, op, func(writeCtx context.Context) error {
+			return store.UpdateCheckedRollback(writeCtx, op, "failed", op.Code, op.Blockers)
+		})
+		if restoreErr == nil || errors.Is(restoreErr, state.ErrCheckedRollbackChanged) {
+			latest, readErr := store.GetCheckedRollback(ctx, app.AccountID, app.ID, op.ID)
+			if readErr == nil {
+				if latest.Code != api.CodeRollbackCancelled {
+					api.WriteProblem(w, api.NewProblem(http.StatusConflict, "rollback_not_cancellable", "Cannot restore the previous deployment",
+						"The traffic split changed before restoration. Inspect the current rollback operation."))
+					return
+				}
+				op = latest
+			}
+		}
 	}
 	writeJSON(w, http.StatusOK, op)
 }
