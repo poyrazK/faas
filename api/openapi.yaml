@@ -161692,6 +161692,10 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
+        output_expired_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window. Status, failure and usage remain.
 
     ExecutionWorkflowStatusCounts:
       description: Number of runs in each lifecycle state.
