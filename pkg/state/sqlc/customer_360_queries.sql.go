@@ -155,7 +155,7 @@ func (q *Queries) Customer360AccountRevenue(ctx context.Context, db DBTX, arg Cu
 
 const customer360AccountUsage = `-- name: Customer360AccountUsage :many
 SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms
 FROM platform_tenant_usage_minutes
 WHERE account_id = $1
   AND window_start >= $2 AND window_start < $3
@@ -567,7 +567,7 @@ func (q *Queries) Customer360TenantAIUsage(ctx context.Context, db DBTX, arg Cus
 
 const customer360TenantUsage = `-- name: Customer360TenantUsage :many
 SELECT app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
 FROM platform_tenant_usage_minutes
 WHERE account_id = $1 AND platform_tenant_id = $2
   AND window_start >= $3 AND window_start < $4
@@ -591,6 +591,8 @@ type Customer360TenantUsageRow struct {
 }
 
 // The tenant's usage per app over the window.
+// compute_ms counts unbilled requests' execution time too
+// (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
 func (q *Queries) Customer360TenantUsage(ctx context.Context, db DBTX, arg Customer360TenantUsageParams) ([]Customer360TenantUsageRow, error) {
 	rows, err := db.Query(ctx, customer360TenantUsage,
 		arg.AccountID,

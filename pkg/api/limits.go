@@ -23505,6 +23505,17 @@ const (
 	Customer360ListMax                  = 200
 )
 
+// apid checks each account with a negative_margin_customers rule every
+// CustomerMarginCheckInterval, CustomerMarginChecksPerPass accounts at most
+// per pass; meterd treats a check older than two intervals as no data, and a
+// notice lists at most CustomerMarginAlertMaxListed customers
+// (ADR-20261209093623 amendment 1).
+const (
+	CustomerMarginCheckInterval  = time.Hour
+	CustomerMarginChecksPerPass  = 500
+	CustomerMarginAlertMaxListed = 5
+)
+
 // AuthCustomerOrgsListed bounds the organizations GET
 // /v1/apps/{slug}/auth-customers returns; its counts cover every
 // organization (ADR-20261209093623 slice 2).
