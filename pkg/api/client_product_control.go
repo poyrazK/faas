@@ -72,6 +72,21 @@ func (c *Client) EndProductCustomerTrial(ctx context.Context, slug, tenant strin
 	return out, err
 }
 
+// ListProductCustomerKeys lists a customer workspace's API keys, newest
+// first, without their secrets (ADR-20261216185411).
+func (c *Client) ListProductCustomerKeys(ctx context.Context, slug, tenant string) (ProductCustomerKeyList, error) {
+	var out ProductCustomerKeyList
+	err := c.do(ctx, http.MethodGet, productPath(slug)+"/customers/"+url.PathEscape(tenant)+"/keys", nil, &out)
+	return out, err
+}
+
+// RevokeProductCustomerKey revokes a customer API key at once.
+func (c *Client) RevokeProductCustomerKey(ctx context.Context, slug, tenant, id string) (ProductCustomerKey, error) {
+	var out ProductCustomerKey
+	err := c.do(ctx, http.MethodDelete, productPath(slug)+"/customers/"+url.PathEscape(tenant)+"/keys/"+url.PathEscape(id), nil, &out)
+	return out, err
+}
+
 func (c *Client) ListProductCustomers(ctx context.Context, slug, cursor string) (ProductCustomersResponse, error) {
 	var out ProductCustomersResponse
 	err := c.do(ctx, http.MethodGet, productPath(slug)+"/customers?cursor="+url.QueryEscape(cursor), nil, &out)

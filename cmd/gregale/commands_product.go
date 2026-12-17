@@ -40,6 +40,8 @@ type productCommand struct {
 	endTrial    bool
 	// maxUnits is a usage-priced start's most units (ADR-20261216100339).
 	maxUnits int64
+	// keyID is a customer API key (ADR-20261216185411).
+	keyID string
 }
 
 func parseProductCommand(args []string) (productCommand, error) {
@@ -120,6 +122,11 @@ func parseProductCommand(args []string) (productCommand, error) {
 	case "customers activity":
 		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
 		fs.StringVar(&c.cursor, "cursor", "", "next activity page cursor")
+	case "customers keys":
+		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
+	case "customers revoke-key":
+		fs.StringVar(&c.tenant, "tenant", "", "customer platform tenant UUID")
+		fs.StringVar(&c.keyID, "id", "", "API key UUID")
 	case "customers workspaces":
 		fs.StringVar(&c.authTokenFile, "auth-token-file", "", "private file containing a short-lived Application Auth user access token")
 	case "customers onboard":
@@ -214,6 +221,9 @@ func parseProductCommand(args []string) (productCommand, error) {
 		if err != nil || id == uuid.Nil || id.String() != c.tenant || len(c.cursor) > api.ProductControlOwnerCursorMaxBytes {
 			return c, errors.New("--tenant requires a canonical customer UUID; --cursor must be a bounded activity continuation")
 		}
+	}
+	if c.verb == "customers keys" && !validCustomerOperationUUID(c.tenant) || c.verb == "customers revoke-key" && (!validCustomerOperationUUID(c.tenant) || !validCustomerOperationUUID(c.keyID)) {
+		return c, errors.New("--tenant and --id require canonical UUIDs")
 	}
 	if c.verb == "customers assign" && (c.tenant == "" || c.plan == "") {
 		return c, errors.New("--tenant and --plan are required")
@@ -417,6 +427,10 @@ func runProductCommand(ctx context.Context, client *Client, c productCommand) (a
 			err = validateProductCustomerActivity(page, c)
 		}
 		return page, err
+	case "customers keys":
+		return client.ListProductCustomerKeys(ctx, c.app, c.tenant)
+	case "customers revoke-key":
+		return client.RevokeProductCustomerKey(ctx, c.app, c.tenant, c.keyID)
 	case "customers assign":
 		return client.SetProductCustomer(ctx, c.app, api.ProductCustomer{TenantID: c.tenant, Plan: c.plan, Revision: c.revision, Suspended: c.suspended, AuthOrganizationID: c.authOrg})
 	case "customers trial":
