@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"testing/fstest"
 
@@ -50,6 +51,53 @@ func AnalyzeTarballAtRoot(archivePath, sourceRoot string) (Profile, error) {
 		})
 	}
 	return profile, nil
+}
+
+// DiscoverFastAPIInTarball finds one FastAPI workload using only the
+// shape-validated archive. A monorepo with several candidates must name a root.
+func DiscoverFastAPIInTarball(archivePath string) (string, Profile, error) {
+	logicalRoot, err := tarball.ResolveSourceRoot(archivePath, "")
+	if err != nil {
+		return "", Profile{}, err
+	}
+	files, truncated, err := readProfileFiles(archivePath, logicalRoot)
+	if err != nil {
+		return "", Profile{}, err
+	}
+	if truncated {
+		return "", Profile{}, errors.New("specify a source root for this large repository")
+	}
+	candidates := map[string]bool{".": true}
+	for name := range files {
+		switch path.Base(name) {
+		case "requirements.txt", "pyproject.toml", "Pipfile", "setup.py":
+			candidates[path.Dir(name)] = true
+		}
+	}
+	if len(candidates) > 32 {
+		return "", Profile{}, errors.New("specify a source root for this repository with many workloads")
+	}
+	var root string
+	var found Profile
+	for candidate := range candidates {
+		tree, err := fs.Sub(files, candidate)
+		if err != nil {
+			return "", Profile{}, err
+		}
+		profile, err := Analyze(tree)
+		if err != nil || profile.Framework != "fastapi" || profile.StartCommand == "" ||
+			slices.ContainsFunc(profile.Warnings, func(w Warning) bool { return w.Code == "entrypoint_guess" }) {
+			continue
+		}
+		if root != "" {
+			return "", Profile{}, errors.New("select a source root because the repository contains multiple FastAPI workloads")
+		}
+		root, found = candidate, profile
+	}
+	if root == "" {
+		return "", Profile{}, errors.New("the repository does not identify a complete FastAPI workload")
+	}
+	return root, found, nil
 }
 
 // readProfileFiles copies regular files below logicalRoot into a bounded

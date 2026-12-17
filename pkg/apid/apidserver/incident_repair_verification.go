@@ -23,6 +23,9 @@ func (s *server) runPromotionCheckWorker(ctx context.Context) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		s.runPromotionCheckPass(ctx, store)
+		if activation, ok := s.store.(state.FirstGitActivationStore); ok && ctx.Err() == nil {
+			s.runFirstGitActivationCheckPass(ctx, activation)
+		}
 		if rollback, ok := s.store.(state.RollbackCheckStore); ok && ctx.Err() == nil {
 			s.runRollbackCheckPass(ctx, rollback)
 		}
