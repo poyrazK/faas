@@ -4,6 +4,8 @@ Official GitHub Action for [Gregale](https://github.com/poyrazK/faas) — deploy
 
 This action is part of the Gregale [control plane](https://github.com/poyrazK/faas) — issue #270 / ADR-093. It wraps the existing `POST /v1/apps/{slug}/deployments/source-ref` endpoint; no new server surface is required.
 
+It is also on GitHub Marketplace as [Deploy to Gregale](https://github.com/marketplace/actions/deploy-to-gregale) (`uses: gregale-dev/deploy-gregale@v1`), published from this directory. To install the CLI in a job without deploying, use [Setup Gregale CLI](https://github.com/marketplace/actions/setup-gregale-cli) (`uses: gregale-dev/setup-gregale@v1`).
+
 ## Usage
 
 ```yaml
@@ -73,7 +75,7 @@ Manual dispatch is limited to the configured production and mapped branches.
 
 | Output | Description |
 |---|---|
-| `deployment-id` | The new deployment id (32-char hex). |
+| `deployment-id` | The new deployment id (a UUID). |
 | `app-slug` | Echo of the input `app` slug. |
 | `status` | Observed status: `live` when waiting succeeds, `queued` when waiting is disabled, `skipped` for a superseded push, or the terminal failure/timeout status. |
 | `rollout` | Selected rollout mode: `standard` or `safe`. |

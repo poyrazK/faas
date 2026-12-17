@@ -75,6 +75,10 @@ func (h *Handler) CreateAction(w http.ResponseWriter, r *http.Request, acct stat
 		api.WriteProblem(w, p)
 		return
 	}
+	if p := h.runActionRefusal(r.Context(), store, sb); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if body.Kind == api.SandboxBrowserActionRequestRules {
 		// ADR-20261214102716 §3: rules change through their route, which
 		// stores them first.
