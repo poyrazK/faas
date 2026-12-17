@@ -1156,6 +1156,13 @@ const (
 	NotifySandboxExtractionCreated = "sandbox_extraction_created"
 	NotifySandboxExtractionDone    = "sandbox_extraction_done"
 
+	// NotifySandboxDesktopRunChanged carries a session id whenever one of its
+	// desktop runs changes hands (ADR-20261215080439 §2): queued or back to
+	// thinking wakes outboundd's run worker, acting the agentd replica that
+	// holds the session, an end apid's long-polls. The workers' polls stay the
+	// fallback for a lost one.
+	NotifySandboxDesktopRunChanged = "sandbox_desktop_run_changed"
+
 	// NotifySandboxSessionClaimable is sent, with no payload, by a trigger on
 	// sandbox_sessions when a session becomes queued or a paused one is asked
 	// to resume (ADR-20261124075005 amendment 21). agentd claims at once

@@ -1532,6 +1532,7 @@ export type { FlagEventsResponse } from './models/FlagEventsResponse.js';
 export type { FlagEvidence } from './models/FlagEvidence.js';
 export type { FlagEvidencePage } from './models/FlagEvidencePage.js';
 export type { FlagExperiment } from './models/FlagExperiment.js';
+export type { FlagExperimentAISpend } from './models/FlagExperimentAISpend.js';
 export type { FlagExperimentArm } from './models/FlagExperimentArm.js';
 export type { FlagExperimentBandit } from './models/FlagExperimentBandit.js';
 export type { FlagExperimentBanditArm } from './models/FlagExperimentBanditArm.js';
@@ -1547,6 +1548,7 @@ export type { FlagExperimentGuardrailsRequest } from './models/FlagExperimentGua
 export type { FlagExperimentGuardrailVariant } from './models/FlagExperimentGuardrailVariant.js';
 export type { FlagExperimentHoldout } from './models/FlagExperimentHoldout.js';
 export type { FlagExperimentHoldoutReport } from './models/FlagExperimentHoldoutReport.js';
+export type { FlagExperimentIssuesSpend } from './models/FlagExperimentIssuesSpend.js';
 export type { FlagExperimentKey } from './models/FlagExperimentKey.js';
 export type { FlagExperimentLatency } from './models/FlagExperimentLatency.js';
 export type { FlagExperimentLayer } from './models/FlagExperimentLayer.js';
@@ -1560,6 +1562,7 @@ export type { FlagExperimentRetention } from './models/FlagExperimentRetention.j
 export type { FlagExperimentSegment } from './models/FlagExperimentSegment.js';
 export type { FlagExperimentShipRequest } from './models/FlagExperimentShipRequest.js';
 export type { FlagExperimentShipResponse } from './models/FlagExperimentShipResponse.js';
+export type { FlagExperimentSpend } from './models/FlagExperimentSpend.js';
 export type { FlagExperimentVariantResult } from './models/FlagExperimentVariantResult.js';
 export type { FlagExposure } from './models/FlagExposure.js';
 export type { FlagHoldout } from './models/FlagHoldout.js';

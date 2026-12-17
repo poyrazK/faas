@@ -3809,5 +3809,7 @@ var (
 	ErrDataAPIScaleOutUnavailable = errDataAPIScaleOutUnavailable
 )
 
+var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
+
 // RenderIssueDetail is `debug issue get` without --json.
 var RenderIssueDetail = renderIssueDetail

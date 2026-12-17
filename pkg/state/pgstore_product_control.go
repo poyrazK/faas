@@ -419,6 +419,9 @@ func prepareProductOperationTx(ctx context.Context, tx pgx.Tx, op *Operation, de
 		}
 		n.unitsInUse, n.includedUnitsUsed = units.UnitsInUse, units.IncludedUnitsUsed
 	}
+	if n.key, err = productKeyMonthTx(ctx, tx, admission, op, now); err != nil {
+		return err
+	}
 	return prepareProductReceipt(op, admission, catalog, customer, grant, n, now)
 }
 
@@ -440,7 +443,37 @@ func insertProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) erro
 		}
 	}
 	return sqlc.New().ProductControlInsertReceipt(ctx, tx, sqlc.ProductControlInsertReceiptParams{OperationID: id, AccountID: a, AppID: b, TenantID: c, Revision: r.Revision, Feature: r.Feature, Plan: r.Plan, Currency: r.Currency, Period: r.Period, UnitPriceMillicents: r.UnitPriceMillicents, AdmittedAt: pgtype.Timestamptz{Time: r.AdmittedAt, Valid: true}, AdmissionEvidence: evidence,
-		MaxUnits: r.MaxUnits, UsageUnit: r.Unit, UsageResultField: r.ResultField, UsagePriceMillicents: r.UsagePriceMillicents, IncludedUnits: r.IncludedUnits})
+		MaxUnits: r.MaxUnits, UsageUnit: r.Unit, UsageResultField: r.ResultField, UsagePriceMillicents: r.UsagePriceMillicents, IncludedUnits: r.IncludedUnits,
+		CustomerKeyID: pgUUIDOrNull(r.CustomerKeyID)})
+}
+
+// productKeyMonthTx reads the starting key's caps and month inside the
+// admission transaction (ADR-20261216185411).
+func productKeyMonthTx(ctx context.Context, tx pgx.Tx, admission OperationAdmission, op *Operation, now time.Time) (productKeyMonth, error) {
+	id := admission.ProductCustomerKeyID
+	if id == "" {
+		return productKeyMonth{}, nil
+	}
+	if !validProductUUID(id) {
+		return productKeyMonth{}, ErrProductAccess
+	}
+	q := sqlc.New()
+	row, err := q.ProductCustomerKeyGet(ctx, tx, sqlc.ProductCustomerKeyGetParams{AccountID: mustPgUUID(op.AccountID), AppID: mustPgUUID(op.AppID), TenantID: mustPgUUID(op.PlatformTenantID), ID: mustPgUUID(id)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return productKeyMonth{}, ErrProductAccess
+	}
+	if err != nil {
+		return productKeyMonth{}, err
+	}
+	rec := productKeyFromPG(row, now)
+	if err = productKeyAdmissible(rec, op, now); err != nil {
+		return productKeyMonth{}, err
+	}
+	used, err := q.ProductCustomerKeyUsage(ctx, tx, sqlc.ProductCustomerKeyUsageParams{CustomerKeyID: mustPgUUID(id), Period: productcontrol.Period(now)})
+	if err != nil {
+		return productKeyMonth{}, err
+	}
+	return productKeyMonth{id: id, monthlyStarts: rec.Key.MonthlyStarts, monthlyUnits: rec.Key.MonthlyUnits, starts: used.Starts, unitsInUse: used.UnitsInUse}, nil
 }
 
 func settleProductOperationTx(ctx context.Context, tx pgx.Tx, op Operation) error {

@@ -107,6 +107,11 @@ type ProductFeatureGrant struct {
 // (ADR-20261021154511).
 const CodeProductPlanPricingUnavailable = "product_plan_pricing_unavailable"
 
+// CodeProductUsagePricingUnavailable refuses a catalog with a usage-priced
+// feature while the product_control_usage_pricing_enabled release gate is
+// off (ADR-20261216100339 amendment 1).
+const CodeProductUsagePricingUnavailable = "product_usage_pricing_unavailable"
+
 // StartPriceMillicents is the price of a start admitted after startsBefore
 // starts of the feature this month.
 func (g ProductFeatureGrant) StartPriceMillicents(startsBefore int64) int64 {
@@ -249,6 +254,9 @@ type ProductOperationReceipt struct {
 	UnitsReported         bool   `json:"units_reported,omitempty"`
 	UnitsCapped           bool   `json:"units_capped,omitempty"`
 	UsageAmountMillicents int64  `json:"usage_amount_millicents,omitempty"`
+	// CustomerKeyID is the customer API key that started the run, empty for
+	// a session (ADR-20261216185411).
+	CustomerKeyID string `json:"customer_key_id,omitempty"`
 }
 
 // ChargeMillicents is what a run charges once it succeeds: its per-run

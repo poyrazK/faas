@@ -69,9 +69,9 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 		);
 		CREATE TABLE release_database_switch_recoveries (switch_id uuid, activated_at timestamptz);
 	`)
-	apply("20261216163441030_release_database_switch_verification.sql")
-	apply("20261216163441140_guard_rollback_worker_compatibility.sql")
-	apply("20261216163441150_preserve_rollback_upgrade_handoffs.sql")
+	apply("20261217093213030_release_database_switch_verification.sql")
+	apply("20261217093213160_guard_rollback_worker_compatibility.sql")
+	apply("20261217093213170_preserve_rollback_upgrade_handoffs.sql")
 	exec(`
 		INSERT INTO deployment_rollback_operations (id,status,receipt,production_verify_after,rollback_health_after) VALUES
 			('00000000-0000-0000-0000-000000000001','complete','{"verification":{}}',NULL,now()),
@@ -95,7 +95,7 @@ func TestRollbackUpgradeHandoff(t *testing.T) {
 		-- An older worker observed the independently published target and saved a checkpoint.
 		UPDATE release_database_switches SET release_switched_at=now();
 	`)
-	apply("20261216190816582_isolate_rollback_upgrade_work.sql")
+	apply("20261217093213180_isolate_rollback_upgrade_work.sql")
 
 	exec(`INSERT INTO compute_nodes (name, role, lifecycle, gateway_target_url)
 		VALUES ('inactive-gateway','compute-only','inactive','tcp://127.0.0.1:8080')`)

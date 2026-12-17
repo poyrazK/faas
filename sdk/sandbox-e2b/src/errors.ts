@@ -90,6 +90,11 @@ export type CommandResult = {
   error?: string;
   stdout: string;
   stderr: string;
+  /**
+   * Gregale only: the guest cut the output at the plan's cap
+   * (SandboxExecOutputMaxBytes), so stdout and stderr are partial.
+   */
+  truncated?: boolean;
 };
 
 /** A foreground command, or a waited-for background one, exited non-zero. */
@@ -111,5 +116,8 @@ export class CommandExitError extends SandboxError implements CommandResult {
   }
   get stderr(): string {
     return this.#result.stderr;
+  }
+  get truncated(): boolean | undefined {
+    return this.#result.truncated;
   }
 }

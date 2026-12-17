@@ -261,6 +261,27 @@ func mcpCLICommand() cliCommand {
 			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
 			{Name: "months", Short: "calendar months to read, 1-12 (default 1: this month)", Value: "N"},
 		}, Examples: []string{"gregale mcp server stats --app my-mcp", "gregale mcp server stats --app my-mcp --months 6 --json"}},
+		{Name: "uptime", Short: "Show a sold server's availability, errors and latency", Notes: []string{
+			"Computed from your consumers' real calls; Gregale sends no probes, so an idle server shows no calls.",
+			"Refusals the gateway authored (auth, limits, spend caps) are not errors. Availability counts only failures before your server answered; errors also count the 5xx it returned.",
+			"Days are UTC; today is to date. A day with under 20 calls shows - instead of percentages.",
+			"Needs API monetization on the account.",
+		}, Flags: []cliFlag{
+			{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			{Name: "days", Short: "UTC days to read, 1-90 (default 7)", Value: "N"},
+		}, Examples: []string{"gregale mcp server uptime --app my-mcp", "gregale mcp server uptime --app my-mcp --days 30 --json"}},
+		{Name: "email", Short: "Turn Gregale's email to a sold server's consumers on or off", Notes: []string{
+			"When on, consumers get one email when a production deploy breaks or removes tools, at most one a day each.",
+			"Only addresses the consumer's OAuth issuer verified are mailed; every email has an unsubscribe link. Webhooks still fire.",
+			"Needs sign-up set up for the app (gregale consumers signup set), and API monetization on the account.",
+		}, Subcommands: []cliSub{
+			{Name: "get", Short: "Show whether consumer email is on", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			}, Examples: []string{"gregale mcp server email get --app my-mcp"}},
+			{Name: "set", Short: "Turn consumer email on or off", Positionals: []string{"on|off"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+			}, Examples: []string{"gregale mcp server email set --app my-mcp on"}},
+		}},
 		{Name: "keys", Short: "Issue, list and revoke consumer keys for an api-key MCP server", Subcommands: []cliSub{
 			{Name: "create", Short: "Create a consumer key with mcp: scopes", Notes: []string{"Scopes default to the endpoint scopes in gregale-mcp.json."}, Flags: []cliFlag{
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
@@ -322,7 +343,8 @@ func mcpCLICommand() cliCommand {
 		}},
 		{Name: "listing", Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
 			{Name: "publish", Short: "List the live server's tools and publish or refresh the page", Notes: []string{
-				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name and usage setting unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
+				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name, usage and status settings unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",
+				"--show-status puts the server's last 30 days of availability, errors and p50/p95 latency, a 90-day daily strip and any open readiness incident on the page. It comes from customers' real calls, never call counts; days under 20 calls show no percentage. Needs the server status release.",
 				"The app needs sign-up set up (gregale api consumer signup set) and API monetization on the account.",
 				"Publishing also stores the tools as a contract: a production deploy that removes a tool or narrows its input is refused until gregale mcp server contract allow records why. A server that checks credentials itself needs --probe-secret naming an app secret with a bearer token.",
 				"Publishing scans the tools for prompt injection; high-severity findings refuse the publish unless --scan-review says why they are safe. The page shows the scan result.",
@@ -333,6 +355,7 @@ func mcpCLICommand() cliCommand {
 				{Name: "summary", Short: "one or two sentences on what the server does", Value: "TEXT"},
 				{Name: "registry-name", Short: "MCP registry name, such as io.github.<user>/<server>; serves server.json", Value: "NAME"},
 				{Name: "show-usage", Short: "show the open customer count on the page"},
+				{Name: "show-status", Short: "show availability, errors and latency from real calls on the page"},
 				{Name: "probe-secret", Short: "app secret with a bearer token the deploy gate sends to list a candidate's tools", Value: "NAME"},
 				{Name: "scan-review", Short: "why high-severity tool scan findings are safe (audited)", Value: "TEXT"},
 				{Name: "checks", Short: "behavior checks file every production deploy must pass", Value: "PATH"},

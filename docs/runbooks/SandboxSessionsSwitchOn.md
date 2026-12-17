@@ -154,7 +154,7 @@ last also turns on outboundd's extraction worker
 Turn each on only once every compute node runs a release that carries it
 (its vmmd and the agent base image that release pins): the converge does not
 check, and control-plane roles converge before the nodes. Form actions and
-extract are in rc.406; request rules first ship in rc.407. `TestSandboxBrowserFeatures` (tests/journeys)
+extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
 checks form actions and request rules on the deployment.
 
 ### Previews
