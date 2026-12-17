@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -67,6 +68,12 @@ func (j *sandboxJourney) runAdapterSmoke(t *testing.T, adapter string) {
 	// go test runs in the package directory, tests/journeys.
 	cmd := exec.CommandContext(ctx, "make", "--no-print-directory", "sandbox-adapters-smoke", "ADAPTERS="+adapter)
 	cmd.Dir = "../.."
+	// make's children (pip, npm, the smoke itself) share its process group,
+	// so a timeout kills them all, and the smoke's own finally cannot keep
+	// the pipe, and the test, waiting.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 30 * time.Second
 	cmd.Env = append(os.Environ(),
 		"GREGALE_API_KEY="+j.key,
 		"GREGALE_API_BASE="+j.tg.api,
@@ -76,5 +83,5 @@ func (j *sandboxJourney) runAdapterSmoke(t *testing.T, adapter string) {
 	if err != nil {
 		t.Fatalf("%s live smoke: %v\n%s", adapter, err, j.tg.redact(tail(string(out), 4000)))
 	}
-	t.Logf("%s live smoke:\n%s", adapter, tail(string(out), 2000))
+	t.Logf("%s live smoke:\n%s", adapter, j.tg.redact(tail(string(out), 2000)))
 }

@@ -1950,13 +1950,13 @@ sandbox-adapters-smoke: ## Live smoke of the sandbox framework adapters against 
 	  echo "== $$a"; \
 	  case $$a in \
 	  langchain-gregale|openai-agents-gregale) \
-	    cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
-	    .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
-	    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py; cd ../.. ;; \
+	    ( cd sdk/$$a && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	      .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python smoke/live.py ) || exit 1 ;; \
 	  deepagents-sandbox|mastra-sandbox) \
-	    (cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null) && \
-	    cd sdk/$$a && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run -s test:build && \
-	    node dist-test/test/live-smoke.js; cd ../.. ;; \
+	    ( cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null ) || exit 1; \
+	    ( cd sdk/$$a && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run -s test:build && \
+	      node dist-test/test/live-smoke.js ) || exit 1 ;; \
 	  *) echo "sandbox-adapters-smoke: unknown adapter $$a" >&2; exit 2 ;; \
 	  esac; \
 	done

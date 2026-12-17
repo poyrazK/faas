@@ -11,7 +11,8 @@ import { GregaleSandbox } from '../src/index.js';
 
 function check(name: string, ok: boolean, detail: unknown = ''): void {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `: ${JSON.stringify(detail)}`}`);
-  if (!ok) process.exit(1);
+  // Throw, not exit, so the finally below still ends the session.
+  if (!ok) throw new Error(`smoke check failed: ${name}`);
 }
 
 const label = process.env.GREGALE_SMOKE_LABEL;
