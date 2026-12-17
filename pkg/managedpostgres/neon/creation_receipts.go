@@ -197,4 +197,5 @@ func (p *Provider) DeleteSnapshotCreation(ctx context.Context, request managedpo
 	}
 	return managedpostgres.DeleteResult{}, nil
 }
+
 var _ managedpostgres.DeferredRestoreAccounting = (*Provider)(nil)
