@@ -308,8 +308,12 @@ type MemStore struct {
 	invocationAttemptHistory             map[int64]retainedInvocationAttempt
 	nextInvocationAttemptID              int64
 	checkedRollbacks                     map[string]api.RollbackOperation
+	rollbackHealthDue                    map[string]time.Time
+	rollbackHealthProbeLeases            map[string]string
+	appRollbackHealthDeliveries          map[string]AppRollbackHealthDelivery
 	projectRollbackOperations            map[string]ProjectRollbackRecord
 	projectRollbackProtections           map[projectRollbackProtectionKey]projectRollbackProtectionRecord
+	appRollbackProtections               map[string]appRollbackRecord
 	projectRollbackUndoArtifactHolds     map[string]map[string]projectRollbackUndoArtifactHold
 	checkedRollbackReleaseReviews        map[string][]ReleaseRun
 	plainRollbackReleaseReviews          map[string][]ReleaseRun
@@ -11497,6 +11501,7 @@ func (m *MemStore) markDeploymentLive(ctx context.Context, id string, fenceLates
 		m.reactivateCronsForAppLocked(d.AppID)
 		d.MCPTaskMigrationOverride = false
 		m.putDeploymentLocked(id, d)
+		m.recordDatabaseSwitchPromotionLocked(ctx, m.deployments[id])
 		return nil
 	}
 
@@ -11760,6 +11765,9 @@ func (m *MemStore) ClearDeployment(_ context.Context, id, principal string) erro
 		return ErrClearInFlightForbidden
 	}
 	now := time.Now().UTC()
+	if m.appRollbackProtections[id].protected(now) {
+		return ErrConflict
+	}
 	d.DeletedAt = &now
 	d.DeletedByPrincipal = principal
 	m.putDeploymentLocked(id, d)
@@ -11824,7 +11832,7 @@ func (m *MemStore) ClearObsoleteDeployments(ctx context.Context, appID string, o
 		if d.AppID != appID {
 			continue
 		}
-		if skippable[id] || inRollbackWindow[id] {
+		if skippable[id] || inRollbackWindow[id] || m.appRollbackProtections[id].protected(now) {
 			continue
 		}
 		if m.buildArtifactOriginPinnedLocked(id) || m.recoveryProtectedDeploymentLocked(id) {
