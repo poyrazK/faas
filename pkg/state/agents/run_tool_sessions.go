@@ -139,6 +139,10 @@ type RunSandboxActionEnd struct {
 	Output       []byte
 	SessionState string
 	OutcomeCode  string
+	// Args are the action's own, and ScreenshotBytes the size of the
+	// screenshot it kept, or 0.
+	Args            SandboxActionArgs
+	ScreenshotBytes int64
 }
 
 // RunSandboxAction reads action seq of a session the run opened. done is
@@ -157,7 +161,11 @@ func (s *Store) RunSandboxAction(ctx context.Context, accountID, runID, sandboxI
 	if err != nil {
 		return RunSandboxActionEnd{}, false, fmt.Errorf("read run sandbox action: %w", err)
 	}
-	end = RunSandboxActionEnd{Kind: row.Kind, Output: row.Output, SessionState: row.SessionState, OutcomeCode: row.OutcomeCode}
+	end = RunSandboxActionEnd{Kind: row.Kind, Output: row.Output, SessionState: row.SessionState, OutcomeCode: row.OutcomeCode,
+		ScreenshotBytes: row.ScreenshotBytes}
+	if err := json.Unmarshal(row.Args, &end.Args); err != nil {
+		return RunSandboxActionEnd{}, false, fmt.Errorf("decode run sandbox action: %w", err)
+	}
 	if row.ExitCode.Valid {
 		code := int(row.ExitCode.Int32)
 		end.ExitCode = &code

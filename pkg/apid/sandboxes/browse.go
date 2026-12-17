@@ -465,7 +465,13 @@ func (h *Handler) openActionScreenshot(r *http.Request, acct state.Account) (io.
 	if err != nil || seq < 1 {
 		return nil, 0, api.ErrValidation("seq must be an action's sequence number, from 1")
 	}
-	res, err := store.SandboxActionResult(r.Context(), acct.ID, r.PathValue("id"), seq)
+	return h.openScreenshot(r.Context(), store, acct, r.PathValue("id"), seq)
+}
+
+// openScreenshot opens the screenshot action seq of the account's session
+// id kept and answers its size.
+func (h *Handler) openScreenshot(ctx context.Context, store BrowserStore, acct state.Account, id string, seq int) (io.ReadCloser, int64, *api.Problem) {
+	res, err := store.SandboxActionResult(ctx, acct.ID, id, seq)
 	if err != nil {
 		return nil, 0, h.problem(acct, "sandbox.action.screenshot", err)
 	}
@@ -477,14 +483,48 @@ func (h *Handler) openActionScreenshot(r *http.Request, acct state.Account) (io.
 	if h.Files == nil {
 		return nil, 0, api.ErrCapacity("screenshots are unavailable on this control-plane host")
 	}
-	body, err := h.Files.Get(r.Context(), shot.Key)
+	body, err := h.Files.Get(ctx, shot.Key)
 	if err != nil {
 		if h.Log != nil {
-			h.Log.Warn("sandboxes: read screenshot", "sandbox_id", r.PathValue("id"), "err", err)
+			h.Log.Warn("sandboxes: read screenshot", "sandbox_id", id, "err", err)
 		}
 		return nil, 0, api.ErrCapacity("the screenshot could not be read")
 	}
 	return body, shot.Bytes, nil
+}
+
+// RunActionScreenshot is the JPEG action seq of the account's session id
+// kept, scaled into fit and cut to crop as ActionScreenshot's ?fit and
+// ?crop do, for the capability gateway to hand an agent run
+// (ADR-20261027090016 amendment 4, rollout step 5). The caller has checked
+// that the run opened the session.
+func (h *Handler) RunActionScreenshot(ctx context.Context, acct state.Account, id string, seq int, fit, crop string) ([]byte, *api.Problem) {
+	store, ok := h.Store.(BrowserStore)
+	if !ok || h.Store == nil {
+		return nil, api.ErrCapacity("desktop sessions are unavailable on this control-plane host")
+	}
+	shape, problem := screenshotShapeFrom(fit, crop)
+	if problem != nil {
+		return nil, problem
+	}
+	body, size, problem := h.openScreenshot(ctx, store, acct, id, seq)
+	if problem != nil {
+		return nil, problem
+	}
+	defer func() { _ = body.Close() }()
+	src := io.LimitReader(body, size)
+	if !shape.reshape {
+		raw, err := io.ReadAll(src)
+		if err != nil {
+			return nil, api.ErrCapacity("the screenshot could not be read")
+		}
+		return raw, nil
+	}
+	scaled, err := fitScreenshot(src, shape.region, shape.w, shape.h)
+	if err != nil {
+		return nil, h.screenshotShapeProblem(id, err)
+	}
+	return scaled, nil
 }
 
 // screenshotShape is what ActionScreenshot's ?fit and ?crop ask for:
@@ -499,15 +539,20 @@ type screenshotShape struct {
 // without fit fits api.SandboxDesktopScaleWidth x
 // api.SandboxDesktopScaleHeight (amendment 19).
 func screenshotShapeOf(r *http.Request) (screenshotShape, *api.Problem) {
+	return screenshotShapeFrom(r.URL.Query().Get("fit"), r.URL.Query().Get("crop"))
+}
+
+// screenshotShapeFrom is screenshotShapeOf for a fit and a crop.
+func screenshotShapeFrom(fit, c string) (screenshotShape, *api.Problem) {
 	var s screenshotShape
-	if fit := r.URL.Query().Get("fit"); fit != "" {
+	if fit != "" {
 		var ok bool
 		if s.w, s.h, ok = desktopscale.ParseSize(fit); !ok {
 			return s, api.ErrValidation("fit must be WIDTHxHEIGHT, such as 1280x800")
 		}
 		s.reshape = true
 	}
-	if c := r.URL.Query().Get("crop"); c != "" {
+	if c != "" {
 		reg, ok := desktopscale.ParseRegion(c)
 		if !ok {
 			return s, api.ErrValidation("crop must be X,Y,WIDTH,HEIGHT in the screenshot's pixels, such as 100,50,400,300")

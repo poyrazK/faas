@@ -57,6 +57,22 @@ type CapabilityTool interface {
 	Call(ctx context.Context, run AgentRunIdentity, args json.RawMessage) (text string, isError bool, err error)
 }
 
+// CapabilityImage is a picture a tool's result carries beside its text.
+type CapabilityImage struct {
+	MIMEType string
+	Data     []byte
+}
+
+// ImageCapabilityTool is a tool whose result may carry a picture, such as
+// a desktop's screen (amendment 4, rollout step 5). The gateway calls
+// CallImage in place of Call, and leaves out a picture over
+// api.AgentCapabilityImageMaxBytes; the tool keeps its own to that.
+type ImageCapabilityTool interface {
+	CapabilityTool
+	// CallImage is Call, with the result's picture or nil.
+	CallImage(ctx context.Context, run AgentRunIdentity, args json.RawMessage) (text string, image *CapabilityImage, isError bool, err error)
+}
+
 // CatalogCapabilityTool is a tool of the agent tool catalog that another
 // daemon runs behind the gateway (amendment 4). Its calls are labelled
 // agent_tools, and it sets its own timeout: a session-backed tool is
@@ -304,15 +320,27 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		ctx, cancel := context.WithTimeout(ctx, g.callTimeout(tool, cr.caps.Plan))
 		defer cancel()
-		text, isError, err := tool.Call(ctx, cr.run, req.Params.Arguments)
+		text, image, isError, err := callCapabilityTool(ctx, tool, cr.run, req.Params.Arguments)
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
 		}
 		g.Metrics.observe(source, CapabilityAllowed, began)
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
+		if image != nil && len(image.Data) > 0 && len(image.Data) <= api.AgentCapabilityImageMaxBytes {
+			res.Content = append(res.Content, &mcp.ImageContent{MIMEType: image.MIMEType, Data: image.Data})
+		}
 		return res, nil
 	}
+}
+
+// callCapabilityTool runs tool, with its picture when it has one.
+func callCapabilityTool(ctx context.Context, tool CapabilityTool, run AgentRunIdentity, args json.RawMessage) (string, *CapabilityImage, bool, error) {
+	if pictured, ok := tool.(ImageCapabilityTool); ok {
+		return pictured.CallImage(ctx, run, args)
+	}
+	text, isError, err := tool.Call(ctx, run, args)
+	return text, nil, isError, err
 }
 
 func (g *CapabilityGateway) toolTimeout() time.Duration {

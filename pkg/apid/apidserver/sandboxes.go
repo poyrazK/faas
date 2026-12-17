@@ -232,6 +232,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// are on.
 		if h.DesktopBase {
 			s.agentAPI.DesktopOpen = h.AdmitDesktopSession
+			// ADR-20261027090016 amendment 4, rollout step 5: an agent
+			// run's gregale_desktop, and its screenshots for the gateway.
+			s.agentAPI.RunDesktopOpen, s.agentAPI.RunScreenshots = h.AdmitRunDesktopSession, h.RunActionScreenshot
 			// Amendment 23: its steps action, once the runtime runs them.
 			s.agentAPI.DesktopSteps = strings.TrimSpace(getenv("FAAS_AGENT_DESKTOP_STEPS")) == "1"
 			// Amendment 25: find_text and clicks by text, likewise.

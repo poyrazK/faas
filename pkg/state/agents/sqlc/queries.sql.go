@@ -3215,8 +3215,9 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 }
 
 const getRunSandboxAction = `-- name: GetRunSandboxAction :one
-SELECT a.id::text AS id, a.kind, a.state, a.exit_code, a.output, sb.state AS session_state,
-  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record
+SELECT a.id::text AS id, a.kind, a.args, a.state, a.exit_code, a.output, sb.state AS session_state,
+  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
  FROM agent_run_sandbox_sessions l JOIN sandbox_actions a ON a.session_id=l.sandbox_id
   JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
  WHERE l.sandbox_id=$1::text::uuid AND l.run_id=$2::text::uuid
@@ -3231,14 +3232,16 @@ type GetRunSandboxActionParams struct {
 }
 
 type GetRunSandboxActionRow struct {
-	ID           string
-	Kind         string
-	State        string
-	ExitCode     pgtype.Int4
-	Output       []byte
-	SessionState string
-	OutcomeCode  string
-	Record       bool
+	ID              string
+	Kind            string
+	Args            []byte
+	State           string
+	ExitCode        pgtype.Int4
+	Output          []byte
+	SessionState    string
+	OutcomeCode     string
+	Record          bool
+	ScreenshotBytes int64
 }
 
 // One action of a session a run opened, read by that run only.
@@ -3253,12 +3256,14 @@ func (q *Queries) GetRunSandboxAction(ctx context.Context, db DBTX, arg GetRunSa
 	err := row.Scan(
 		&i.ID,
 		&i.Kind,
+		&i.Args,
 		&i.State,
 		&i.ExitCode,
 		&i.Output,
 		&i.SessionState,
 		&i.OutcomeCode,
 		&i.Record,
+		&i.ScreenshotBytes,
 	)
 	return i, err
 }

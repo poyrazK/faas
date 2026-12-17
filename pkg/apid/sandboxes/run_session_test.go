@@ -4,8 +4,11 @@
 package sandboxes_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +16,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+	"github.com/onebox-faas/faas/pkg/storage"
 )
 
 // runSessions is what the fake store keeps of runs' sessions: the call
@@ -249,5 +253,116 @@ func TestAdmitRunExecSession(t *testing.T) {
 	if want := api.ErrAgentLimit(api.PlanPro, "SandboxExecActionsMax", api.SandboxExecActionsMax[idx], api.SandboxExecActionsMax[idx]+1); p == nil ||
 		p.Detail != want.Detail {
 		t.Fatalf("an exec past the cap = %+v, want %+v", p, want)
+	}
+}
+
+// A desktop an agent run opens through the gateway is admitted like any
+// gregale_desktop session, without credentials, linked to the run and
+// capped per run; its first action screenshots the desktop.
+func TestAdmitRunDesktopSession(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	first := agentstore.SandboxActionArgs{Screenshot: true}
+	if _, _, p := f.h.AdmitRunDesktopSession(ctx, pro(), "", first, runCall("run-1", "call-1")); p == nil || p.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("without the desktop base = %+v", p)
+	}
+	f.h.DesktopBase, f.h.WebNetwork = true, true
+	for name, tc := range map[string]struct {
+		acct       state.Account
+		resolution string
+	}{
+		"a plan without desktops": {state.Account{ID: account, Plan: api.PlanFree}, ""},
+		"a screen too large":      {pro(), "9000x9000"},
+		"not a screen":            {pro(), "wide"},
+	} {
+		if _, _, p := f.h.AdmitRunDesktopSession(ctx, tc.acct, tc.resolution, first, runCall("run-1", "call-1")); p == nil || p.Status >= 500 {
+			t.Errorf("%s: admitted, or %+v", name, p)
+		}
+	}
+	if len(f.store.sessions) != 0 {
+		t.Fatalf("a refused open created %d sessions", len(f.store.sessions))
+	}
+
+	sb, existing, p := f.h.AdmitRunDesktopSession(ctx, pro(), "1920x1080", first, runCall("run-1", "call-1"))
+	a, idx := f.store.admitted, api.PlanPro.PlanIndex()
+	if p != nil || existing || a.Preset != api.SandboxPresetDesktop || a.DesktopResolution != "1920x1080" || a.Browser || len(a.Ports) != 0 ||
+		a.Task != nil || len(a.Credentials) != 0 || a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] {
+		t.Fatalf("admitted %+v, %v, %+v", a, existing, p)
+	}
+	if f.store.runs.kind != "desktop_screenshot" || !f.store.runs.first.Screenshot || f.store.runs.maxSessions != api.AgentRunToolSessionsMax[idx] {
+		t.Fatalf("the first action = %q %+v, under a cap of %d", f.store.runs.kind, f.store.runs.first, f.store.runs.maxSessions)
+	}
+	again, existing, p := f.h.AdmitRunDesktopSession(ctx, pro(), "1920x1080", first, runCall("run-1", "call-1"))
+	if p != nil || !existing || again.ID != sb.ID || len(f.store.sessions) != 1 {
+		t.Fatalf("a retried open: %+v, %v, %+v, %d sessions", again, existing, p, len(f.store.sessions))
+	}
+
+	f.store.runs.err = agentstore.ErrRunToolSessionsFull
+	if _, _, p = f.h.AdmitRunDesktopSession(ctx, pro(), "", first, runCall("run-1", "call-2")); p == nil || p.Code != api.CodeAgentLimit ||
+		!strings.Contains(p.Detail, "AgentRunToolSessionsMax") {
+		t.Fatalf("an open past the run's cap = %+v", p)
+	}
+	f.store.runs.err = agentstore.ErrRunNotRunning
+	if _, _, p = f.h.AdmitRunDesktopSession(ctx, pro(), "", first, runCall("run-1", "call-3")); p == nil || p.Status != http.StatusNotFound {
+		t.Fatalf("an ended run's open = %+v", p)
+	}
+}
+
+// The gateway reads a kept screenshot as the screenshot endpoint serves
+// it: as kept, scaled into a box, or a region of it.
+func TestRunActionScreenshot(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, p := f.h.RunActionScreenshot(ctx, pro(), "sbx", 2, "", ""); p == nil {
+		t.Fatal("a screenshot was read without anywhere to read it from")
+	}
+	files, err := storage.NewLocalStorageBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.Files = files
+	var shot bytes.Buffer
+	if err := jpeg.Encode(&shot, image.NewRGBA(image.Rect(0, 0, 1920, 1080)), &jpeg.Options{Quality: 70}); err != nil {
+		t.Fatal(err)
+	}
+	key := "sandbox-screenshots/a/s/big.jpg"
+	if err := files.Put(ctx, key, bytes.NewReader(shot.Bytes())); err != nil {
+		t.Fatal(err)
+	}
+	f.store.actionResults = map[string]agentstore.SandboxActionResult{
+		"sbx/2": {Kind: "desktop_click", State: "done", Screenshot: agentstore.SandboxScreenshot{Key: key, Bytes: int64(shot.Len())}},
+		"sbx/3": {Kind: "desktop_windows", State: "done"},
+	}
+	for name, tc := range map[string]struct {
+		fit, crop string
+		want      image.Point
+	}{
+		"as kept":  {"", "", image.Point{X: 1920, Y: 1080}},
+		"scaled":   {"1280x720", "", image.Point{X: 1280, Y: 720}},
+		"a region": {"", "0,0,960,540", image.Point{X: 960, Y: 540}},
+	} {
+		got, p := f.h.RunActionScreenshot(ctx, pro(), "sbx", 2, tc.fit, tc.crop)
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(got))
+		if p != nil || err != nil || cfg.Width != tc.want.X || cfg.Height != tc.want.Y || len(got) > api.AgentCapabilityImageMaxBytes {
+			t.Errorf("%s = %+v, %v, %dx%d in %d bytes", name, p, err, cfg.Width, cfg.Height, len(got))
+		}
+	}
+	if got, _ := f.h.RunActionScreenshot(ctx, pro(), "sbx", 2, "", ""); !bytes.Equal(got, shot.Bytes()) {
+		t.Error("a screenshot read as kept was re-encoded")
+	}
+	for name, tc := range map[string]struct {
+		seq       int
+		fit, crop string
+		status    int
+	}{
+		"an action that kept none": {3, "", "", http.StatusNotFound},
+		"no such action":           {9, "", "", http.StatusNotFound},
+		"a fit that is no size":    {2, "wide", "", http.StatusUnprocessableEntity},
+		"a region off the screen":  {2, "", "1900,1000,400,400", http.StatusUnprocessableEntity},
+	} {
+		if got, p := f.h.RunActionScreenshot(ctx, pro(), "sbx", tc.seq, tc.fit, tc.crop); p == nil || got != nil ||
+			p.Status != tc.status && p.Status != http.StatusBadRequest {
+			t.Errorf("%s = %d bytes, %+v", name, len(got), p)
+		}
 	}
 }

@@ -47,21 +47,10 @@ func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, r
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("desktop sessions are unavailable on this control-plane host")
 	}
-	idx := acct.Plan.PlanIndex()
-	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
-	if idle == 0 || lifetime == 0 {
-		return sb, false, api.ErrAgentLimit(acct.Plan, "SandboxBrowserIdleCloseSec", 0, 1)
-	}
-	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: api.SandboxPresetDesktop, Resolution: resolution,
-		Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}}
-	if prob := h.desktop(&body); prob != nil {
-		return sb, false, prob
-	}
-	a, prob := h.admission(ctx, acct, body)
+	a, prob := h.desktopAdmission(ctx, acct, resolution)
 	if prob != nil {
 		return sb, false, prob
 	}
-	a.Ports = nil
 	// Typed credentials (ADR-20261124075005 amendment 27 §2) a model asked
 	// for: secret group values only, each site under an account allow rule.
 	if prob := h.credentials(ctx, acct, creds, credentialCaller{By: "account:" + acct.ID, ModelChosen: true}, &a); prob != nil {
@@ -70,6 +59,56 @@ func (h *Handler) AdmitDesktopSession(ctx context.Context, acct state.Account, r
 	sb, existing, err := store.CreateDesktopSession(ctx, a, first, call)
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.desktop.create", err)
+	}
+	if !existing {
+		h.audit(ctx, "sandbox.created", sb)
+	}
+	return sb, existing, nil
+}
+
+// desktopAdmission checks a tool's desktop session at resolution against
+// the plan and builds its admission: a desktop in web mode that closes
+// when idle and exposes no port.
+func (h *Handler) desktopAdmission(ctx context.Context, acct state.Account, resolution string) (agentstore.SandboxAdmission, *api.Problem) {
+	idx := acct.Plan.PlanIndex()
+	idle, lifetime := api.SandboxBrowserIdleCloseSec[idx], api.SandboxMaxLifetimeSec[idx]
+	if idle == 0 || lifetime == 0 {
+		return agentstore.SandboxAdmission{}, api.ErrAgentLimit(acct.Plan, "SandboxBrowserIdleCloseSec", 0, 1)
+	}
+	body := createBody{CreateSandboxRequest: api.CreateSandboxRequest{Preset: api.SandboxPresetDesktop, Resolution: resolution,
+		Network: &api.SandboxNetwork{Mode: api.SandboxNetworkWeb}, IdleTimeoutS: idle, LifetimeS: lifetime}}
+	if prob := h.desktop(&body); prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	a, prob := h.admission(ctx, acct, body)
+	if prob != nil {
+		return agentstore.SandboxAdmission{}, prob
+	}
+	a.Ports = nil
+	return a, nil
+}
+
+// AdmitRunDesktopSession admits a gregale_desktop session for an agent
+// run's open through the capability gateway (ADR-20261027090016 amendment
+// 4): the same desktop under the same switches, plan limits and
+// concurrency, linked to the run and its call, within the run's
+// AgentRunToolSessionsMax. It takes no credentials: a run is handed no
+// account secret to type. Its first action, first, screenshots the desktop
+// once it is ready.
+func (h *Handler) AdmitRunDesktopSession(ctx context.Context, acct state.Account, resolution string, first agentstore.SandboxActionArgs,
+	call agentstore.RunToolCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	store, ok := h.Store.(RunSessionStore)
+	if !ok || h.Store == nil {
+		return sb, false, api.ErrCapacity("desktop sessions are unavailable on this control-plane host")
+	}
+	a, prob := h.desktopAdmission(ctx, acct, resolution)
+	if prob != nil {
+		return sb, false, prob
+	}
+	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
+	sb, existing, err := store.CreateRunActionSession(ctx, a, "desktop_screenshot", first, call, limit)
+	if err != nil {
+		return sb, false, h.runSessionOpenProblem(acct, limit, "sandbox.desktop.create", err)
 	}
 	if !existing {
 		h.audit(ctx, "sandbox.created", sb)

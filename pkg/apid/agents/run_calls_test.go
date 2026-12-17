@@ -198,8 +198,6 @@ func TestRunCallRefusals(t *testing.T) {
 				r.Tool, r.Arguments = "gregale_browser", json.RawMessage(`{"action":"open","url":"https://example.com/"}`)
 			}, http.StatusForbidden, api.CodeAgentToolDenied},
 		{"an unknown tool", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "web_fetch" }, http.StatusBadRequest, api.CodeValidation},
-		{"a call tool the route does not admit yet", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "gregale_desktop" },
-			http.StatusBadRequest, api.CodeValidation},
 		{"no policy", nil, nil, http.StatusForbidden, api.CodeAgentToolDenied},
 		{"a policy that does not name the tool", policy(api.AgentCapabilityTool{Name: "web_fetch", Mode: api.AgentCapabilityAllow}), nil,
 			http.StatusForbidden, api.CodeAgentToolDenied},

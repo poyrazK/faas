@@ -109,6 +109,12 @@ type Handler struct {
 	// RunExecOpen admits an agent run's gregale_sandbox session; the
 	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
 	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.

@@ -25,7 +25,8 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 		}
 		return out
 	}
-	if got := enabled(nil); len(got) != 4 || got["web_fetch"] || got["gregale_browse"] || got["gregale_browser"] || got["gregale_sandbox"] {
+	if got := enabled(nil); len(got) != 5 || got["web_fetch"] || got["gregale_browse"] || got["gregale_browser"] || got["gregale_sandbox"] ||
+		got["gregale_desktop"] {
 		t.Fatalf("with no switch set: %v", got)
 	}
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_WEB_FETCH": "1"}); !got["web_fetch"] || got["gregale_browse"] {
@@ -43,6 +44,13 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_SANDBOX": "1"}); got["web_fetch"] || got["gregale_browse"] || got["gregale_browser"] ||
 		!got["gregale_sandbox"] {
 		t.Fatalf("with gregale_sandbox on: %v", got)
+	}
+	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_DESKTOP": "1"}); got["web_fetch"] || got["gregale_browse"] || got["gregale_browser"] ||
+		got["gregale_sandbox"] || !got["gregale_desktop"] {
+		t.Fatalf("with gregale_desktop on: %v", got)
+	}
+	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_SANDBOX": "1"}); got["gregale_desktop"] {
+		t.Fatalf("gregale_sandbox's switch turned gregale_desktop on: %v", got)
 	}
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSER": "1"}); got["gregale_sandbox"] {
 		t.Fatalf("gregale_browser's switch turned gregale_sandbox on: %v", got)

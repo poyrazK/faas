@@ -217,7 +217,7 @@ func TestCatalogGatewayDescriptions(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse, agenttools.NameBrowser, agenttools.NameSandbox}) {
+	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse, agenttools.NameBrowser, agenttools.NameDesktop, agenttools.NameSandbox}) {
 		t.Fatalf("the gateway is offered %v", offered)
 	}
 }
@@ -522,6 +522,41 @@ func TestBrowseEnd(t *testing.T) {
 	}
 	if _, ok := result.Shorter(); ok || result.Text != "" || result.Title != "" || result.Error != "" {
 		t.Fatalf("shortening did not end: %+v", result)
+	}
+}
+
+// The gateway's gregale_desktop is the catalog's with every switched
+// action off: a run gets no steps, found text, file dialogs, help from a
+// person or typed secrets, and so no credentials.
+func TestDesktopGatewayIsTheCatalogsFirstActions(t *testing.T) {
+	full, gateway := agenttools.Desktop(agenttools.DesktopOptions{}), agenttools.DesktopGateway()
+	if gateway.Name != full.Name || gateway.Description != full.GatewayDescription || gateway.Class != full.Class ||
+		gateway.Sensitive != full.Sensitive || !reflect.DeepEqual(gateway.Actions, full.Actions) ||
+		!reflect.DeepEqual(gateway.InputSchema, full.InputSchema) {
+		t.Fatalf("the gateway's tool is not the catalog's: %+v", gateway)
+	}
+	props, _ := gateway.InputSchema["properties"].(map[string]any)
+	for _, omitted := range []string{"credentials", "steps", "reason", "name"} {
+		if _, ok := props[omitted]; ok {
+			t.Errorf("the gateway takes %q", omitted)
+		}
+	}
+	for _, action := range []string{"steps", "find_text", "choose_file", "request_help", "type_secret"} {
+		if slices.Contains(gateway.Actions, action) || strings.Contains(gateway.Description, action) {
+			t.Errorf("the gateway offers or describes %q", action)
+		}
+	}
+	for _, action := range []string{"open", "screenshot", "click", "type", "key", "tree", "element", "zoom", "close"} {
+		if !slices.Contains(gateway.Actions, action) {
+			t.Errorf("the gateway has no %q", action)
+		}
+	}
+	if gateway.InputSchema["additionalProperties"] != false || !slices.Contains(gateway.Limits, "AgentCapabilityImageMaxBytes") {
+		t.Fatalf("the gateway's schema or limits: %v", gateway.Limits)
+	}
+	// A screenshot an action keeps always fits a gateway result.
+	if api.AgentCapabilityImageMaxBytes < api.SandboxScreenshotMaxBytes {
+		t.Fatalf("a kept screenshot of %d bytes does not fit a result's %d", api.SandboxScreenshotMaxBytes, api.AgentCapabilityImageMaxBytes)
 	}
 }
 

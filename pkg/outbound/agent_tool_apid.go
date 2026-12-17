@@ -127,4 +127,73 @@ func (c *ApidAgentTools) admitOnce(ctx context.Context, body []byte) (api.AgentR
 	return api.AgentRunToolCall{}, problem, nil
 }
 
-var _ AgentToolAdmitter = (*ApidAgentTools)(nil)
+// RunScreenshot asks apid for the screenshot an action of the run's
+// gregale_desktop session kept, as a JPEG of at most
+// api.AgentCapabilityImageMaxBytes. apid's answers below 500 are final;
+// a transport error or a 5xx is tried again, as the read changes nothing.
+func (c *ApidAgentTools) RunScreenshot(ctx context.Context, req api.AgentRunScreenshotRequest) ([]byte, *api.Problem, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("encode run screenshot request: %w", err)
+	}
+	var last error
+	for attempt := range apidAgentToolAttempts {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, nil, errors.Join(ctx.Err(), last)
+			case <-time.After(time.Duration(attempt) * apidAgentToolBackoff):
+			}
+		}
+		shot, problem, err := c.screenshotOnce(ctx, body)
+		if err == nil {
+			return shot, problem, nil
+		}
+		last = err
+	}
+	return nil, nil, last
+}
+
+func (c *ApidAgentTools) screenshotOnce(ctx context.Context, body []byte) ([]byte, *api.Problem, error) {
+	ctx, cancel := context.WithTimeout(ctx, api.RequestBudgetApidDefault+time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+api.AgentRunScreenshotsPath, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, fmt.Errorf("build run screenshot request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("call apid: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(api.AgentCapabilityImageMaxBytes)+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read apid's answer: %w", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK && len(raw) > api.AgentCapabilityImageMaxBytes:
+		return nil, api.NewProblem(http.StatusRequestEntityTooLarge, "", "Screenshot too large",
+			fmt.Sprintf("the screenshot is over %d bytes (AgentCapabilityImageMaxBytes)", api.AgentCapabilityImageMaxBytes)), nil
+	case resp.StatusCode == http.StatusOK && len(raw) > 0 && strings.HasPrefix(resp.Header.Get("Content-Type"), "image/jpeg"):
+		return raw, nil, nil
+	case resp.StatusCode == http.StatusOK:
+		return nil, nil, errors.New("apid's answer is not a JPEG")
+	case resp.StatusCode >= http.StatusInternalServerError:
+		return nil, nil, fmt.Errorf("apid answered %d", resp.StatusCode)
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Screenshot not found",
+			"the action kept no screenshot this run can read"), nil
+	}
+	problem := &api.Problem{}
+	if len(raw) > apidAgentToolBodyMax || json.Unmarshal(raw, problem) != nil || problem.Title == "" && problem.Detail == "" {
+		problem = api.NewProblem(resp.StatusCode, "", http.StatusText(resp.StatusCode), "")
+	}
+	problem.Status = resp.StatusCode
+	return nil, problem, nil
+}
+
+var (
+	_ AgentToolAdmitter    = (*ApidAgentTools)(nil)
+	_ AgentToolScreenshots = (*ApidAgentTools)(nil)
+)

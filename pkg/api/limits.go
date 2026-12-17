@@ -13687,6 +13687,13 @@ var (
 	AgentCapabilityResultMaxBytes   = 256 << 10
 	AgentCapabilityResultPollMillis = 500
 
+	// AgentCapabilityImageMaxBytes caps the picture a capability gateway
+	// result may carry beside its text (ADR-20261027090016 amendment 4):
+	// gregale_desktop's screenshot. It equals SandboxScreenshotMaxBytes,
+	// the largest screenshot an action keeps; a larger picture is left
+	// out and the result says so.
+	AgentCapabilityImageMaxBytes = SandboxScreenshotMaxBytes
+
 	// AgentCheckoutArchiveMaxBytes caps a checkout's compressed archive
 	// (ADR-20261027090010 §3), matching the plans' SourceTarballMaxMB.
 	AgentCheckoutArchiveMaxBytes = [4]int64{0, 100 << 20, 250 << 20, 250 << 20}

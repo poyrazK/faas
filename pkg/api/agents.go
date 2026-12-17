@@ -222,15 +222,27 @@ const AgentCapabilityBrowser = "gregale_browser"
 // catalog marks it sensitive.
 const AgentCapabilitySandbox = "gregale_sandbox"
 
+// AgentCapabilityDesktop is the capability gateway's gregale_desktop tool
+// (amendment 4, rollout step 5): the catalog's desktop, one mouse or
+// keyboard action per call on a Linux desktop the run opens. Its result
+// carries the screen as a picture. The catalog marks it sensitive.
+const AgentCapabilityDesktop = "gregale_desktop"
+
 // AgentRunToolCallsPath is apid's route that admits a run's catalog tool
 // call for the capability gateway (ADR-20261027090016 amendment 4). It is
 // host-to-host: the run's lease authenticates it.
 const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
 
+// AgentRunScreenshotsPath is apid's route that serves the gateway the
+// screenshot an action of a run's gregale_desktop session kept, as a JPEG.
+// It is host-to-host and authenticated as AgentRunToolCallsPath is.
+const AgentRunScreenshotsPath = "/v1/agent-tools/run-screenshots"
+
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
-var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser, AgentCapabilitySandbox}
+var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser, AgentCapabilitySandbox,
+	AgentCapabilityDesktop}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
 // §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
@@ -307,6 +319,18 @@ type AgentRunToolCaller struct {
 	AgentVersion int    `json:"agent_version"`
 }
 
+// AgentRunScreenshotRequest asks apid for the screenshot action Seq of
+// SandboxID kept, on behalf of Run, which must have opened the session with
+// gregale_desktop. Fit is WIDTHxHEIGHT, the box to scale it into, and Crop
+// X,Y,WIDTH,HEIGHT, a region of it in its own pixels; both may be empty.
+type AgentRunScreenshotRequest struct {
+	Run       AgentRunToolCaller `json:"run"`
+	SandboxID string             `json:"sandbox_id"`
+	Seq       int                `json:"seq"`
+	Fit       string             `json:"fit,omitempty"`
+	Crop      string             `json:"crop,omitempty"`
+}
+
 // AgentRunToolCall is what a run's tool call admitted: the sandbox session
 // whose end is the call's result, or, when ActionSeq is set, the session and
 // its action whose end is. Existing is set when a retried call found what
@@ -317,6 +341,9 @@ type AgentRunToolCall struct {
 	Existing  bool   `json:"existing"`
 	ActionSeq int    `json:"action_seq,omitempty"`
 	Result    string `json:"result,omitempty"`
+	// Crop goes with Result: the answer shows this region, X,Y,WIDTH,HEIGHT,
+	// of the screenshot action ActionSeq kept (gregale_desktop's zoom).
+	Crop string `json:"crop,omitempty"`
 }
 
 // Agent run approval states and decisions (ADR-20261027090016 amendment 2).

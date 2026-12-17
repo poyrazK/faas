@@ -2279,3 +2279,34 @@ session with no network.
 - **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_SANDBOX=1` on outboundd, and
   `FAAS_AGENT_SANDBOX_TOOL=1` on apid, which also switches the RAP tool.
   The query above lists these sessions too; `l.tool` tells them apart.
+
+### `gregale_desktop`
+
+The catalog's desktop on the gateway (ADR-20261027090016 amendment 4,
+rollout step 5): a Linux desktop a run opens and drives one mouse or
+keyboard action per call, the computer-use loop.
+
+- **How it runs.** As `gregale_browser`: `open` admits a desktop session
+  linked to the run, and its first action, a screenshot once the desktop is
+  ready, is the call's result. Every other action is recorded as the
+  session's next only for the run that opened it with this tool; `close`
+  answers at once.
+- **The screen is in the result.** Each result is its JSON text and, when
+  the action kept a screenshot, the screen as a JPEG (MCP image content),
+  scaled as the RAP tool's `screenshot_url` is. A run holds no credential
+  that reads a URL, so outboundd reads the picture from apid at
+  `POST /v1/agent-tools/run-screenshots`, with the run's lease, and apid
+  serves it only for a desktop that run opened. `zoom` answers at once with
+  a region of the last kept screenshot. A picture over
+  `AgentCapabilityImageMaxBytes` (1 MiB), or one apid cannot serve, is left
+  out and the result's `screenshot_error` says so; the action still counts.
+- **Fewer actions than the RAP tool.** No `steps`, `find_text`,
+  `choose_file`, `request_help` or `type_secret`, and no `credentials`:
+  apid's switches for them do not reach a run.
+- **Bounds.** One call waits at most the plan's `SandboxTaskTimeoutSec`. A
+  session takes `SandboxBrowserActionsMax` actions and closes when idle. It
+  counts against `AgentRunToolSessionsMax` with the run's other sessions,
+  and against `AgentRunConcurrentPerAccount`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_DESKTOP=1` on outboundd, and
+  desktops on apid (`FAAS_SANDBOX_DESKTOP_BASE=1`). The query above lists
+  these sessions too.

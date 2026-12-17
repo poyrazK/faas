@@ -1918,8 +1918,9 @@ SELECT tool FROM agent_run_sandbox_sessions
 
 -- name: GetRunSandboxAction :one
 -- One action of a session a run opened, read by that run only.
-SELECT a.id::text AS id, a.kind, a.state, a.exit_code, a.output, sb.state AS session_state,
-  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record
+SELECT a.id::text AS id, a.kind, a.args, a.state, a.exit_code, a.output, sb.state AS session_state,
+  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
  FROM agent_run_sandbox_sessions l JOIN sandbox_actions a ON a.session_id=l.sandbox_id
   JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
  WHERE l.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND l.run_id=sqlc.arg(run_id)::text::uuid

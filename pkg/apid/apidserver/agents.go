@@ -385,6 +385,17 @@ func (s *server) agentRunToolCall(w http.ResponseWriter, r *http.Request) {
 	s.agentAPI.RunCall(w, r)
 }
 
+// agentRunScreenshot serves the capability gateway the screenshot an
+// action of a run's gregale_desktop session kept. Like agentRunToolCall it
+// carries no account credential: the handler checks the run's lease.
+func (s *server) agentRunScreenshot(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunScreenshot(w, r)
+}
+
 func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {
 	if s.agentAPI == nil {
 		http.NotFound(w, r)
