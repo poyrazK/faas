@@ -247,7 +247,7 @@ ADR-20261205144118); the create-time rules hold (no image reached the server,
 (the server sees nothing, the page gets the mock) and an empty PUT clears them;
 the network read marks the mocked request and the console read has the page's
 log line (ADR-20261206083500); select, check, type and click by CSS selector
-fill a form (ADR-20261211201414); a `confirm()` is answered by the policy
+fill a form (ADR-20261211201414); a `confirm()`, opened by a click on a snapshot ref (no form actions needed), is answered by the policy
 (ADR-20261206152828); a pdf action and a full-page screenshot download
 (ADR-20261208072512); and `storage_state_export` writes the page's cookie
 (ADR-20261206194509). A feature switched off answers its `*_unavailable` code
