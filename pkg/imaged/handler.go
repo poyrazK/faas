@@ -1208,10 +1208,12 @@ func (h *Handler) stageScanExt4(ctx context.Context, be storage.StorageBackend, 
 		_ = os.RemoveAll(stageDir)
 		return "", func() {}, fmt.Errorf("imaged: scan stage OpenFile(%q): %w", stagedPath, openErr)
 	}
-	if _, copyErr := io.Copy(out, rc); copyErr != nil {
+	// A routed app layer can be a sparse local file without LinkTo. Stage
+	// the opened stream without allocating its unused ext4 capacity.
+	if _, _, copyErr := storage.CopySparse(ctx, out, rc); copyErr != nil {
 		_ = out.Close()
 		_ = os.RemoveAll(stageDir)
-		return "", func() {}, fmt.Errorf("imaged: scan stage io.Copy: %w", copyErr)
+		return "", func() {}, fmt.Errorf("imaged: scan stage sparse copy: %w", copyErr)
 	}
 	if syncErr := out.Sync(); syncErr != nil {
 		_ = out.Close()

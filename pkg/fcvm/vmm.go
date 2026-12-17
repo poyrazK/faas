@@ -8837,13 +8837,10 @@ func stageWritable(root, src string, uid, gid int) (string, error) {
 
 func stageWritableAs(root, src, name string, uid, gid int) (string, error) {
 	dst := filepath.Join(root, name)
-	// A read-only sibling drive may already have hard-linked this basename in (the
-	// M0 fixture points drive0 and drive1 at the same image); drop that link first
-	// so the copy below can't truncate the shared source through it.
-	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("stage writable %s: %w", src, err)
-	}
-	if err := copyFile(src, dst); err != nil {
+	// CloneFile replaces any sibling hard link before writing. Across
+	// filesystems it copies data extents, keeping the app layer's holes
+	// intact through guest boot and the following snapshot.
+	if _, err := storage.CloneFile(dst, src); err != nil {
 		return "", fmt.Errorf("copy writable %s: %w", src, err)
 	}
 	if err := os.Chmod(dst, 0o600); err != nil {
