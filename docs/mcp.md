@@ -3405,8 +3405,9 @@ full non-overlapping window the bridge can make up to two additional
 aggregate route reads per scan. It checks the exact route, scope, releases
 and window. Resolution requires at least 50 requests with a 5xx rate below
 5%, or at least 100 latency samples with p95 at most 120% of the original
-positive baseline. A different top route, missing telemetry, low traffic
-or a release change cannot prove recovery. `rescan` means wait for another
+positive baseline. A scan can confirm 5xx recovery with 50–99 requests
+while latency remains inconclusive. A different top route, missing telemetry,
+low traffic for the selected signal or a release change cannot prove recovery. `rescan` means wait for another
 closed minute. For `verify_recovery`, use the original captured baseline
 and an actual change time or rollback receipt.
 
