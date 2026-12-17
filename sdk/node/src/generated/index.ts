@@ -4257,6 +4257,7 @@ export type { SandboxHeldDeploymentID } from './models/SandboxHeldDeploymentID.j
 export type { SandboxScenarioExpectedRevision } from './models/SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './models/SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './models/SandboxSourceDeploymentID.js';
+export type { SandboxUsageSummaryResponse } from './models/SandboxUsageSummaryResponse.js';
 export type { SavedInsight } from './models/SavedInsight.js';
 export type { SavedInsightAlert } from './models/SavedInsightAlert.js';
 export type { SavedInsightList } from './models/SavedInsightList.js';

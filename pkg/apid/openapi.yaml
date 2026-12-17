@@ -156301,6 +156301,11 @@ components:
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         app_slug: { type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone." }
+        kind:
+          type: string
+          enum: [sandbox]
+          description: "sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps."
+          x-since: "2026-12"
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
         included_gb_hours: { type: integer, format: int64 }
@@ -160039,6 +160044,17 @@ components:
       x-since: "2026-09"
       x-issue: "execution-usage-ledger"
 
+    SandboxUsageSummaryResponse:
+      description: "One UTC calendar month of sandbox session running time."
+      type: object
+      required: [billing_mode, sessions, gb_hours, shadow_gb_hours]
+      properties:
+        billing_mode: { type: string, enum: [off, shadow, live], description: "The platform's sandbox billing mode now." }
+        sessions: { type: integer, format: int64, minimum: 0, description: "Sessions with billed running time this month." }
+        gb_hours: { type: number, minimum: 0, description: "Billed sandbox running time. Already part of used_gb_hours and draws on the same allowance." }
+        shadow_gb_hours: { type: number, minimum: 0, description: "Running time measured while billing was in shadow mode: what would have been billed. Not billed and not part of used_gb_hours." }
+      x-since: "2026-12"
+
     UsageSummaryResponse:
       description: "Account-level monthly roll-up: included GB-hours, used, overage math, remaining balance, informational usage dimensions, and a trailing 30-day daily trend. The GB-hours fields drive the overage math; the other dimensions are informational."
       type: object
@@ -160098,6 +160114,11 @@ components:
           description: 'Terminal disposable execution usage for this UTC calendar month. Omitted when the backing store does not expose the execution usage read seam.'
           x-since: "2026-09"
           x-issue: "execution-usage-ledger"
+        sandboxes:
+          allOf:
+            - $ref: '#/components/schemas/SandboxUsageSummaryResponse'
+          description: 'Sandbox session running time this UTC calendar month. Omitted while there is none.'
+          x-since: "2026-12"
         daily:
           type: array
           description: 'Trailing 30 UTC calendar days, oldest first, grouped across the account. Empty when no daily rollup rows exist.'
