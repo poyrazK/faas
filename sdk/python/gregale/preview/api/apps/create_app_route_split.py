@@ -113,8 +113,10 @@ def sync_detailed(
     and runtime and security settings, and in the background routes the
     path to it with an edge rule once it is live and, for a memory split,
     sizes the app down. A split that fails before traffic moves deletes
-    the route's app and ends rolled_back. Apps in a project, previews,
-    apps with managed or service bindings, apps with app-wide (@app)
+    the route's app and ends rolled_back. The route's app gets its own
+    Postgres and bucket bindings like the app's; a binding still being
+    set up or rotated refuses the split until it is ready. Apps in a
+    project, previews, apps with app-wide (@app)
     edge rules, apps with a static egress IP, and apps with a route,
     rewrite, redirect, respond, async or throttle rule whose path may
     overlap the route are refused with route_split_unsupported. The
@@ -164,8 +166,10 @@ def sync(
     and runtime and security settings, and in the background routes the
     path to it with an edge rule once it is live and, for a memory split,
     sizes the app down. A split that fails before traffic moves deletes
-    the route's app and ends rolled_back. Apps in a project, previews,
-    apps with managed or service bindings, apps with app-wide (@app)
+    the route's app and ends rolled_back. The route's app gets its own
+    Postgres and bucket bindings like the app's; a binding still being
+    set up or rotated refuses the split until it is ready. Apps in a
+    project, previews, apps with app-wide (@app)
     edge rules, apps with a static egress IP, and apps with a route,
     rewrite, redirect, respond, async or throttle rule whose path may
     overlap the route are refused with route_split_unsupported. The
@@ -210,8 +214,10 @@ async def asyncio_detailed(
     and runtime and security settings, and in the background routes the
     path to it with an edge rule once it is live and, for a memory split,
     sizes the app down. A split that fails before traffic moves deletes
-    the route's app and ends rolled_back. Apps in a project, previews,
-    apps with managed or service bindings, apps with app-wide (@app)
+    the route's app and ends rolled_back. The route's app gets its own
+    Postgres and bucket bindings like the app's; a binding still being
+    set up or rotated refuses the split until it is ready. Apps in a
+    project, previews, apps with app-wide (@app)
     edge rules, apps with a static egress IP, and apps with a route,
     rewrite, redirect, respond, async or throttle rule whose path may
     overlap the route are refused with route_split_unsupported. The
@@ -259,8 +265,10 @@ async def asyncio(
     and runtime and security settings, and in the background routes the
     path to it with an edge rule once it is live and, for a memory split,
     sizes the app down. A split that fails before traffic moves deletes
-    the route's app and ends rolled_back. Apps in a project, previews,
-    apps with managed or service bindings, apps with app-wide (@app)
+    the route's app and ends rolled_back. The route's app gets its own
+    Postgres and bucket bindings like the app's; a binding still being
+    set up or rotated refuses the split until it is ready. Apps in a
+    project, previews, apps with app-wide (@app)
     edge rules, apps with a static egress IP, and apps with a route,
     rewrite, redirect, respond, async or throttle rule whose path may
     overlap the route are refused with route_split_unsupported. The
