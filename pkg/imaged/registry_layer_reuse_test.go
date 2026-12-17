@@ -67,8 +67,9 @@ func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
 	if err := writeFileImpl(guestInitPath, []byte("fake guest init"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	rep := &checkpointReplicator{}
 	h := New(store, &fakeNotifier{}, mp, rootfs.NewBuilder(run), guestInitPath, t.TempDir(), silentLogger()).
-		WithLayerReuse(filepath.Join(t.TempDir(), "layer-reuse"))
+		WithLayerReuse(filepath.Join(t.TempDir(), "layer-reuse")).WithArtifactReplicator(rep)
 
 	deploy := func() state.Deployment {
 		t.Helper()
@@ -102,6 +103,9 @@ func TestRegistryImageAndCompanionsReuseTheirLayers(t *testing.T) {
 	rows, err := store.ListDeploymentSidecarLayers(ctx, second.ID)
 	if err != nil || len(rows) != 1 || rows[0].SidecarName != "mermaid" || rows[0].ContentDigest != mermaidRef || rows[0].Bytes <= 0 {
 		t.Fatalf("second deployment's companion rows = %+v, %v", rows, err)
+	}
+	if len(rep.keys) != 4 || rep.keys[0] != first.RootfsKey || rep.keys[2] != second.RootfsKey || rep.keys[3] != rows[0].StorageKey {
+		t.Fatalf("expected one main and one companion transfer per deployment, got %v", rep.keys)
 	}
 }
 

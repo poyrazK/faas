@@ -31,6 +31,13 @@ to reference the original export or cache lease, so existing cleanup protects
 it. A crash before this commit can repeat conversion from the retained input;
 it does not repeat the customer source build.
 
+Within one preparation attempt, imaged remembers which main layer key it
+successfully replicated during assembly. If the key reloaded from the
+deployment matches, scanning can start without a second transfer. This
+information lives only in that attempt. A worker resuming at layer_published
+repeats replication before announcing the layer or scanning it. Companion
+transfers and asynchronous uploads do not count as the main transfer.
+
 Hold the existing per-deployment session advisory lock across preparation.
 Every begin rotates the claim token without changing the original input or
 completed phase. Checkpoint updates, status transitions and rootfs publication
@@ -81,6 +88,9 @@ PostgreSQL. TestImagePreparationResumesAfterCrash interrupts assembly,
 publication, scanning, the snapshotting transition and handoff completion,
 then constructs a fresh handler and recovers without the original event.
 TestImagePreparationShutdownLeavesRecoverableInput verifies graceful shutdown.
+TestImagePreparationReplicatesOnce checks transfer count and announcement
+order. TestImagePreparationRetriesReplicationWithoutRebuilding interrupts
+publication after commit and fails the first transfer on restart.
 TestImagePreparationSerializesDuplicateDelivery exercises PostgreSQL locking.
 TestImagePreparationRetriesSnapshotHandoff verifies a notifier outage resumes
 without repeating assembly or scanning. Prepared-scan tests verify reuse of

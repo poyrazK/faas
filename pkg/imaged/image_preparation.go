@@ -24,6 +24,7 @@ type imagePreparationClaim struct {
 }
 type imagePublication struct {
 	deploymentID, path, key string
+	replicatedKey           string
 	bytes                   int64
 	source                  *state.SourceBuildRootfsInput
 	registry                *state.DeploymentRegistryRootfsInput
@@ -132,8 +133,10 @@ func (h *Handler) resumeImagePreparation(ctx context.Context, images state.Deplo
 			}, timing.attrs()...)...)
 		}
 	}()
+	var replicatedKey string
 	if p.Phase == state.ImagePreparing {
-		if err := h.prepareImageLayer(ctx, images, app, dep, p); err != nil {
+		replicatedKey, err = h.prepareImageLayer(ctx, images, app, dep, p)
+		if err != nil {
 			return err
 		}
 		markPreparationPhase(ctx, "layer")
@@ -149,7 +152,7 @@ func (h *Handler) resumeImagePreparation(ctx context.Context, images state.Deplo
 		return nil
 	}
 	if p.Phase == state.ImageLayerPublished {
-		if err := h.prepareImageScan(ctx, images, app, current, p); err != nil {
+		if err := h.prepareImageScan(ctx, images, app, current, p, replicatedKey); err != nil {
 			return err
 		}
 		p.Phase = state.ImageScanComplete
@@ -164,7 +167,7 @@ func (h *Handler) resumeImagePreparation(ctx context.Context, images state.Deplo
 	return nil
 }
 
-func (h *Handler) prepareImageLayer(ctx context.Context, images state.DeploymentImagePreparationStore, app state.App, dep state.Deployment, p state.ImagePreparation) (err error) {
+func (h *Handler) prepareImageLayer(ctx context.Context, images state.DeploymentImagePreparationStore, app state.App, dep state.Deployment, p state.ImagePreparation) (replicatedKey string, err error) {
 	ctx, timing := withLayerTiming(ctx)
 	defer func() {
 		if err == nil && h.log != nil {
@@ -177,10 +180,10 @@ func (h *Handler) prepareImageLayer(ctx context.Context, images state.Deployment
 	input.RootfsPath, input.RootfsKey, input.RootfsBytes = p.InputPath, p.InputKey, p.InputBytes
 	lease, exported, err := buildexport.AcquireArtifact(input.RootfsPath)
 	if errors.Is(err, buildexport.ErrBusy) {
-		return imageRecoveryError(err)
+		return "", imageRecoveryError(err)
 	}
 	if err != nil {
-		return fmt.Errorf("imaged: acquire image preparation input: %w", err)
+		return "", fmt.Errorf("imaged: acquire image preparation input: %w", err)
 	}
 	if exported {
 		defer func() {
@@ -191,27 +194,27 @@ func (h *Handler) prepareImageLayer(ctx context.Context, images state.Deployment
 	}
 	defer h.releaseBuildCacheLease(ctx, input)
 	if err := h.openImagePreparationStage(ctx, app, dep); err != nil {
-		return err
+		return "", err
 	}
 	acct, err := state.AppResourceAccount(ctx, h.store, app)
 	if err != nil {
-		return err
+		return "", err
 	}
 	markLayerPhase(ctx, "open")
 	publication := &imagePublication{deploymentID: dep.ID}
 	buildCtx := context.WithValue(ctx, imagePublicationKey{}, publication)
 	if err := h.buildSnapshotBootLayer(buildCtx, app, input, acct); err != nil {
-		return err
+		return "", err
 	}
 	if publication.path == "" || publication.key == "" {
-		return errors.New("imaged: image assembly did not produce a rootfs publication")
+		return "", errors.New("imaged: image assembly did not produce a rootfs publication")
 	}
 	if err := h.publishPreparedImage(ctx, images, p, publication); err != nil {
-		return imageRecoveryError(err)
+		return "", imageRecoveryError(err)
 	}
 	markLayerPhase(ctx, "checkpoint")
 	h.handoffMetrics.commit("layer_published")
-	return nil
+	return publication.replicatedKey, nil
 }
 
 func (h *Handler) openImagePreparationStage(ctx context.Context, app state.App, dep state.Deployment) error {
@@ -251,11 +254,26 @@ func (h *Handler) buildSnapshotBootLayer(ctx context.Context, app state.App, dep
 	}
 }
 
-func (h *Handler) prepareImageScan(ctx context.Context, images state.DeploymentImagePreparationStore, app state.App, dep state.Deployment, p state.ImagePreparation) error {
-	// Replication and shared-base staging are idempotent and can be repeated
-	// after a crash. Never repeat the customer source build or app conversion.
-	if err := h.replicateLayer(ctx, dep.RootfsKey); err != nil {
-		return imageRecoveryError(err)
+// Record only a successful synchronous transfer of this attempt's main
+// layer. Sidecars and asynchronous uploads call replicateLayer directly.
+func (h *Handler) replicateAssembledLayer(ctx context.Context, key string) error {
+	if err := h.replicateLayer(ctx, key); err != nil {
+		return err
+	}
+	if p, ok := ctx.Value(imagePublicationKey{}).(*imagePublication); ok && p.key == key && h.replicator != nil {
+		p.replicatedKey = key
+	}
+	return nil
+}
+
+func (h *Handler) prepareImageScan(ctx context.Context, images state.DeploymentImagePreparationStore, app state.App, dep state.Deployment, p state.ImagePreparation, replicatedKey string) error {
+	// A fresh assembly transferred the signed layer before publishing its
+	// checkpoint. A resumed attempt has no such evidence and must transfer
+	// again, as must a different rootfs returned by the store.
+	if replicatedKey == "" || replicatedKey != dep.RootfsKey {
+		if err := h.replicateLayer(ctx, dep.RootfsKey); err != nil {
+			return imageRecoveryError(err)
+		}
 	}
 	markPreparationPhase(ctx, "replicate")
 	h.announceLayerPublished(ctx, app.ID, dep)

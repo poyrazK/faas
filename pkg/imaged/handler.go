@@ -2986,7 +2986,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 				_ = h.markDeployFailed(ctx, dep.ID, err, "stamp rootfs")
 				return fmt.Errorf("imaged: stamp rootfs: %w", err)
 			}
-			if err := h.replicateLayer(ctx, appsKey); err != nil {
+			if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 				_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 				return err
 			}
@@ -3053,7 +3053,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			_ = h.markDeployFailed(ctx, dep.ID, err, "stamp rootfs")
 			return fmt.Errorf("imaged: stamp rootfs: %w", err)
 		}
-		if err := h.replicateLayer(ctx, appsKey); err != nil {
+		if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 			return err
 		}
@@ -3671,7 +3671,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 			return err
 		}
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
+	if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 		return err
 	}
@@ -5898,7 +5898,7 @@ func (h *Handler) buildFullRootfsLayer(
 		_ = h.markDeployFailed(ctx, dep.ID, err, "stamp full-rootfs")
 		return fmt.Errorf("imaged: stamp full-rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
+	if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 		return err
 	}

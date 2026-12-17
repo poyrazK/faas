@@ -190,3 +190,21 @@ imaged's "image preparation timing" log):
 - **Kind separates layers.** The same digest makes a different layer as a source build, a registry app image or a companion, so the kinds never share records.
 
 **Integrity.** As before: the republished bytes are checked against the record, published and signed like a build; the secret scan and the deploy scan run on the published layer.
+
+## Amendment 4 (2026-12-16) Reusing a previous runtime configuration
+
+For each content key the node keeps the latest record and at most one
+previous record with different runtime settings. A repeated deployment
+with the same settings refreshes the latest record and preserves the
+alternative. The latest record stays at the top level so older workers
+can read it. The optional `previous` field is omitted if the pair would
+exceed the existing size limit. These records only reference artifacts
+and do not change their lifetime.
+
+When the latest settings differ, an exact input manifest match on the
+previous record can avoid another filesystem patch. The same account,
+deployment and storage key checks apply to both records. The previous
+artifact must still be local. If it has been collected, imaged can patch
+the latest layer as before. Republish still verifies the digest and size,
+signs the new artifact and follows the existing scan policy. An integrity
+failure falls back to a build.

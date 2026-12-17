@@ -155,6 +155,33 @@ func (r layerReuseRecord) valid() bool {
 		artifactDigestRE.MatchString(r.ArtifactDigest) && r.ArtifactBytes > 0 && r.SizeMB > 0
 }
 
+func (r layerReuseRecord) reusableFor(accountID, deploymentID, storageKey string) bool {
+	return r.AccountID == accountID && r.DeploymentID != deploymentID && r.StorageKey != storageKey
+}
+
+func (r layerReuseRecord) hasManifests() bool {
+	return r.InputManifest != nil && r.FinalManifest != nil
+}
+
+// Keep one other runtime configuration for this same layer content key.
+// A rollback can then republish the exact filesystem instead of copying it
+// to scratch and patching it again. The embedded latest record preserves
+// compatibility with single-record indexes in both directions.
+type layerReuseEntry struct {
+	layerReuseRecord
+	Previous *layerReuseRecord `json:"previous,omitempty"`
+}
+
+func (e layerReuseEntry) previousFor(next layerReuseRecord) *layerReuseRecord {
+	if e.AccountID != next.AccountID || !next.hasManifests() || !e.hasManifests() {
+		return nil
+	}
+	if manifestsEqual(*e.InputManifest, *next.InputManifest) {
+		return e.Previous
+	}
+	return &e.layerReuseRecord
+}
+
 // layerScanSource names the deployment whose scan covers an artifact digest.
 type layerScanSource struct {
 	AccountID    string `json:"account_id"`
@@ -167,7 +194,7 @@ var (
 )
 
 // layerReuseIndex is imaged's node-local index of published app layers:
-// keys/<key>.json holds a layerReuseRecord, digests/<hex>.json the
+// keys/<key>.json holds a layerReuseEntry, digests/<hex>.json the
 // layerScanSource for an artifact digest. It is a cache; a missing or
 // unreadable file reads as a miss.
 type layerReuseIndex struct {
@@ -185,12 +212,12 @@ func (x *layerReuseIndex) digestPath(digest string) string {
 	return filepath.Join(x.dir, "digests", strings.TrimPrefix(digest, "sha256:")+".json")
 }
 
-func (x *layerReuseIndex) get(key string) (layerReuseRecord, bool) {
-	var rec layerReuseRecord
-	if x == nil || !layerReuseKeyRE.MatchString(key) || !x.read(x.keyPath(key), &rec) || !rec.valid() {
-		return layerReuseRecord{}, false
+func (x *layerReuseIndex) get(key string) (layerReuseEntry, bool) {
+	var entry layerReuseEntry
+	if x == nil || !layerReuseKeyRE.MatchString(key) || !x.read(x.keyPath(key), &entry) || !entry.valid() {
+		return layerReuseEntry{}, false
 	}
-	return rec, true
+	return entry, true
 }
 
 // put records rec for key. With scanSource it also names rec's deployment as
@@ -204,7 +231,11 @@ func (x *layerReuseIndex) put(key string, rec layerReuseRecord, scanSource bool)
 	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if err := x.write(x.keyPath(key), rec); err != nil {
+	entry := layerReuseEntry{layerReuseRecord: rec}
+	if current, ok := x.get(key); ok {
+		entry.Previous = current.previousFor(rec)
+	}
+	if err := x.write(x.keyPath(key), entry); err != nil {
 		return err
 	}
 	if scanSource {
@@ -249,6 +280,13 @@ func (x *layerReuseIndex) write(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if len(data) > api.ImagedLayerReuseRecordMaxBytes {
+		// A large manifest pair must not make the newest record unreadable.
+		if entry, ok := v.(layerReuseEntry); ok && entry.Previous != nil {
+			return x.write(path, entry.layerReuseRecord)
+		}
+		return errors.New("layer reuse record exceeds size limit")
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
@@ -458,7 +496,7 @@ type layerManifests struct {
 }
 
 func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, dep state.Deployment, in rootfs.BuildInput) (rootfs.BuildResult, bool) {
-	rec, ok := h.layerReuse.get(key)
+	entry, ok := h.layerReuse.get(key)
 	if !ok {
 		h.observeLayerReuse("miss")
 		return rootfs.BuildResult{}, false
@@ -467,24 +505,37 @@ func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, 
 	if !ok || in.Storage == nil || in.StorageKey == "" {
 		return rootfs.BuildResult{}, false
 	}
-	if rec.AccountID != app.AccountID || rec.DeploymentID == dep.ID || rec.StorageKey == in.StorageKey {
+	rec := entry.layerReuseRecord
+	if !rec.reusableFor(app.AccountID, dep.ID, in.StorageKey) {
 		h.layerReuse.drop(key)
 		h.observeLayerReuse("mismatch")
-		return rootfs.BuildResult{}, false
-	}
-	src, ok := localStoragePath(in.Storage, rec.StorageKey)
-	if !ok {
-		h.layerReuse.drop(key)
-		h.observeLayerReuse("source_gone")
 		return rootfs.BuildResult{}, false
 	}
 	// The key covers only the manifest's layer content fields, so the record
 	// must say which manifest its layer embeds. The same input manifest
 	// republishes the bytes as they are; other runtime settings patch the
 	// embedded manifest (and the new digest is scanned again).
-	if rec.InputManifest == nil || rec.FinalManifest == nil {
+	if !rec.hasManifests() {
 		h.observeLayerReuse("mismatch")
 		return rootfs.BuildResult{}, false
+	}
+	exact := manifestsEqual(*rec.InputManifest, in.Manifest)
+	var src string
+	if prev := entry.Previous; !exact && prev != nil && prev.valid() &&
+		prev.reusableFor(app.AccountID, dep.ID, in.StorageKey) && prev.hasManifests() && manifestsEqual(*prev.InputManifest, in.Manifest) {
+		// Only an exact match may select the older copy. A collected copy
+		// still leaves the newest one available for a manifest patch.
+		if path, local := localStoragePath(in.Storage, prev.StorageKey); local {
+			rec, src, exact = *prev, path, true
+		}
+	}
+	if src == "" {
+		src, ok = localStoragePath(in.Storage, rec.StorageKey)
+		if !ok {
+			h.layerReuse.drop(key)
+			h.observeLayerReuse("source_gone")
+			return rootfs.BuildResult{}, false
+		}
 	}
 	manifests := &layerManifests{input: *rec.InputManifest, final: *rec.FinalManifest}
 	source := rootfs.PublishedLayer{Path: src, Digest: rec.ArtifactDigest, Bytes: rec.ArtifactBytes}
@@ -493,7 +544,7 @@ func (h *Handler) reuseAppLayer(ctx context.Context, key string, app state.App, 
 	var identity rootfs.ArtifactIdentity
 	var contentDelta int64
 	var err error
-	if manifestsEqual(manifests.input, in.Manifest) {
+	if exact {
 		identity, err = republisher.Republish(ctx, in.Storage, in.StorageKey, source)
 	} else {
 		outcome = "patched"
