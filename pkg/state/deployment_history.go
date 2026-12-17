@@ -17,6 +17,12 @@ type DeploymentHistoryStore interface {
 	ListAccountDeploymentPage(context.Context, string, cursor.Key, int) ([]Deployment, error)
 }
 
+// VisibleAccountDeploymentHistoryStore applies current app visibility before
+// the page limit. An empty app list always selects zero deployments.
+type VisibleAccountDeploymentHistoryStore interface {
+	ListVisibleAccountDeploymentPage(ctx context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error)
+}
+
 // DeploymentCommitHistoryStore filters before applying the page limit.
 // Both live and snapshot readers support this optional app-scoped query.
 type DeploymentCommitHistoryStore interface {
@@ -75,6 +81,10 @@ func (m *MemStore) ListFilteredAppDeploymentPage(ctx context.Context, appID stri
 	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListFilteredAppDeploymentPage(ctx, appID, f, before, limit)
 }
 
+func (m *MemStore) ListVisibleAccountDeploymentPage(ctx context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListVisibleAccountDeploymentPage(ctx, accountID, appIDs, before, limit)
+}
+
 func (m *MemStore) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
 	return (memDeploymentHistory{store: m, through: ^uint64(0)}).ListAccountDeploymentPage(ctx, accountID, before, limit)
 }
@@ -96,12 +106,24 @@ func (h memDeploymentHistory) ListFilteredAppDeploymentPage(ctx context.Context,
 }
 
 func (h memDeploymentHistory) ListAccountDeploymentPage(_ context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.accountPage(accountID, nil, before, limit), nil
+}
+
+func (h memDeploymentHistory) ListVisibleAccountDeploymentPage(_ context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error) {
+	allowed := make(map[string]bool, len(appIDs))
+	for _, id := range appIDs {
+		allowed[id] = true
+	}
+	return h.accountPage(accountID, allowed, before, limit), nil
+}
+
+func (h memDeploymentHistory) accountPage(accountID string, allowed map[string]bool, before cursor.Key, limit int) []Deployment {
 	h.store.mu.Lock()
 	defer h.store.mu.Unlock()
 	return h.deploymentPageLocked(before, limit, func(d Deployment) bool {
 		a, ok := h.store.apps[d.AppID]
-		return ok && a.AccountID == accountID && a.Status != AppDeleted
-	}), nil
+		return ok && a.AccountID == accountID && a.Status != AppDeleted && (allowed == nil || allowed[d.AppID])
+	})
 }
 
 func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int, include func(Deployment) bool) []Deployment {
@@ -163,6 +185,10 @@ func (s *PgStore) ListFilteredAppDeploymentPage(ctx context.Context, appID strin
 	return (pgDeploymentHistory{store: s}).ListFilteredAppDeploymentPage(ctx, appID, f, before, limit)
 }
 
+func (s *PgStore) ListVisibleAccountDeploymentPage(ctx context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error) {
+	return (pgDeploymentHistory{store: s}).ListVisibleAccountDeploymentPage(ctx, accountID, appIDs, before, limit)
+}
+
 func (s *PgStore) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
 	return (pgDeploymentHistory{store: s}).ListAccountDeploymentPage(ctx, accountID, before, limit)
 }
@@ -179,19 +205,30 @@ func (h pgDeploymentHistory) ListFilteredAppDeploymentPage(ctx context.Context, 
 	const query = `select ` + deploymentSelectColumnsWithRootfs + ` from deployments d where d.app_id = $1`
 	// App history has historically allowed an unbounded internal read.
 	if limit <= 0 {
-		return h.deploymentPage(ctx, query, appID, f, before, nil)
+		return h.deploymentPage(ctx, query, appID, f, before, nil, nil)
 	}
-	return h.deploymentPage(ctx, query, appID, f, before, limit)
+	return h.deploymentPage(ctx, query, appID, f, before, limit, nil)
 }
 
 func (h pgDeploymentHistory) ListAccountDeploymentPage(ctx context.Context, accountID string, before cursor.Key, limit int) ([]Deployment, error) {
+	return h.accountPage(ctx, accountID, nil, before, limit)
+}
+
+func (h pgDeploymentHistory) ListVisibleAccountDeploymentPage(ctx context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error) {
+	if len(appIDs) == 0 {
+		return nil, nil
+	}
+	return h.accountPage(ctx, accountID, appIDs, before, limit)
+}
+
+func (h pgDeploymentHistory) accountPage(ctx context.Context, accountID string, appIDs []string, before cursor.Key, limit int) ([]Deployment, error) {
 	const query = `select ` + deploymentSelectColumnsQualified + `
  from deployments d join apps a on a.id = d.app_id
  where a.account_id = $1 and a.status <> 'deleted'`
-	return h.deploymentPage(ctx, query, accountID, api.DeploymentHistoryFilter{}, before, limit)
+	return h.deploymentPage(ctx, query, accountID, api.DeploymentHistoryFilter{}, before, limit, appIDs)
 }
 
-func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any) ([]Deployment, error) {
+func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any, appIDs []string) ([]Deployment, error) {
 	// Clearing a deployment takes effect even on a pinned walk. Keep the
 	// audit row in storage but exclude it before applying the page limit.
 	query += " and d.deleted_at is null"
@@ -207,6 +244,10 @@ func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner st
 	add := func(predicate string, value any) {
 		args = append(args, value)
 		query += " and " + predicate + " $" + strconv.Itoa(len(args))
+	}
+	if appIDs != nil {
+		args = append(args, appIDs)
+		query += " and d.app_id = any($" + strconv.Itoa(len(args)) + "::uuid[])"
 	}
 	if f.CommitSHA != "" {
 		add("d.commit_sha =", f.CommitSHA)

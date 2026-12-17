@@ -934,11 +934,18 @@ while the ID moves backwards. A repeated or non-advancing boundary fails
 with `invalid_response`.
 
 The native API exposes this boundary as `next_cursor` and preserves its
-legacy `next_before` timestamp. MCP protects the new cursor and checks
-each named environment used for a page again before delivery. On restricted
-connections, MCP skips hidden rows and confirms another visible match before
-returning a continuation. After the first history read, MCP scans up to 100
-rows per batch. A call can make up to 16 history reads, including lookahead
+legacy `next_before` timestamp. For account history, the memory and PostgreSQL
+stores filter by currently visible apps before applying the page limit,
+including on snapshot reads. Older adapters can make up to 16 store reads
+per API request to skip hidden deployments. If that limit is reached before
+a visible deployment or the end of history, the API returns an error.
+Use `gregale_list_app_deployments` to search a single app.
+
+MCP protects the new cursor and checks each named environment used for
+a page again before delivery. On restricted connections, MCP skips hidden
+rows and confirms another visible match before returning a continuation.
+After the first history read, MCP scans up to 100 rows per batch. A call
+can make up to 16 history reads, including lookahead
 and any read needed to recover an exact page boundary. If MCP cannot confirm
 the result within that budget, it returns `deployment_scan_limit` without
 partial results. Use `gregale_list_app_deployments` and narrow the search by
@@ -3375,14 +3382,17 @@ regression webhook ID.
 | `inconclusive` | The observations cannot establish a trend or recovery | Check `partial`, `checks` and the follow-up reason. |
 | `resolved` | A direct check of the original route met its recovery target | Verify any intervention separately against its captured baseline. |
 
-For recurring 5xx, a five percentage point change in the error rate is
-material. For latency, p95 must change by at least 100 ms **and** 20%.
+For recurring 5xx, a change of at least five percentage points in the error
+rate is material. The comparison uses exact request and error counts.
+For latency, p95 must change by at least 100 ms **and** 20%.
 Small changes accumulate against the observation in `previous`. Once that
 observation is more than 15 minutes old, the comparison uses the most
 recent confirmed measurement within the last 15 minutes. The original
 latency baseline for recovery stays fixed. Consecutive five-minute windows
 may overlap. A repeat read of one closed minute uses the same comparison
-window.
+window. Updating the comparison alone does not trigger a notification.
+A later material change triggers one even if the rate or p95 returns to
+an earlier value.
 
 Severity is `critical` for a measured 5xx rate of at least 25%, or p95 at
 least twice the original latency baseline and at least 100 ms higher.

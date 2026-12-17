@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"sync"
 	"time"
@@ -43,13 +44,32 @@ func (m incidentMeasurement) impact(latency bool) float64 {
 	return 100 * float64(m.ServerErrors) / float64(m.RequestCount)
 }
 
+// Use exact request fractions so that a change of precisely five percentage
+// points survives subtraction. Request totals may differ or overflow int64
+// when multiplied together. Both measurements have sufficient traffic.
+func (m incidentMeasurement) materialRateChange(ref incidentMeasurement) bool {
+	var current, previous, threshold big.Rat
+	current.SetFrac64(m.ServerErrors, m.RequestCount)
+	previous.SetFrac64(ref.ServerErrors, ref.RequestCount)
+	threshold.SetFrac64(api.AppHealthWarningErrorRatePct, 100)
+	current.Sub(&current, &previous)
+	return current.Abs(&current).Cmp(&threshold) >= 0
+}
+
+// Keep the last material change distinct from the rolling comparison
+// reference. A later escalation can return to exactly the same impact.
+type incidentChange struct {
+	WindowEnd time.Time
+	Impact    float64
+}
+
 type incidentTrack struct {
 	kind        string
 	route       api.DebugRouteSelector
 	last        incidentMeasurement
 	reference   incidentMeasurement
 	baselineP95 int
-	anchor      float64
+	anchor      incidentChange
 	checked     time.Time
 }
 
@@ -169,7 +189,7 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 		if critical {
 			s.Severity = "critical"
 		}
-		t.anchor = value
+		t.anchor = incidentChange{WindowEnd: f.end, Impact: value}
 		t.reference = t.last
 		if known && prev.last.RequestCount >= minimum {
 			// Continuous reads keep last fresh, but small movements can
@@ -179,12 +199,14 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 				ref = prev.last
 			}
 			prior := ref.impact(latency)
-			step := float64(api.AppHealthWarningErrorRatePct)
+			var changed bool
 			if latency {
-				step = max(api.RouteHealthLatencyDeltaMS, prior*0.2)
+				changed = math.Abs(value-prior) >= max(api.RouteHealthLatencyDeltaMS, prior*0.2)
+			} else {
+				changed = t.last.materialRateChange(ref)
 			}
 			switch {
-			case math.Abs(value-prior) < step:
+			case !changed:
 				t.anchor = prev.anchor // rebasing alone should not notify
 				t.reference = ref
 			case value > prior:

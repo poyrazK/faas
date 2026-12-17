@@ -16,6 +16,7 @@ import (
 type historyStore interface {
 	state.Store
 	state.DeploymentHistoryStore
+	state.VisibleAccountDeploymentHistoryStore
 }
 
 func TestMemDeploymentHistoryTies(t *testing.T) {
@@ -98,6 +99,15 @@ func exerciseDeploymentHistoryTies(t *testing.T, s historyStore, setTime func(st
 	}
 	check("app", app, a.ID, s.ListAppDeploymentPage)
 	check("account", all, account.ID, s.ListAccountDeploymentPage)
+	check("visible account", app, account.ID, func(ctx context.Context, id string, before cursor.Key, limit int) ([]state.Deployment, error) {
+		return s.ListVisibleAccountDeploymentPage(ctx, id, []string{a.ID}, before, limit)
+	})
+	for _, ids := range [][]string{nil, {}} {
+		rows, err := s.ListVisibleAccountDeploymentPage(ctx, account.ID, ids, cursor.Key{}, 1)
+		if err != nil || len(rows) != 0 {
+			t.Fatalf("empty app selection: got %d deployments, %v", len(rows), err)
+		}
+	}
 }
 
 func TestMemDeploymentHistorySnapshot(t *testing.T) {
@@ -165,6 +175,11 @@ func exerciseHistorySnapshot(t *testing.T, s interface {
 		}
 		check(resumed.ListAppDeploymentPage(ctx, app, before, 10))
 		check(resumed.ListAccountDeploymentPage(ctx, account, before, 10))
+		scoped, ok := resumed.(state.VisibleAccountDeploymentHistoryStore)
+		if !ok {
+			t.Fatal("snapshot lost account visibility filtering")
+		}
+		check(scoped.ListVisibleAccountDeploymentPage(ctx, account, []string{app}, before, 10))
 	}
 	fresh, _, err := s.DeploymentHistorySnapshot(ctx, "")
 	if err != nil {

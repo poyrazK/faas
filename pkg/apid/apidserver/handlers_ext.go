@@ -7629,43 +7629,34 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 	}
 	keyset := history != nil
 	raw := r.URL.Query().Get("before")
-	if before, err := api.ParseDeploymentCursor(raw); err != nil || (before.ID != "" && !keyset) {
+	before, err := api.ParseDeploymentCursor(raw)
+	if err != nil || (before.ID != "" && !keyset) {
 		badDeploymentCursor(w)
 		return
 	}
-	rows, nextBefore, err := appaccess.VisiblePage(requestCtx, raw, limit,
-		func(raw string) ([]state.Deployment, error) {
-			before, err := api.ParseDeploymentCursor(raw)
-			if err != nil {
-				return nil, err
-			}
-			if keyset {
-				return history.ListAccountDeploymentPage(requestCtx, acct.ID, before, limit)
-			}
-			return s.store.ListDeploymentsForAccount(requestCtx, acct.ID, before.CreatedAt, limit)
-		},
-		func(rows []state.Deployment) ([]state.Deployment, error) {
-			return appaccess.VisibleResources(r, s.store, actorAccount(r, acct), rows, func(row state.Deployment) string { return row.AppID })
-		},
-		func(row state.Deployment) string {
-			if keyset {
-				return api.DeploymentCursor(row.CreatedAt, row.ID)
-			}
-			return row.CreatedAt.UTC().Format(time.RFC3339Nano)
-		})
+	actor := actorAccount(r, acct)
+	rows, more, err := appaccess.VisibleDeploymentPage(requestCtx, s.store, actor, acct.ID, history, before, limit)
+	if errors.Is(err, appaccess.ErrDeploymentScanLimit) {
+		api.WriteProblem(w, api.ErrValidation("Deployment visibility scan limit reached. List deployments for a specific app."))
+		return
+	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list deployments"))
 		return
 	}
-	// Issue #961 / Mega-A PR-2: Batch-load the account's apps once so
-	// deploymentResponse can populate BuildPlan (issue #961 leaf 2).
-	// Avoids N+1 AppByID calls per page. ListApps is bounded by the
-	// per-plan deployed cap (pkg/api/limits.go) so the in-memory map
-	// is small. AppByID failures fall through to a zero-value App
-	// (BuildPlan.Class is empty), which the wire renders as missing.
-	apps, err := s.store.ListApps(requestCtx, acct.ID)
-	if err == nil {
-		apps, err = appaccess.VisibleApps(r, s.store, actorAccount(r, acct), apps)
+	// Recheck current ownership and visibility after reading history. Batch-load
+	// app data for BuildPlan without an AppByID lookup per deployment.
+	pageApps := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		pageApps[row.AppID] = true
+	}
+	var apps []state.App
+	if len(rows) > 0 {
+		apps, err = s.store.ListApps(requestCtx, acct.ID)
+		if err == nil {
+			apps = slices.DeleteFunc(apps, func(a state.App) bool { return !pageApps[a.ID] })
+			apps, err = appaccess.VisibleApps(r, s.store, actor, apps)
+		}
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not authorize deployment inventory"))
@@ -7685,7 +7676,7 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 		Snapshot: snapshot,
 		Items:    s.deploymentResponses(requestCtx, visible, func(d state.Deployment) state.App { return appByID[d.AppID] })}
 	// Never publish a cursor for a row removed by the final visibility check.
-	if nextBefore != "" {
+	if more {
 		if len(visible) == 0 {
 			api.WriteProblem(w, api.ErrCapacity("deployment visibility changed during pagination"))
 			return

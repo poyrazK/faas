@@ -118,6 +118,77 @@ func TestIncidentLifecycleRollingReferenceExpiry(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleNotifiesOnReturnToOldImpact(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	for _, kind := range []string{"errors", "latency"} {
+		t.Run(kind, func(t *testing.T) {
+			m := new(management)
+			var previous [32]byte
+			// Two quiet rebases, then an escalation to the initial impact.
+			for minute := 0; minute <= 32; minute++ {
+				step := minute / 5
+				if minute >= 31 {
+					step = 0
+				}
+				for repeat := range 2 {
+					end := at.Add(time.Duration(minute) * time.Minute)
+					scan := lifecycleScan(end, int64(20-step), 0)
+					if kind == "latency" {
+						scan = lifecycleScan(end, 0, 600-20*step)
+					}
+					digest := recordSignals(t, m, scan)
+					f := scan.Findings[0]
+					if minute == 31 && (f.Trend != "worsening" || f.NextAction != "capture_now" ||
+						f.Previous == nil || !f.Previous.WindowEnd.Equal(end.Add(-time.Minute))) {
+						t.Fatalf("lost escalation: %+v", f)
+					}
+					wantChange := repeat == 0 && (minute == 0 || minute == 31)
+					if (digest != previous) != wantChange {
+						t.Fatalf("minute %d repeat %d: digest changed=%v, want %v", minute, repeat, digest != previous, wantChange)
+					}
+					previous = digest
+				}
+			}
+		})
+	}
+}
+
+func TestIncidentLifecycleExactRateThreshold(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	m := new(management)
+	var previous [32]byte
+	for i, tc := range []struct {
+		failures, total int64
+		trend           string
+	}{
+		{8, 60, "new"},
+		{11, 60, "worsening"},
+		{16, 120, "improving"},
+		{109, 600, "stable"},
+		{110, 600, "worsening"},
+	} {
+		scan := lifecycleScan(at.Add(time.Duration(i)*time.Minute), tc.failures, 0)
+		scan.Findings[0].RequestCount = tc.total
+		digest := recordSignals(t, m, scan)
+		f := scan.Findings[0]
+		if f.Trend != tc.trend || (digest != previous) != (tc.trend != "stable") || (f.NextAction == "capture_now") != (tc.trend == "worsening") {
+			t.Fatalf("%d/%d: got %+v, digest changed=%v", tc.failures, tc.total, f, digest != previous)
+		}
+		previous = digest
+	}
+
+	// These two deltas round to the same float but straddle the threshold.
+	ref := incidentMeasurement{ServerErrors: 1, RequestCount: 10}
+	now := incidentMeasurement{ServerErrors: 150_000_000_000_000_000, RequestCount: 1_000_000_000_000_000_000}
+	if !now.materialRateChange(ref) {
+		t.Fatal("missed exact five-point increase")
+	}
+	now.ServerErrors--
+	if now.materialRateChange(ref) {
+		t.Fatal("rounded a smaller increase up to five points")
+	}
+}
+
 func TestIncidentLifecycleCriticalThresholdNotifies(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	for _, tc := range []struct {

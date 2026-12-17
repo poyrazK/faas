@@ -54,7 +54,7 @@ type incidentSignal struct {
 	Previous     *incidentMeasurement    `json:"previous,omitempty"`
 	Reason       string                  `json:"reason,omitempty"`
 	Capture      *Recovery               `json:"capture,omitempty"`
-	anchor       float64
+	anchor       incidentChange
 }
 
 func (m *management) scanIncidentSignals(ctx context.Context, args appArgs) (any, error) {
