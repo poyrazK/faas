@@ -2533,6 +2533,15 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "rollout_recovery.go"),
 		filepath.Join(root, "pkg", "api", "service_rollout_bindings.go"),
 		filepath.Join(root, "pkg", "api", "checked_rollback.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_targets.go"),
+		filepath.Join(root, "pkg", "api", "app_rollback_undo.go"),
+		filepath.Join(root, "pkg", "api", "database_switch_verification.go"),
+		filepath.Join(root, "pkg", "api", "rollback_health.go"),
+		filepath.Join(root, "pkg", "api", "rollback_live_traffic.go"),
+		filepath.Join(root, "pkg", "api", "rollback_pre_cutover.go"),
+		filepath.Join(root, "pkg", "api", "rollback_routing.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage.go"),
+		filepath.Join(root, "pkg", "api", "rollback_stage_comparison.go"),
 		filepath.Join(root, "pkg", "api", "cache_check.go"),
 		filepath.Join(root, "pkg", "api", "cache_preflight.go"),
 		filepath.Join(root, "pkg", "api", "cache_refresh.go"),
@@ -2722,8 +2731,12 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 	// Both scenario save handlers decode the same DTO, while the library
 	// endpoint always requires expected_revision and has a separate schema.
 	dtos["APISandboxLibraryScenarioSaveRequest"] = dtos["APISandboxScenarioSaveRequest"]
-	// The preview response embeds the stable database switch's fields.
+	// Migration activation keeps the serving release, so its response omits
+	// the rollback health verification fields of the embedded switch.
 	for field := range dtos["DatabaseSwitch"] {
+		if field == "health_status" || field == "verification" {
+			continue
+		}
 		dtos["MigrationDatabaseSwitch"][field] = true
 	}
 	// The latency sample also serializes the embedded request evidence fields.
