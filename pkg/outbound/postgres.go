@@ -97,6 +97,11 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 		limit := min(policy.bindingDailyRequestLimit, maximum)
 		bindingDailyRequestLimit = &limit
 	}
+	// readAdmissionPolicy holds FOR SHARE until commit. A removed limit
+	// cannot turn a previously bounded search into an unlimited request.
+	if spec.RequireDailyLimit && policy.dailyRequestLimit <= 0 {
+		return Decision{Reason: ReasonMissingDailyLimit}, nil
+	}
 	var dailyRequestLimit *int64
 	if policy.dailyRequestLimit > 0 {
 		maximum, ok := api.OutboundRequestsPerDayMaxForPlan(api.Plan(policy.plan))

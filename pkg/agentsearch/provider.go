@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,21 +24,32 @@ type Query struct {
 	Limit int    `json:"limit,omitempty"`
 }
 
+// A query has to be valid for every provider that could receive it.
+func (p Policy) UsesBrave() bool {
+	return p.Provider == Brave || (p.Fallback != nil && p.Fallback.Provider == Brave)
+}
+
 func (p Policy) Decode(raw []byte) (Query, error) {
 	var input struct {
-		Query string `json:"query"`
-		Limit *int   `json:"limit"`
+		Query string          `json:"query"`
+		Limit json.RawMessage `json:"limit"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if !utf8.Valid(raw) || dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF ||
-		len(input.Query) > api.AgentSearchMaxQueryBytes || strings.TrimSpace(input.Query) == "" || strings.IndexFunc(input.Query, unicode.IsControl) >= 0 ||
-		input.Limit != nil && (*input.Limit < 1 || *input.Limit > api.AgentSearchMaxResults) {
+		utf8.RuneCountInString(input.Query) > api.AgentSearchMaxQueryChars || strings.TrimSpace(input.Query) == "" || strings.IndexFunc(input.Query, unicode.IsControl) >= 0 {
 		return Query{}, errors.New("invalid web_search query or limit")
 	}
 	q := Query{Query: strings.TrimSpace(input.Query), Limit: api.AgentSearchDefaultResults}
 	if input.Limit != nil {
-		q.Limit = *input.Limit
+		var limit int
+		if json.Unmarshal(input.Limit, &limit) != nil || limit < 1 || limit > api.AgentSearchMaxResults {
+			return Query{}, errors.New("invalid web_search limit")
+		}
+		q.Limit = limit
+	}
+	if p.UsesBrave() && len(strings.Fields(q.Query)) > api.AgentSearchBraveMaxWords {
+		return Query{}, fmt.Errorf("web_search with Brave accepts at most %d words", api.AgentSearchBraveMaxWords)
 	}
 	q.Limit = min(q.Limit, p.MaxResults)
 	return q, nil
@@ -127,7 +139,7 @@ type hit struct {
 
 // Normalize selects citation fields only. Drop hits echoing a plaintext key.
 // Result text is still untrusted, even when it comes from a fixed origin.
-func (p Policy) Normalize(provider string, limit int, data []byte, auth string) (string, error) {
+func (p Policy) Normalize(provider string, limit int, data []byte, auth string) (string, int, error) {
 	var wire struct {
 		Results []hit `json:"results"`
 		Web     *struct {
@@ -138,7 +150,7 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 	}
 	invalid := errors.New("unusable search response")
 	if len(data) > api.AgentSearchMaxResponseBytes || !utf8.Valid(data) || json.Unmarshal(data, &wire) != nil || len(wire.Error) != 0 {
-		return "", invalid
+		return "", 0, invalid
 	}
 	hits := wire.Results
 	if provider == Brave {
@@ -147,11 +159,11 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		} else if wire.Type == "search" {
 			hits = []hit{}
 		} else {
-			return "", invalid
+			return "", 0, invalid
 		}
 	}
 	if hits == nil {
-		return "", invalid
+		return "", 0, invalid
 	}
 	out := Response{Source: "provider:" + provider, Provider: provider, Results: []Result{}, Untrusted: true}
 	seen := map[string]bool{}
@@ -191,7 +203,7 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 	}
 	out.ResultCount = len(out.Results)
 	encoded, err := json.Marshal(out)
-	return string(encoded), err
+	return string(encoded), out.ResultCount, err
 }
 
 func clean(s string, maxBytes int) string {

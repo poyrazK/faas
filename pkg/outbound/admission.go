@@ -25,15 +25,16 @@ var (
 )
 
 const (
-	ReasonRate             = "rate_limit"
-	ReasonConcurrency      = "concurrency_limit"
-	ReasonDailyLimit       = "daily_request_limit"
-	ReasonAppNotAttached   = "app_not_attached"
-	ReasonCircuitOpen      = "circuit_breaker_open"
-	ReasonProviderCooldown = "provider_cooldown"
-	ReasonDailyTokenLimit  = "daily_token_limit"
-	ReasonDailyCostLimit   = "daily_cost_limit"
-	ReasonMonthlyCostLimit = "monthly_cost_limit"
+	ReasonRate              = "rate_limit"
+	ReasonConcurrency       = "concurrency_limit"
+	ReasonDailyLimit        = "daily_request_limit"
+	ReasonMissingDailyLimit = "missing_daily_request_limit"
+	ReasonAppNotAttached    = "app_not_attached"
+	ReasonCircuitOpen       = "circuit_breaker_open"
+	ReasonProviderCooldown  = "provider_cooldown"
+	ReasonDailyTokenLimit   = "daily_token_limit"
+	ReasonDailyCostLimit    = "daily_cost_limit"
+	ReasonMonthlyCostLimit  = "monthly_cost_limit"
 	// Per-app per-minute AI limits (ADR-991).
 	ReasonRequestsPerMinute = "requests_per_minute_limit"
 	ReasonTokensPerMinute   = "tokens_per_minute_limit"
@@ -370,6 +371,9 @@ type Resolver interface {
 // AdmissionSpec is the policy snapshot supplied to the shared admission
 // backend. Backends must enforce it atomically across all gateway processes.
 type AdmissionSpec struct {
+	// RequireDailyLimit makes a positive limit a condition of admission,
+	// including when the stored policy changed since integration resolution.
+	RequireDailyLimit bool
 	IntegrationID     string
 	RatePerSecond     float64
 	Burst             int

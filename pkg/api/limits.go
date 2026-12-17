@@ -13867,7 +13867,9 @@ const (
 	// Agent web search bounds both the provider request and the content sent to a model.
 	AgentSearchMaxResults        = 10
 	AgentSearchDefaultResults    = 5
-	AgentSearchMaxQueryBytes     = 512
+	AgentSearchMaxQueryChars     = 512
+	AgentSearchBraveMaxWords     = 75
+	AgentSearchCleanupMillis     = 500
 	AgentSearchMaxResponseBytes  = 1 << 20
 	AgentSearchMaxSnippetBytes   = 768
 	AgentSearchMaxTitleBytes     = 256

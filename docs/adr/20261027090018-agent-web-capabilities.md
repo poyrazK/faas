@@ -231,9 +231,13 @@ provider, omit `fallback`.
 
 - At version creation apid checks both account-owned integrations, fixed
   paths, origins, daily limits and key presence inside the version transaction.
-  On every attempt outboundd resolves current configuration and reads the
-  latest sealed key when required. Removing a required key stops dispatch.
-- One logical call uses the existing atomic per-run tool budget. Each
+  Discovery checks current key presence without opening a credential. A
+  missing key or unavailable store hides the tool without recording a policy
+  denial. Input validation precedes approval. After approval outboundd checks
+  the live run, resolves the integration and prepares the authenticated request
+  before charging either budget. Anonymous SearXNG requires no stored key.
+- One logical call uses the existing atomic per-run tool budget. Admission
+  rechecks the positive daily limit under the integration row lock. Each
   admitted attempt also consumes its integration's UTC-day quota, shared
   across all users of that integration. Use separate integrations for
   independent agent quotas. Default CLI limit is 500 per day, subject to
@@ -242,9 +246,12 @@ provider, omit `fallback`.
   configured fallback. The gateway checks the lease again. Local limits,
   revocation, redirects, invalid bodies and transport errors do not trigger it.
   No automatic retries, result cache or model-provider fallback.
-- The model supplies only `query` (1–512 UTF-8 bytes) and optional `limit`
-  (1–10, default 5). The version may lower the maximum. An attempt has at most
-  10 seconds and a 1 MiB response. Titles, URLs and snippets are bounded at
+- The model supplies only `query` (1–512 Unicode code points, nonblank with
+  no control characters) and optional `limit` (1–10, default 5). Brave as
+  primary or fallback also limits the query to 75 words. The version may
+  lower the result cap. Each attempt has a 10-second deadline including
+  up to 500 ms for cleanup. A response is limited to 1 MiB. A malformed or
+  oversized body counts as a circuit failure. Titles, URLs and snippets are bounded at
   256, 2048 and 768 bytes respectively. Up to 32 combined domain rules filter
   returned citations including subdomains. Deny takes precedence. These rules
   neither limit the provider's underlying crawl nor authorize subsequent fetches.
@@ -255,6 +262,12 @@ provider, omit `fallback`.
   summary for operator review. Search metrics record adapter and outcome only.
   Use `outbound_agent_web_search_seconds_count` and the histogram buckets to
   track volume, rejection and latency. Integration usage reports admissions.
+- Each primary or fallback admission attempt writes an `agent.web_search.attempt`
+  event to the account's audit log with run ID, integration ID, provider,
+  fallback status, duration in milliseconds, outcome and returned result count.
+  The event excludes queries, credentials, lease tokens, URLs and response text.
+  A failed write produces the `audit_error` metric outcome and stops fallback.
+  A provider may already have received the query when this happens.
 
 For dark verification use the adapter fixtures, mock HTTP transport, MCP
 gateway tests and isolated Postgres grant tests. Confirm that an unflagged

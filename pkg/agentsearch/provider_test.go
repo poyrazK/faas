@@ -74,9 +74,9 @@ func TestSearchAdapters(t *testing.T) {
 				t.Fatalf("bad provider request %v %s", r.URL, data)
 			}
 			policy := Policy{Binding: b}
-			text, err := policy.Normalize(tc.provider, 2, []byte(tc.wire), "Bearer secret-key")
+			text, count, err := policy.Normalize(tc.provider, 2, []byte(tc.wire), "Bearer secret-key")
 			var out Response
-			if err != nil || json.Unmarshal([]byte(text), &out) != nil || out.Source != "provider:"+tc.provider || !out.Untrusted || out.ResultCount != 1 || out.Results[0].Snippet != "abc" || out.Results[0].Rank != 1 {
+			if err != nil || count != 1 || json.Unmarshal([]byte(text), &out) != nil || out.Source != "provider:"+tc.provider || !out.Untrusted || out.ResultCount != 1 || out.Results[0].Snippet != "abc" || out.Results[0].Rank != 1 {
 				t.Errorf("response %s %v", text, err)
 			}
 		})
@@ -86,14 +86,49 @@ func TestSearchAdapters(t *testing.T) {
 func TestSearchBoundedResults(t *testing.T) {
 	p := Policy{AllowDomains: []string{"example.org"}}
 	input := `{"results":[{"url":"javascript:x"},{"url":"https://evil.org"},{"url":"https://user@example.org"},{"url":"https://example.org/leak","snippet":"secret-key"},{"url":"https://example.org/doc#section","title":"guide","snippet":"` + strings.Repeat("a", 3000) + `"},{"url":"https://example.org/doc"},{"url":"https://example.org/new"}]}`
-	text, err := p.Normalize(Custom, 1, []byte(input), "Bearer secret-key")
+	text, _, err := p.Normalize(Custom, 1, []byte(input), "Bearer secret-key")
 	var out Response
 	if err != nil || json.Unmarshal([]byte(text), &out) != nil || out.ResultCount != 1 || !out.Truncated || out.Results[0].URL != "https://example.org/doc" || len(out.Results[0].Snippet) > api.AgentSearchMaxSnippetBytes || strings.Contains(text, "secret-key") {
 		t.Fatalf("response %s %v", text, err)
 	}
 	for _, bad := range []string{"{}", `{"error":"secret-key"}`, `{"results":[]}` + strings.Repeat(" ", api.AgentSearchMaxResponseBytes)} {
-		if _, err := p.Normalize(Custom, 1, []byte(bad), ""); err == nil {
+		if _, _, err := p.Normalize(Custom, 1, []byte(bad), ""); err == nil {
 			t.Fatal("accepted malformed or oversized response")
+		}
+	}
+}
+
+func TestSearchQueryContract(t *testing.T) {
+	p := Policy{Binding: Binding{Provider: Tavily}, MaxResults: api.AgentSearchMaxResults}
+	decode := func(query string) error {
+		raw, err := json.Marshal(Query{Query: query})
+		if err != nil {
+			return err
+		}
+		_, err = p.Decode(raw)
+		return err
+	}
+	if err := decode(strings.Repeat("界", 512)); err != nil {
+		t.Fatal(err)
+	}
+	if decode(strings.Repeat("界", 513)) == nil {
+		t.Fatal("accepted 513 Unicode characters")
+	}
+	if _, err := p.Decode([]byte(`{"query":"term","limit":null}`)); err == nil {
+		t.Fatal("accepted a null limit")
+	}
+	words := strings.TrimSpace(strings.Repeat("word ", 76))
+	if err := decode(words); err != nil {
+		t.Fatal(err)
+	}
+	for _, primary := range []bool{true, false} {
+		p.Binding.Provider = Brave
+		if !primary {
+			p.Binding.Provider = Tavily
+			p.Fallback = &Binding{Provider: Brave}
+		}
+		if decode(words) == nil || decode(strings.TrimPrefix(words, "word ")) != nil {
+			t.Fatalf("incorrect Brave word limit, primary=%v", primary)
 		}
 	}
 }

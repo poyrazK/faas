@@ -3,6 +3,7 @@ package outbound
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -23,6 +24,26 @@ const (
 	firstSearchID  = "11111111-1111-1111-1111-111111111111"
 	secondSearchID = "22222222-2222-2222-2222-222222222222"
 )
+
+type searchTestState struct {
+	missing   bool
+	lookupErr error
+	auditErr  error
+	attempts  []WebSearchAttempt
+}
+
+func (f *fakeCapabilityStore) SearchBindingReady(context.Context, AgentRunIdentity, agentsearch.Binding) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.search.missing, f.search.lookupErr
+}
+
+func (f *fakeCapabilityStore) RecordWebSearchAttempt(_ context.Context, _ string, a WebSearchAttempt) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.search.attempts = append(f.search.attempts, a)
+	return f.search.auditErr
+}
 
 type searchResolver map[string]Integration
 
@@ -111,6 +132,15 @@ func TestWebSearchViaAgentMCP(t *testing.T) {
 		if i == 1 && !res.IsError {
 			t.Error("run budget bypassed")
 		}
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	attempts := store.search.attempts
+	if len(attempts) != 2 || attempts[0].RunID != capabilityTestRun.RunID || attempts[0].IntegrationID != firstSearchID ||
+		attempts[0].Provider != "brave" || attempts[0].Fallback || attempts[0].Outcome != "transient" || attempts[0].ResultCount != 0 ||
+		attempts[1].IntegrationID != secondSearchID || attempts[1].Provider != "tavily" || !attempts[1].Fallback ||
+		attempts[1].Outcome != "ok" || attempts[1].ResultCount != 1 {
+		t.Fatalf("search attempt audit = %+v", attempts)
 	}
 	if calls.Load() != 2 {
 		t.Fatalf("sent %d requests", calls.Load())
@@ -217,5 +247,154 @@ func TestWebSearchNoImplicitFallback(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("unexpected provider call")
+	}
+}
+
+func TestWebSearchPreflightBeforeApprovalAndBudgets(t *testing.T) {
+	tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+		t.Error("invalid or unconfigured search dispatched")
+		return searchReply(403, ""), nil
+	})
+	store.caps.Policy.Tools[0].Mode = api.AgentCapabilityApprove
+	approvals := &fakeApprovalStore{expires: time.Now().Add(time.Minute), decide: func(int) string {
+		// Key removed while the human was deciding, after discovery.
+		tool.handler.CredentialResolver = &changingCredential{}
+		return api.AgentRunApprovalDecisionApprove
+	}}
+	approvals.caps, approvals.running = store.caps, true
+	tool.runs = approvals
+	srv, _ := serveApprovals(t, approvals, tool)
+	cs := connect(t, srv)
+	for _, args := range []map[string]any{
+		{"query": "   "}, {"query": "valid", "limit": nil}, {"query": "test", "url": "invalid"},
+		{"query": strings.Repeat("x ", api.AgentSearchBraveMaxWords+1)}, {"query": "valid"},
+	} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: args})
+		if err != nil || !res.IsError {
+			t.Fatalf("preflight input %v: result %v err %v", args, res, err)
+		}
+	}
+	if len(approvals.requests) != 1 || approvals.calls != 0 || len(approvals.search.attempts) != 0 {
+		t.Fatalf("requests=%d calls=%d attempts=%v", len(approvals.requests), approvals.calls, approvals.search.attempts)
+	}
+}
+
+func TestWebSearchDiscoveryFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		state      searchTestState
+	}{
+		{"revoked", "check the integration", searchTestState{missing: true}},
+		{"database", "temporarily unavailable", searchTestState{lookupErr: errors.New("private details")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+				t.Error("search dispatched")
+				return searchReply(403, ""), nil
+			})
+			store.search = tc.state
+			cs := connect(t, serveCapabilities(t, store, tool))
+			if names := listed(t, cs); len(names) != 0 {
+				t.Fatalf("discovery = %v", names)
+			}
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "hello"}})
+			if err != nil || !res.IsError || store.calls != 0 || len(store.decisions) != 0 {
+				t.Fatalf("response %v err %v calls %d decisions %v", res, err, store.calls, store.decisions)
+			}
+			msg := res.Content[0].(*mcp.TextContent).Text
+			if !strings.Contains(msg, tc.want) || strings.Contains(msg, "private") {
+				t.Fatal(msg)
+			}
+		})
+	}
+}
+
+func TestWebSearchAnonymousSearXNG(t *testing.T) {
+	tool, store, resolver := searchFixture(t, false, func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get("Authorization") != "" || r.URL.Host != "search.example.org" {
+			t.Error("anonymous route received a credential or wrong host")
+		}
+		return searchReply(200, `{"results":[]}`), nil
+	})
+	tool.handler.CredentialResolver = nil
+	i := resolver[firstSearchID]
+	i.Name = "search-searxng"
+	i.Origin, _ = url.Parse("https://search.example.org")
+	i.AllowedPathPrefixes = []string{"/search"}
+	resolver[firstSearchID] = i
+	store.caps.Policy.Web, _ = json.Marshal(agentsearch.Web{Search: &agentsearch.Policy{Binding: agentsearch.Binding{Provider: agentsearch.SearXNG, IntegrationID: i.ID, Anonymous: true}}})
+	cs := connect(t, serveCapabilities(t, store, tool))
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "public"}})
+	if err != nil || res.IsError || store.calls != 1 {
+		t.Fatalf("anonymous search %v err %v calls %d", res, err, store.calls)
+	}
+}
+
+type searchAccountingBackend struct {
+	*MemoryBackend
+	outcomes []CircuitBreakerOutcome
+	releases int
+	stall    bool
+}
+
+func (b *searchAccountingBackend) RecordCircuitOutcome(ctx context.Context, _ string, _ string, _, _ int, outcome CircuitBreakerOutcome) error {
+	b.outcomes = append(b.outcomes, outcome)
+	if b.stall {
+		<-ctx.Done()
+	}
+	return ctx.Err()
+}
+
+func (b *searchAccountingBackend) Release(ctx context.Context, id, lease string) error {
+	if ctx.Err() == nil {
+		b.releases++
+	}
+	return b.MemoryBackend.Release(ctx, id, lease)
+}
+
+func TestWebSearchCircuitAndCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       CircuitBreakerOutcome
+		stall      bool
+	}{
+		{"valid", `{"web":{"results":[]}}`, CircuitOutcomeSuccess, false},
+		{"invalid", `{"web":`, CircuitOutcomeFailure, true},
+		{"oversize", strings.Repeat(" ", api.AgentSearchMaxResponseBytes+1), CircuitOutcomeFailure, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool, store, resolver := searchFixture(t, true, func(*http.Request) (*http.Response, error) {
+				return searchReply(200, tc.body), nil
+			})
+			backend := &searchAccountingBackend{MemoryBackend: NewMemoryBackend(), stall: tc.stall}
+			tool.handler.Backend = backend
+			i := resolver[firstSearchID]
+			i.CircuitBreakerFailureThreshold, i.CircuitBreakerOpenSeconds = 3, 60
+			resolver[firstSearchID] = i
+			start := time.Now()
+			_, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
+			if err != nil || failed != (tc.want == CircuitOutcomeFailure) || !slices.Equal(backend.outcomes, []CircuitBreakerOutcome{tc.want}) ||
+				backend.releases != 1 || len(store.search.attempts) != 1 || time.Since(start) > 2*time.Second {
+				t.Fatalf("failed %t err %v outcomes %v releases %d audit %+v time %v", failed, err, backend.outcomes, backend.releases, store.search.attempts, time.Since(start))
+			}
+		})
+	}
+}
+
+func TestWebSearchAuditFailureStopsFallback(t *testing.T) {
+	tool, store, _ := searchFixture(t, true, func(*http.Request) (*http.Response, error) {
+		return searchReply(503, ""), nil
+	})
+	store.search.auditErr = errors.New("database unavailable")
+	msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
+	if err != nil || !failed || !strings.Contains(msg, "audit") || len(store.search.attempts) != 1 {
+		t.Fatalf("msg %s err %v attempts %v", msg, err, store.search.attempts)
+	}
+}
+
+func TestWebSearchMemoryRequiresDailyLimit(t *testing.T) {
+	d, err := NewMemoryBackend().Admit(t.Context(), AdmissionSpec{IntegrationID: firstSearchID, AgentRun: true, RequireDailyLimit: true, RatePerSecond: 1, Burst: 1, MaxInFlight: 1})
+	if err != nil || d.Granted || d.Reason != ReasonMissingDailyLimit {
+		t.Fatalf("missing limit decision %+v err %v", d, err)
 	}
 }
