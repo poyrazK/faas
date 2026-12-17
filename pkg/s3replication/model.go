@@ -132,7 +132,7 @@ type Outcome struct {
 
 type Repository interface {
 	Claim(context.Context, string) (*Work, error)
-	ExtendMultipartLease(context.Context, Work) error
+	RenewTransferLease(context.Context, Work, time.Duration) error
 	SaveAttempt(context.Context, Work, string, Proof) error
 	SaveDeleteAttempt(context.Context, Work, string) error
 	SaveMultipartProgress(context.Context, Work) error

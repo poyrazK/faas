@@ -540,3 +540,35 @@ func (f *qualificationFixture) GetObjectDeletion(_ context.Context, _, bucket, i
 	}
 	return api.ObjectDeletion{}, errors.New("unknown qualification deletion receipt")
 }
+
+type shortMultipartPartsCatalog struct {
+	*qualificationFixture
+}
+
+func (f shortMultipartPartsCatalog) ListObjectBuckets(ctx context.Context, app string) (api.ObjectBucketList, error) {
+	catalog, err := f.qualificationFixture.ListObjectBuckets(ctx, app)
+	catalog.MaxSinglePutBytes = api.MaxObjectProxiedRequestBytes
+	catalog.MaxPartBytes = api.MinMultipartPartBytes - (1 << 20)
+	catalog.Items = append(catalog.Items, api.ObjectBucket{
+		ID: f.policy.SourceBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true,
+	})
+	return catalog, err
+}
+
+func TestQualificationRejectsImpossiblePartLayout(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.SourceBucket, strings.Repeat("a", 64))
+	mustExec(t, pool, "UPDATE object_buckets SET backend_fingerprint=$2 WHERE id=$1", policy.TargetBucket, strings.Repeat("b", 64))
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	policy.Prefix = "replication-qualification/" + policy.ID + "/"
+	runner := QualificationRunner{Store: Store{Pool: pool}, Placement: APIPlacement{Client: shortMultipartPartsCatalog{fixture}}}
+	if _, err := runner.Run(t.Context(), policy, strings.Repeat("c", 40)); err == nil || !strings.Contains(err.Error(), "65 MiB fixture") {
+		t.Fatalf("preflight should reject a 4 MiB part limit for the mandatory 65 MiB fixture: %v", err)
+	}
+	if len(fixture.writes) != 0 {
+		t.Fatalf("an impossible layout wrote %d fixture versions", len(fixture.writes))
+	}
+	if _, err := runner.Store.readBackfill(t.Context(), policy.ID); !errors.Is(err, ErrPolicyUnavailable) {
+		t.Fatalf("an impossible layout enrolled the qualification policy: %v", err)
+	}
+}

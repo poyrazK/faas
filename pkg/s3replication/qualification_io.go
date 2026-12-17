@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 	"github.com/onebox-faas/faas/pkg/s3replication/qualificationdb"
 )
 
@@ -66,6 +67,9 @@ func (r *qualificationRun) preflight(ctx context.Context, e *QualificationEviden
 	}
 	if !catalog.Enabled || catalog.MaxUploadBytes < qualificationMultipartSize || catalog.MaxSinglePutBytes <= 0 {
 		return errors.New("qualification needs a 65 MiB object and an advertised signed PUT limit")
+	}
+	if _, _, ok := objectmultipart.PlanLayout(qualificationMultipartSize, catalog.MaxPartBytes); !ok {
+		return fmt.Errorf("qualification cannot fit the 65 MiB fixture into multipart uploads with a %d byte part limit", catalog.MaxPartBytes)
 	}
 	if !hasGuardedMultipart(catalog, r.policy.TargetBucket) {
 		return errors.New("qualification target does not advertise conditional SHA-256 multipart uploads")

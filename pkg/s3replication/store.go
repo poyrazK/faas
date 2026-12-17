@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -65,11 +66,11 @@ FROM object_replication_heads WHERE policy_id=$1::uuid AND object_key=$2`, polic
 	return &w, tx.Commit(ctx)
 }
 
-func (s Store) ExtendMultipartLease(ctx context.Context, w Work) error {
+func (s Store) RenewTransferLease(ctx context.Context, w Work, duration time.Duration) error {
 	tag, err := s.Pool.Exec(ctx, `
 UPDATE object_replication_policies SET lease_until=clock_timestamp()+make_interval(secs=>$3)
 WHERE id=$1::uuid AND lease_token=$2::uuid AND enabled AND lease_until>clock_timestamp()`,
-		w.ID, w.Token, multipartLeaseDuration.Seconds())
+		w.ID, w.Token, duration.Seconds())
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrLeaseLost
 	}

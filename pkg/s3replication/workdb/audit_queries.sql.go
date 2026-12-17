@@ -392,7 +392,7 @@ func (q *Queries) ConfigureReplicationSourceAuditSchedule(ctx context.Context, d
 }
 
 const enqueueReplicationSourceReplay = `-- name: EnqueueReplicationSourceReplay :one
-INSERT INTO object_replication_work (policy_id,event_id,object_key,source_version_id,source_etag,size_bytes)
+INSERT INTO object_replication_work AS w (policy_id,event_id,object_key,source_version_id,source_etag,size_bytes)
 SELECT p.id,'source-replay:'||f.audit_id::text||':'||f.source_version_id::text,
        f.object_key,f.source_version_id,$1::text,$2::bigint
 FROM object_replication_source_audit_findings f
@@ -405,8 +405,16 @@ WHERE p.id=$3::text::uuid AND f.audit_id=$4::text::uuid
       SELECT 1 FROM object_replication_heads h
       WHERE h.policy_id=p.id AND h.object_key=f.object_key AND h.source_version_id=f.source_version_id
   )
-ON CONFLICT (policy_id,source_version_id) DO NOTHING
-RETURNING id,state
+ON CONFLICT (policy_id,source_version_id) DO UPDATE
+SET state='pending', event_id=EXCLUDED.event_id, enqueued_at=now(), available_at=now(),
+    finished_at=NULL, attempts=0, confirmed_failures=0, retry_streak=0, error_code=''
+WHERE w.state='superseded' AND w.object_key=EXCLUDED.object_key
+  AND w.source_etag=EXCLUDED.source_etag AND w.size_bytes=EXCLUDED.size_bytes
+  AND w.upload_id IS NULL AND w.payload_proof IS NULL AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM object_replication_heads h WHERE h.policy_id=w.policy_id AND h.object_key=w.object_key
+  )
+RETURNING w.id,w.state
 `
 
 type EnqueueReplicationSourceReplayParams struct {
@@ -1248,14 +1256,14 @@ func (q *Queries) ReadReplicationSourceAuditEvidence(ctx context.Context, db DBT
 const readReplicationSourceReplayState = `-- name: ReadReplicationSourceReplayState :one
 SELECT coalesce(w.id,0)::bigint AS work_id,coalesce(w.object_key,'')::text AS work_key,
        coalesce(w.state,'')::text AS work_state,(w.source_etag IS NOT NULL)::boolean AS work_is_copy,
-       EXISTS (
-           SELECT 1 FROM object_replication_heads h
-           WHERE h.policy_id=p.id AND h.object_key=f.object_key AND h.source_version_id=f.source_version_id
-       )::boolean AS has_head
+       coalesce(h.source_version_id=f.source_version_id,false)::boolean AS has_head,
+       coalesce(w.state='superseded' AND w.upload_id IS NULL AND w.payload_proof IS NULL
+           AND w.multipart_checkpoint IS NULL AND w.delete_receipt_id IS NULL AND h.policy_id IS NULL,false)::boolean AS can_rearm
 FROM object_replication_source_audit_findings f
 JOIN object_replication_source_audits a ON a.id=f.audit_id
 JOIN object_replication_policies p ON p.id=a.policy_id
 LEFT JOIN object_replication_work w ON w.policy_id=p.id AND w.source_version_id=f.source_version_id
+LEFT JOIN object_replication_heads h ON h.policy_id=p.id AND h.object_key=f.object_key
 WHERE p.id=$1::text::uuid AND f.audit_id=$2::text::uuid
   AND a.completed_at IS NOT NULL AND f.code='gap' AND starts_with(f.object_key,p.prefix)
   AND f.object_key=$3::text AND f.source_version_id=$4::text::uuid
@@ -1274,6 +1282,7 @@ type ReadReplicationSourceReplayStateRow struct {
 	WorkState  string
 	WorkIsCopy bool
 	HasHead    bool
+	CanRearm   bool
 }
 
 func (q *Queries) ReadReplicationSourceReplayState(ctx context.Context, db DBTX, arg ReadReplicationSourceReplayStateParams) (ReadReplicationSourceReplayStateRow, error) {
@@ -1290,6 +1299,7 @@ func (q *Queries) ReadReplicationSourceReplayState(ctx context.Context, db DBTX,
 		&i.WorkState,
 		&i.WorkIsCopy,
 		&i.HasHead,
+		&i.CanRearm,
 	)
 	return i, err
 }

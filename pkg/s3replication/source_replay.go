@@ -152,7 +152,7 @@ func readSourceReplayItem(ctx context.Context, db workdb.DBTX, req SourceReplayR
 		return item, err
 	case state.WorkID != 0 && (state.WorkKey != key || !state.WorkIsCopy):
 		item.Disposition, item.Code = "skipped", "work_identity_conflict"
-	case state.WorkID != 0:
+	case state.WorkID != 0 && !state.CanRearm:
 		item.Disposition, item.WorkID, item.WorkState = "existing", state.WorkID, state.WorkState
 	case state.HasHead:
 		item.Disposition, item.Code = "skipped", "replica_recorded"
@@ -216,7 +216,7 @@ func (s Store) enqueueSourceReplay(ctx context.Context, policy Policy, auditID s
 		SourceEtag: etag, SizeBytes: size,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// The insert may have waited on live capture or another replay.
+		// The upsert may have waited on live capture or another replay.
 		// A separate statement can see the winning row after it commits.
 		found, err := readSourceReplayItem(ctx, tx, SourceReplayRequest{PolicyID: policy.ID, AuditID: auditID}, item.Key, item.SourceVersionID)
 		if err != nil {

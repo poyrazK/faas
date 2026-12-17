@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -215,5 +216,86 @@ SELECT account_id,source,event_id,event_type,event_data FROM event_fanout_outbox
 WHERE source='gregale.storage' AND event_type='object.created' AND event_data->>'version_id'=$1`, version)
 	if err != nil || tag.RowsAffected() != 1 {
 		t.Fatalf("could not deliver the late source event: %v, %v", tag, err)
+	}
+}
+
+func TestSourceReplayRearmsSupersededCurrentVersion(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: fixture, ScratchDir: t.TempDir()}
+	worker := Worker{Store: store, Placement: placement}
+	if done, err := (BackfillRunner{Store: store, Placement: placement}).RunPage(ctx, policy.ID); err != nil || !done {
+		t.Fatalf("empty backfill: %t %v", done, err)
+	}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	const key = "docs/reappeared"
+	first, err := seed.put(ctx, key, "", strings.NewReader("first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := seed.put(ctx, key, first.ETag, strings.NewReader("second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	work, err := seed.readWork(ctx, key, first.ID)
+	if err != nil || work.State != "superseded" {
+		t.Fatalf("first version should be superseded before any copy: %+v %v", work, err)
+	}
+	if _, err := fixture.CreateObjectDeletion(ctx, policy.App, policy.SourceBucket, api.ObjectDeletionRequest{
+		ID: uuid.NewString(), Key: key, VersionID: second.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	current, err := placement.Current(ctx, policy.App, policy.SourceBucket, key)
+	if err != nil || current.ID != first.ID {
+		t.Fatalf("older version should be current again: %+v %v", current, err)
+	}
+	observed, err := placement.Current(ctx, policy.App, policy.TargetBucket, key)
+	if err != nil || observed.ID != "" {
+		t.Fatalf("replica should have no head: %+v %v", observed, err)
+	}
+	audit := SourceAuditRunner{Store: store, Placement: placement}
+	id := completedSourceReplayAudit(t, audit, policy.ID)
+	gaps, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(gaps.Findings) != 1 || gaps.Findings[0].SourceVersionID != first.ID {
+		t.Fatalf("the returning version should be an open gap: %+v %v", gaps, err)
+	}
+	replay := SourceReplayRunner{Store: store, Placement: placement}
+	req := SourceReplayRequest{PolicyID: policy.ID, AuditID: id, Limit: 1}
+	preview, err := replay.PlanBatch(ctx, req, false)
+	if err != nil || len(preview.Items) != 1 || preview.Items[0].Disposition != "eligible" {
+		t.Fatalf("replay did not preview the confirmed gap: %+v %v", preview.Items, err)
+	}
+	var originalID int64
+	if err := pool.QueryRow(ctx, "SELECT id FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2",
+		policy.ID, first.ID).Scan(&originalID); err != nil {
+		t.Fatal(err)
+	}
+	report, err := replay.PlanBatch(ctx, req, true)
+	if err != nil || len(report.Items) != 1 || report.Items[0].Disposition != "enqueued" ||
+		report.Items[0].WorkState != "pending" || report.Items[0].WorkID != originalID {
+		t.Fatalf("replay did not rearm the original work: %+v %v", report.Items, err)
+	}
+	repeated, err := replay.PlanBatch(ctx, req, true)
+	if err != nil || len(repeated.Items) != 1 || repeated.Items[0].Disposition != "existing" || repeated.Items[0].WorkID != originalID {
+		t.Fatalf("repeated replay did not converge: %+v %v", repeated.Items, err)
+	}
+	runRepairTestWorker(t, worker, policy.ID)
+	var event, state string
+	if err := pool.QueryRow(ctx, "SELECT event_id,state FROM object_replication_work WHERE id=$1", originalID).
+		Scan(&event, &state); err != nil || state != "completed" || event != "source-replay:"+id+":"+first.ID {
+		t.Fatalf("resurrected work did not complete with replay provenance: event=%s state=%s err=%v", event, state, err)
+	}
+	completedSourceReplayAudit(t, audit, policy.ID)
+	gaps, err = store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(gaps.Findings) != 0 {
+		t.Fatalf("confirmed replay did not clear coverage: %+v %v", gaps, err)
 	}
 }

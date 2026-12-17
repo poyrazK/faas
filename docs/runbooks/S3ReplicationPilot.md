@@ -110,8 +110,9 @@ SHA-256 for the small fixtures. The command uses conditional SHA-256 multipart
 uploads to seed the 65 MiB source fixture when it exceeds the signed PUT limit,
 including on the proxied profile. The destination needs conditional SHA-256
 multipart uploads, ordinary delete markers, and exact-version deletion of the
-disposable fixtures. Supply the operator database using the variables above.
-Give the staging token read and write access to both disposable buckets.
+disposable fixtures. Use a multipart part limit of at least 5 MiB for the large
+fixture. Supply the operator database using the variables above. Give the
+staging token read and write access to both disposable buckets.
 
 ```sh
 GREGALE_REPLICATION_LIVE_TEST=1 ./s3-bucket-replicator qualify \
@@ -390,7 +391,9 @@ handles conditional destination writes, verified completion, and retries.
 Replay records the source audit ID in the work event ID.
 
 - **Eligible** is a version that can be enqueued at the time of preview.
-- **Enqueued** includes the work ID admitted by this batch.
+- **Enqueued** includes the work ID admitted by this batch. Replay can reuse a
+  superseded work row when its exact source version is current again, the row
+  has no saved write attempt, and the replica has no recorded head for that key.
 - **Existing** includes the work ID and state of a matching live, backfill,
   or replay item. Check policy status and use the ordinary work retry
   command for a blocked item after resolving its cause.

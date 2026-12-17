@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,6 +29,7 @@ type multipartFixture struct {
 	completions int
 	dropAcks    bool
 	ifMatch     string
+	partSize    int64
 }
 
 func newMultipartFixture(t *testing.T, f *fixturePlacement) *multipartFixture {
@@ -74,8 +76,12 @@ func checksumBytes(data []byte) string {
 func partETag(n int32) string { return fmt.Sprintf(`"part-%d"`, n) }
 
 func (m *multipartFixture) ListObjectBuckets(context.Context, string) (api.ObjectBucketList, error) {
+	partLimit := m.partSize
+	if partLimit == 0 {
+		partLimit = api.DefaultMultipartPartBytes
+	}
 	return api.ObjectBucketList{
-		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: MaxPilotObjectBytes, Items: []api.ObjectBucket{
+		Enabled: true, MaxUploadBytes: MaxPilotObjectBytes, MaxSinglePutBytes: MaxPilotObjectBytes, MaxPartBytes: partLimit, Items: []api.ObjectBucket{
 			{ID: m.policy.TargetBucket, State: "ready", ConditionalMultipart: true, MultipartChecksumSHA256: true},
 		},
 	}, nil
@@ -101,7 +107,10 @@ func (m *multipartFixture) CreateObjectMultipartUpload(ctx context.Context, app,
 		return m.session, nil
 	}
 	m.creates++
-	const partSize = 32 << 20
+	partSize := m.partSize
+	if partSize == 0 {
+		partSize = 32 << 20
+	}
 	m.session = api.ObjectMultipartUpload{
 		ID: uuid.NewString(), Key: r.Key, SizeBytes: r.SizeBytes, PartSizeBytes: partSize,
 		PartCount: int32((r.SizeBytes-1)/partSize + 1), State: "active", ExpiresAt: time.Now().Add(time.Hour),
@@ -633,5 +642,124 @@ FROM object_replication_repairs WHERE id=$1`, jobID, size).Scan(&restored); err 
 	got, err = repair.PlanCorruption(ctx, corruption, false)
 	if err != nil || got.State != "completed" || got.TargetVersion == damaged.version.ID {
 		t.Fatalf("damaged replica should be replaced after the cap is restored: %+v, %v", got, err)
+	}
+}
+
+func TestReplicationAcceptsOneShortFinalPart(t *testing.T) {
+	pool, account, app, policy := replicationTestDB(t)
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newFixturePlacement(t, pool, policy, account, app)
+	multipart := newMultipartFixture(t, fixture)
+	multipart.dropAcks = false
+	multipart.partSize = 4 << 20
+	client := &limitedSinglePutFixture{multipartFixture: multipart, limit: 1 << 20}
+	placement := APIPlacement{Client: client, ScratchDir: t.TempDir()}
+	payload := bytes.Repeat([]byte("x"), 3<<20)
+	source := fixture.publishBytes(ctx, t, "single-final-part", true, payload)
+	runRepairTestWorker(t, Worker{Store: store, Placement: placement}, policy.ID)
+	var state, code, uploadID string
+	var preparing bool
+	if err := pool.QueryRow(ctx, `
+SELECT state,error_code,coalesce(upload_id::text,''),coalesce(multipart_checkpoint ? 'preparing',false)
+FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2`, policy.ID, source.version.ID).
+		Scan(&state, &code, &uploadID, &preparing); err != nil {
+		t.Fatal(err)
+	}
+	if multipart.creates != 1 || multipart.session.PartCount != 1 || multipart.session.PartSizeBytes != 4<<20 {
+		t.Fatalf("test did not first admit a one-part layout: %+v", multipart.session)
+	}
+	if state != "completed" || code != "" || uploadID != multipart.session.ID || preparing ||
+		multipart.partPuts[1] != 1 || !bytes.Equal(fixture.dst[multipart.session.VersionID].data, payload) {
+		t.Fatalf("one final part should replicate: state=%s code=%s uploadID=%q preparing=%t parts sent=%v",
+			state, code, uploadID, preparing, multipart.partPuts)
+	}
+
+	tooLarge := fixture.publishBytes(ctx, t, "needs-two-parts", true, bytes.Repeat([]byte("y"), 6<<20))
+	runRepairTestWorker(t, Worker{Store: store, Placement: placement}, policy.ID)
+	if err := pool.QueryRow(ctx, `
+SELECT state,error_code,upload_id IS NULL AND multipart_checkpoint IS NULL
+FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2`, policy.ID, tooLarge.version.ID).
+		Scan(&state, &code, &preparing); err != nil || state != "blocked" || code != "multipart_unsupported" || !preparing {
+		t.Fatalf("impossible layout must block without an admitted attempt: state=%s code=%s empty=%t err=%v", state, code, preparing, err)
+	}
+}
+
+type pacedReplicationPlacement struct {
+	Placement
+	deadline time.Duration
+}
+
+func (*pacedReplicationPlacement) CheckVersioning(context.Context, Policy) error {
+	return nil
+}
+
+func (*pacedReplicationPlacement) SinglePutLimit(context.Context, Policy) (int64, error) {
+	return singlePutLimit, nil
+}
+
+func (*pacedReplicationPlacement) Current(_ context.Context, _, bucket, _ string) (Version, error) {
+	if bucket == "source" {
+		return Version{ID: "source-version", ETag: `"source"`}, nil
+	}
+	return Version{}, nil
+}
+
+func (p *pacedReplicationPlacement) Stage(ctx context.Context, work Work) (StagedPayload, error) {
+	deadline, _ := ctx.Deadline()
+	p.deadline = time.Until(deadline)
+	readTime := time.Duration(work.Size/api.MinObjectGatewayTransferBytesPerSecond) * time.Second
+	timer := time.NewTimer(readTime)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return StagedPayload{}, errRevisionChanged
+	case <-ctx.Done():
+		return StagedPayload{}, ctx.Err()
+	}
+}
+
+type pacedReplicationLease struct {
+	Repository
+	renewals int
+	err      error
+}
+
+func (s *pacedReplicationLease) RenewTransferLease(context.Context, Work, time.Duration) error {
+	s.renewals++
+	return s.err
+}
+
+func TestPacedReplicationAllowsFullCopyWithRenewedLease(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		want string
+		err  error
+	}{
+		{name: "single PUT", size: singlePutLimit, want: "source_revision_mismatch"},
+		{name: "multipart", size: MaxPilotObjectBytes, want: "source_revision_mismatch"},
+		{name: "lease lost", size: MaxPilotObjectBytes, want: "source_read_failed", err: ErrLeaseLost},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				placement := &pacedReplicationPlacement{}
+				store := &pacedReplicationLease{err: tc.err}
+				outcome := (Worker{Store: store, Placement: placement}).transfer(t.Context(), Work{
+					Policy: Policy{SourceBucket: "source", TargetBucket: "target"},
+					Key:    "docs/paced", SourceVersion: "source-version", ETag: `"source"`, Size: tc.size,
+				})
+				readTime := time.Duration(tc.size/api.MinObjectGatewayTransferBytesPerSecond) * time.Second
+				if outcome.Code != tc.want || placement.deadline < 3*readTime || store.renewals == 0 {
+					t.Fatalf("paced copy outcome=%+v deadline=%s renewals=%d", outcome, placement.deadline, store.renewals)
+				}
+				if tc.err != nil && store.renewals != 1 {
+					t.Fatalf("copy continued to renew after lease loss: %d renewals", store.renewals)
+				}
+			})
+		})
 	}
 }

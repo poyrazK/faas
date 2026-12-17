@@ -40,18 +40,59 @@ func (w Worker) transfer(ctx context.Context, work Work) Outcome {
 		}
 		multipart = work.Size > limit
 		if multipart {
-			if err := w.Store.ExtendMultipartLease(preflight, work); err != nil {
+			if err := w.Store.RenewTransferLease(preflight, work, multipartLeaseDuration); err != nil {
 				return retry("checkpoint_unavailable")
 			}
 		}
 	}
-	deadline := transferDeadline
+	deadline, lease := transferDeadline, leaseDuration
 	if multipart {
-		deadline = multipartDeadline
+		deadline, lease = multipartDeadline, multipartLeaseDuration
 	}
-	transfer, cancel := context.WithTimeout(ctx, deadline)
+	budget := deadline
+	if !work.DeleteMarker && work.Size > 0 && work.Size <= MaxPilotObjectBytes {
+		// A copy reads the source, writes the destination, and reads the
+		// destination for verification. The signed transfers can all share
+		// one gateway paced at its minimum supported rate.
+		rate := api.MinObjectGatewayTransferBytesPerSecond
+		seconds := (work.Size + rate - 1) / rate
+		budget = max(deadline, 3*time.Duration(seconds)*time.Second+time.Minute)
+	}
+	transfer, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	if budget > deadline {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.renewTransferLease(transfer, work, lease)
+			cancel()
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	return w.process(transfer, work, multipart)
+}
+
+// Renew the policy lease during a longer transfer. If the worker stops,
+// another worker can claim the policy after the current lease expires.
+func (w Worker) renewTransferLease(ctx context.Context, work Work, lease time.Duration) {
+	ticker := time.NewTicker(lease / 2)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			renewal, stop := context.WithTimeout(ctx, transferPreflightTimeout)
+			err := w.Store.RenewTransferLease(renewal, work, lease)
+			stop()
+			if err != nil {
+				return
+			}
+		}
+	}
 }
 
 func (w Worker) process(ctx context.Context, work Work, multipart bool) Outcome {

@@ -17,6 +17,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/objectchecksum"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/objectstorageactivity"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -27,19 +28,8 @@ func MultipartLayout(size int64) (int64, int32, error) {
 }
 
 func MultipartLayoutWithLimit(size, maxPart int64) (int64, int32, error) {
-	if size < 1 || size > api.MaxObjectUploadBytes || maxPart < 1 || maxPart > api.MaxObjectSinglePutBytes {
-		return 0, 0, objectstorage.ErrInvalid
-	}
-	partSize := min(api.DefaultMultipartPartBytes, maxPart)
-	if needed := (size + api.MaxMultipartParts - 1) / api.MaxMultipartParts; needed > partSize {
-		const mib = int64(1 << 20)
-		partSize = ((needed + mib - 1) / mib) * mib
-	}
-	if partSize < api.MinMultipartPartBytes && size > partSize || partSize > maxPart {
-		return 0, 0, objectstorage.ErrInvalid
-	}
-	count := int32((size + partSize - 1) / partSize)
-	if count < 1 || count > api.MaxMultipartParts {
+	partSize, count, ok := objectmultipart.PlanLayout(size, maxPart)
+	if !ok {
 		return 0, 0, objectstorage.ErrInvalid
 	}
 	return partSize, count, nil

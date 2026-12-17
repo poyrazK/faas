@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 )
 
 var errMultipartUnsupported = errors.New("destination lacks guarded SHA-256 multipart uploads for this object")
@@ -35,7 +36,9 @@ func (p APIPlacement) BeginMultipart(ctx context.Context, w Work, proof Proof) (
 	if err != nil {
 		return api.ObjectMultipartUpload{}, err
 	}
-	if !catalog.Enabled || catalog.MaxUploadBytes < w.Size || !hasGuardedMultipart(catalog, w.TargetBucket) {
+	_, _, validLayout := objectmultipart.PlanLayout(w.Size, catalog.MaxPartBytes)
+	if !catalog.Enabled || catalog.MaxUploadBytes < w.Size || !hasGuardedMultipart(catalog, w.TargetBucket) ||
+		catalog.MaxPartBytes != 0 && !validLayout {
 		return api.ObjectMultipartUpload{}, errMultipartUnsupported
 	}
 	conditions := multipartConditions(w)
