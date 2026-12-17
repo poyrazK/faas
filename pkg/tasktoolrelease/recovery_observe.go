@@ -93,7 +93,11 @@ func observeRecoveryHistory(ctx context.Context, c *api.Client, pin api.TaskTool
 			out.Lookup = "ambiguous_history"
 			return out
 		}
-		if rows.NextBefore == "" {
+		cursor, err = rows.Continuation(cursor)
+		if err != nil {
+			return out
+		}
+		if cursor == "" {
 			out.HistoryComplete = true
 			if len(matches) == 0 {
 				out.Lookup = "missing_history_match"
@@ -105,7 +109,6 @@ func observeRecoveryHistory(ctx context.Context, c *api.Client, pin api.TaskTool
 			out.Lookup = "unique_history_match"
 			return out
 		}
-		cursor = rows.NextBefore
 	}
 	return out
 }

@@ -103,10 +103,10 @@ func (h *incidentHistory) begin(f *incidentFrame) *incidentFrame {
 // Reconcile an authorized response before delivery. A later commit can
 // correct cached history but cannot change an already delivered response.
 func (h *incidentHistory) commitScan(frame *incidentFrame, out *incidentSignals) {
-	h.commit(frame)
-	if frame == nil || len(out.FollowUp) == 0 {
+	if frame == nil {
 		return
 	}
+	h.reconcile(frame, out)
 	out.FollowUp = frame.followUp
 	for _, s := range out.FollowUp {
 		if s.Trend == "inconclusive" {
@@ -114,6 +114,8 @@ func (h *incidentHistory) commitScan(frame *incidentFrame, out *incidentSignals)
 			if out.Status == "no_signals" {
 				out.Status = "inconclusive"
 			}
+		} else if s.Trend != "resolved" {
+			out.Status = "detected"
 		}
 	}
 }
@@ -122,7 +124,7 @@ func (f *incidentFrame) newerThanBaseline(gap *incidentFrame) bool {
 	return f.end.After(gap.previousEnd) || f.end.Equal(gap.previousEnd) && f.seq > gap.previousSeq
 }
 
-func (h *incidentHistory) commit(frame *incidentFrame) {
+func (h *incidentHistory) reconcile(frame *incidentFrame, pending *incidentSignals) {
 	if frame == nil {
 		return
 	}
@@ -141,6 +143,7 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 			}
 			newer := *prior
 			prior, frame = frame, &newer
+			pending = nil // The newer response was already delivered.
 		}
 		switch {
 		case !sameRelease:
@@ -149,9 +152,9 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 			frame.previous, frame.previousEnd, frame.previousSeq = nil, prior.end, prior.seq
 			frame.current = make(map[string]incidentTrack)
 			frame.followUp = nil
-			frame.replaySamples()
+			frame.replaySamples(pending)
 		case prior.end.Equal(frame.end) || prior.newerThanBaseline(frame):
-			frame.mergeOverlap(prior)
+			frame.mergeOverlap(prior, pending)
 		}
 	}
 	if len(h.frames) >= incidentScopeLimit && h.frames[frame.scope] == nil {
@@ -166,9 +169,15 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 	h.frames[frame.scope] = frame
 }
 
-// Recompute anchors from direct samples only. The original response belongs
-// to its reader, and any follow-up depended on the old comparison.
-func (f *incidentFrame) replaySamples() {
+// Refresh the pending response and cache together. Replaying an already
+// published minute uses detached samples and never edits a reader's findings.
+func (f *incidentFrame) replaySamples(pending *incidentSignals) {
+	if pending != nil {
+		for i := range pending.Findings {
+			f.observe(&pending.Findings[i], true)
+		}
+		return
+	}
 	for _, sample := range f.samples {
 		f.observe(&sample, true)
 	}
@@ -203,10 +212,10 @@ func (f *incidentFrame) trimHistory() {
 // A scan can finish after another scan has committed a newer baseline.
 // Even a complete ranking cannot resolve a route the reader did not yet
 // know to recheck. Never mutate a previously published response.
-func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
+func (f *incidentFrame) mergeOverlap(prior *incidentFrame, pending *incidentSignals) {
 	if prior.end.Equal(f.end) {
 		f.previous, f.previousEnd, f.previousSeq = prior.previous, prior.previousEnd, prior.previousSeq
-		if len(f.followUp) == 0 {
+		if pending == nil && len(f.followUp) == 0 {
 			f.followUp = prior.followUp
 		}
 	} else {
@@ -221,7 +230,7 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 	// Reconcile on a copy: a prior reader may still be using its response.
 	f.followUp = slices.Clone(f.followUp)
 	for i, s := range f.followUp {
-		if s.Trend != "resolved" {
+		if s.Trend != "resolved" && s.Trend != "inconclusive" {
 			continue
 		}
 		t, known := current[s.IncidentID]
@@ -231,17 +240,17 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 		if !known {
 			continue
 		}
-		if s.Previous != nil && *s.Previous == t.last && f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow &&
-			(t.kind != "route_latency" || s.BeforeP95MS == t.baselineP95) {
-			delete(current, s.IncidentID)
-			continue
+		if s.Previous != nil && *s.Previous == t.last {
+			if s.Trend == "inconclusive" {
+				continue
+			}
+			if f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow &&
+				(t.kind != "route_latency" || s.BeforeP95MS == t.baselineP95) {
+				delete(current, s.IncidentID)
+				continue
+			}
 		}
-		reason := "recheck_deferred"
-		if f.end.Sub(t.last.WindowEnd) < api.AppHealthMetricsWindow {
-			reason = "awaiting_full_window"
-		}
-		f.followUp[i] = incidentSignal{IncidentID: s.IncidentID, Kind: t.kind, Route: &t.route,
-			Trend: "inconclusive", Severity: "unknown", NextAction: "rescan", Previous: &t.last, Reason: reason}
+		f.followUp[i] = f.deferredRoute(s.IncidentID, t)
 	}
 	for id, track := range f.current {
 		prev, known := current[id]
@@ -252,9 +261,38 @@ func (f *incidentFrame) mergeOverlap(prior *incidentFrame) {
 			current[id] = prev
 		}
 	}
+	collected := f.current
 	f.current = current
-	f.replaySamples()
+	f.replaySamples(pending)
 	f.trimHistory()
+	if pending == nil || len(f.releases) != 1 {
+		return
+	}
+	// The scan could not check a route that became known while it was
+	// in flight. Do not report a clean scan or do network I/O under the lock.
+	for _, id := range slices.Sorted(maps.Keys(f.current)) {
+		t := f.current[id]
+		if _, known := collected[id]; known || t.route.Method == "" || !pending.canRecheck(t) {
+			continue
+		}
+		if !slices.ContainsFunc(f.followUp, func(s incidentSignal) bool { return s.IncidentID == id }) {
+			f.followUp = append(f.followUp, f.deferredRoute(id, t))
+		}
+	}
+}
+
+func (out *incidentSignals) canRecheck(t incidentTrack) bool {
+	return !out.Partial || t.kind == "route_5xx" && out.recheckErrors && !out.sparseErrors[t.route] ||
+		t.kind == "route_latency" && out.recheckLatency
+}
+
+func (f *incidentFrame) deferredRoute(id string, t incidentTrack) incidentSignal {
+	reason := "awaiting_full_window"
+	if f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow {
+		reason = "recheck_deferred"
+	}
+	return incidentSignal{IncidentID: id, Kind: t.kind, Route: &t.route,
+		Trend: "inconclusive", Severity: "unknown", NextAction: "rescan", Previous: &t.last, Reason: reason}
 }
 
 func (f *incidentFrame) id(s incidentSignal) string {
@@ -268,6 +306,7 @@ func (f *incidentFrame) id(s incidentSignal) string {
 // so gradual deterioration is visible without alerting on every counter change.
 func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 	s.IncidentID = f.id(*s)
+	s.Previous, s.anchor = nil, incidentChange{}
 	s.Severity, s.Trend, s.NextAction = "unknown", "new", "capture"
 	prev, known := f.previous[s.IncidentID]
 	if f.end.Sub(prev.last.WindowEnd) > incidentHistoryTTL {
@@ -421,9 +460,7 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 			break
 		}
 		t := a.track
-		covered := t.kind == "route_5xx" && out.recheckErrors && !out.sparseErrors[t.route] ||
-			t.kind == "route_latency" && out.recheckLatency
-		if out.Partial && !covered {
+		if !out.canRecheck(t) {
 			// Keep unverified history silent on gaps, backoff and denials.
 			f.current[a.id] = t
 			continue
@@ -437,9 +474,8 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 				continue
 			}
 		}
-		s := incidentSignal{IncidentID: a.id, Kind: t.kind, Route: &t.route, Trend: "inconclusive", Severity: "unknown", NextAction: "rescan", Previous: &t.last, Reason: "awaiting_full_window"}
-		if f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow {
-			s.Reason = "recheck_deferred"
+		s := f.deferredRoute(a.id, t)
+		if s.Reason == "recheck_deferred" {
 			if rechecks < incidentRecheckLimit && readCtx.Err() == nil {
 				rechecks++
 				t.checked = f.end
@@ -462,13 +498,6 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 		f.followUp = append(f.followUp, s)
 	}
 	out.FollowUp = f.followUp
-	for _, s := range out.FollowUp {
-		if s.Trend == "inconclusive" {
-			out.Partial = true
-		} else if s.Trend != "resolved" {
-			out.Status = "detected"
-		}
-	}
 	return f, nil
 }
 

@@ -251,7 +251,7 @@ func TestIncidentLifecyclePreservesEvidenceAcrossGaps(t *testing.T) {
 					t.Fatal(err)
 				}
 				recordSignals(t, m, first)
-				m.incidentHistory.commit(pending)
+				m.incidentHistory.reconcile(pending, nil)
 			} else {
 				recordSignals(t, m, first)
 				recordSignals(t, m, gap)
@@ -307,8 +307,8 @@ func TestIncidentLifecycleOverlappingMinutes(t *testing.T) {
 			if tc.gapFirst {
 				first, second = second, first
 			}
-			m.incidentHistory.commit(first)
-			m.incidentHistory.commit(second)
+			m.incidentHistory.reconcile(first, nil)
+			m.incidentHistory.reconcile(second, nil)
 			if latest := m.incidentHistory.load(first.scope); !latest.end.Equal(gap.WindowEnd) || len(gap.FollowUp) != 0 {
 				t.Fatal("gap rewound history or surfaced stale findings")
 			}
@@ -361,9 +361,9 @@ func TestIncidentLifecycleOverlappingBaselineChanges(t *testing.T) {
 			if tc.gapFirst {
 				first, second = second, first
 			}
-			m.incidentHistory.commit(first)
+			m.incidentHistory.reconcile(first, nil)
 			published := m.incidentHistory.load(first.scope)
-			m.incidentHistory.commit(second)
+			m.incidentHistory.reconcile(second, nil)
 			if tc.gapFirst && published.current[original.Findings[0].IncidentID].last.ServerErrors != 6 {
 				t.Fatal("late commit mutated a published gap")
 			}
@@ -647,7 +647,7 @@ func TestIncidentLifecycleConcurrentScans(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			m.incidentHistory.commit(f)
+			m.incidentHistory.reconcile(f, nil)
 		})
 	}
 	wg.Wait()
@@ -716,5 +716,77 @@ func TestAgentWorkflowIncidentLifecycle(t *testing.T) {
 	case <-h.updates:
 		t.Fatal("duplicate escalation")
 	case <-time.After(70 * time.Millisecond):
+	}
+}
+
+func TestIncidentLifecycleOverlappingDelivery(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	for _, tc := range []struct {
+		name                          string
+		initial, intervening, current int64
+		switchRelease                 bool
+		trend, action                 string
+	}{
+		{name: "missed escalation", initial: 20, intervening: 5, current: 14, trend: "worsening", action: "capture_now"},
+		{name: "false escalation", initial: 5, intervening: 20, current: 14, trend: "improving", action: "capture"},
+		{name: "new comparison anchor", initial: 14, intervening: 5, current: 14, trend: "worsening", action: "capture_now"},
+		{name: "intervening release", initial: 20, intervening: 5, current: 14, switchRelease: true, trend: "new", action: "capture"},
+		{name: "unverified new route", intervening: 20},
+		{name: "new route alongside finding", intervening: 20, current: 14},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			recordSignals(t, m, lifecycleScan(at, tc.initial, 0))
+			mid := lifecycleScan(at.Add(time.Minute), tc.intervening, 0)
+			if tc.switchRelease {
+				mid.ServingDeploymentIDs = []string{"other"}
+			}
+			if tc.current != 0 && tc.trend == "" {
+				mid.Findings[0].Route.Path = "/other"
+			}
+			capture := &Recovery{Action: "capture"}
+			scan := func() *incidentSignals {
+				out := lifecycleScan(at.Add(2*time.Minute), tc.current, 0)
+				if tc.current == 0 {
+					out.Status = "no_signals"
+				} else {
+					out.Findings[0].Capture = capture
+				}
+				return out
+			}
+			pending := func(out *incidentSignals) *incidentFrame {
+				t.Helper()
+				f, err := m.trackIncidentSignals(t.Context(), out, appArgs{})
+				if err != nil || f == nil {
+					t.Fatalf("pending scan: %v", err)
+				}
+				return f
+			}
+			out := scan()
+			first, second := pending(mid), pending(out)
+			m.incidentHistory.commitScan(first, mid)
+			m.incidentHistory.commitScan(second, out)
+			if tc.trend != "" {
+				got := out.Findings[0]
+				if got.Trend != tc.trend || got.NextAction != tc.action || got.Capture != capture ||
+					tc.switchRelease && got.Previous != nil || !tc.switchRelease && (got.Previous == nil || got.Previous.ServerErrors != tc.intervening) {
+					t.Fatalf("wrong comparison at delivery: %+v", got)
+				}
+			} else {
+				if !out.Partial || len(out.FollowUp) != 1 || out.FollowUp[0].Reason != "awaiting_full_window" ||
+					out.FollowUp[0].IncidentID != mid.Findings[0].IncidentID || out.FollowUp[0].NextAction != "rescan" ||
+					tc.current == 0 && out.Status != "inconclusive" || tc.current != 0 && out.Status != "detected" {
+					t.Fatalf("missed unverified route: %+v", out)
+				}
+			}
+			digest, err := out.digest()
+			if err != nil {
+				t.Fatal(err)
+			}
+			again := scan()
+			if recordSignals(t, m, again) != digest {
+				t.Fatalf("reread changed the notification: %+v -> %+v", out, again)
+			}
+		})
 	}
 }

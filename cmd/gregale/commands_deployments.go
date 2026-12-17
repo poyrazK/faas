@@ -1094,3 +1094,17 @@ func cmdDeploymentSetMinInstances(args []string) int {
 	_, _ = fmt.Fprintf(osStdout, "  min_instances: %d\n", d.MinInstances)
 	return 0
 }
+
+// Bounded history searches and interactive pickers share the same tie-safe
+// boundary as the list command. Older servers can return opaque cursor cycles.
+func nextDeploymentCursor(page api.DeploymentListResponse, before string, seen map[string]bool) (string, error) {
+	next, err := page.Continuation(before)
+	if err != nil || next == "" {
+		return "", err
+	}
+	if seen[next] {
+		return "", errors.New("deployment history repeated a cursor")
+	}
+	seen[next] = true
+	return next, nil
+}
