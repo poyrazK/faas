@@ -266,12 +266,21 @@ ADR-20261205144118); the create-time rules hold (no image reached the server,
 (the server sees nothing, the page gets the mock) and an empty PUT clears them;
 the network read marks the mocked request and the console read has the page's
 log line (ADR-20261206083500); select, check, type and click by CSS selector
-fill a form (ADR-20261211201414); a `confirm()` is answered by the policy
+fill a form (ADR-20261211201414); a `confirm()`, opened by a click on a snapshot ref (no form actions needed), is answered by the policy
 (ADR-20261206152828); a pdf action and a full-page screenshot download
 (ADR-20261208072512); and `storage_state_export` writes the page's cookie
 (ADR-20261206194509). A feature switched off answers its `*_unavailable` code
 and its check skips: request rules are left out of the create, form actions
 skip their checks.
+
+`TestSandboxBrowserRecording` (full tier) starts a browser session with
+`record: true` (ADR-20261201081510), loads a few pages it serves on the
+guest's loopback, closes the session and waits for the recording to finish:
+it has frames and segments, its timeline joins the navigate actions with no
+gaps, a segment downloads as gzip, the replay page is HTML, `gregale sandbox
+browser recordings get` shows it, and `DELETE …/recording` removes it (then
+`browser_recording_not_found`). Where recordings are off or the plan has
+none, it skips.
 
 `TestSandboxEvents` (full tier, ADR-20261210083328) deploys
 `testdata/sandbox-event-worker`, a function subscribed to `gregale.sandboxes`
