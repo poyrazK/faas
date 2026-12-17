@@ -21,7 +21,7 @@ BEGIN
                         'desktop_mouse_up', 'desktop_scroll', 'desktop_type', 'desktop_key', 'desktop_launch',
                         'desktop_open', 'desktop_windows', 'desktop_tree', 'desktop_element', 'desktop_steps', 'desktop_find_text',
                         'desktop_choose_file',
-                        'desktop_request_help', 'desktop_type_secret',
+                        'desktop_request_help', 'desktop_type_secret', 'desktop_help_status',
                         'exec', 'file_read', 'file_write', 'file_list', 'workspace_checkpoint', 'artifact_save', 'artifact_import')) NOT VALID;
     END IF;
   ELSIF EXISTS (SELECT 1 FROM pg_constraint
@@ -37,7 +37,7 @@ BEGIN
                         'desktop_mouse_up', 'desktop_scroll', 'desktop_type', 'desktop_key', 'desktop_launch',
                         'desktop_open', 'desktop_windows', 'desktop_tree', 'desktop_element', 'desktop_steps', 'desktop_find_text',
                         'desktop_choose_file',
-                        'desktop_request_help', 'desktop_type_secret',
+                        'desktop_request_help', 'desktop_type_secret', 'desktop_help_status',
                         'exec', 'file_read', 'file_write', 'file_list', 'workspace_checkpoint', 'artifact_save', 'artifact_import')) NOT VALID;
     END IF;
   ELSE
@@ -51,7 +51,7 @@ BEGIN
                         'desktop_mouse_up', 'desktop_scroll', 'desktop_type', 'desktop_key', 'desktop_launch',
                         'desktop_open', 'desktop_windows', 'desktop_tree', 'desktop_element', 'desktop_steps', 'desktop_find_text',
                         'desktop_choose_file',
-                        'desktop_request_help', 'desktop_type_secret',
+                        'desktop_request_help', 'desktop_type_secret', 'desktop_help_status',
                         'exec', 'file_read', 'file_write', 'file_list', 'workspace_checkpoint', 'artifact_save', 'artifact_import')) NOT VALID;
     END IF;
   END IF;
