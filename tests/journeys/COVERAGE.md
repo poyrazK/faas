@@ -229,8 +229,19 @@ of a read-only reader carries its version into sessions from both
 `checkpoint start` (no token printed) and `session create --checkpoint`; and
 `checkpoint delete` and `volume delete` clean up. All skip when switched
 off (`sandbox_unsupported`) or the plan has none (`SandboxCheckpointsMax`,
-`SandboxNamedVolumesMax`). The OpenAI Agents SDK client
-and the E2B shim are not driven here yet. `TestSandboxBrowserAccess`
+`SandboxNamedVolumesMax`). `TestSandboxAdapters` (full tier) drives the
+framework adapters, and through them the E2B shims, by running each one's live
+smoke program (`make sandbox-adapters-smoke ADAPTERS=<adapter>`) with the
+journey's key: `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep
+Agents: execute, exit status, write, edit, read, grep, glob, upload and
+download in and outside `/workspace`), `openai-agents-gregale` (the Agents
+SDK: a manifest file, exec with client envs and as root, workspace persist with
+a root-owned file and hydrate, state with neither token nor envs, resume, a
+private preview port with and without its token) and `@gregale/mastra-sandbox`
+(commands, the workspace filesystem, a background process and a private
+preview URL). The TypeScript adapters skip without `node`; preview checks skip
+when previews are off. The TypeScript Agents SDK client
+(`@gregale/agents-sandbox`) is not driven here yet. `TestSandboxBrowserAccess`
 (ADR-20261202083459, full tier) drives a browser session over Gregale MCP
 (`gregale_create_sandbox`, navigate, snapshot with refs, a JPEG screenshot)
 and skips when browsers are off; with extraction switched on
