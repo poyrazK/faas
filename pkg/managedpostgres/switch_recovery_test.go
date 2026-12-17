@@ -332,7 +332,23 @@ func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
 	}
 	epoch := func(at time.Time) {
 		t.Helper()
-		exec("UPDATE deployments SET promoted_at=$2,rollout_completed_at=$2 WHERE id=$1", live.ID, at)
+		tx, err := s.catalog.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		// Once fenced, only the current switch publisher can change the
+		// serving epoch. Keep that guard enabled when seeding checkpoints.
+		if _, err = tx.Exec(ctx, `SELECT set_config('faas.database_switch_publisher', coalesce(lease_token, ''), true)
+			FROM release_database_switches WHERE id=$1`, sw.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "UPDATE deployments SET promoted_at=$2,rollout_completed_at=$2 WHERE id=$1", live.ID, at); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
 	}
 	owns := func(want bool) {
 		t.Helper()
@@ -345,17 +361,18 @@ func TestLegacySwitchClaimPinsItsFencedCheckpoint(t *testing.T) {
 	// Start with a checkpoint whose serving release predates the fence.
 	epoch(fence.FencedAt.Add(-time.Second))
 	exec(`UPDATE release_database_switches SET phase='switching',cutover_id=$1,
-		target_database_id=$2,fenced_at=$3,release_switched_at=$4 WHERE id=$1`, sw.ID, c.Target.ID, fence.FencedAt, checkpoint)
+		target_database_id=$2,fenced_at=$3,release_switched_at=$4,
+		lease_token='fixture-publisher',lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1`, sw.ID, c.Target.ID, fence.FencedAt, checkpoint)
 	owns(false)
 
 	// A claim also refuses a serving epoch that started after the checkpoint.
 	epoch(checkpoint.Add(time.Second))
-	exec("UPDATE release_database_switches SET lease_token='old',lease_until=$2 WHERE id=$1", sw.ID, checkpoint)
 	owns(false)
 
 	// Simulate a valid pre-upgrade checkpoint whose epoch was never recorded.
 	promotion := fence.FencedAt.Add(time.Second)
 	epoch(promotion)
+	exec("UPDATE release_database_switches SET lease_until=$2 WHERE id=$1", sw.ID, checkpoint)
 	now := checkpoint.Add(2 * time.Second)
 	claimed, err := ps.ClaimDueDatabaseSwitches(ctx, "new-worker", now, now.Add(time.Minute), 1)
 	if err != nil || len(claimed) != 1 || claimed[0].ID != sw.ID {

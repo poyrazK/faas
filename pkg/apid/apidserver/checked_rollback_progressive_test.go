@@ -108,6 +108,29 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	if st, code, _, err := e.s.checkedRollbackCheck(t.Context(), op); err != nil || st != "failed" || code != "rollback_stage_health_failed" || store.got != nil {
 		t.Fatalf("failed probe %s %s %v", st, code, err)
 	}
+	store.pending = []api.RollbackOperation{op}
+	if err := e.s.checkedRollbackSweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stopped := store.restored
+	if stopped.Status != "blocked" || stopped.Code != "rollback_stage_health_failed" {
+		t.Fatalf("failed probe did not durably stop the split: %+v", stopped)
+	}
+	store.pending = []api.RollbackOperation{stopped}
+	store.restore = func(_ context.Context, restore api.RollbackOperation) error {
+		if restore.Status != "failed" || restore.Code != stopped.Code {
+			t.Errorf("restoration changed the recorded failure: %+v", restore)
+		}
+		return context.DeadlineExceeded
+	}
+	if err := e.s.checkedRollbackSweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if store.restored.Status != "blocked" || store.got != nil {
+		t.Fatalf("the restore timeout reopened the split: %+v", store.restored)
+	}
+	store.restore = nil
+
 	op.Stages[0].Traffic.Deadline = new(time.Now().Add(-time.Second))
 	op.Stages[0].Traffic.Status = "passed"
 	op.Stages[0].RegressionGuard = &api.RollbackRegressionGuard{Status: "checking", Reason: "insufficient_requests"}
@@ -138,6 +161,16 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 			t.Fatalf("restoration waited on a probe slot: %v (%v)", err, work.Err())
 		}
 		workers.restorations.workers.Wait()
+		if tc.status == "ready" {
+			if store.restored.Status != "blocked" || store.restored.Code != tc.code {
+				t.Fatalf("expired split was not stopped: %+v", store.restored)
+			}
+			store.pending = []api.RollbackOperation{store.restored}
+			if err := e.s.sweepCheckedRollbacks(work, workers); err != nil {
+				t.Fatal(err)
+			}
+			workers.restorations.workers.Wait()
+		}
 		if store.restored.ID != op.ID || store.restored.Status != "failed" || store.restored.Code != tc.code {
 			t.Fatalf("%s split did not reach restoration: %+v", tc.status, store.restored)
 		}
@@ -201,4 +234,70 @@ func TestCheckedRollbackRestorationsMakeIndependentProgress(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("slow restoration blocked the other app")
 	}
+}
+
+type pagedStagedRollbackStore struct {
+	*stagedRollbackStore
+	rows []state.PendingCheckedRollback
+}
+
+func (s *pagedStagedRollbackStore) ListPendingCheckedRollbackPage(_ context.Context, after state.PendingCheckedRollbackCursor, through time.Time) ([]state.PendingCheckedRollback, error) {
+	var batch []state.PendingCheckedRollback
+	for _, row := range s.rows {
+		if !row.Cursor.UpdatedAt.After(after.UpdatedAt) || row.Cursor.UpdatedAt.After(through) {
+			continue
+		}
+		batch = append(batch, row)
+		if len(batch) == api.ServiceBindingCheckBatchSize {
+			break
+		}
+	}
+	return batch, nil
+}
+
+func TestCheckedRollbackRestoreReachesLaterPendingPage(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	current := deploy()
+	ctx := t.Context()
+	workers := newCheckedRollbackWorkers(ctx)
+	store := &pagedStagedRollbackStore{stagedRollbackStore: &stagedRollbackStore{
+		appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+	}}
+	e.s.store = store
+	first := time.Now().Add(-time.Minute)
+	for i := 0; i <= api.ServiceBindingCheckBatchSize; i++ {
+		id := strconv.Itoa(i)
+		op := api.RollbackOperation{ID: id, AppID: app.ID, CurrentDeploymentID: current.ID,
+			Status: "blocked", Code: "rollback_stage_health_failed", Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 10}}}
+		store.rows = append(store.rows, state.PendingCheckedRollback{Operation: op,
+			Cursor: state.PendingCheckedRollbackCursor{ID: id, UpdatedAt: first.Add(time.Duration(i) * time.Millisecond)}})
+	}
+	latest := store.rows[len(store.rows)-1].Operation.ID
+	reached := make(chan struct{}, 1)
+	for range api.ServiceBindingCheckBatchSize + 1 {
+		release := make(chan struct{})
+		store.restore = func(_ context.Context, op api.RollbackOperation) error {
+			if op.ID == latest {
+				reached <- struct{}{}
+				return nil
+			}
+			// Mimic a restoration that occupies a slot, then times out
+			// without changing its receipt's position in the database.
+			<-release
+			return context.DeadlineExceeded
+		}
+		err := e.s.sweepCheckedRollbacks(ctx, workers)
+		close(release)
+		workers.wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-reached:
+			return
+		default:
+		}
+	}
+	t.Fatal("an entire page of stalled restorations hid the newer split")
 }

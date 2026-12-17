@@ -39,13 +39,19 @@ func checkProgressiveRollbackScope(ctx context.Context, tx pgx.Tx, r api.Rollbac
 
 type deferStageRestoreKey struct{}
 
+// WithDeferredRollbackStageRestore lets the worker commit a stop and leave
+// withdrawal to its dedicated restoration workers.
+func WithDeferredRollbackStageRestore(ctx context.Context) context.Context {
+	return context.WithValue(ctx, deferStageRestoreKey{}, true)
+}
+
 // DeferRollbackStageRestore latches a failed stage if the predecessor's
 // recovery checks cannot run. Only withdrawal may follow this transition.
 func DeferRollbackStageRestore(ctx context.Context, store CheckedRollbackStore, op api.RollbackOperation, code string, blockers []api.BindingCheckFinding) error {
 	if op.ActiveRollbackStage() == nil {
 		return ErrInvalidArgument
 	}
-	return store.UpdateCheckedRollback(context.WithValue(ctx, deferStageRestoreKey{}, true), op, "blocked", code, blockers)
+	return store.UpdateCheckedRollback(WithDeferredRollbackStageRestore(ctx), op, "blocked", code, blockers)
 }
 
 func (s *PgStore) CommitRollbackStage(ctx context.Context, snapshot api.RollbackOperation, probes []api.DatabaseSwitchProbe) (api.RollbackOperation, error) {
@@ -198,6 +204,22 @@ func (s *PgStore) restoreRollbackSplit(ctx context.Context, tx pgx.Tx, r *api.Ro
 		stage.Traffic.Status = "stopped"
 	}
 	return nil
+}
+
+// Publish the failure while the verified split is locked. A restoration error
+// must leave this receipt blocked so the next round can only withdraw it.
+func (s *PgStore) commitFailedRollbackStage(ctx context.Context, tx pgx.Tx, r api.RollbackOperation, account, code string) (api.RollbackOperation, error) {
+	r = blockedRollback(r, "blocked", code, nil)
+	if err := saveCheckedRollback(ctx, tx, r); err != nil {
+		return r, err
+	}
+	if err := tx.Commit(ctx); err != nil || ctx.Value(deferStageRestoreKey{}) == true {
+		return r, err
+	}
+	if err := s.UpdateCheckedRollback(ctx, r, "failed", r.Code, r.Blockers); err != nil {
+		return r, err
+	}
+	return s.GetCheckedRollback(ctx, account, r.AppID, r.ID)
 }
 
 // The caller holds the app, operation and lane locks. On drift, close the

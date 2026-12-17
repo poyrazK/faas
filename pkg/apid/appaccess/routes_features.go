@@ -776,6 +776,8 @@ var featureRouteActions = map[string]authz.OrgAction{
 	"GET /v1/apps/{slug}/product/customers/activity":                        authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/product/customers/overview":                        authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/product/customers/{tenant}":                        authz.OrgActionManageAppSecurity,
+	"GET /v1/apps/{slug}/product/customers/{tenant}/keys":                   authz.OrgActionManageAppSecurity,
+	"DELETE /v1/apps/{slug}/product/customers/{tenant}/keys/{key}":          authz.OrgActionManageAppSecurity,
 	"DELETE /v1/apps/{slug}/product/customers/{tenant}/trial":               authz.OrgActionManageAppSecurity,
 	"PUT /v1/apps/{slug}/product/customers/{tenant}/trial":                  authz.OrgActionManageAppSecurity,
 	"GET /v1/apps/{slug}/product/doctor":                                    authz.OrgActionManageAppSecurity,

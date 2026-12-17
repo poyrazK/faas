@@ -6656,6 +6656,7 @@
       "current_deployment_id",
       "id",
       "production_verify_after",
+      "progressive_route_comparisons",
       "project_rollback_id",
       "receipt",
       "rollback_health_after",
@@ -20042,10 +20043,12 @@
       "generation",
       "next_notify_at",
       "operation_id",
+      "predecessor_id",
       "rollback_id",
       "routing_committed_at",
       "service",
-      "target_id"
+      "target_id",
+      "target_percent"
     ]
   },
   {
@@ -24357,6 +24360,7 @@
       "capacity_mode",
       "grace_seconds",
       "plan_hash",
+      "release_review_hash",
       "released_at",
       "restore_point",
       "source_id",
@@ -24399,6 +24403,7 @@
       "migration_operation_id",
       "phase",
       "phase_started_at",
+      "release_promotion_epoch",
       "release_switched_at",
       "requested_by",
       "restore_point",

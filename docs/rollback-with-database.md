@@ -156,11 +156,8 @@ Reconcile those writes and bring usage back within the plan before the
 an unbound original. Gregale protects the original from automatic
 retirement while another app still uses it.
 
-At-limit replacements are disabled by default. Apply the catalog
-migration and upgrade all API, switch and quota workers before enabling
-replacements. Set `FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE` to a Go duration
-from `1s` through `720h`, such as `168h` for seven days. Set it to `0`
-to disable new replacements. The approved interval stays with each switch.
+At-limit replacements are available when your platform operator enables
+them. The approved grace interval stays with each switch.
 
 ## What to expect
 

@@ -25,6 +25,23 @@ type CheckedRollbackStore interface {
 	CommitCheckedRollback(context.Context, api.RollbackOperation) (api.RollbackOperation, error)
 	UpdateCheckedRollback(context.Context, api.RollbackOperation, string, string, []api.BindingCheckFinding) error
 }
+
+// The cursor uses the queue timestamp, which can differ from the receipt's
+// timestamp after a readiness or scheduling write.
+type PendingCheckedRollbackCursor struct {
+	UpdatedAt time.Time
+	ID        string
+}
+
+type PendingCheckedRollback struct {
+	Operation api.RollbackOperation
+	Cursor    PendingCheckedRollbackCursor
+}
+
+type PendingCheckedRollbackPageStore interface {
+	ListPendingCheckedRollbackPage(context.Context, PendingCheckedRollbackCursor, time.Time) ([]PendingCheckedRollback, error)
+}
+
 type checkedRollbackKey struct{}
 
 func withCheckedRollback(ctx context.Context, id string) context.Context {

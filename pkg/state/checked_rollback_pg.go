@@ -54,6 +54,41 @@ func (s *PgStore) ListPendingCheckedRollbacks(ctx context.Context) ([]api.Rollba
 	}
 	return out, nil
 }
+func (s *PgStore) ListPendingCheckedRollbackPage(ctx context.Context, after PendingCheckedRollbackCursor, through time.Time) ([]PendingCheckedRollback, error) {
+	type pendingRow struct {
+		Receipt   []byte
+		UpdatedAt time.Time
+		ID        string
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT receipt, updated_at, id::text
+		FROM deployment_rollback_operations
+		WHERE status NOT IN ('complete', 'failed')
+		  AND (NULLIF($2::text, '') IS NULL OR (updated_at, id) > ($1, NULLIF($2::text, '')::uuid))
+		  AND updated_at <= $3
+		ORDER BY updated_at, id
+		LIMIT $4`, after.UpdatedAt, after.ID, through, api.ServiceBindingCheckBatchSize)
+	if err != nil {
+		return nil, err
+	}
+	selected, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pendingRow])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]PendingCheckedRollback, 0, len(selected))
+	for _, row := range selected {
+		r, err := decodeCheckedRollback(row.Receipt, nil)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.refreshRollbackRouting(ctx, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, PendingCheckedRollback{Operation: r, Cursor: PendingCheckedRollbackCursor{UpdatedAt: row.UpdatedAt, ID: row.ID}})
+	}
+	return out, nil
+}
+
 func saveCheckedRollback(ctx context.Context, tx pgx.Tx, r api.RollbackOperation) error {
 	if startRollbackHealth(&r) {
 		if _, err := tx.Exec(ctx, `UPDATE deployment_rollback_operations
@@ -445,8 +480,7 @@ func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.Rollba
 				return r, err
 			}
 			if failure != "" {
-				err = s.failRollbackStage(ctx, tx, &r, failure, nil)
-				return r, err
+				return s.commitFailedRollbackStage(ctx, tx, r, app.AccountID, failure)
 			}
 			if !passed {
 				r.UpdatedAt = time.Now().UTC()
@@ -619,30 +653,38 @@ func (s *PgStore) UpdateCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if snapshot.Progressive {
+	cancel, cancelling := ctx.Value(cancelRollbackKey{}).(rollbackCancellation)
+	latchOnly := !cancelling && ctx.Value(deferStageRestoreKey{}) == true
+	// A worker recording a failed split changes only the receipt. It can
+	// fence progress while the app or serving lane is busy.
+	if snapshot.Progressive && !latchOnly {
 		if err = pgLockProductionLifecycleApp(ctx, tx, snapshot.AppID); err != nil {
 			return err
 		}
 	}
 	q := sqlc.New()
-	cancel, cancelling := ctx.Value(cancelRollbackKey{}).(rollbackCancellation)
 	if cancelling {
 		if _, err = q.LockCheckedRollbackApp(ctx, tx, sqlc.LockCheckedRollbackAppParams{AppID: mustPgUUID(snapshot.AppID), AccountID: mustPgUUID(cancel.account)}); err != nil {
 			return mapErr(err)
 		}
-	} else if err = s.lockRollbackApp(ctx, tx, snapshot.AppID); err != nil {
-		return err
+	} else if !latchOnly {
+		if err = s.lockRollbackApp(ctx, tx, snapshot.AppID); err != nil {
+			return err
+		}
 	}
 	r, err := decodeCheckedRollback(q.LockCheckedRollback(ctx, tx, sqlc.LockCheckedRollbackParams{ID: mustPgUUID(snapshot.ID), AppID: mustPgUUID(snapshot.AppID)}))
 	if err != nil {
 		return err
+	}
+	if latchOnly && r.ActiveRollbackStage() == nil {
+		return ErrCheckedRollbackChanged
 	}
 	status, code, blockers, err = checkedRollbackTransition(ctx, &r, snapshot, status, code, blockers)
 	if err != nil {
 		return err
 	}
 	if r.ActiveRollbackStage() != nil {
-		if cancel.deferRestore || ctx.Value(deferStageRestoreKey{}) == true {
+		if cancel.deferRestore || latchOnly {
 			if !cancelling && !r.UpdatedAt.Equal(snapshot.UpdatedAt) {
 				return ErrCheckedRollbackChanged
 			}
