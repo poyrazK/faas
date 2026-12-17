@@ -272,7 +272,7 @@
     {"path": "run-controls", "source": "docs/run-controls.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "run-pipelines", "source": "docs/run-pipelines.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "run-tasks", "source": "docs/run-tasks.md", "unpublished": "preview capability; published when it reaches beta"},
-    {"path": "executions", "source": "docs/executions.md", "unpublished": "internal capability; not a customer feature"},
+    {"path": "executions", "source": "docs/executions.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "faas_openapi_spec", "source": "docs/faas_openapi_spec.md"},
     {"path": "forks", "source": "docs/forks.md", "unpublished": "preview capability; published when it reaches beta"},
     {"path": "frameworks", "source": "docs/frameworks.md"},
