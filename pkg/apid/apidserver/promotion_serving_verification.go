@@ -288,19 +288,24 @@ func (s *server) observeProductionPath(ctx context.Context, app state.App, targe
 }
 
 func (s *server) soleProductionDeployment(ctx context.Context, appID string) (string, error) {
+	current, err := s.soleProductionRelease(ctx, appID)
+	return current.ID, err
+}
+
+func (s *server) soleProductionRelease(ctx context.Context, appID string) (state.Deployment, error) {
 	deployments, err := s.store.LiveDeployments(ctx, appID)
 	if err != nil {
-		return "", err
+		return state.Deployment{}, err
 	}
-	var current string
+	var current state.Deployment
 	for _, d := range deployments {
 		if d.Scope != api.DefaultEnvScope || d.TrafficPercent == 0 {
 			continue
 		}
-		if current != "" || d.TrafficPercent != 100 || d.Status != state.DeployLive {
-			return "", nil
+		if current.ID != "" || d.TrafficPercent != 100 || d.Status != state.DeployLive {
+			return state.Deployment{}, nil
 		}
-		current = d.ID
+		current = d
 	}
 	return current, nil
 }

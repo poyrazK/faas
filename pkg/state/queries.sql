@@ -33903,6 +33903,63 @@ SELECT rs.environment_slug::text AS environment FROM project_release_members rm
 UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
 UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);
 
+-- name: EnableFirstGitPreviewRepository :execrows
+INSERT INTO first_git_preview_repositories (
+    account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path
+)
+SELECT sqlc.arg(account_id)::uuid, sqlc.arg(installation_id)::bigint, sqlc.arg(repository_id)::bigint,
+       sqlc.arg(repo_full_name)::text, parent.id, sqlc.arg(base_branch)::text, parent.root_dir,
+       sqlc.arg(check_path)::text
+FROM apps parent
+WHERE parent.id = sqlc.arg(parent_app_id)::uuid AND parent.account_id = sqlc.arg(account_id)
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = sqlc.arg(installation_id)::bigint AND parent.github_install_account_id = sqlc.arg(account_id)::uuid
+     AND parent.github_repo_id = sqlc.arg(repository_id)::bigint
+     AND lower(parent.github_repo_full_name) = lower(sqlc.arg(repo_full_name)::text)))
+ON CONFLICT (account_id, installation_id, repository_id) DO UPDATE
+SET repo_full_name = EXCLUDED.repo_full_name
+WHERE first_git_preview_repositories.parent_app_id = EXCLUDED.parent_app_id
+  AND first_git_preview_repositories.base_branch = EXCLUDED.base_branch
+  AND first_git_preview_repositories.source_root = EXCLUDED.source_root
+  AND first_git_preview_repositories.check_path = EXCLUDED.check_path;
+
+-- name: ListFirstGitPreviewRepositories :many
+SELECT r.* FROM first_git_preview_repositories r
+JOIN apps parent ON parent.id = r.parent_app_id AND parent.account_id = r.account_id
+WHERE (sqlc.arg(installation_id)::bigint = 0 OR r.installation_id = sqlc.arg(installation_id))
+  AND lower(r.repo_full_name) = lower(sqlc.arg(repo_full_name)::text)
+  AND (sqlc.arg(account_id)::text = '' OR r.account_id::text = sqlc.arg(account_id))
+  AND parent.root_dir = r.source_root
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = r.installation_id AND parent.github_install_account_id = r.account_id
+     AND parent.github_repo_id = r.repository_id AND lower(parent.github_repo_full_name) = lower(r.repo_full_name)));
+
+-- name: RecordRepositoryPreviewVerification :execrows
+UPDATE deployments d
+SET stage_state = CASE
+    WHEN stage_state->'preview_verification'->>'verified' = 'true' THEN stage_state
+    ELSE coalesce(stage_state, '{}'::jsonb) || jsonb_build_object('preview_verification', sqlc.arg(proof)::jsonb)
+END
+FROM apps preview
+JOIN apps parent ON parent.id = sqlc.arg(parent_app_id)::uuid
+    AND parent.account_id = preview.account_id AND parent.org_id IS NOT DISTINCT FROM preview.org_id
+    AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
+    AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
+WHERE preview.id = sqlc.arg(preview_app_id)::uuid AND preview.account_id = sqlc.arg(account_id)::uuid
+  -- The app writer stores 0 for previews created without a pull request.
+  AND preview.slug = sqlc.arg(preview_slug)::text AND coalesce(preview.preview_pr_number, 0) = 0
+  AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
+  AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
+  AND d.id = sqlc.arg(deployment_id)::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
+  AND d.kind = 'preview' AND d.scope = 'default' AND d.deleted_at IS NULL
+  AND d.status = 'live' AND d.commit_sha = sqlc.arg(commit_sha)::text;
+
 -- name: CompleteAppWakeAndQueueWebhook :one
 -- ADR-343. The caller holds the app, transition and running instance locks.
 -- A wake completes even when no webhook matches. Only a new outbox row

@@ -3,7 +3,9 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { GitHubPushActionsRun } from './GitHubPushActionsRun.js';
+import type { GitHubPushProduction } from './GitHubPushProduction.js';
 import type { GitHubPushReleaseCheck } from './GitHubPushReleaseCheck.js';
+import type { PromotionServingVerification } from './PromotionServingVerification.js';
 /**
  * The release and Actions evidence associated with one exact GitHub push.
  */
@@ -30,6 +32,12 @@ export type GitHubPushRelease = {
    */
   deployment_ids?: Array<string>;
   http_check?: GitHubPushReleaseCheck;
+  current_production?: GitHubPushProduction;
+  /**
+   * Whether the selected release can be verified on the canonical public URL.
+   */
+  production_check_available?: boolean;
+  production_proof?: PromotionServingVerification;
   actions_run?: GitHubPushActionsRun;
   ci_run?: GitHubPushActionsRun;
 };

@@ -31,6 +31,7 @@ var routeActions = map[string]authz.OrgAction{
 	"POST /v1/apps/{slug}/run-artifact-deliveries/{route}/{delivery}/download-url": authz.ManageObjectStorage,
 	"GET /v1/apps/{slug}":                                                          authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/github/pushes/{commit_sha}":                               authz.OrgActionReadApp,
+	"POST /v1/apps/{slug}/github/pushes/{commit_sha}":                              authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/resource-inventory":                                       authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/operation-preview":                                        authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/costs":                                                    authz.OrgActionReadApp,
