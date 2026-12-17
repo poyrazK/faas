@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from ..models.build_plan import BuildPlan
     from ..models.canary_cache_preparation import CanaryCachePreparation
     from ..models.database_switch import DatabaseSwitch
+    from ..models.deployment_build_cache import DeploymentBuildCache
     from ..models.deployment_cache_preflight import DeploymentCachePreflight
     from ..models.deployment_companion import DeploymentCompanion
     from ..models.deployment_configuration_status import DeploymentConfigurationStatus
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
     from ..models.deployment_response_hosting_receipt_type_0 import DeploymentResponseHostingReceiptType0
     from ..models.deployment_response_override_env_secret_refs import DeploymentResponseOverrideEnvSecretRefs
     from ..models.deployment_stage_state import DeploymentStageState
+    from ..models.deployment_timings import DeploymentTimings
     from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
     from ..models.dev_patch_preview import DevPatchPreview
     from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
@@ -141,6 +143,10 @@ class DeploymentResponse:
     build_id: None | str | Unset = UNSET
     build_cache_status: DeploymentResponseBuildCacheStatus | Unset = UNSET
     """Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup."""
+    build_cache: DeploymentBuildCache | Unset = UNSET
+    timings: DeploymentTimings | Unset = UNSET
+    """Recorded wall-clock intervals in milliseconds. Intervals can overlap. Unavailable or unfinished intervals
+    are omitted."""
     cache_key_sha256: str | Unset = UNSET
     """SHA-256 digest of the versioned BuildCacheRecipe. Plan, runtime base, builder identity, platform, framework,
     and source root remain part of the digest input."""
@@ -412,6 +418,14 @@ class DeploymentResponse:
         build_cache_status: str | Unset = UNSET
         if not isinstance(self.build_cache_status, Unset):
             build_cache_status = self.build_cache_status
+
+        build_cache: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.build_cache, Unset):
+            build_cache = self.build_cache.to_dict()
+
+        timings: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.timings, Unset):
+            timings = self.timings.to_dict()
 
         cache_key_sha256 = self.cache_key_sha256
 
@@ -763,6 +777,10 @@ class DeploymentResponse:
             field_dict["build_id"] = build_id
         if build_cache_status is not UNSET:
             field_dict["build_cache_status"] = build_cache_status
+        if build_cache is not UNSET:
+            field_dict["build_cache"] = build_cache
+        if timings is not UNSET:
+            field_dict["timings"] = timings
         if cache_key_sha256 is not UNSET:
             field_dict["cache_key_sha256"] = cache_key_sha256
         if error is not UNSET:
@@ -888,6 +906,7 @@ class DeploymentResponse:
         from ..models.build_plan import BuildPlan
         from ..models.canary_cache_preparation import CanaryCachePreparation
         from ..models.database_switch import DatabaseSwitch
+        from ..models.deployment_build_cache import DeploymentBuildCache
         from ..models.deployment_cache_preflight import DeploymentCachePreflight
         from ..models.deployment_companion import DeploymentCompanion
         from ..models.deployment_configuration_status import DeploymentConfigurationStatus
@@ -900,6 +919,7 @@ class DeploymentResponse:
         from ..models.deployment_response_hosting_receipt_type_0 import DeploymentResponseHostingReceiptType0
         from ..models.deployment_response_override_env_secret_refs import DeploymentResponseOverrideEnvSecretRefs
         from ..models.deployment_stage_state import DeploymentStageState
+        from ..models.deployment_timings import DeploymentTimings
         from ..models.deployment_worker_drain_status import DeploymentWorkerDrainStatus
         from ..models.dev_patch_preview import DevPatchPreview
         from ..models.durable_entity_validator_deployment_info import DurableEntityValidatorDeploymentInfo
@@ -1044,6 +1064,20 @@ class DeploymentResponse:
             build_cache_status = UNSET
         else:
             build_cache_status = check_deployment_response_build_cache_status(_build_cache_status)
+
+        _build_cache = d.pop("build_cache", UNSET)
+        build_cache: DeploymentBuildCache | Unset
+        if isinstance(_build_cache, Unset):
+            build_cache = UNSET
+        else:
+            build_cache = DeploymentBuildCache.from_dict(_build_cache)
+
+        _timings = d.pop("timings", UNSET)
+        timings: DeploymentTimings | Unset
+        if isinstance(_timings, Unset):
+            timings = UNSET
+        else:
+            timings = DeploymentTimings.from_dict(_timings)
 
         cache_key_sha256 = d.pop("cache_key_sha256", UNSET)
 
@@ -1625,6 +1659,8 @@ class DeploymentResponse:
             revision=revision,
             build_id=build_id,
             build_cache_status=build_cache_status,
+            build_cache=build_cache,
+            timings=timings,
             cache_key_sha256=cache_key_sha256,
             error=error,
             error_code=error_code,

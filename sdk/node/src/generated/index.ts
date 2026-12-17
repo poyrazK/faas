@@ -992,6 +992,7 @@ export type { DeploymentAliasListResponse } from './models/DeploymentAliasListRe
 export type { DeploymentAliasResponse } from './models/DeploymentAliasResponse.js';
 export type { DeploymentAttemptID } from './models/DeploymentAttemptID.js';
 export type { DeploymentAuditResponse } from './models/DeploymentAuditResponse.js';
+export type { DeploymentBuildCache } from './models/DeploymentBuildCache.js';
 export type { DeploymentBuildDependencyGate } from './models/DeploymentBuildDependencyGate.js';
 export type { DeploymentCachePreflight } from './models/DeploymentCachePreflight.js';
 export type { DeploymentCachePreflightRoute } from './models/DeploymentCachePreflightRoute.js';
@@ -1040,6 +1041,7 @@ export type { DeploymentStagingRequest } from './models/DeploymentStagingRequest
 export type { DeploymentStagingSnapshot } from './models/DeploymentStagingSnapshot.js';
 export type { DeploymentSubmissionReceipt } from './models/DeploymentSubmissionReceipt.js';
 export type { DeploymentSummaryResponse } from './models/DeploymentSummaryResponse.js';
+export type { DeploymentTimings } from './models/DeploymentTimings.js';
 export type { DeploymentWorkerDrainStatus } from './models/DeploymentWorkerDrainStatus.js';
 export type { DeployTokenResponse } from './models/DeployTokenResponse.js';
 export type { DetachEnvironmentGitSourceRequest } from './models/DetachEnvironmentGitSourceRequest.js';

@@ -12926,6 +12926,7 @@ paths:
         '413': {$ref: '#/components/responses/SourceTooLarge'}
         '422': {$ref: '#/components/responses/DeployFailed'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/BuildSecretCheckUnavailable'}
   /v1/apps/{slug}/image-base:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -13270,7 +13271,8 @@ paths:
         '409':
           description: |
             code: source_ref_stale. source_branch no longer points at the
-            requested immutable commit SHA. A service awaiting inherited
+            requested immutable commit SHA. Missing or restricted build secrets
+            return build_secret_unavailable. A service awaiting inherited
             controls instead returns code: application_standards_pending.
           content:
             application/problem+json:
@@ -13279,7 +13281,8 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503':
           description: |
-            The GitHub integration unreachable or source-ref tarball fetch failed
+            Unavailable build secret metadata returns build_secret_check_unavailable.
+            The GitHub integration was unreachable or source-ref tarball fetch failed
             (code: source_ref_unavailable). Retry in ~30s. A PR preview whose
             managed PostgreSQL database is still provisioning answers
             code: preview_database_provisioning; retry after Retry-After.
@@ -13395,6 +13398,7 @@ paths:
         '409': {$ref: '#/components/responses/ApplicationStandardsPending'}
         '413': {$ref: '#/components/responses/SourceTooLarge'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/BuildSecretCheckUnavailable'}
   # Issue #1182 §P1 PR-1 — resumable upload protocol (server-only
   # foundation; CLI wiring lands in PR-2). Legacy `source-tarball`
   # endpoint above stays active during migration and advertises
@@ -13501,11 +13505,12 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: Upload session conflict or code application_standards_pending while inherited controls await persistence.
+          description: Upload session conflict, build_secret_unavailable for missing or restricted build secrets, or application_standards_pending while inherited controls await persistence.
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
         '410': {$ref: '#/components/responses/Gone'}
+        '503': {$ref: '#/components/responses/BuildSecretCheckUnavailable'}
   /v1/apps/{slug}/rollouts/{id}/observation:
     get:
       operationId: getWorkerRolloutObservation
@@ -52522,6 +52527,52 @@ components:
         method: {type: string, enum: [GET]}
         path: {type: string, maxLength: 256, example: /readyz}
         http_status: {type: integer, minimum: 100, maximum: 599, example: 503}
+    DeploymentBuildCache:
+      type: object
+      required: [status, reason]
+      properties:
+        status:
+          type: string
+          enum: [hit, miss, invalidated, bypassed]
+        reason:
+          type: string
+          enum: [exact_match, clean_rebuild, entry_missing, source_changed, recipe_changed, builder_unavailable, cache_unavailable, lease_failed, reuse_unavailable, entry_invalid, source_maps_invalid, builder_changed, origin_unverified]
+          description: "Observed lookup result or a verified input difference from the older live deployment in the same app and scope."
+        dependencies_restored:
+          type: boolean
+          description: "True when the builder received a prior BuildKit cache. Individual steps can still miss. Omitted when no restore was attempted or reported."
+        previous_deployment:
+          type: string
+          description: "Deployment compared for source_changed or recipe_changed. It need not have produced a cached image."
+    DeploymentTimings:
+      type: object
+      description: Recorded wall-clock intervals in milliseconds. Intervals can overlap. Unavailable or unfinished intervals are omitted.
+      properties:
+        build_queue_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Build enqueue to worker start.
+        build_execution_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Worker start to build finish, including cache lookup.
+        post_build_image_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Successful worker finish to the end of the enclosing image_build stage, including handoff time.
+        hosting_verification_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Hosting verification start to completion, including retries. Can overlap snapshot preparation.
+        time_to_ready_ms:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Deployment creation to the first successfully completed readiness stage. Excludes client upload time.
     DeploymentResponse:
       description: "One deployment: id, app, source ref, build status, commit SHA, and lifecycle timestamps. The optional `has_overrides` and `override_*` fields are the persisted echo of the create-time overrides object; they round-trip via `GET /v1/apps/{slug}/deployments/{id}` so a customer can audit what their last deploy pinned. Env values are NEVER echoed — only the keys (`override_env_keys`); env_secrets refs ARE echoed because the ref shape is non-secret by design."
       type: object
@@ -52575,6 +52626,12 @@ components:
           type: string
           enum: [hit, miss, invalidated, bypassed]
           description: "Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup."
+        build_cache:
+          $ref: '#/components/schemas/DeploymentBuildCache'
+          description: "Optional cache evidence on deployment detail reads and the current deployment in a summary."
+        timings:
+          $ref: '#/components/schemas/DeploymentTimings'
+          description: Available on deployment detail reads and the current deployment in a summary.
         cache_key_sha256:
           type: string
           pattern: '^[a-f0-9]{64}$'
@@ -61778,7 +61835,7 @@ components:
         repo: {type: string, maxLength: 200}
         ref: {type: string, maxLength: 200, description: GitHub branch or full lowercase commit SHA; use the commit SHA for tags.}
         environment: {type: string, description: Registered target environment; omitted selects default.}
-        check_configuration: {type: boolean, description: Check declared production secrets and managed PostgreSQL bindings from the full commit SHA in ref.}
+        check_configuration: {type: boolean, description: "Check declared production secrets, inline build secrets and managed PostgreSQL bindings for the full commit SHA in ref."}
     SourceReviewResponse:
       description: Resolved repository identity and immutable commit bound to a release review.
       type: object
@@ -83718,8 +83775,13 @@ components:
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}
+    BuildSecretCheckUnavailable:
+      description: A source build could not read secret metadata (build_secret_check_unavailable). Retry when the store recovers.
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
     ApplicationStandardsPending:
-      description: "code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes."
+      description: "code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes. A source build with missing or restricted secrets returns build_secret_unavailable."
       content:
         application/problem+json:
           schema: {$ref: '#/components/schemas/Problem'}

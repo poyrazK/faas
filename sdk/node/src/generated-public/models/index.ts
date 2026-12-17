@@ -449,6 +449,7 @@ export type { DeploymentAliasListResponse } from './DeploymentAliasListResponse.
 export type { DeploymentAliasResponse } from './DeploymentAliasResponse.js';
 export type { DeploymentAttemptID } from './DeploymentAttemptID.js';
 export type { DeploymentAuditResponse } from './DeploymentAuditResponse.js';
+export type { DeploymentBuildCache } from './DeploymentBuildCache.js';
 export type { DeploymentBuildDependencyGate } from './DeploymentBuildDependencyGate.js';
 export type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 export type { DeploymentCachePreflightRoute } from './DeploymentCachePreflightRoute.js';
@@ -490,6 +491,7 @@ export type { DeploymentStageHistoryEntry } from './DeploymentStageHistoryEntry.
 export type { DeploymentStageState } from './DeploymentStageState.js';
 export type { DeploymentSubmissionReceipt } from './DeploymentSubmissionReceipt.js';
 export type { DeploymentSummaryResponse } from './DeploymentSummaryResponse.js';
+export type { DeploymentTimings } from './DeploymentTimings.js';
 export type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 export type { DevPatchPreview } from './DevPatchPreview.js';
 export type { DiffAppConfigPatch } from './DiffAppConfigPatch.js';

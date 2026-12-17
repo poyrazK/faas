@@ -1348,7 +1348,7 @@ export class DeploymentsService {
         401: `code: unauthorized`,
         402: `code: billing_past_due — account is suspended; pay invoice to resume.`,
         403: `code: image_egress_denied — registry is in RFC1918 / IMDS / link-local, or blocked egress range; or email_verification_required when the account email is unverified.`,
-        409: `code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes.`,
+        409: `code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes. A source build with missing or restricted secrets returns build_secret_unavailable.`,
         413: `code: source_too_large`,
         422: `code: deploy_failed | image_not_found | image_manifest_invalid | build_oom | build_timeout | stateless_only_violation`,
         429: `429 application/problem+json response. Authentication throttling uses
@@ -1358,6 +1358,7 @@ export class DeploymentsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `A source build could not read secret metadata (build_secret_check_unavailable). Retry when the store recovers.`,
       },
     });
   }
@@ -1770,7 +1771,8 @@ export class DeploymentsService {
         (code: github_install_not_found).
         `,
         409: `code: source_ref_stale. source_branch no longer points at the
-        requested immutable commit SHA. A service awaiting inherited
+        requested immutable commit SHA. Missing or restricted build secrets
+        return build_secret_unavailable. A service awaiting inherited
         controls instead returns code: application_standards_pending.
         `,
         413: `code: source_too_large`,
@@ -1781,7 +1783,8 @@ export class DeploymentsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
-        503: `The GitHub integration unreachable or source-ref tarball fetch failed
+        503: `Unavailable build secret metadata returns build_secret_check_unavailable.
+        The GitHub integration was unreachable or source-ref tarball fetch failed
         (code: source_ref_unavailable). Retry in ~30s. A PR preview whose
         managed PostgreSQL database is still provisioning answers
         code: preview_database_provisioning; retry after Retry-After.
@@ -1900,7 +1903,7 @@ export class DeploymentsService {
         on the CLI path is the symptom of a misconfigured
         --name pointing at a row the caller doesn't own.
         `,
-        409: `code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes.`,
+        409: `code: application_standards_pending. Inherited application controls must be persisted before this service accepts a deployment. Retry after enrollment completes. A source build with missing or restricted secrets returns build_secret_unavailable.`,
         413: `code: source_too_large`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
@@ -1909,6 +1912,7 @@ export class DeploymentsService {
         \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
+        503: `A source build could not read secret metadata (build_secret_check_unavailable). Retry when the store recovers.`,
       },
     });
   }

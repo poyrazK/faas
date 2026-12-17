@@ -147686,7 +147686,7 @@ components:
         repo: { type: string, maxLength: 200 }
         ref: { type: string, maxLength: 200, description: GitHub branch or full lowercase commit SHA; use the commit SHA for tags. }
         environment: { type: string, description: Registered target environment; omitted selects default. }
-        check_configuration: { type: boolean, description: Check declared production secrets, inline build secrets and managed PostgreSQL bindings for the full commit SHA in ref. }
+        check_configuration: { type: boolean, description: "Check declared production secrets, inline build secrets and managed PostgreSQL bindings for the full commit SHA in ref." }
 
     SourceReviewResponse:
       description: Resolved repository identity and immutable commit bound to a release review.

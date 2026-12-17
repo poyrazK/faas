@@ -851,6 +851,9 @@ from .deployment_alias_list_response import DeploymentAliasListResponse
 from .deployment_alias_response import DeploymentAliasResponse
 from .deployment_audit_response import DeploymentAuditResponse
 from .deployment_audit_response_kind import DeploymentAuditResponseKind
+from .deployment_build_cache import DeploymentBuildCache
+from .deployment_build_cache_reason import DeploymentBuildCacheReason
+from .deployment_build_cache_status import DeploymentBuildCacheStatus
 from .deployment_build_dependency_gate import DeploymentBuildDependencyGate
 from .deployment_build_dependency_gate_status import DeploymentBuildDependencyGateStatus
 from .deployment_cache_preflight import DeploymentCachePreflight
@@ -947,6 +950,7 @@ from .deployment_stage_state_staged_preview_route_checks_additional_property imp
 )
 from .deployment_submission_receipt import DeploymentSubmissionReceipt
 from .deployment_summary_response import DeploymentSummaryResponse
+from .deployment_timings import DeploymentTimings
 from .deployment_worker_drain_status import DeploymentWorkerDrainStatus
 from .dev_patch_preview import DevPatchPreview
 from .dev_patch_preview_reason import DevPatchPreviewReason
@@ -5228,6 +5232,9 @@ __all__ = (
     "DeploymentAliasResponse",
     "DeploymentAuditResponse",
     "DeploymentAuditResponseKind",
+    "DeploymentBuildCache",
+    "DeploymentBuildCacheReason",
+    "DeploymentBuildCacheStatus",
     "DeploymentBuildDependencyGate",
     "DeploymentBuildDependencyGateStatus",
     "DeploymentCachePreflight",
@@ -5320,6 +5327,7 @@ __all__ = (
     "DeploymentStageStateStagedPreviewRouteChecksAdditionalProperty",
     "DeploymentSubmissionReceipt",
     "DeploymentSummaryResponse",
+    "DeploymentTimings",
     "DeploymentWorkerDrainStatus",
     "DeployTokenResponse",
     "DeployTokenResponseScopesItem",
