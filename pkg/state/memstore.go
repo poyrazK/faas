@@ -9302,7 +9302,7 @@ func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployme
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
 	created, _, err := m.createDeployment(ctx, d, nil, nil)
-	return created, err
+	return created, deliveryWriteFailure(ctx, err, false)
 }
 
 func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment, activity OrgActivity) (Deployment, int64, error) {
@@ -9312,7 +9312,8 @@ func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deploymen
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
-	return m.createDeployment(ctx, d, &activity, nil)
+	created, outboxID, err := m.createDeployment(ctx, d, &activity, nil)
+	return created, outboxID, deliveryWriteFailure(ctx, err, false)
 }
 
 func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {

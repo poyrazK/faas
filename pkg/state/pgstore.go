@@ -8275,7 +8275,7 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		}
 		return err
 	})
-	return created, outboxID, err
+	return created, outboxID, deliveryWriteFailure(ctx, err, false)
 }
 
 func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
@@ -8856,7 +8856,7 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
+		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", deliveryWriteFailure(ctx, err, true))
 	}
 	if schedule.result != nil {
 		*schedule.result = schedules

@@ -44,6 +44,15 @@ func TestDeliveryRateCommitsOnce(t *testing.T) {
 	t.Run("pgstore", func(t *testing.T) {
 		s, ctx := pgStore(t)
 		_, app := seedPgAccountAndApp(t, s, ctx)
+		// A cancelled request fails before the first read. The store knows
+		// no COMMIT was attempted even though cancellation alone is ambiguous.
+		id := uuid.NewString()
+		cancelled, cancel := context.WithCancel(state.ContextWithDeliveryRate(ctx, id, app.AccountID, 1, time.Now()))
+		cancel()
+		_, err := s.CreateDeployment(cancelled, state.Deployment{ID: id, AppID: app.ID, Kind: state.DeploymentKindGitHub, Status: state.DeployPending})
+		if !errors.Is(err, context.Canceled) || !state.DeploymentCreateRejected(err) {
+			t.Fatalf("failure before the first read should undo delivery settings: %v", err)
+		}
 		testDeliveryRate(t, ctx, s, app)
 	})
 }

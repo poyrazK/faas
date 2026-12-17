@@ -694,8 +694,6 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			}
 			rate, err = reader.ReadAccountDeployRate(ctx, owner, limit, now)
 			rate.Allowed = rate.Remaining > 0
-			id, _ := apidsource.GitHubDeliveryIDs(submission.DeliveryID, submission.AppID)
-			ctx = state.ContextWithDeliveryRate(ctx, id, owner, limit, now)
 		}
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
@@ -739,6 +737,10 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			if len(imported) > 0 {
 				g.log.Info("githubd bridge: imported sibling service addresses", notifyAppField, app.ID, "keys", imported)
 			}
+		}
+		if submission.DeliveryID != "" {
+			id, _ := apidsource.GitHubDeliveryIDs(submission.DeliveryID, submission.AppID)
+			ctx = state.ContextWithDeliveryRate(ctx, id, owner, limit, now)
 		}
 		admitted = true
 		return ctx, nil

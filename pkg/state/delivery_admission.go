@@ -58,10 +58,36 @@ func checkDeliveryRate(snapshot AccountDeployRateSnapshot, err error) error {
 	return nil
 }
 
+// Record the write boundary where it is known. In particular, a connection
+// error while reading deployment inputs cannot mean a lost COMMIT response.
+// Keep the underlying cause visible for retry, conflict and API mappings.
+type deliveryWriteError struct {
+	cause           error
+	commitAttempted bool
+}
+
+func (e *deliveryWriteError) Error() string { return e.cause.Error() }
+func (e *deliveryWriteError) Unwrap() error { return e.cause }
+
+func deliveryWriteFailure(ctx context.Context, err error, commitAttempted bool) error {
+	if err == nil || ctx.Value(deliveryRateKey{}) == nil {
+		return err
+	}
+	var failure *deliveryWriteError
+	if errors.As(err, &failure) {
+		return err
+	}
+	return &deliveryWriteError{cause: err, commitAttempted: commitAttempted}
+}
+
 // DeploymentCreateRejected distinguishes a definitive refusal or transaction
 // abort from a lost commit acknowledgement. Unknown transport errors must
 // preserve the source and settings until delivery recovery can check the row.
 func DeploymentCreateRejected(err error) bool {
+	var failure *deliveryWriteError
+	if errors.As(err, &failure) && !failure.commitAttempted {
+		return true
+	}
 	var rate *DeliveryRateLimitError
 	var analysis *TrafficPolicyAnalysisError
 	var pgErr *pgconn.PgError
