@@ -10487,7 +10487,7 @@ paths:
       operationId: listConsumerTeamMembers
       summary: List your team's members and seats, with your consumer key.
       description: |
-        For an app's customers (ADR-20261209184216). A key issued before
+        For an app's customers. A key issued before
         teams belongs to the owner. Owner and admins also get page_url, a
         one-hour signed link to the hosted team page.
       security:
@@ -124642,7 +124642,7 @@ components:
           type: integer
           minimum: 1
           maximum: 100
-          description: "Seats per consumer team on this plan (ADR-20261209184216). Omit to keep them; above 1 needs the api_consumer_teams release."
+          description: "Seats per consumer team on this plan. Omit to keep them; above 1 needs the api_consumer_teams release."
 
     APIConsumerPlanResponse:
       description: "Named consumer plan with enforcement limits."
@@ -159407,7 +159407,6 @@ components:
         p50_ms: { type: integer }
         p95_ms: { type: integer }
         latency_max_ms: { type: integer }
-        maintenance_hours: { type: integer, description: "Hours overlapping a readiness maintenance window; their calls are left out of availability." }
     MCPToolInsightsResponse:
       description: "Per-tool MCP usage and estimated compute for one app over the trailing window."
       type: object
@@ -166403,7 +166402,7 @@ components:
           description: The credential value; sealed at rest and never returned.
     ConsumerTeamMember:
       type: object
-      description: One member of a consumer team (ADR-20261209184216).
+      description: One member of a consumer team.
       required: [id, role, status, monthly_unit_cap, created_at]
       properties:
         id: { type: string }
