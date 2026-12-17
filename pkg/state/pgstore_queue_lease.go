@@ -186,12 +186,10 @@ func leaseQueueCandidateTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, app,
 		_, err := q.QueueLeaseExhaustInvocation(ctx, tx, sqlc.QueueLeaseExhaustInvocationParams{ID: id, AppID: app, Attempt: row.Attempts})
 		return QueueLease{}, false, err
 	}
-	if hosted {
-		if _, err := agentQueuePayload(inv.Payload); err != nil {
-			// Too large for a hosted agent: leave it, attempt unspent,
-			// for a native consumer and try the next candidate.
-			return QueueLease{}, false, nil
-		}
+	if hosted && !agentQueuePayloadFits(inv.Payload) {
+		// Too large for a hosted agent: leave it, attempt unspent, for a
+		// native consumer and try the next candidate.
+		return QueueLease{}, false, nil
 	}
 	if !fits(inv) {
 		return QueueLease{}, false, errQueueLeaseFull

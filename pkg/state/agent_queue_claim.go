@@ -29,6 +29,12 @@ func agentQueuePayload(payload json.RawMessage) (json.RawMessage, error) {
 	return body, nil
 }
 
+// agentQueuePayloadFits reports whether a hosted agent can take payload.
+func agentQueuePayloadFits(payload json.RawMessage) bool {
+	_, err := agentQueuePayload(payload)
+	return err == nil
+}
+
 func claimAgentMessage(ctx context.Context, tx pgx.Tx, c sqlc.AgentQueueCall, in AgentQueueRequest, now time.Time) (AgentQueueResult, []byte, error) {
 	out := AgentQueueResult{Queue: c.QueueName, Status: "empty"}
 	if c.WaitUntil.Valid && !now.Before(c.WaitUntil.Time) {
