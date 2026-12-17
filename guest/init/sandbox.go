@@ -263,7 +263,7 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 	case sandboxproto.OpSync:
 		syscall.Sync()
 		return sandboxproto.SyncResult{Synced: true}, nil
-	case sandboxproto.OpCodeRun:
+	case sandboxproto.OpCodeRun, sandboxproto.OpCodeRunStream:
 		return s.codeRun(ctx, req, call)
 	case sandboxproto.OpCodeContext:
 		return s.codeContext(ctx, req)

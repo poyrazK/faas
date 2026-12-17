@@ -58,6 +58,10 @@ const (
 	// AppHealthWorkers assesses worker pools in app health
 	// (ADR-20261102091500) for the accounts it releases.
 	AppHealthWorkers = "app_health_workers"
+	// IssueRuntimeFailures opens Issues from runtime failures (OOM kills,
+	// failed boots, liveness failures, restart-loop parks;
+	// ADR-20261215205834) for the accounts it releases.
+	IssueRuntimeFailures = "issue_runtime_failures"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -112,6 +116,11 @@ const (
 	// funnels and retention (ADR-20261117084505). Off, events still feed
 	// experiments and no raw event is stored.
 	ProductAnalytics = "product_analytics"
+
+	// FlagExperimentAICost releases the ai_cost experiment metric kind and
+	// the AI cost guardrail (ADR-20261215190241 §6). Off, apid refuses both;
+	// experiments that already use them keep running.
+	FlagExperimentAICost = "flag_experiment_ai_cost"
 
 	// EdgeFlags releases gateway-evaluated variant routing of customer flags
 	// (ADR-20261124212701): apid accepts edge routes, the gateway applies
@@ -463,6 +472,16 @@ var catalog = []Spec{
 		RetireBy:    "2027-03-31",
 	},
 	{
+		Key:         IssueRuntimeFailures,
+		Label:       "Runtime failure issues",
+		Description: "Open Gregale Issues from an app's runtime failures: OOM kills, failed boots, liveness failures and restart-loop parks, leaving out failures the node rule blames on the platform. Needs the issues and issue-ingest capabilities too. Off, runtime failures open no issues, as before.",
+		ADR:         "ADR-20261215205834",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "issues",
+	},
+	{
 		Key:         PostgresSchemaRuns,
 		Label:       "Postgres schema runs",
 		Description: "Run a SQL script against a managed database with an app's migration credential, on demand, as a schema app task (gregale postgres migrate). Off, apid refuses the SQL built-in as an invalid app task request, as before.",
@@ -580,6 +599,16 @@ var catalog = []Spec{
 		Attributes:   []Attribute{AttributePlan, AttributeOrg},
 		HealthRoutes: []string{"GET /v1/projects/{slug}/environments/{environment}/insights/events"},
 		RetireBy:     "2027-06-30",
+	},
+	{
+		Key:   FlagExperimentAICost,
+		Label: "Experiment AI cost",
+		Description: "Release the ai_cost experiment metric (mean AI gateway cost per exposed customer, lower is better) and the opt-in AI cost guardrail. " +
+			"Off, creating an experiment with either is refused; running ones keep their metric and guardrail.",
+		ADR:        "ADR-20261215190241",
+		Consumers:  []string{"apid"},
+		Attributes: []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:   "2027-06-30",
 	},
 	{
 		Key:   EdgeFlags,

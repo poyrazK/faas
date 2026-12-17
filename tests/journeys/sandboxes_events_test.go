@@ -58,6 +58,9 @@ func TestSandboxEvents(t *testing.T) {
 	if !s.step("create_session", j.create) {
 		return
 	}
+	if j.id == "" {
+		t.Skip("sandbox sessions are not offered here")
+	}
 	if !s.step("session_ready", func(t *testing.T) { j.token = j.waitReady(t, j.id) }) {
 		return
 	}

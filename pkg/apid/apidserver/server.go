@@ -1978,6 +1978,7 @@ func newServerWithDeps(
 	s.productControl.BillingDetails = s.statementInvoices.PaddleBillingDetails
 	s.productControl.PutBillingDetails = s.statementInvoices.PutPaddleBillingDetails
 	s.productControl.PlanPricingEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlPlanPricing, false) }
+	s.productControl.UsagePricingEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlUsagePricing, false) }
 	s.productControl.SignupEnabled = func() bool { return s.runtimeBool(runtimeConfigProductControlSignup, false) }
 	s.productControl.SignupCustomer = s.statementInvoices.SignupCustomer
 	s.productControl.PaymentMethod = s.statementInvoices.StripePaymentMethod
@@ -4176,6 +4177,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandboxes/{id}/recording/player", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).RecordingPlayer)))))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/recording", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteRecording)))))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).OpenLive)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CreateRun)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListRuns)))))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/runs/{run_id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetRun)))))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/runs/{run_id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).CancelRun)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListActions)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionResult)))))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/actions/{seq}/screenshot", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ActionScreenshot)))))

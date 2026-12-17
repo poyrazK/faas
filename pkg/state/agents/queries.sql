@@ -1999,7 +1999,9 @@ UPDATE sandbox_actions SET delivered_at = now() WHERE id = sqlc.arg(id)::text::u
 -- against max_actions alone; any other action counts the others, against
 -- the session's own max_actions too (ADR-20261206083500 amendment 1). A
 -- pdf action also needs fewer than max_pdfs before it (ADR-20261208072512
--- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). The count is checked in the same statement that takes the seq: two actions
+-- §3), an extract fewer than max_extracts (ADR-20261210083758 §5). A
+-- desktop_help_status, which a waiting desktop run polls, counts against
+-- nothing (ADR-20261215080439 §5). The count is checked in the same statement that takes the seq: two actions
 -- racing for the last one read the same max(seq), so one of them fails on
 -- (session_id, seq) and retries against the new count. A session that
 -- ended or is full inserts nothing (no row, like a repeat).
@@ -2009,13 +2011,14 @@ SELECT sb.id, sb.account_id, n.next_seq,
  FROM sandbox_sessions sb
  CROSS JOIN LATERAL (SELECT coalesce(max(a.seq), 0) + 1 AS next_seq,
    count(*) FILTER (WHERE a.kind = ANY(sqlc.arg(capture_kinds)::text[])) AS capture_reads,
-   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[])) AS actions,
+   count(*) FILTER (WHERE a.kind <> ALL(sqlc.arg(capture_kinds)::text[]) AND a.kind <> 'desktop_help_status') AS actions,
    count(*) FILTER (WHERE a.kind = 'pdf') AS pdfs,
    count(*) FILTER (WHERE a.kind = 'extract') AS extracts
    FROM sandbox_actions a WHERE a.session_id = sb.id) n
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
  AND sb.state NOT IN ('closed', 'expired', 'failed')
- AND CASE WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
+ AND CASE WHEN sqlc.arg(kind)::text = 'desktop_help_status' THEN true
+   WHEN sqlc.arg(kind)::text = ANY(sqlc.arg(capture_kinds)::text[])
    THEN n.capture_reads < sqlc.arg(max_actions)::integer
    ELSE n.actions < least(sqlc.arg(max_actions)::integer, coalesce(sb.max_actions, sqlc.arg(max_actions)::integer)) END
  AND (sqlc.arg(kind)::text <> 'pdf' OR n.pdfs < sqlc.arg(max_pdfs)::integer)
@@ -3387,3 +3390,242 @@ INSERT INTO sandbox_storage_billing_periods (account_id, period_start, period_en
 VALUES (sqlc.arg(account_id)::text::uuid, sqlc.arg(period_start)::timestamptz, sqlc.arg(period_end)::timestamptz, sqlc.arg(stored_byte_hours),
     sqlc.arg(included_byte_hours), sqlc.arg(millicents_per_gib_month), sqlc.arg(storage_millicents))
 ON CONFLICT (account_id, period_start) DO NOTHING;
+
+-- Hosted computer-use runs on a desktop (ADR-20261215080439).
+
+-- name: InsertSandboxDesktopRun :one
+-- apid records a run on a live desktop session of the account, once per
+-- Idempotency-Key, while the session has had fewer than max_runs. A second
+-- active run fails on sandbox_desktop_runs_active_idx. A session that ended,
+-- is not a desktop, or is full inserts nothing.
+INSERT INTO sandbox_desktop_runs (session_id, account_id, idempotency_key, goal, integration_id, model, schema,
+  max_steps, typed_credentials)
+SELECT sb.id, sb.account_id, sqlc.arg(idempotency_key)::text, sqlc.arg(goal)::text,
+  sqlc.arg(integration_id)::text::uuid, sqlc.arg(model)::text, sqlc.narg(schema)::jsonb,
+  sqlc.arg(max_steps)::integer, sqlc.arg(typed_credentials)::jsonb
+ FROM sandbox_sessions sb
+ WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid
+ AND sb.state NOT IN ('closed', 'expired', 'failed')
+ AND (SELECT count(*) FROM sandbox_desktop_runs r WHERE r.session_id = sb.id) < sqlc.arg(max_runs)::integer
+ON CONFLICT (session_id, idempotency_key) DO NOTHING
+RETURNING id::text AS id, created_at;
+
+-- name: SandboxDesktopRunIDByKey :one
+SELECT id::text AS id FROM sandbox_desktop_runs
+ WHERE session_id = sqlc.arg(session_id)::text::uuid AND idempotency_key = sqlc.arg(idempotency_key)::text;
+
+-- name: ActiveSandboxDesktopRun :one
+-- The session's active run, if any (§1, §6).
+SELECT id::text AS id FROM sandbox_desktop_runs
+ WHERE session_id = sqlc.arg(session_id)::text::uuid
+ AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person');
+
+-- name: SandboxDesktopRunCount :one
+SELECT count(*)::integer FROM sandbox_desktop_runs WHERE session_id = sqlc.arg(session_id)::text::uuid;
+
+-- name: SandboxDesktopRun :one
+-- One run of the account's session.
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+ FROM sandbox_desktop_runs
+ WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
+ AND account_id = sqlc.arg(account_id)::text::uuid;
+
+-- name: ListSandboxDesktopRuns :many
+-- The account's session's runs, newest first.
+SELECT id::text AS id, session_id::text AS session_id, account_id::text AS account_id, goal,
+  integration_id::text AS integration_id, model, schema, max_steps, steps, typed_credentials, state,
+  coalesce(help_reason, '')::text AS help_reason, help_asked_at, answer, data,
+  coalesce(error_code, '')::text AS error_code, coalesce(error_detail, '')::text AS error_detail,
+  calls, input_tokens, output_tokens, cache_read_tokens, created_at, updated_at, finished_at
+ FROM sandbox_desktop_runs
+ WHERE session_id = sqlc.arg(session_id)::text::uuid AND account_id = sqlc.arg(account_id)::text::uuid
+ ORDER BY created_at DESC, id DESC
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: SandboxDesktopRunSteps :many
+-- A run's steps in order: the model's content and its tool results.
+SELECT n, content, results, note, coalesce(ai_request_id, '')::text AS ai_request_id, acted_at
+ FROM sandbox_desktop_run_steps WHERE run_id = sqlc.arg(run_id)::text::uuid ORDER BY n;
+
+-- name: CancelSandboxDesktopRun :one
+-- apid ends an active run of the account's session (§2).
+UPDATE sandbox_desktop_runs SET state = 'cancelled', finished_at = now(), updated_at = now(), claimed_at = NULL
+ WHERE id = sqlc.arg(id)::text::uuid AND session_id = sqlc.arg(session_id)::text::uuid
+ AND account_id = sqlc.arg(account_id)::text::uuid
+ AND state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+RETURNING id::text AS id;
+
+-- name: NotifySandboxDesktopRunChanged :exec
+SELECT pg_notify('sandbox_desktop_run_changed', sqlc.arg(session_id)::text);
+
+-- name: ClaimSandboxDesktopRun :one
+-- outboundd's worker claims the run that has waited longest for the model:
+-- a queued or thinking run nobody holds, or whose holder went quiet for
+-- stale_sec (§3).
+UPDATE sandbox_desktop_runs r SET state = 'thinking', claimed_at = now(), updated_at = now()
+ WHERE r.id = (SELECT p.id FROM sandbox_desktop_runs p
+   WHERE p.state IN ('queued', 'thinking')
+   AND (p.claimed_at IS NULL OR p.claimed_at < now() - make_interval(secs => sqlc.arg(stale_sec)::integer))
+   ORDER BY p.updated_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.goal,
+  r.integration_id::text AS integration_id, r.model, r.schema, r.max_steps, r.steps, r.typed_credentials,
+  r.claimed_at, r.calls, r.input_tokens, r.output_tokens, r.cache_read_tokens;
+
+-- name: InsertSandboxDesktopRunStep :execrows
+-- outboundd stores a claimed run's model turn as its next step (§3).
+INSERT INTO sandbox_desktop_run_steps (run_id, n, content, note, ai_request_id, input_tokens, output_tokens)
+SELECT r.id, r.steps + 1, sqlc.arg(content)::jsonb, sqlc.arg(note)::text, sqlc.narg(ai_request_id)::text,
+  sqlc.arg(input_tokens)::bigint, sqlc.arg(output_tokens)::bigint
+ FROM sandbox_desktop_runs r
+ WHERE r.id = sqlc.arg(run_id)::text::uuid AND r.state = 'thinking' AND r.claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND r.steps = sqlc.arg(steps)::integer AND r.steps < r.max_steps;
+
+-- name: ActSandboxDesktopRun :execrows
+-- ...and hands it to agentd, with the turn's usage.
+UPDATE sandbox_desktop_runs SET state = 'acting', steps = steps + 1, claimed_at = NULL, updated_at = now(),
+  calls = calls + sqlc.arg(calls)::integer, input_tokens = input_tokens + sqlc.arg(input_tokens)::bigint,
+  output_tokens = output_tokens + sqlc.arg(output_tokens)::bigint,
+  cache_read_tokens = cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
+ AND steps = sqlc.arg(steps)::integer;
+
+-- name: FinishClaimedSandboxDesktopRun :one
+-- outboundd ends a claimed run: its answer, or why it failed, and the last
+-- call's usage (§3).
+UPDATE sandbox_desktop_runs SET state = sqlc.arg(state)::text, finished_at = now(), updated_at = now(), claimed_at = NULL,
+  answer = sqlc.narg(answer)::text, data = sqlc.narg(data)::jsonb, error_code = sqlc.narg(error_code)::text,
+  error_detail = sqlc.narg(error_detail)::text,
+  calls = calls + sqlc.arg(calls)::integer, input_tokens = input_tokens + sqlc.arg(input_tokens)::bigint,
+  output_tokens = output_tokens + sqlc.arg(output_tokens)::bigint,
+  cache_read_tokens = cache_read_tokens + sqlc.arg(cache_read_tokens)::bigint
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'thinking' AND claimed_at = sqlc.arg(claimed_at)::timestamptz
+RETURNING session_id::text AS session_id;
+
+-- name: SandboxDesktopRunsToAct :many
+-- agentd's runs to work for the sessions it holds: acting ones, and ones
+-- waiting for a person, with their last step (§4, §5).
+SELECT r.id::text AS id, r.session_id::text AS session_id, r.account_id::text AS account_id, r.state, r.steps,
+  r.max_steps, coalesce(r.help_reason, '')::text AS help_reason, r.help_asked_at, s.content, s.results
+ FROM sandbox_desktop_runs r
+ JOIN sandbox_desktop_run_steps s ON s.run_id = r.id AND s.n = r.steps
+ WHERE r.session_id = ANY(sqlc.arg(session_ids)::text[]::uuid[])
+ AND r.state IN ('acting', 'waiting_for_person')
+ ORDER BY r.updated_at;
+
+-- name: SaveSandboxDesktopRunResults :execrows
+-- agentd stores a step's tool results; with done, every call has one and
+-- the run goes back to the model (§4).
+WITH step AS (
+  UPDATE sandbox_desktop_run_steps s SET results = sqlc.arg(results)::jsonb,
+    acted_at = CASE WHEN sqlc.arg(done)::boolean THEN now() ELSE NULL END
+   FROM sandbox_desktop_runs r
+   WHERE s.run_id = r.id AND s.n = r.steps AND r.id = sqlc.arg(run_id)::text::uuid AND r.steps = sqlc.arg(steps)::integer
+   AND r.state IN ('acting', 'waiting_for_person')
+  RETURNING s.run_id)
+UPDATE sandbox_desktop_runs r SET updated_at = now(),
+  state = CASE WHEN sqlc.arg(done)::boolean THEN 'thinking' ELSE r.state END,
+  help_reason = CASE WHEN sqlc.arg(done)::boolean THEN NULL ELSE r.help_reason END,
+  help_asked_at = CASE WHEN sqlc.arg(done)::boolean THEN NULL ELSE r.help_asked_at END
+ FROM step WHERE r.id = step.run_id;
+
+-- name: WaitSandboxDesktopRun :execrows
+-- agentd parks an acting run until a person hands the desktop back (§5).
+UPDATE sandbox_desktop_runs SET state = 'waiting_for_person', help_reason = sqlc.arg(reason)::text,
+  help_asked_at = now(), updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'acting' AND steps = sqlc.arg(steps)::integer;
+
+-- name: ResumeSandboxDesktopRun :execrows
+-- ...and takes it back once they have (§5.3).
+UPDATE sandbox_desktop_runs SET state = 'acting', updated_at = now()
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state = 'waiting_for_person' AND steps = sqlc.arg(steps)::integer;
+
+-- name: FailActingSandboxDesktopRun :one
+-- agentd ends a run it works: help expired, or a step it cannot run (§5.4).
+UPDATE sandbox_desktop_runs SET state = 'failed', finished_at = now(), updated_at = now(),
+  error_code = sqlc.arg(error_code)::text, error_detail = sqlc.arg(error_detail)::text
+ WHERE id = sqlc.arg(run_id)::text::uuid AND state IN ('acting', 'waiting_for_person')
+RETURNING session_id::text AS session_id;
+
+-- name: FailSandboxDesktopRunsOfEndedSessions :many
+-- Active runs whose session ended fail (§2).
+UPDATE sandbox_desktop_runs r SET state = 'failed', finished_at = now(), updated_at = now(), claimed_at = NULL,
+  error_code = 'sandbox_desktop_run_session_ended', error_detail = 'the desktop session ended before the run did'
+ FROM sandbox_sessions sb
+ WHERE sb.id = r.session_id AND sb.state IN ('closed', 'expired', 'failed')
+ AND r.state IN ('queued', 'thinking', 'acting', 'waiting_for_person')
+RETURNING r.id::text AS id, r.session_id::text AS session_id;
+
+-- name: ClearSandboxDesktopRunImages :exec
+-- An ended run's screenshots leave its steps; the actions keep theirs (§7).
+UPDATE sandbox_desktop_run_steps s
+ SET results = (SELECT jsonb_agg(e - 'image' ORDER BY t.ord) FROM jsonb_array_elements(s.results) WITH ORDINALITY AS t(e, ord))
+ FROM sandbox_desktop_runs r
+ WHERE s.run_id = r.id AND r.state IN ('succeeded', 'failed', 'cancelled')
+ AND s.results IS NOT NULL AND jsonb_path_exists(s.results, '$[*].image')
+ AND r.id = ANY(sqlc.arg(run_ids)::text[]::uuid[]);
+
+-- name: EndedSandboxDesktopRunsWithImages :many
+-- Ended runs whose steps still hold screenshots.
+SELECT DISTINCT r.id::text AS id FROM sandbox_desktop_runs r
+ JOIN sandbox_desktop_run_steps s ON s.run_id = r.id
+ WHERE r.state IN ('succeeded', 'failed', 'cancelled') AND s.results IS NOT NULL
+ AND jsonb_path_exists(s.results, '$[*].image')
+ LIMIT sqlc.arg(row_limit)::integer;
+
+-- name: TryLockSandboxRunningBilling :one
+-- ADR-20261214155209 amendment 1: one apid meters at a time, for the
+-- transaction.
+SELECT pg_try_advisory_xact_lock(hashtext('sandbox_session_billing'))::boolean AS locked;
+
+-- name: MeterSandboxRunningUse :one
+-- ADR-20261214155209 amendment 1: meters each session's billable use not yet
+-- metered, in whole MB-seconds (the remainder waits for the next pass), under
+-- the billing mode in effect: off advances the cursor only, shadow adds it to
+-- the account's shadow month, live writes it into the usage_minutes row of
+-- meter_kind 'sandbox' for the minute of the frame that reported it, scaled
+-- by the conversion factor: use is dated when it was measured, not when the
+-- sweep ran, so it counts in its own month. Use measured under one mode is
+-- never metered again under another. Sessions with no frame in the last
+-- week were metered before (the migration seeded older ones' cursors).
+WITH due AS (
+  SELECT u.sandbox_id, u.account_id, date_trunc('minute', u.updated_at) AS minute,
+         ((u.billable_mb_ms - coalesce(b.metered_mb_ms, 0)) / 1000) * 1000 AS delta_mb_ms
+    FROM sandbox_session_usage u
+    LEFT JOIN sandbox_session_billing b ON b.sandbox_id = u.sandbox_id
+   WHERE u.updated_at > now() - interval '7 days'
+     AND u.billable_mb_ms - coalesce(b.metered_mb_ms, 0) >= 1000
+   ORDER BY u.updated_at
+   LIMIT sqlc.arg(batch)::integer
+), cursor AS (
+  INSERT INTO sandbox_session_billing AS c (sandbox_id, account_id, metered_mb_ms, shadow_mb_ms, billed_mb_ms, updated_at)
+  SELECT sandbox_id, account_id, delta_mb_ms,
+         CASE WHEN sqlc.arg(mode)::text = 'shadow' THEN delta_mb_ms ELSE 0 END,
+         CASE WHEN sqlc.arg(mode)::text = 'live' THEN delta_mb_ms ELSE 0 END,
+         now()
+    FROM due
+  ON CONFLICT (sandbox_id) DO UPDATE SET metered_mb_ms = c.metered_mb_ms + EXCLUDED.metered_mb_ms,
+         shadow_mb_ms = c.shadow_mb_ms + EXCLUDED.shadow_mb_ms,
+         billed_mb_ms = c.billed_mb_ms + EXCLUDED.billed_mb_ms, updated_at = now()
+  RETURNING sandbox_id
+), shadow AS (
+  INSERT INTO sandbox_running_shadow_usage AS s (account_id, month, mb_seconds, updated_at)
+  SELECT account_id, date_trunc('month', minute AT TIME ZONE 'UTC')::date,
+         sum(delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint)::bigint, now()
+    FROM due WHERE sqlc.arg(mode)::text = 'shadow'
+   GROUP BY 1, 2
+  ON CONFLICT (account_id, month) DO UPDATE SET mb_seconds = s.mb_seconds + EXCLUDED.mb_seconds, updated_at = now()
+  RETURNING account_id
+), billed AS (
+  INSERT INTO usage_minutes AS m (account_id, instance_id, minute, mb_seconds, meter_kind, sandbox_id)
+  SELECT account_id, sandbox_id, minute,
+         delta_mb_ms / 1000 * sqlc.arg(conversion)::bigint, 'sandbox', sandbox_id
+    FROM due WHERE sqlc.arg(mode)::text = 'live'
+  ON CONFLICT (instance_id, minute) DO UPDATE SET mb_seconds = m.mb_seconds + EXCLUDED.mb_seconds
+  RETURNING instance_id
+)
+SELECT (SELECT count(*) FROM cursor)::bigint AS sessions,
+       coalesce((SELECT sum(delta_mb_ms) FROM due), 0)::bigint AS metered_mb_ms;

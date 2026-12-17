@@ -1500,6 +1500,10 @@ from .issue_release_comparison import IssueReleaseComparison
 from .issue_release_health import IssueReleaseHealth
 from .issue_release_health_request_coverage import IssueReleaseHealthRequestCoverage
 from .issue_route_count import IssueRouteCount
+from .issue_runtime_log_line import IssueRuntimeLogLine
+from .issue_runtime_log_line_stream import IssueRuntimeLogLineStream
+from .issue_runtime_logs import IssueRuntimeLogs
+from .issue_runtime_logs_status import IssueRuntimeLogsStatus
 from .issue_saved_view import IssueSavedView
 from .issue_saved_view_filters import IssueSavedViewFilters
 from .issue_saved_view_filters_sort import IssueSavedViewFiltersSort
@@ -5855,6 +5859,10 @@ __all__ = (
     "IssueReleaseHealth",
     "IssueReleaseHealthRequestCoverage",
     "IssueRouteCount",
+    "IssueRuntimeLogLine",
+    "IssueRuntimeLogLineStream",
+    "IssueRuntimeLogs",
+    "IssueRuntimeLogsStatus",
     "IssueSavedView",
     "IssueSavedViewFilters",
     "IssueSavedViewFiltersSort",

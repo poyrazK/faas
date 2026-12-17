@@ -91,8 +91,10 @@ FROM (
     SELECT
         account_id,
         -- Code runs (meter_kind 'execution', ADR-171 am. 1) have neither; their
-        -- day total is kept under the account, like their month total.
-        COALESCE(app_id, job_id, account_id) AS app_id,
+        -- day total is kept under the account, like their month total. A
+        -- sandbox session's (ADR-20261214155209 am. 1) is kept under the
+        -- session, so it never shares a key with the account's code runs.
+        COALESCE(app_id, job_id, sandbox_id, account_id) AS app_id,
         meter_kind,
         CASE WHEN meter_kind = 'job' THEN job_id ELSE NULL END AS job_id,
         date_trunc('day', minute AT TIME ZONE 'UTC')::date AS day,

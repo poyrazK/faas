@@ -1,0 +1,136 @@
+package agents_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	agents "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// adr: 20261215080439 §1–§5 — a run goes queued → thinking (outboundd's
+// claim) → acting (a stored turn) → waiting_for_person and back → thinking
+// (agentd's results) → succeeded; a session takes one active run at a time,
+// once per Idempotency-Key.
+func TestSandboxDesktopRunLifecycle(t *testing.T) {
+	_, s := agentdFixture(t)
+	ctx := context.Background()
+	sb := admitSandbox(t, s, agents.SandboxAdmission{Preset: api.SandboxPresetDesktop, RAMMB: 2048, NetworkMode: "web",
+		DesktopResolution: "1280x800"})
+	req := api.SandboxDesktopRunRequest{Goal: "export the leads", IntegrationID: "4f6c2a51-0b8e-4c55-9d7a-2f3e1c0b9a11",
+		Model: "claude-sonnet-5-5", MaxSteps: 5}
+	typed := []agents.SandboxDesktopRunTypedCredential{{Name: "crm", Hosts: []string{"crm.example.com"}}}
+	id, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20)
+	if err != nil || existing || id == "" {
+		t.Fatalf("create = %q, %v, %v", id, existing, err)
+	}
+	if again, existing, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k1", req, typed, 20); err != nil || !existing || again != id {
+		t.Fatalf("a retried create = %q, %v, %v", again, existing, err)
+	}
+	var active *agents.SandboxDesktopRunActiveError
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k2", req, nil, 20); !errors.As(err, &active) || active.RunID != id {
+		t.Fatalf("a second active run = %v", err)
+	}
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, other, sb.ID, "k3", req, nil, 20); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("another account's session = %v", err)
+	}
+
+	c, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found || c.ID != id || c.Steps != 0 || len(c.TypedCredentials) != 1 || c.TypedCredentials[0].Name != "crm" {
+		t.Fatalf("claim = %+v, %v, %v", c, found, err)
+	}
+	if _, found, err := s.ClaimSandboxDesktopRun(ctx, time.Minute); err != nil || found {
+		t.Fatalf("a held run was claimed twice: %v, %v", found, err)
+	}
+	content := json.RawMessage(`[{"type":"tool_use","id":"tu_1","name":"screenshot","toolset_name":"computer","input":{}},` +
+		`{"type":"tool_use","id":"tu_2","name":"request_help","input":{"reason":"sign_in"}}]`)
+	usage := api.SandboxDesktopRunUsage{Calls: 1, InputTokens: 100, OutputTokens: 20}
+	if ok, err := s.RecordSandboxDesktopRunTurn(ctx, c, agents.SandboxDesktopRunTurn{Content: content, Note: "looking", Usage: usage}); err != nil || !ok {
+		t.Fatalf("record turn = %v, %v", ok, err)
+	}
+	run, err := s.GetSandboxDesktopRun(ctx, account, sb.ID, id)
+	if err != nil || run.State != api.SandboxDesktopRunActing || run.Steps != 1 || run.Usage.Calls != 1 {
+		t.Fatalf("after a turn = %+v, %v", run, err)
+	}
+
+	acting, err := s.SandboxDesktopRunsToAct(ctx, []string{sb.ID})
+	if err != nil || len(acting) != 1 || acting[0].ID != id || acting[0].Steps != 1 || len(acting[0].Results) != 0 {
+		t.Fatalf("to act = %+v, %v", acting, err)
+	}
+	r := acting[0]
+	shot := agents.SandboxDesktopRunResult{ToolUseID: "tu_1", Toolset: "computer", Member: "screenshot", Seq: 3, Image: "aGVsbG8=", ShotSeq: 3}
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, r, []agents.SandboxDesktopRunResult{shot}, false); err != nil || !ok {
+		t.Fatalf("partial results = %v, %v", ok, err)
+	}
+	if ok, err := s.WaitSandboxDesktopRun(ctx, r, "sign_in"); err != nil || !ok {
+		t.Fatalf("wait = %v, %v", ok, err)
+	}
+	if run, _ = s.GetSandboxDesktopRun(ctx, account, sb.ID, id); run.State != api.SandboxDesktopRunWaitingForPerson ||
+		run.HelpReason != "sign_in" || run.HelpAskedAt == nil {
+		t.Fatalf("waiting = %+v", run)
+	}
+	if acting, _ = s.SandboxDesktopRunsToAct(ctx, []string{sb.ID}); len(acting) != 1 || len(acting[0].Results) != 1 {
+		t.Fatalf("a waiting run's saved results = %+v", acting)
+	}
+	if ok, err := s.ResumeSandboxDesktopRun(ctx, r); err != nil || !ok {
+		t.Fatalf("resume = %v, %v", ok, err)
+	}
+	help := agents.SandboxDesktopRunResult{ToolUseID: "tu_2", Member: "request_help", Text: "The person handed the desktop back."}
+	if ok, err := s.SaveSandboxDesktopRunResults(ctx, r, []agents.SandboxDesktopRunResult{shot, help}, true); err != nil || !ok {
+		t.Fatalf("results = %v, %v", ok, err)
+	}
+	if run, _ = s.GetSandboxDesktopRun(ctx, account, sb.ID, id); run.State != api.SandboxDesktopRunThinking || run.HelpReason != "" {
+		t.Fatalf("after results = %+v", run)
+	}
+
+	c, found, err = s.ClaimSandboxDesktopRun(ctx, time.Minute)
+	if err != nil || !found || c.ID != id || c.Steps != 1 {
+		t.Fatalf("second claim = %+v, %v, %v", c, found, err)
+	}
+	answer := "42 leads exported"
+	// Each report carries only the usage since the last one; the run sums them.
+	usage.Calls, usage.InputTokens = 1, 300
+	if ok, err := s.FinishClaimedSandboxDesktopRun(ctx, c, agents.SandboxDesktopRunOutcome{Answer: &answer, Usage: usage}); err != nil || !ok {
+		t.Fatalf("finish = %v, %v", ok, err)
+	}
+	run, err = s.GetSandboxDesktopRun(ctx, account, sb.ID, id)
+	if err != nil || run.State != api.SandboxDesktopRunSucceeded || run.Answer == nil || *run.Answer != answer ||
+		run.FinishedAt == nil || run.Usage.Calls != 2 || run.Usage.InputTokens != 400 {
+		t.Fatalf("finished = %+v, %v", run, err)
+	}
+	if active, err := s.ActiveSandboxDesktopRun(ctx, sb.ID); err != nil || active != "" {
+		t.Fatalf("an ended run is still active: %q, %v", active, err)
+	}
+	steps, err := s.SandboxDesktopRunSteps(ctx, id)
+	if err != nil || len(steps) != 1 || !steps[0].Acted || len(steps[0].Results) != 2 || steps[0].Note != "looking" {
+		t.Fatalf("steps = %+v, %v", steps, err)
+	}
+	// Finishing cleared the run's screenshots, so the catch-up sweep finds none.
+	if n, err := s.ClearEndedSandboxDesktopRunImages(ctx, 10); err != nil || n != 0 {
+		t.Fatalf("clear images = %d, %v", n, err)
+	}
+	if steps, _ = s.SandboxDesktopRunSteps(ctx, id); steps[0].Results[0].Image != "" || steps[0].Results[0].ShotSeq != 3 {
+		t.Fatalf("an ended run kept its screenshot bytes: %+v", steps[0].Results[0])
+	}
+
+	// A second run, cancelled while queued; a full session takes no more.
+	next, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k4", req, nil, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.CancelSandboxDesktopRun(ctx, account, sb.ID, next); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if run, _ = s.GetSandboxDesktopRun(ctx, account, sb.ID, next); run.State != api.SandboxDesktopRunCancelled {
+		t.Fatalf("cancelled = %+v", run)
+	}
+	if _, _, err := s.CreateSandboxDesktopRun(ctx, account, sb.ID, "k5", req, nil, 2); !errors.Is(err, agents.ErrSandboxDesktopRunsFull) {
+		t.Fatalf("a full session = %v", err)
+	}
+	if list, err := s.ListSandboxDesktopRuns(ctx, account, sb.ID, 20); err != nil || len(list) != 2 || list[0].ID != next {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+}

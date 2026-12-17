@@ -53,6 +53,25 @@ WITH events AS (
    AND COALESCE((v.spec->'plans'->c.plan->>'requires_payment_method')::boolean,false)))
  AND t.occurred_at>sqlc.arg(window_start)::timestamptz
  AND (sqlc.arg(source_filter)::text='' OR (sqlc.arg(source_filter)='trial' AND c.tenant_id=sqlc.narg(source_id_filter)::uuid))
+ UNION ALL
+ -- A live API key with no replacement, for members who can manage keys:
+ -- from 7 days and from 1 day before it expires (ADR-20261216185411;
+ -- notificationKeySource is the memory twin).
+ SELECT 'key',k.id,t.kind,''::text,''::text,t.occurred_at,t.source_version
+ FROM product_control_customer_keys k
+ CROSS JOIN LATERAL (
+  SELECT CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN 'key_expires_tomorrow' ELSE 'key_expires_soon' END AS kind,
+  CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN greatest(k.expires_at-interval '1 day',k.created_at)
+   ELSE greatest(k.expires_at-interval '7 days',k.created_at) END AS occurred_at,
+  CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN 'key:1d:' ELSE 'key:7d:' END
+   ||(extract(epoch FROM k.expires_at)*1000000)::bigint::text AS source_version
+ ) t
+ WHERE k.account_id=sqlc.arg(account_id) AND k.app_id=sqlc.arg(app_id) AND k.tenant_id=sqlc.arg(tenant_id)
+ AND sqlc.arg(can_manage_keys)::boolean AND k.revoked_at IS NULL AND k.expires_at>sqlc.arg(observed_at)::timestamptz
+ AND sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '7 days'
+ AND NOT EXISTS (SELECT 1 FROM product_control_customer_keys n WHERE n.replaces_key_id=k.id)
+ AND t.occurred_at>sqlc.arg(window_start)::timestamptz
+ AND (sqlc.arg(source_filter)::text='' OR (sqlc.arg(source_filter)='key' AND k.id=sqlc.narg(source_id_filter)::uuid))
 ), states AS (
  SELECT e.*,e.source_kind||'/'||e.source_id::text AS notification_id,
  coalesce(a.is_read AND a.source_version=e.source_version,false) AS is_read,

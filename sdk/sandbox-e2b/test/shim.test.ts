@@ -51,6 +51,8 @@ class FakeGregale {
   inputs: { handle: string; data?: string; eof?: boolean; rows?: number; cols?: number }[] = [];
   sessionEnv?: Record<string, string>;
   code: Record<string, unknown>[] = [];
+  /** Stream the first result as an "output" event, as a current gateway does. */
+  streamOutputs = false;
   watches: Record<string, string>[] = [];
   links: Record<string, unknown>[] = [];
   /** A code /stats answers with instead of samples. */
@@ -204,7 +206,10 @@ class FakeGregale {
           execution_count: 2,
         };
         if (headers.get('Accept') === 'text/event-stream') {
-          const body = `event: stdout\ndata: "hi\\n"\n\nevent: result\ndata: ${JSON.stringify({ ...exec, logs: { stdout: [], stderr: [] } })}\n\n`;
+          // A current gateway streams each result as an "output" event as it
+          // comes; an older one only lists them in the result.
+          const outputs = this.streamOutputs ? `event: output\ndata: ${JSON.stringify(exec.results[0])}\n\nevent: stdout\ndata: "late\\n"\n\n` : '';
+          const body = `event: stdout\ndata: "hi\\n"\n\n${outputs}event: result\ndata: ${JSON.stringify({ ...exec, logs: { stdout: [], stderr: [] } })}\n\n`;
           return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
         }
         return json(200, exec);
@@ -716,4 +721,25 @@ test('connect needs acceptOlderVolumeVersions for an older volume version', asyn
   const back = await Sandbox.connect(ID, { ...opts, acceptOlderVolumeVersions: true });
   assert.deepEqual(fake.resumeBodies, [{}, {}, { accept_older_volume_versions: true }]);
   assert.equal(await back.isRunning(), true);
+});
+
+test('runCode hands each result to onResult as it streams, and the rest once the run ends', async () => {
+  const { fake, opts } = setup();
+  fake.streamOutputs = true;
+  const sbx = await Sandbox.create('code-interpreter', opts);
+  const seen: string[] = [];
+  const exec = await sbx.runCode('1/0', {
+    onStdout: (m) => void seen.push(`out:${m.line}`),
+    onResult: (r) => void seen.push(`result:${r.text}`),
+    onError: (e) => void seen.push(`error:${e.name}`),
+  });
+  // The figure came before the later output; 42 only in the result.
+  assert.deepEqual(seen, ['out:hi\n', 'result:<Figure>', 'out:late\n', 'result:42', 'error:ZeroDivisionError']);
+  assert.deepEqual(exec.results.map((r) => r.text), ['<Figure>', '42']);
+  assert.deepEqual(exec.logs.stdout, ['hi\n', 'late\n']);
+
+  // onResult alone streams too.
+  const only: string[] = [];
+  await sbx.runCode('x', { onResult: (r) => void only.push(r.text ?? '') });
+  assert.deepEqual(only, ['<Figure>', '42']);
 });
