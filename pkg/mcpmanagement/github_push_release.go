@@ -12,13 +12,13 @@ const getGitHubPushReleaseTool = "gregale_get_github_push_release"
 const verifyGitHubPushReleaseTool = "gregale_verify_github_push_release"
 
 type githubPushReleaseArgs struct {
-	App              string `json:"app" jsonschema:"Connected app slug"`
+	App              string `json:"app"`
 	CommitSHA        string `json:"commit_sha" jsonschema:"Full lowercase SHA"`
-	Branch           string `json:"branch,omitempty" jsonschema:"Defaults to production branch"`
+	Branch           string `json:"branch,omitempty" jsonschema:"Default production"`
 	DeploymentID     string `json:"deployment_id,omitempty" jsonschema:"Reuse first result's ID"`
-	RunID            string `json:"run_id,omitempty" jsonschema:"Upstream CI, needs run_attempt"`
+	RunID            string `json:"run_id,omitempty"`
 	RunAttempt       string `json:"run_attempt,omitempty"`
-	DeployRunID      string `json:"deploy_run_id,omitempty" jsonschema:"actions_run needs deploy_run_attempt and both CI fields"`
+	DeployRunID      string `json:"deploy_run_id,omitempty" jsonschema:"actions_run needs both CI fields"`
 	DeployRunAttempt string `json:"deploy_run_attempt,omitempty"`
 }
 
@@ -36,7 +36,7 @@ type githubPushRebuildAction struct {
 
 func registerGitHubPushRelease(server *mcp.Server, m *management) {
 	register(server, m, getGitHubPushReleaseTool,
-		"Find a GitHub push's build, production HTTP check and failed CI or deploy steps. Reuse each run ID with its attempt.",
+		"Find a GitHub push's build, production HTTP check and failures by app slug. Pair run IDs with attempts.",
 		m.getGitHubPushRelease)
 	if m.opts.AllowWrites {
 		register(server, m, verifyGitHubPushReleaseTool,

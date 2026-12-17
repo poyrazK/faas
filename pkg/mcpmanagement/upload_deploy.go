@@ -13,16 +13,16 @@ import (
 const defaultSourceLimit = 100 << 20
 
 type createUploadArgs struct {
-	App string `json:"app" jsonschema:"Slug, apply creates if missing"`
+	App string `json:"app"`
 }
 
 type planUploadDeployArgs struct {
-	App         string       `json:"app" jsonschema:"Slug, apply creates if missing"`
-	Reason      string       `json:"reason" jsonschema:"Max 280 characters"`
-	UploadID    string       `json:"upload_id,omitempty" jsonschema:"From gregale_create_source_upload"`
-	Files       []inlineFile `json:"files,omitempty" jsonschema:"Instead of upload_id, max 200 files and 96 KiB"`
+	App         string       `json:"app"`
+	Reason      string       `json:"reason" jsonschema:"Max 280 chars"`
+	UploadID    string       `json:"upload_id,omitempty"`
+	Files       []inlineFile `json:"files,omitempty"`
 	CreateOnly  bool         `json:"create_only,omitempty" jsonschema:"Skip deployment"`
-	FirstDeploy bool         `json:"first_deploy,omitempty" jsonschema:"Undeployed only. Use gregale_continue_first_deploy"`
+	FirstDeploy bool         `json:"first_deploy,omitempty" jsonschema:"Undeployed only"`
 }
 
 // registerUploadDeploys lists remote deploys on a hosted grant with write
@@ -31,8 +31,8 @@ func registerUploadDeploys(s *mcp.Server, m *management) {
 	if m.opts.uploads == nil || m.opts.LocalCLI == nil || !m.remote() || !m.opts.AllowWrites {
 		return
 	}
-	registerTool(s, m, "gregale_create_source_upload", "Get a 15-minute .tar.gz upload URL and command. Pass upload_id to gregale_plan_upload_deploy.", false, m.createSourceUpload)
-	register(s, m, "gregale_plan_upload_deploy", "Review uploaded or inline source and pin the release. Apply stages serving apps at 0%. Resume first_deploy by plan ID after approval.", m.planUploadDeploy)
+	registerTool(s, m, "gregale_create_source_upload", "Get a 15-minute .tar.gz upload URL by app slug. Pass upload_id to gregale_plan_upload_deploy.", false, m.createSourceUpload)
+	register(s, m, "gregale_plan_upload_deploy", "Review upload_id or up to 200 inline files (96 KiB). Apply creates missing app slugs or stages at 0%. Resume first_deploy by plan ID after approval.", m.planUploadDeploy)
 	registerTool(s, m, "gregale_apply_upload_deploy", "Deploy reviewed source and create app if planned. May incur costs. Reuse plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
 	registerTool(s, m, continueFirstDeployTool, "Resume a first_deploy upload plan. Set apply only after review or approval. Repeat ID and path to verify the live release, even if private. GET may wake apps and incur costs.", false, m.continueFirstDeploy)
 }

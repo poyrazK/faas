@@ -120,15 +120,15 @@ type planDeployArgs struct {
 }
 
 type planRollbackArgs struct {
-	ExpectedAppID               string `json:"expected_app_id,omitempty" jsonschema:"Incident bundle or release comparison"`
-	ComparisonID                string `json:"comparison_id,omitempty" jsonschema:"Failed repair pins predecessor and GET"`
+	ExpectedAppID               string `json:"expected_app_id,omitempty" jsonschema:"Incident or release comparison"`
+	ComparisonID                string `json:"comparison_id,omitempty" jsonschema:"Failed repair and GET"`
 	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty" jsonschema:"Must still be serving"`
-	PromotionAttemptID          string `json:"promotion_attempt_id,omitempty" jsonschema:"Failed promotion and predecessor"`
-	LastPassingDeploymentID     string `json:"last_passing_deployment_id,omitempty" jsonschema:"Baseline, requires promotion_attempt_id"`
-	IncidentID                  string `json:"incident_id,omitempty" jsonschema:"Regression selects failure, baseline and GET"`
+	PromotionAttemptID          string `json:"promotion_attempt_id,omitempty"`
+	LastPassingDeploymentID     string `json:"last_passing_deployment_id,omitempty" jsonschema:"Needs promotion_attempt_id"`
+	IncidentID                  string `json:"incident_id,omitempty" jsonschema:"Regression baseline and GET"`
 	App                         string `json:"app"`
-	TargetDeploymentID          string `json:"target_deployment_id,omitempty" jsonschema:"Retained release"`
-	Reason                      string `json:"reason" jsonschema:"Max 280 characters"`
+	TargetDeploymentID          string `json:"target_deployment_id,omitempty"`
+	Reason                      string `json:"reason" jsonschema:"Max 280 chars"`
 }
 
 type applyArgs struct {
@@ -149,7 +149,7 @@ func registerReleases(s *mcp.Server, m *management) {
 	registerWorkloadRollouts(s, m)
 	register(s, m, "gregale_plan_source_deploy", "Review a connected GitHub source deployment. Resolve a branch once to an exact commit, pin repository/installation identities and target configuration, then apply with gregale_apply_deploy at zero traffic for request mode. For service/worker specify rollout_mode and apply with gregale_apply_workload_rollout; activation follows native handoff/consumer replacement after build. Repository configuration declarations are not imported.", m.planSourceDeploy)
 	register(s, m, "gregale_plan_deploy", "Preview an immutable image deployment in the default or an explicitly selected named project environment. Plan pins account, environment identity, configuration revision and current release for 15 minutes. With managed PostgreSQL read access, postgres_pool_max estimates additional rollout connections. Apply stages at zero traffic; promotion is separate.", m.planDeploy)
-	register(s, m, "gregale_plan_rollback", "Review rollback by app slug. Apply needs writes and an unchanged release.", m.planRollback)
+	register(s, m, "gregale_plan_rollback", "Review rollback by app slug to a retained release. Apply needs writes and an unchanged release.", m.planRollback)
 	register(s, m, "gregale_wait_deployment", "Poll the same deployment ID. At 0% it's staged. Check handoff for service or worker readiness.", m.waitDeployment)
 	registerPromotionPlans(s, m)
 	if !m.opts.AllowWrites {

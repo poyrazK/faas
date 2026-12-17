@@ -203,7 +203,7 @@ func (m *management) publishCatalog(s *mcp.Server) {
 		m.toolNames[findToolsName] = true
 		m.toolWrites[findToolsName] = false
 		destructive := false
-		c.references[findToolsName] = &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find Gregale tools by task or exact name. Preview first to save context. Refresh tools/list only when added is positive.", InputSchema: toolInputSchema[findToolsArgs](), OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}}
+		c.references[findToolsName] = &mcp.Tool{Name: findToolsName, Title: toolTitle(findToolsName), Description: "Find Gregale tools by task or exact name. Preview without changing tools. Refresh tools/list only when added is positive.", InputSchema: toolInputSchema[findToolsArgs](), OutputSchema: registeredToolOutputSchema(findToolsName), Annotations: &mcp.ToolAnnotations{Title: toolTitle(findToolsName), ReadOnlyHint: true, DestructiveHint: &destructive, IdempotentHint: true, OpenWorldHint: toolOpenWorld(findToolsName)}}
 		mcp.AddTool(s, c.references[findToolsName],
 			toolHandler(m, findToolsName, true, func(ctx context.Context, a findToolsArgs) (any, error) { return m.findTools(ctx, s, a) }))
 	}
@@ -368,9 +368,9 @@ func toolCatalogSession(ctx context.Context) *mcp.ServerSession {
 }
 
 type findToolsArgs struct {
-	Query   string `json:"query" jsonschema:"Task or tool name"`
-	Limit   int    `json:"limit,omitempty" jsonschema:"Default up to 3 close matches. Set up to 20 for broader results."`
-	Preview bool   `json:"preview,omitempty" jsonschema:"Search without adding or evicting tools."`
+	Query   string `json:"query"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Default up to 3, max 20"`
+	Preview bool   `json:"preview,omitempty"`
 }
 
 type foundTool struct {

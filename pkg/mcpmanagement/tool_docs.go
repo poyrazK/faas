@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // Tool pages exist only in the requesting catalog. Never cache them in the
@@ -35,8 +33,10 @@ func (m *management) toolDocsPage(ctx context.Context, name, section string) (do
 	} else {
 		body.WriteString("This tool can have side effects. Review its requirements before calling.\n\n")
 	}
-	if output, ok := tool.OutputSchema.(*jsonschema.Schema); ok && len(output.Properties) > 0 {
-		fmt.Fprintf(&body, "Result fields include %s.\n\n", strings.Join(slices.Sorted(maps.Keys(output.Properties)), ", "))
+	// Discovery omits optional evidence to keep tools/list small. An exact
+	// reference should list the fields accepted by the result validator.
+	if fields, ok := toolSuccessSchema(name, true)["properties"].(map[string]any); ok && len(fields) > 0 {
+		fmt.Fprintf(&body, "Result fields include %s.\n\n", strings.Join(slices.Sorted(maps.Keys(fields)), ", "))
 	}
 	fmt.Fprintf(&body, "Input schema\n\n```json\n%s\n```\n", input)
 	markdown, truncated := truncateDocsMarkdown(body.String(), docsPageMaxBytes)
