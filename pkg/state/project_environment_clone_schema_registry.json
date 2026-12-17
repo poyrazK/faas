@@ -2787,6 +2787,20 @@
     }
   },
   {
+    "table": "app_rollback_health_deliveries",
+    "columns": [
+      "account_id",
+      "app_id",
+      "available_at",
+      "deployment_id",
+      "healthy",
+      "id",
+      "observed_at",
+      "source"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "app_rollback_protections",
     "columns": [
       "app_id",
