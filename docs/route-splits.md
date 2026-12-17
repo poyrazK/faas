@@ -66,9 +66,17 @@ its phase is `done`:
 gregale app scale my-api --split-status
 ```
 
-The phases are `creating`, `deploying`, `rule_live` and `done`. If any step
-fails, the split rolls back (`rolled_back`): the route's app is deleted and
-the app keeps its size.
+The phases are `creating`, `deploying`, `rule_live` and `done`. If a step
+fails before the route moves, the split rolls back (`rolled_back`): the
+route's app is deleted and the app keeps its size. Two cases need a look at
+the split's `warning` and `error` fields:
+
+- The route moved but the app could not be sized down: the split ends `done`
+  with a `warning`, and the app keeps its old size. Size it with
+  `gregale app scale my-api --ram MB`.
+- A rollback could not delete the route's app within an hour: the split ends
+  `rolled_back` with an `error` naming the app. Delete that app yourself; it
+  counts toward your plan's app limit until you do.
 
 If the suggestion changed between reading it and applying it, the split is
 refused with `route_split_changed`; read the suggestion again.
