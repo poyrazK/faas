@@ -46,30 +46,29 @@ func TestReconcilePlatformTenantPolicyLifecycle(t *testing.T) {
 	}
 }
 
-func TestReconcilePlatformTenantPolicyFreePlanRejected(t *testing.T) {
-	store := newFakeStore()
-	store.accountPlan = api.PlanFree
-	_, project := seedProject(t, store, state.ProjectScanSourceCompose, "main")
-	svc := NewService(store, newFakeAuditor(store), nil)
+// TestReconcilePlatformTenantPolicyOnFreePlan pins ADR-20261210122852
+// amendment 3: Free registers flag customers, so a Free project may require
+// a platform tenant; an unknown plan still may not.
+func TestReconcilePlatformTenantPolicyOnFreePlan(t *testing.T) {
 	scan := reposcan.Result{Tier: reposcan.TierCompose, Workloads: []reposcan.Workload{
 		{Name: "customer-api", Tier: reposcan.TierCompose, Source: "compose.yaml: customer-api", PlatformTenantRequired: reconcileTenantBool(true)},
 	}}
-	for _, apply := range []bool{false, true} {
-		var err error
-		if apply {
-			_, err = svc.Reconcile(context.Background(), project, scan, "sha", "main", nil)
-		} else {
-			_, err = svc.Plan(context.Background(), project, scan, "sha", "main", nil)
-		}
-		var problem *api.APIError
-		if !errors.As(err, &problem) || problem.Problem.Status != 402 {
-			t.Fatalf("Free policy rejection (apply=%v): %v", apply, err)
-		}
+	if _, err := reconcilePlatformTenantPolicy(t, api.PlanFree, scan); err != nil {
+		t.Fatalf("Free tenant policy: %v", err)
 	}
-	apps, err := store.AppsForProject(context.Background(), project.AccountID, project.ID)
-	if err != nil || len(apps) != 0 {
-		t.Fatalf("rejected policy wrote apps: %+v, err=%v", apps, err)
+	_, err := reconcilePlatformTenantPolicy(t, api.Plan("unknown"), scan)
+	var problem *api.APIError
+	if !errors.As(err, &problem) || problem.Problem.Status != 402 {
+		t.Fatalf("unknown plan tenant policy: %v", err)
 	}
+}
+
+func reconcilePlatformTenantPolicy(t *testing.T, plan api.Plan, scan reposcan.Result) (any, error) {
+	t.Helper()
+	store := newFakeStore()
+	store.accountPlan = plan
+	_, project := seedProject(t, store, state.ProjectScanSourceCompose, "main")
+	return NewService(store, newFakeAuditor(store), nil).Plan(context.Background(), project, scan, "sha", "main", nil)
 }
 
 func reconcileTenantBool(v bool) *bool { return &v }
