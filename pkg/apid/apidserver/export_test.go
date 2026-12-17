@@ -3166,3 +3166,30 @@ func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *htt
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
 	return recorder
 }
+
+// Sandbox running-time billing, slice 2 (ADR-20261214155209 amendment 1).
+const (
+	RuntimeConfigSandboxRunningBillingModeKey     = runtimeConfigSandboxRunningBillingMode
+	RuntimeConfigSandboxRunningBillingLiveDateKey = runtimeConfigSandboxRunningBillingLiveDate
+)
+
+// ValidateSandboxRunningBillingLiveDateForTest checks a live date value.
+func ValidateSandboxRunningBillingLiveDateForTest(value json.RawMessage) error {
+	return validateSandboxRunningBillingLiveDate(value)
+}
+
+// SetSandboxBillingForTest swaps the sandbox billing store.
+func (s *server) SetSandboxBillingForTest(st sandboxBillingStore) { s.sandboxBilling = st }
+
+// SandboxUsageChargeForTest prices a session's billed MB-seconds.
+func (s *server) SandboxUsageChargeForTest(ctx context.Context, acct state.Account, mbSeconds int64) (api.SandboxUsageCharge, error) {
+	return s.sandboxUsageCharge(ctx, acct, mbSeconds)
+}
+
+// MailSandboxRunningBillingNoticesForTest runs one notice pass.
+func (s *server) MailSandboxRunningBillingNoticesForTest(ctx context.Context) {
+	s.mailSandboxRunningBillingNotices(ctx)
+}
+
+// ResetSandboxNoticeClockForTest lets the next notice pass run at once.
+func (s *server) ResetSandboxNoticeClockForTest() { s.sandboxNoticeAt.Store(0) }

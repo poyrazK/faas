@@ -355,6 +355,12 @@ type server struct {
 	// sandboxKeys closes the sessions of dead or over-budget keys and
 	// charges agent budgets (ADR-20261209153953); nil without a sandbox store.
 	sandboxKeys sandboxKeyGuardStore
+	// sandboxBilling reads sandbox running-time billing for usage pages and
+	// records billing notices (ADR-20261214155209 amendment 1); nil without
+	// a sandbox store.
+	sandboxBilling sandboxBillingStore
+	// sandboxNoticeAt is when the sandbox billing notice pass last ran.
+	sandboxNoticeAt atomic.Int64
 	// agentGuard holds agent connections' runaway guardrails
 	// (ADR-20261213183141); nil when the store keeps none.
 	agentGuard *agentguard.Guard

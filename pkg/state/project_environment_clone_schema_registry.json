@@ -20180,6 +20180,16 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_running_billing_notices",
+    "columns": [
+      "account_id",
+      "live_date",
+      "mail_id",
+      "sent_at"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_running_shadow_usage",
     "columns": [
       "account_id",
