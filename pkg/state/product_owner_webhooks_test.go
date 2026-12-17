@@ -80,12 +80,12 @@ func productOwnerWebhooksContract(t *testing.T, s productWebhookTestStore) {
 	}
 	var events []string
 	for _, d := range deliveries {
-		events = append(events, d.Event)
+		events = append(events, string(d.Event))
 		var data map[string]any
 		if err := json.Unmarshal(d.Payload, &data); err != nil {
 			t.Fatal(d.Event, err)
 		}
-		got[d.Event] = data
+		got[string(d.Event)] = data
 	}
 	slices.Sort(events)
 	want := []string{api.ProductEventCapReached, api.ProductEventCustomerPlanChanged, api.ProductEventKeyCreated,
@@ -118,7 +118,7 @@ func productOwnerWebhooksContract(t *testing.T, s productWebhookTestStore) {
 		t.Fatal(err)
 	}
 	for _, d := range all {
-		if api.ProductWebhookEvent(d.Event) {
+		if api.ProductWebhookEvent(string(d.Event)) {
 			t.Fatalf("a webhook with no filter got %s", d.Event)
 		}
 	}
