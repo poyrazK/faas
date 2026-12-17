@@ -4324,6 +4324,11 @@ const CodePlanAlertPresetsNotAllowed = "plan_alert_presets_not_allowed"
 // prose body — same shape as CodePlanAlertRuleQuota.
 const CodePlanConsumerKeyQuotaReached = "plan_consumer_key_quota_reached"
 
+// CodePlanAPIConsumerQuotaReached is returned (403) when an account on a
+// plan without API products has created as many API consumers as its plan
+// allows (api.Limits.APIConsumersPerAccount; revoked ones count).
+const CodePlanAPIConsumerQuotaReached = "plan_api_consumer_quota_reached"
+
 // CodeConsumerKeysNotAllowed is the RFC 7807 stable code returned when
 // the customer's plan does not include the API products built on
 // consumers and platform tenants (Free today, Limits.APIProductsAllowed;

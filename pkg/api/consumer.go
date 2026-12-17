@@ -29,6 +29,14 @@ func ErrConsumerKeysNotAllowed(p Plan) *Problem {
 		WithLimit(0, 0).WithDocs(docsBase + "/plans")
 }
 
+func ErrAPIConsumerQuota(p Plan, limit, observed int) *Problem {
+	return NewProblem(http.StatusForbidden, CodePlanAPIConsumerQuotaReached,
+		"API consumer limit reached",
+		fmt.Sprintf("%s plan caps API consumers at %d per account, revoked ones included; you have %d. Upgrade to register more.",
+			p, limit, observed)).
+		WithLimit(int64(limit), int64(observed)).WithDocs(docsBase + "/plans")
+}
+
 func ErrConsumerKeyQuota(p Plan, scope string, limit, observed int) *Problem {
 	return NewProblem(http.StatusForbidden, CodePlanConsumerKeyQuotaReached,
 		"Consumer key limit reached",

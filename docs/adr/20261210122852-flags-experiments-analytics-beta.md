@@ -242,6 +242,23 @@ The flag-customer basics stay on the consumer key quota, so Free has them:
 
 These are the routes and settings `flag-customers` owns (amendment 2).
 
+**Lifetime caps (owner, 2026-12-17).** Tenants and consumers are never
+hard-deleted. Suspending a tenant or revoking a consumer keeps its row, and
+Free cannot reach tenant offboarding, which is an API product. Free's caps
+therefore count every row, so they last the life of the account:
+
+- 10 tenants, as tenant creation already counts;
+- 50 API consumers, with revoked ones included, under a new limit
+  `APIConsumersPerAccount`. Plans with API products have no consumer cap.
+  Creating past the cap answers `403 plan_api_consumer_quota_reached` with
+  the limit and observed count.
+
+Upgrading lifts both caps. Hard delete of tenants and consumers is a
+separate follow-up.
+
+Tenant-scoped durable entity calls stay an API product: on Free, a call
+naming a tenant is refused even though the tenant exists.
+
 Refusals of API products on Free keep the stable code
 `consumer_keys_not_allowed` (402), so existing clients don't break. The
 title and detail now say the plan lacks API products rather than consumer

@@ -7186,6 +7186,12 @@ type Limits struct {
 	// settings) within its consumer key quota (ADR-20261210122852
 	// am. 3). Those refusals keep CodeConsumerKeysNotAllowed.
 	APIProductsAllowed bool
+	// APIConsumersPerAccount caps the api_consumers rows (revoked ones
+	// included) an account without API products may ever create; 0 means
+	// no cap. Consumers are never hard-deleted, so on Free this is a
+	// lifetime cap, like the tenant cap (ADR-20261210122852 am. 3).
+	// Free 50; Hobby, Pro and Scale are not capped.
+	APIConsumersPerAccount int
 
 	// OpenAPIDocsPerDeployment caps how many captured OpenAPI
 	// docs (ADR-122 / issue #975 item #1) one deployment may own.
@@ -8269,6 +8275,7 @@ var planLimits = map[Plan]Limits{
 		ConsumerKeysPerApp:     10,
 		ConsumerKeysPerAccount: 10,
 		APIProductsAllowed:     false,
+		APIConsumersPerAccount: 50,
 		// Open API docs (ADR-122 / issue #975 item #1). Free is
 		// gated to 0 — the apid GET / PATCH handlers return 402
 		// CodePlanOpenAPIDocsNotAllowed. The microVM still
@@ -15821,6 +15828,13 @@ func (p Plan) ConsumerKeysPerApp() int {
 func (p Plan) APIProductsAllowed() bool {
 	l, ok := LimitsFor(p)
 	return ok && l.APIProductsAllowed
+}
+
+// APIConsumersPerAccount returns the lifetime cap on an account's
+// api_consumers rows (see Limits.APIConsumersPerAccount); 0 means no cap.
+func (p Plan) APIConsumersPerAccount() int {
+	l, _ := LimitsFor(p)
+	return l.APIConsumersPerAccount
 }
 
 // ConsumerKeysPerAccount (ADR-120 / issue #975 item #5) returns

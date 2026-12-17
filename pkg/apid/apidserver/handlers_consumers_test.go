@@ -133,6 +133,19 @@ func TestFlagCustomerBasicsOnFreePlan(t *testing.T) {
 	over := e.Do(t, http.MethodPost, keys, api.CreateConsumerKeyRequest{Name: "over", Scopes: []string{"read"}}, nil)
 	apidserver.AssertProblem(t, over, http.StatusForbidden, api.CodePlanConsumerKeyQuotaReached)
 
+	// Consumers are capped for the account's lifetime: a revoked one still
+	// counts (they are never hard-deleted).
+	if rec := e.Do(t, http.MethodDelete, "/v1/apps/flags-free/consumers/"+consumer.ID, nil, nil); rec.Code/100 != 2 {
+		t.Fatalf("revoke consumer on Free: code=%d body=%s", rec.Code, rec.Body)
+	}
+	for i := 1; i < api.PlanFree.APIConsumersPerAccount(); i++ {
+		if rec := e.Do(t, http.MethodPost, "/v1/apps/flags-free/consumers", api.CreateAPIConsumerRequest{ExternalRef: fmt.Sprintf("user-%d", i+1), Name: "User"}, nil); rec.Code != http.StatusCreated {
+			t.Fatalf("consumer %d on Free: code=%d body=%s", i+1, rec.Code, rec.Body)
+		}
+	}
+	extra := e.Do(t, http.MethodPost, "/v1/apps/flags-free/consumers", api.CreateAPIConsumerRequest{ExternalRef: "user-over", Name: "User"}, nil)
+	apidserver.AssertProblem(t, extra, http.StatusForbidden, api.CodePlanAPIConsumerQuotaReached)
+
 	for _, path := range []string{
 		"/v1/apps/flags-free/consumers/" + consumer.ID + "/usage",
 		"/v1/apps/flags-free/rate-cards",

@@ -377,7 +377,7 @@ func TestPlanLimitsMatchSpec(t *testing.T) {
 			AppErrorsRetentionDays: 1, AppErrorsMaxFingerprintsPerApp: 50, AppErrorsMaxRequestRowsPerFingerprint: 25,
 			// ADR-20261210122852 am. 3: Free registers flag customers
 			// within 10/10 consumer keys; API products stay closed.
-			ConsumerKeysPerApp: 10, ConsumerKeysPerAccount: 10, APIProductsAllowed: false,
+			ConsumerKeysPerApp: 10, ConsumerKeysPerAccount: 10, APIProductsAllowed: false, APIConsumersPerAccount: 50,
 			// ADR-122 / issue #975 item #1: endpoint discovery — Free
 			// is gated to 0/0/0 (same fail-closed posture as consumer keys).
 			// apid GET / PATCH return 402 CodePlanOpenAPIDocsNotAllowed.

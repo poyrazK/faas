@@ -113,8 +113,11 @@ func (s *server) validCreateAPIConsumer(w http.ResponseWriter, accountID, enviro
 }
 
 // writeCreateAPIConsumerError answers a store error from consumer creation.
-func (s *server) writeCreateAPIConsumerError(w http.ResponseWriter, err error) {
+func (s *server) writeCreateAPIConsumerError(w http.ResponseWriter, plan api.Plan, err error) {
+	var quota *state.APIConsumerQuotaError
 	switch {
+	case errors.As(err, &quota):
+		api.WriteProblem(w, api.ErrAPIConsumerQuota(plan, quota.Limit, quota.Observed))
 	case errors.Is(err, state.ErrNotFound):
 		s.notFound(w, "no such environment")
 	case errors.Is(err, state.ErrConflict):
@@ -133,8 +136,17 @@ func (s *server) listAPIConsumersIn(r *http.Request, environments state.APIConsu
 	return environments.ListAPIConsumersInEnvironment(r.Context(), accountID, appID, environment)
 }
 
-// createAPIConsumerIn creates a production consumer or a stage's.
-func (s *server) createAPIConsumerIn(r *http.Request, environments state.APIConsumerEnvironmentStore, accountID, appID, environment string, req api.CreateAPIConsumerRequest) (state.APIConsumer, error) {
+// createAPIConsumerIn creates a production consumer or a stage's. A plan
+// with a consumer cap (Free) creates under it.
+func (s *server) createAPIConsumerIn(r *http.Request, environments state.APIConsumerEnvironmentStore, acct state.Account, appID, environment string, req api.CreateAPIConsumerRequest) (state.APIConsumer, error) {
+	accountID := acct.ID
+	if limit := acct.Plan.APIConsumersPerAccount(); limit > 0 {
+		capped, ok := s.store.(state.APIConsumerQuotaStore)
+		if !ok {
+			return state.APIConsumer{}, errors.New("this store cannot cap API consumers")
+		}
+		return capped.CreateAPIConsumerUnderQuota(r.Context(), accountID, appID, environment, req.ExternalRef, req.Name, limit)
+	}
 	if environment == "" {
 		return s.store.CreateAPIConsumer(r.Context(), accountID, appID, req.ExternalRef, req.Name)
 	}
@@ -201,9 +213,9 @@ func (s *server) createAPIConsumer(w http.ResponseWriter, r *http.Request, acct 
 	if req.TrialDays != 0 && !s.consumerFeatureAllowed(w, acct) {
 		return // a trial is an API product, not a flag-customer basic
 	}
-	c, err := s.createAPIConsumerIn(r, environments, acct.ID, app.ID, environment, req)
+	c, err := s.createAPIConsumerIn(r, environments, acct, app.ID, environment, req)
 	if err != nil {
-		s.writeCreateAPIConsumerError(w, err)
+		s.writeCreateAPIConsumerError(w, acct.Plan, err)
 		return
 	}
 	s.audit.Emit(r.Context(), "api_consumer.created", &acct.ID, map[string]any{
