@@ -35,6 +35,16 @@ const (
 	ProductEventCustomerOverdueBlocked       = "product.customer.overdue_blocked"
 	ProductEventCustomerOverdueUnblocked     = "product.customer.overdue_unblocked"
 
+	// Run, key and billing events (ADR-20261217075549), also delivered to
+	// the product app's webhooks that name them.
+	ProductEventRunFinished     = "product.run.finished"
+	ProductEventKeyCreated      = "product.key.created"
+	ProductEventKeyRotated      = "product.key.rotated"
+	ProductEventKeyRevoked      = "product.key.revoked"
+	ProductEventStatementIssued = "product.statement.issued"
+	ProductEventCreditIssued    = "product.credit.issued"
+	ProductEventCapReached      = "product.cap_reached"
+
 	JobEventRunFinished = "job.run_finished"
 	BuildEventSucceeded = "build.succeeded"
 	BuildEventFailed    = "build.failed"

@@ -7505,6 +7505,9 @@ type Querier interface {
 	ProductControlMonthPlans(ctx context.Context, db DBTX, arg ProductControlMonthPlansParams) ([]ProductControlMonthPlansRow, error)
 	ProductControlOwnedApp(ctx context.Context, db DBTX, arg ProductControlOwnedAppParams) (pgtype.UUID, error)
 	ProductControlPutRevision(ctx context.Context, db DBTX, arg ProductControlPutRevisionParams) error
+	// ADR-20261217075549: the first refusal of a month by a plan or key cap;
+	// the insert's trigger publishes product.cap_reached.
+	ProductControlRecordCapNotice(ctx context.Context, db DBTX, arg ProductControlRecordCapNoticeParams) error
 	// Marks a customer's ended trial resolved, moving them to fallback_plan when
 	// given (ADR-20261022180921), and records the outcome the inbox reports
 	// (amendment 1).

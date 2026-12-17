@@ -521,8 +521,13 @@ var webhookIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-
 // retains historical values, while new subscriptions expose only events
 // that the running platform can emit.
 var validAppWebhookEvents = func() map[string]struct{} {
-	m := make(map[string]struct{}, len(api.AllowedAppWebhookEvents))
+	m := make(map[string]struct{}, len(api.AllowedAppWebhookEvents)+len(api.ProductWebhookEvents))
 	for _, ev := range api.AllowedAppWebhookEvents {
+		m[ev] = struct{}{}
+	}
+	// Product Control events (ADR-20261217075549); apid refuses them for an
+	// account Product Control does not release.
+	for _, ev := range api.ProductWebhookEvents {
 		m[ev] = struct{}{}
 	}
 	return m

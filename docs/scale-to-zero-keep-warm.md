@@ -54,6 +54,33 @@ plan cap, and its instances are billed whether or not traffic arrives. See
 [scheduled warm windows](scaling-policy.md#scheduled-warm-windows) for the
 rules.
 
+## Keep paused instances ready (warm pool)
+
+A warm pool keeps instances restored from your app's snapshot and paused in
+memory. A request that would otherwise wake the app resumes one of them in
+place instead of restoring a snapshot first. Pooled instances serve nothing
+and do not count toward the app's concurrency until a request resumes one.
+
+```bash
+gregale app my-api --warm-pool-size 2   # keep up to 2 paused instances ready
+gregale app my-api --warm-pool-size 0   # no pool (the default)
+```
+
+The API field is `warm_pool_size` on `PATCH /v1/apps/{slug}`. The warm pool
+is in **beta** on Hobby, Pro and Scale; on Free a size above 0 is rejected
+with `403 plan_warm_pool_not_allowed`. The size can be at most the app's
+max concurrency; a larger value is rejected with
+`422 invalid_warm_pool_size`, which names the limit and the value you asked
+for.
+
+- The pool fills only from a snapshot the app has already published. Until
+  a new deployment has one, its pool stays empty; Gregale never cold boots
+  an instance just to fill the pool.
+- Each deployed environment keeps its own pool.
+- A pooled instance is billed like a running instance, for its RAM every
+  second it is in the pool. When the account reaches its
+  [spending cap](billing.md), warm pools are parked with everything else.
+
 ## Cheaper ways to wake faster
 
 A warm floor removes the wake but costs a full instance. If the wake is only
