@@ -23,15 +23,18 @@ func TestDependencySeedSurvivesSiblingChange(t *testing.T) {
 	// The owner finishes an unchanged build and refreshes its TTL while
 	// this service is still using the imported generation.
 	refreshed := seed.info.ModTime().Add(time.Minute)
-	if err := os.Chtimes(first, refreshed, refreshed); err != nil {
+	owner := BuildHandle{DependencyCacheKey: firstKey}
+	if err := owner.refreshDependencyCache(drive, first, refreshed); err != nil {
 		t.Fatal(err)
 	}
 	// A third service updates the family before the unchanged build finishes.
 	writeCacheFixture(t, other, "different dependencies")
 	recordDependencyCacheFamily(drive, family, otherKey)
-	if kept, err := seed.retain(own, 1024); err != nil || !kept {
-		t.Fatalf("retaining unchanged import: kept=%t err=%v", kept, err)
+	importer := BuildHandle{DependencyCacheKey: ownKey, dependencySeed: seed}
+	if err := importer.refreshDependencyCache(drive, own, refreshed); err != nil {
+		t.Fatal(err)
 	}
+	assertCacheFixture(t, own, "shared dependencies")
 	before, err := diskBytes(first, other)
 	if err != nil {
 		t.Fatal(err)

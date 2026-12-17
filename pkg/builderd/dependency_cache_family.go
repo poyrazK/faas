@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -91,17 +92,36 @@ func stageBuildDependencyCache(driveDir, ownPath, family, ownKey, dst string, ma
 	if src == ownPath {
 		return nil, nil
 	}
+	return stagedDependencySeed(src), nil
+}
+
+// The import already succeeded. If its identity cannot be established,
+// skip optional retention without discarding the staged cache.
+func stagedDependencySeed(src string) *dependencyCacheSeed {
 	info, err := os.Lstat(src)
 	if err != nil || !info.IsDir() {
-		return nil, nil
+		return nil
 	}
-	// The owner refreshes the directory mtime for TTL on every hit.
-	// The immutable BuildKit index identifies the imported generation.
+	// A hit refreshes the directory mtime. The immutable index identifies
+	// the generation even after another service refreshes its TTL.
 	index, err := os.Lstat(filepath.Join(src, "index.json"))
 	if err != nil || !index.Mode().IsRegular() {
-		return nil, nil
+		return nil
 	}
-	return &dependencyCacheSeed{path: src, info: info, index: index}, nil
+	return &dependencyCacheSeed{path: src, info: info, index: index}
+}
+
+// refreshDependencyCache finishes an unchanged import under dependencyCacheMu.
+// Only a new set of links needs a sweep. A local hit just renews its TTL.
+func (h BuildHandle) refreshDependencyCache(driveDir, ownPath string, now time.Time) error {
+	if h.dependencySeed == nil {
+		return os.Chtimes(ownPath, now, now)
+	}
+	retained, err := h.dependencySeed.retain(ownPath, dependencyCacheMaxBytes)
+	if err != nil || !retained {
+		return err
+	}
+	return sweepDependencyCaches(driveDir, now)
 }
 
 // After a successful build kept an unchanged family import, retain it for

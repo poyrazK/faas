@@ -1,6 +1,7 @@
 package apidserver_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -19,13 +20,13 @@ func TestSourceRef_BuildSecretPreflight(t *testing.T) {
 		"repo/index.js":     "console.log('ok')\n",
 		"repo/gregale.yaml": "build:\n  dockerfile: Dockerfile\n  secrets:\n    - {id: npmrc, secret: NPM_TOKEN}\n",
 	})
+	raw, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
 	post := func(id string) (int, string) {
 		t.Helper()
-		stream, err := os.Open(archive)
-		if err != nil {
-			t.Fatal(err)
-		}
-		*(*e.Gh()).StreamBody() = stream
+		*(*e.Gh()).StreamBody() = apidserver.NopReadCloser{Reader: bytes.NewReader(raw)}
 		rec := e.PostWithIdempotency(t, "/v1/apps/build-check/deployments/source-ref", api.SourceRefDeployRequest{
 			Repo: "onebox-faas/hello", Ref: strings.Repeat("a", 40),
 		}, id)

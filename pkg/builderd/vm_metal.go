@@ -867,21 +867,8 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 			case res.DependencyCacheDeferred:
 				// ExportDeferredCache exports and publishes it.
 			case res.DependencyCacheUnchanged:
-				// The guest kept the imported cache: nothing was exported, and
-				// the stored generation is still the right one. Refresh its
-				// age so the TTL sweep keeps it.
-				now := time.Now()
 				d.dependencyCacheMu.Lock()
-				var touchErr error
-				if h.dependencySeed != nil {
-					var retained bool
-					retained, touchErr = h.dependencySeed.retain(cachePath, dependencyCacheMaxBytes)
-					if retained {
-						touchErr = sweepDependencyCaches(d.driveDir, now)
-					}
-				} else {
-					touchErr = os.Chtimes(cachePath, now, now)
-				}
+				touchErr := h.refreshDependencyCache(d.driveDir, cachePath, time.Now())
 				d.dependencyCacheMu.Unlock()
 				_ = os.RemoveAll(cacheSource)
 				if touchErr != nil && !os.IsNotExist(touchErr) {
