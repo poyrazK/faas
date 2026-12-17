@@ -227,6 +227,14 @@ egress:
   # node at a time: docs/runbooks/agent-egress-production-rollout.md step 5),
   # this stays; drop it after.
   sandbox_node_egress: true
+  # Owner 2026-12-17 (ADR-20261213134629): VMs that leave from their node get
+  # IPv6 egress through NAT66 to the node's address (bhs-2
+  # 2607:5300:203:9e6c::/64, bhs-3 2607:5300:203:9e6d::/64, uplink eno1np0):
+  # vmmd FAAS_TENANT_IPV6, host IPv6 forwarding and the fd64:fa00::/96
+  # masquerade. Apps with a static egress address and sessions through the
+  # agent egress gateway stay IPv4. Metal: TestMetalTenantIPv6WebSession and
+  # TestMetalTenantIPv6AppColdBootAndRestores. Rollback: drop this line.
+  tenant_ipv6: true
   # Owner 2026-12-16: the agent egress gateway runs on every compute node
   # (ADR-20261117185346 N1/N5, per_node), in its faas-agentgw namespace, and
   # agent traffic leaves from the node's own address. The converge builds the

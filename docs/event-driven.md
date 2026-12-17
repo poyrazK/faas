@@ -9,6 +9,13 @@ capability_not_released`. Run `gregale previews list` to see whether you can
 join it with `gregale feature join <key>`, or contact support for access. Its
 documentation is on [events and subscriptions](events.md).
 
+## Guides
+
+- [Run a request in the background (async invocations)](async-invocations.md)
+- [Run a request later (delayed tasks)](delayed-tasks.md)
+- [Send app events to your own URL (outbound webhooks)](webhooks.md)
+- [Account release webhooks](account-release-webhooks.md)
+
 ## Start a workflow on a schedule
 
 On Hobby and higher plans, add a scheduled trigger to a workflow in
@@ -416,6 +423,8 @@ post-response tail is separate from durable `wait_for_condition` checks.
 
 ### Async invocations, jobs and crons
 
+The full guide is [Run a request in the background](async-invocations.md).
+
 Each async, queue or cron invocation attempt may run for the app's request
 timeout (`request_timeout_s`), clamped to its plan's ceiling (Free 30 s,
 Hobby 1 min, Pro 5 min, Scale 15 min) and never less than 30 s. An app
@@ -776,6 +785,8 @@ not that a progressive rollout reached 100% traffic.
 Delivery is at least once. Verify the webhook signature and deduplicate by the
 durable delivery id in the webhook envelope or headers; retries keep that id.
 The existing delivery history and dead-letter retry API cover these events.
+See [outbound webhooks](webhooks.md) for signatures, retries and delivery
+history.
 
 Route-level regression notifications are documented in
 [Route regression webhooks](route-regression-webhooks.md).
@@ -830,55 +841,18 @@ Open history to check current production traffic and rollback availability.
 
 ## Delayed tasks
 
-Delayed tasks are durable one-shot invocations. The producer asks Gregale to
-invoke an app at a future time, so it does not need to operate Redis, SQS,
-EventBridge, or cron infrastructure.
-
-Use either an absolute timestamp or a relative delay:
+Delayed tasks are durable one-shot invocations: the producer asks Gregale to
+invoke an app at a future time, up to 365 days ahead, without running Redis,
+SQS, EventBridge or cron infrastructure.
 
 ```bash
 gregale delayed-task add --app billing --delay 30m \
   --path /internal/send-reminder --payload '{"invoice_id":"inv_123"}' \
-  --header 'X-Correlation-ID:inv_123' \
-  --max-attempts 4 --retry-base-seconds 1 --retry-max-seconds 30 \
-  --retry-jitter-seconds 0.2 --retention 24h \
-  --on-failure-webhook FAILURE_WEBHOOK_ID \
   --idempotency-key reminder-inv-123
-
-gregale delayed-task add --app billing \
-  --scheduled-at 2026-10-01T09:00:00Z --method POST --path /month-close
 ```
 
-The API accepts the same target envelope as an asynchronous invocation:
-`method`, `path`, `headers`, `payload`, `retry_policy`, `retention_seconds`,
-and optional success/failure webhook destinations. Exactly one of
-`scheduled_at` or `delay_seconds` is required. The time must be in the future
-and no more than 365 days away.
-
-The CLI exposes that complete envelope through repeatable `--header` flags,
-the `--max-attempts` and `--retry-*` retry controls, `--retention`, and
-`--on-success-webhook` / `--on-failure-webhook`. Retry settings must satisfy
-the plan limits; omit them to use the plan defaults.
-
-List, inspect, or cancel work without querying the general invocation ledger:
-
-```bash
-gregale delayed-task list --app billing
-gregale delayed-task get TASK_ID
-gregale delayed-task cancel TASK_ID
-```
-
-Cancellation prevents execution only while a task is still `pending`. A task
-already `dispatching` may complete. Dispatch is at least once: retries after a
-worker or network failure can invoke the target more than once, so application
-side effects must be idempotent. Use a stable `Idempotency-Key` (or the CLI's
-`--idempotency-key`) when retrying creation after an uncertain response; that
-prevents duplicate task rows during the API's 24-hour replay window.
-
-Paid plans support delayed tasks. The per-app pending limits are Hobby 100, Pro
-1,000, and Scale 1,000,000. A purpose-built API key can use
-`delayed_tasks:write` to create/cancel and `delayed_tasks:read` to list/get;
-existing `deploy:write` and `apps:read` keys remain compatible.
+Scheduling, retries, cancellation, states and per-plan limits are in
+[Run a request later (delayed tasks)](delayed-tasks.md).
 
 ## Object storage uploads
 

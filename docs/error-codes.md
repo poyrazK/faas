@@ -1620,6 +1620,8 @@ HTTP 400 Bad Request · Image digest required
 
 The response's `title` and `detail` describe the failure.
 
+See [Read a deployment's vulnerability and secret scans](deploy-scans.md).
+
 ### `inbound_webhook_backlog_full`
 
 HTTP 429 Too Many Requests · Inbound webhook backlog full
@@ -2986,7 +2988,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 429 Too Many Requests · Per-app async backlog full
 
-See [Event-driven workloads](event-driven.md#async-backlog).
+See [Event-driven workloads](event-driven.md#async-backlog), [Run a request in the background (async invocations)](async-invocations.md).
 
 ### `plan_autoscale_not_allowed`
 
@@ -3034,7 +3036,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 403 Forbidden · Per-app delayed-task cap exceeded
 
-See [Event-driven workloads](event-driven.md#delayed-tasks).
+See [Event-driven workloads](event-driven.md#delayed-tasks), [Run a request later (delayed tasks)](delayed-tasks.md).
 
 ### `plan_edge_rule_kind_not_allowed`
 

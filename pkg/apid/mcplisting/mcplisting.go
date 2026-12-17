@@ -84,7 +84,7 @@ func Validate(req api.PutMCPListingRequest, accountID, appID string, hosts []str
 			WithLimit(api.MCPListingToolsMaxBytes, int64(len(raw)))
 	}
 	listing := state.MCPListing{AccountID: accountID, AppID: appID, Title: req.Title, Summary: req.Summary, Endpoint: req.Endpoint,
-		Tools: tools, RegistryName: req.RegistryName, ShowUsage: req.ShowUsage, ProbeSecret: req.ProbeSecret}
+		Tools: tools, RegistryName: req.RegistryName, ShowUsage: req.ShowUsage, ShowStatus: req.ShowStatus, ProbeSecret: req.ProbeSecret}
 	if req.ProbeSecret != "" && api.ValidateEnvKey(req.ProbeSecret) != nil {
 		return state.MCPListing{}, invalid("probe_secret must name an app secret: a letter, then letters, digits and _, at most 128")
 	}
@@ -223,7 +223,7 @@ func Tools(in []state.MCPListingTool) []api.MCPListingTool {
 // Response is the owner's view.
 func Response(l state.MCPListing, slug, origin string) api.MCPListingResponse {
 	out := api.MCPListingResponse{App: slug, Title: l.Title, Summary: l.Summary, Endpoint: l.Endpoint, Tools: Tools(l.Tools),
-		RegistryName: l.RegistryName, ShowUsage: l.ShowUsage, Version: l.Version, PublishedAt: l.PublishedAt,
+		RegistryName: l.RegistryName, ShowUsage: l.ShowUsage, ShowStatus: l.ShowStatus, Version: l.Version, PublishedAt: l.PublishedAt,
 		PageURL: PageURL(origin, slug), ContractSHA256: l.ContractSHA256, ProbeSecret: l.ProbeSecret,
 		ToolScan: ToolScanView(l.ToolScan, l.ToolScanAt, l.ToolScanReview), BehaviorChecks: l.BehaviorChecks,
 		BehaviorChecksSHA256: l.BehaviorChecksSHA256}

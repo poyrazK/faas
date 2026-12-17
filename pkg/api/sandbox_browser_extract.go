@@ -106,23 +106,33 @@ func ValidateSandboxBrowserExtract(kind string, e *SandboxBrowserExtract) string
 		return "extract.instruction is at most " + strconv.Itoa(SandboxBrowserExtractInstructionMaxChars) + " characters of UTF-8"
 	case e.Selector != "" && ValidateSandboxBrowserExtractSelector(e.Selector) != "":
 		return ValidateSandboxBrowserExtractSelector(e.Selector)
-	case len(e.Schema) == 0:
-		return "extract.schema is a JSON Schema whose top level is an object"
-	case len(e.Schema) > SandboxBrowserExtractSchemaMaxBytes:
-		return "extract.schema is at most " + strconv.Itoa(SandboxBrowserExtractSchemaMaxBytes) + " bytes"
-	case bytes.Contains(e.Schema, []byte(`\u0000`)):
+	}
+	return ValidateSandboxJSONSchema("extract.schema", e.Schema)
+}
+
+// ValidateSandboxJSONSchema says why schema, the field named field, is not
+// a schema an extraction or a desktop run takes, or "": a JSON Schema whose
+// top level is an object, within SandboxBrowserExtractSchemaMaxBytes and
+// SandboxBrowserExtractSchemaMaxDepth levels.
+func ValidateSandboxJSONSchema(field string, schema json.RawMessage) string {
+	switch {
+	case len(schema) == 0:
+		return field + " is a JSON Schema whose top level is an object"
+	case len(schema) > SandboxBrowserExtractSchemaMaxBytes:
+		return field + " is at most " + strconv.Itoa(SandboxBrowserExtractSchemaMaxBytes) + " bytes"
+	case bytes.Contains(schema, []byte(`\u0000`)):
 		// Postgres keeps no NUL in jsonb.
-		return `extract.schema has a NUL character (\u0000)`
+		return field + ` has a NUL character (\u0000)`
 	}
 	var top map[string]json.RawMessage
-	if err := json.Unmarshal(e.Schema, &top); err != nil {
-		return "extract.schema is a JSON Schema whose top level is an object"
+	if err := json.Unmarshal(schema, &top); err != nil {
+		return field + " is a JSON Schema whose top level is an object"
 	}
 	if t, ok := top["type"]; !ok || !bytes.Equal(bytes.TrimSpace(t), []byte(`"object"`)) {
-		return `extract.schema's top level must be "type": "object"`
+		return field + `'s top level must be "type": "object"`
 	}
-	if jsonDepth(e.Schema) > SandboxBrowserExtractSchemaMaxDepth*2 {
-		return "extract.schema nests deeper than " + strconv.Itoa(SandboxBrowserExtractSchemaMaxDepth) + " levels"
+	if jsonDepth(schema) > SandboxBrowserExtractSchemaMaxDepth*2 {
+		return field + " nests deeper than " + strconv.Itoa(SandboxBrowserExtractSchemaMaxDepth) + " levels"
 	}
 	return ""
 }
