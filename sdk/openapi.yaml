@@ -10967,6 +10967,148 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/analytics/route-resources:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteResources
+      summary: Which routes the app's memory and CPU peaks come from.
+      description: |
+        Joins each instance's per-minute memory and CPU with the routes that
+        instance served in the same minutes. A memory peak is a minute whose
+        memory rose by at least high_memory_rise_mb above where it started; a
+        CPU peak is a minute whose busiest second reached 80% of the CPU limit.
+        For each route the response gives the share of peaks it was in flight
+        for, how often it ran at all, and the p95 peak in minutes with and
+        without it. This is a correlation over minutes, not a per-request
+        measurement: a route that runs in every minute shares every peak.
+        Available only where route resource peaks are enabled for the account.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: {type: string, default: 24h}
+          description: "Lookback duration, at least 1m and at most 336h."
+      responses:
+        '200':
+          description: Route attribution of the app's memory and CPU peaks.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteResourcesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/route-splits:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: createAppRouteSplit
+      summary: Apply the suggested route split.
+      description: |
+        Moves one heavy route to its own app. The body repeats the split the
+        route-resources read suggested; Gregale recomputes it over the same
+        window and answers route_split_changed when it moved. It then creates
+        the route's app from the app's live build with its variables, secrets
+        and runtime and security settings, and in the background routes the
+        path to it with an edge rule once it is live and, for a memory split,
+        sizes the app down. A split that fails before traffic moves deletes
+        the route's app and ends rolled_back. The route's app gets its own
+        Postgres and bucket bindings like the app's; a binding still being
+        set up or rotated refuses the split until it is ready. Apps in a
+        project, previews, apps with app-wide (@app)
+        edge rules, apps with a static egress IP, and apps with a route,
+        rewrite, redirect, respond, async or throttle rule whose path may
+        overlap the route are refused with route_split_unsupported. The
+        route's app is reachable only through the app: its own hostnames get
+        an ip rule that denies every request, so the account must be able to
+        create ip rules.
+        Available only where route resource peaks are enabled for the
+        account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRouteSplitRequest'}
+      responses:
+        '202':
+          description: The split started; follow its phase.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The suggestion changed (route_split_changed), a split is in flight (route_split_in_flight), or the app has no live build.
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    get:
+      tags: [apps]
+      operationId: listAppRouteSplits
+      summary: The app's route splits, newest first.
+      responses:
+        '200':
+          description: The app's route splits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplitsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/route-splits/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The route split's ID.
+        schema: {type: string}
+    get:
+      tags: [apps]
+      operationId: getAppRouteSplit
+      summary: One route split.
+      responses:
+        '200':
+          description: The split.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: undoAppRouteSplit
+      summary: Reverse a finished route split.
+      description: |
+        Gives the app its previous size back, removes the split's edge rules
+        and deletes the route's app. A split that is still in flight is
+        refused with route_split_in_flight; a rolled-back or undone split is
+        returned as it is.
+      responses:
+        '200':
+          description: The undone split.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The split is still in flight (route_split_in_flight).
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/analytics/slow-routes:
     get:
       tags: [apps]
@@ -71518,6 +71660,113 @@ components:
         path: {type: string, description: "JSON pointer to the matched text within the item."}
         excerpt: {type: string, description: "The matched text, escaped and at most 120 characters."}
         text_sha256: {type: string, description: "SHA-256 of the whole field; a review covers exactly this text."}
+    RouteResourcesResponse:
+      type: object
+      description: "Route attribution of an app's memory and CPU peaks over a window."
+      required: [slug, from, until, truncated, resource_minutes, active_minutes, route_minutes_without_resources, mem_peak_p50_mb, mem_peak_p95_mb, mem_peak_max_mb, mem_limit_mb, high_memory_rise_mb, high_memory_minutes, unattributed_high_memory_minutes, cpu_peak_p95_millicores, cpu_limit_millicores, high_cpu_minutes, routes, routes_omitted]
+      properties:
+        slug: {type: string}
+        from: {type: string, format: date-time, description: "Inclusive start of the analysed window."}
+        until: {type: string, format: date-time, description: "Exclusive end of the analysed window."}
+        truncated: {type: boolean, description: "The window held more minutes than one read analyses; the newest were used."}
+        resource_minutes: {type: integer, description: "Instance-minutes with memory and CPU samples."}
+        active_minutes: {type: integer, description: "Instance-minutes with samples that also served requests."}
+        route_minutes_without_resources: {type: integer, description: "Instance-minutes that served requests but have no samples; left out of every share."}
+        mem_peak_p50_mb: {type: integer}
+        mem_peak_p95_mb: {type: integer}
+        mem_peak_max_mb: {type: integer}
+        mem_limit_mb: {type: integer, description: "The app's memory limit; 0 when unknown."}
+        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory that counted as a memory peak in this window."}
+        high_memory_minutes: {type: integer}
+        unattributed_high_memory_minutes: {type: integer, description: "Memory peaks with no request in flight, such as background work."}
+        cpu_peak_p95_millicores: {type: integer}
+        cpu_limit_millicores: {type: integer, description: "The app's CPU limit; 0 when unknown."}
+        high_cpu_minutes: {type: integer}
+        routes:
+          type: array
+          items: {$ref: '#/components/schemas/RouteResourceAttribution'}
+        routes_omitted: {type: integer, description: "Routes past the 50 reported."}
+        split: {$ref: '#/components/schemas/RouteResourceSplit'}
+    CreateRouteSplitRequest:
+      type: object
+      description: "The split the route-resources read suggested, repeated so a split that changed since is refused."
+      required: [kind, route, route_ram_mb, main_ram_mb]
+      properties:
+        kind: {type: string, enum: [memory, cpu]}
+        route: {type: string}
+        method: {type: string}
+        route_ram_mb: {type: integer}
+        main_ram_mb: {type: integer}
+        since: {type: string, description: "The analysed window, as for the route-resources read (default 24h)."}
+    RouteSplit:
+      type: object
+      description: "An applied route split and where it is."
+      required: [id, slug, target_slug, kind, route, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, created_at, updated_at]
+      properties:
+        id: {type: string}
+        slug: {type: string}
+        target_slug: {type: string, description: "The route's app."}
+        kind: {type: string, enum: [memory, cpu]}
+        route: {type: string}
+        method: {type: string}
+        path_glob: {type: string}
+        route_ram_mb: {type: integer}
+        main_ram_mb: {type: integer}
+        previous_ram_mb: {type: integer, description: "The app's size before the split; undo restores it."}
+        main_resized: {type: boolean}
+        edge_rule_ids: {type: array, items: {type: string}}
+        phase: {type: string, enum: [creating, deploying, rule_live, done, rolled_back, undone]}
+        warning: {type: string}
+        error: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    RouteSplitsResponse:
+      description: An app's route splits, newest first.
+      type: object
+      required: [splits]
+      properties:
+        splits: {type: array, items: {$ref: '#/components/schemas/RouteSplit'}}
+    RouteResourceSplit:
+      type: object
+      description: "Present when one route holds at least 80% of at least 3 memory peaks while running in at most 30% of minutes, and the rest of the app would fit in less memory: move that route to its own app and size the app down (kind memory). When no memory split qualifies, the same rule over CPU peaks suggests moving the route for isolation; both apps keep the current size (kind cpu)."
+      required: [kind, route, path_glob, route_ram_mb, current_ram_mb, main_ram_mb, high_memory_share, presence_share, high_memory_minutes, reason]
+      properties:
+        kind: {type: string, enum: [memory, cpu], description: "memory sizes both apps for what they need; cpu isolates a route whose CPU bursts slow the app's other routes."}
+        route: {type: string}
+        method: {type: string}
+        path_glob: {type: string, description: "Edge-rule path match for the route; path parameters become one-segment wildcards."}
+        route_ram_mb: {type: integer, description: "Suggested size of the new app: the route's p95 peak plus 25%, rounded up to 64 MB."}
+        route_ram_over_plan: {type: boolean, description: "The route needs more memory than the plan's largest app."}
+        current_ram_mb: {type: integer}
+        main_ram_mb: {type: integer, description: "Suggested size of the app without the route: its median peak plus the p95 rise without the route, plus 25%, rounded up to 64 MB."}
+        high_memory_share: {type: number}
+        presence_share: {type: number}
+        high_memory_minutes: {type: integer}
+        high_cpu_share: {type: number, description: "Share of attributed CPU peaks the route was in flight for; set on cpu splits."}
+        high_cpu_minutes: {type: integer, description: "CPU peaks the route was in flight for; set on cpu splits."}
+        reason: {type: string}
+    RouteResourceAttribution:
+      type: object
+      description: "One route's share of the window's memory and CPU peaks."
+      required: [route, method, requests, busy_ms, active_minutes, presence_share, high_memory_minutes, high_memory_share, sole_high_memory_minutes, mem_peak_p95_with_mb, mem_peak_p95_without_mb, mem_rise_p95_with_mb, mem_rise_p95_without_mb, high_cpu_minutes, high_cpu_share, cpu_peak_p95_with_millicores, cpu_peak_p95_without_millicores]
+      properties:
+        route: {type: string}
+        method: {type: string}
+        requests: {type: integer, format: int64}
+        busy_ms: {type: integer, format: int64, description: "Time requests of the route were in flight, summed over concurrent requests."}
+        active_minutes: {type: integer}
+        presence_share: {type: number, description: "Share of active minutes the route ran in."}
+        high_memory_minutes: {type: integer}
+        high_memory_share: {type: number, description: "Share of attributed memory peaks the route was in flight for."}
+        sole_high_memory_minutes: {type: integer, description: "Memory peaks the route was the only route in flight for."}
+        mem_peak_p95_with_mb: {type: integer}
+        mem_peak_p95_without_mb: {type: integer, description: "p95 memory peak in active minutes without the route."}
+        mem_rise_p95_with_mb: {type: integer}
+        mem_rise_p95_without_mb: {type: integer}
+        high_cpu_minutes: {type: integer}
+        high_cpu_share: {type: number}
+        cpu_peak_p95_with_millicores: {type: integer}
+        cpu_peak_p95_without_millicores: {type: integer}
     RouteCustomerUsageResponse:
       type: object
       description: "Bounded observed customer usage for one app, deployment and half-open retained telemetry window."
