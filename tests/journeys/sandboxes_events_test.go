@@ -93,7 +93,7 @@ func TestSandboxEvents(t *testing.T) {
 			t.Fatalf("gregale logs: %s", res.problem())
 		}
 		ids := map[string]string{}
-		re := regexp.MustCompile(`e2e-sandbox-event via=(bus|webhook) type=sandbox\.ended sandbox=` + regexp.QuoteMeta(j.id) + ` label=\S* event=(\S*)`)
+		re := regexp.MustCompile(`e2e-sandbox-event via=(bus|webhook) type=sandbox\.ended sandbox=` + regexp.QuoteMeta(j.id) + ` label=\S* event=([0-9a-f-]{36})`)
 		for _, m := range re.FindAllStringSubmatch(string(res.stdout), -1) {
 			ids[m[1]] = m[2]
 		}
