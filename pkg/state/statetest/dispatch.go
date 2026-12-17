@@ -28,6 +28,7 @@ import (
 // memDispatched lists the methods Mem forwards to its override.
 var memDispatched = map[string]bool{
 	"RelayAppWebhookEventOutboxSource":       true,
+	"AnalyticsIngestKeyByHash":               true,
 	"AlertDeferredFireRecipients":            true,
 	"CountDeploymentOutcomesSince":           true,
 	"UpdateAlertDeliveryStatus":              true,
@@ -335,6 +336,15 @@ var memDispatched = map[string]bool{
 	"ListConsumerKeysForApp":                        true,
 	"GetSLO":                                        true,
 	"CountOpenAPIDocsByAccount":                     true,
+}
+
+func (s *Mem) AnalyticsIngestKeyByHash(ctx context.Context, hash []byte) (state.AnalyticsIngestKey, error) {
+	if override, ok := s.over.(interface {
+		AnalyticsIngestKeyByHash(context.Context, []byte) (state.AnalyticsIngestKey, error)
+	}); ok {
+		return override.AnalyticsIngestKeyByHash(ctx, hash)
+	}
+	return s.MemStore.AnalyticsIngestKeyByHash(ctx, hash)
 }
 
 func (s *Mem) RelayAppWebhookEventOutboxSource(ctx context.Context, event state.AppWebhookEvent, sourceID string) (bool, error) {
