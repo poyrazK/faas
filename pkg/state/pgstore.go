@@ -8247,9 +8247,9 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 	return s.createDeployment(ctx, d, &activity, nil)
 }
 
-// createDeployment reruns the whole create when its traffic policy analysis
-// ran out of time, as app delete does: the analysis runs before COMMIT, so a
-// refused attempt saved nothing. Concurrent deploys of a project's services
+// createDeployment retries the whole transaction after a serialization
+// failure or traffic analysis timeout. Neither can commit partial work.
+// Concurrent deploys of a project's services
 // tripped the 2 s analysis budget and a raw API caller got 422
 // traffic_policy_too_complex with Retry-After 2 (2026-11-12 agent feedback);
 // only the Go client resent it. Each attempt gets its own copy of activity,
@@ -8257,7 +8257,7 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	var created Deployment
 	var outboxID int64
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryDeploymentCreation(ctx, func() error {
 		var attemptActivity *OrgActivity
 		if activity != nil {
 			copied := *activity

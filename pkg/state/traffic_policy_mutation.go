@@ -285,16 +285,40 @@ const trafficAnalysisTimeoutAttempts = 3
 // traffic policy analysis exceeded a time budget. Any other error, including
 // a policy the analysis rejected, returns at once.
 func retryTrafficAnalysisTimeout(ctx context.Context, op func() error) error {
+	return retryTrafficMutation(ctx, false, op)
+}
+
+// A deployment may race a previous release updating the app row. PostgreSQL
+// aborts the entire transaction on 40001, including any outbox insert.
+// Share the analysis retry budget so alternating errors cannot multiply it.
+func retryDeploymentCreation(ctx context.Context, op func() error) error {
+	return retryTrafficMutation(ctx, true, op)
+}
+
+func retryTrafficMutation(ctx context.Context, retrySerialization bool, op func() error) error {
 	for attempt := 1; ; attempt++ {
 		err := op()
+		if err == nil || attempt == trafficAnalysisTimeoutAttempts {
+			return err
+		}
+		var delay time.Duration
 		var analysis *TrafficPolicyAnalysisError
-		if !errors.As(err, &analysis) || analysis.Scope != "time" && analysis.Scope != "database_time" || attempt == trafficAnalysisTimeoutAttempts {
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &analysis) && (analysis.Scope == "time" || analysis.Scope == "database_time"):
+			delay = time.Duration(attempt) * 500 * time.Millisecond
+		case retrySerialization && errors.As(err, &pgErr) && pgErr.Code == pgerrcode.SerializationFailure:
+			delay = api.TrafficPolicyMutationLockRetry
+		default:
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(time.Duration(attempt) * 500 * time.Millisecond):
+		case <-time.After(delay):
+			if ctx.Err() != nil {
+				return err
+			}
 		}
 	}
 }
