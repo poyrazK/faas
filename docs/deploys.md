@@ -158,6 +158,21 @@ Secret values never reach the image or the build log. A `HEALTHCHECK` command
 in the Dockerfile gates readiness: the deployment serves only after it passes,
 and an instance whose check keeps failing restarts. Use `HEALTHCHECK NONE` to
 opt out.
+
+Gregale checks declared Dockerfile secrets and SSH keys in the target scope
+before queuing a new source build. If a required key is missing or restricted
+to release tasks, the API returns HTTP 409 with `build_secret_unavailable`
+and the affected names. Check aliases and the target scope first. For a new
+build-only token, run `gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only`
+and resubmit. If Gregale cannot check the metadata, it returns HTTP 503 with
+`build_secret_check_unavailable`. Retry the request once the store recovers.
+The worker checks again when it starts.
+
+For a production source review with `check_configuration` enabled,
+`build_secret` checks cover the target's inline Compose build. A reviewed
+release keeps the target's build settings. It ignores new build options in
+the repository manifest.
+
 ### Retries and retention
 
 `gregale release retry` rebuilds from the uploaded source for 24 hours after
@@ -353,6 +368,32 @@ With `--json`, the receipt keeps the existing deployment/provenance fields and
 adds `release_summary` with `previous_deployment_id`, `changes`,
 `rollback_target_id`, and `rollback_command`. A queued `--no-wait` deploy has
 no release summary yet because the new release is not live.
+
+### Measure deployment time
+
+`GET /v1/deployments/{id}` returns `timings` when measurements are available.
+`GET /v1/apps/{slug}/deployments/{id}/summary` includes the same fields under
+`deployment.timings`. Durations use milliseconds. An omitted field means
+the interval is unavailable or still open. Zero is a recorded duration.
+
+| Field | Interval |
+| --- | --- |
+| `time_to_ready_ms` | Deployment creation through the first completed readiness stage, excluding upload time |
+| `build_queue_ms` | Build enqueue through worker start |
+| `build_execution_ms` | Worker start through build finish, including cache lookup |
+| `post_build_image_ms` | Successful build finish through the end of the enclosing image build stage |
+| `hosting_verification_ms` | Hosting verification from first attempt through completion, including retries |
+
+Intervals overlap. For example, verification can run during snapshot
+preparation. Use `time_to_ready_ms` for the total.
+
+From the repository root, run `python3 scripts/first-hour/deployment_timings.py receipts/*.json`
+on saved detail or summary responses. The report counts each deployment
+once, separates incomplete, cancelled and failed runs, and shows the median
+and nearest-rank p95 for ready deployments by build cache outcome. Each
+interval has its own sample size. Older receipts contribute any recorded
+stage durations and verification timestamps.
+
 ## Deploy from GitHub
 
 Connect GitHub once, bind an app to a repository, and every push to the app's

@@ -28,6 +28,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/appwake"
 	"github.com/onebox-faas/faas/pkg/apid/cronrun"
+	"github.com/onebox-faas/faas/pkg/apid/deploytiming"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/object"
@@ -7403,15 +7404,19 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 func (s *server) deploymentResponseWithBuild(ctx context.Context, d state.Deployment, app state.App) api.DeploymentResponse {
 	resp := s.deploymentResponse(ctx, d, app)
 	resp.DurableEntityValidator = s.durable.DeploymentValidatorInfo(ctx, d, app)
-	if d.BuildID == "" {
-		return resp
+	return s.withBuildTimings(ctx, d, resp)
+}
+
+func (s *server) withBuildTimings(ctx context.Context, d state.Deployment, resp api.DeploymentResponse) api.DeploymentResponse {
+	var build state.Build
+	if d.BuildID != "" {
+		if b, err := s.store.BuildByID(ctx, d.BuildID); err == nil {
+			build = b
+			resp.BuildCacheStatus = b.CacheStatus
+			resp.CacheKeySHA256 = b.CacheKeySHA256
+		}
 	}
-	build, err := s.store.BuildByID(ctx, d.BuildID)
-	if err != nil {
-		return resp
-	}
-	resp.BuildCacheStatus = build.CacheStatus
-	resp.CacheKeySHA256 = build.CacheKeySHA256
+	resp.Timings = deploytiming.Project(d, build)
 	return resp
 }
 

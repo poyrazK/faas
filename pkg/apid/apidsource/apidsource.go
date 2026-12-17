@@ -683,6 +683,18 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				inferredProfile = nil
 			}
 		}
+		if dockerfileBuild || profile.Framework == string(markers.FrameworkDocker) {
+			if problem := checkBuildSecrets(ctx, store, p); problem != nil {
+				// A webhook redelivery after secret rotation must still
+				// recover the original work. Workflow replay ran above.
+				if p.DeliveryID != "" {
+					if prior, err := queuedSourceBuild(ctx, store, deploymentID, buildID); err != nil || prior.BuildID != "" {
+						return prior, err
+					}
+				}
+				return EnqueueResult{}, problem
+			}
+		}
 		buildRegistryScope = sourceBuildRegistryScope(p)
 		sourceErr = publishSourceWithDeadline(ctx, sourceStorage, buildID, p.SourcePath, p.OperationID != "")
 	}
@@ -825,18 +837,8 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	}
 
 	if replayable {
-		if reader, ok := store.(interface {
-			BuildByID(context.Context, string) (state.Build, error)
-		}); ok {
-			existing, readErr := reader.BuildByID(ctx, buildID)
-			switch {
-			case readErr == nil && existing.DeploymentID == d.ID:
-				return EnqueueResult{DeploymentID: d.ID, BuildID: existing.ID}, nil
-			case readErr == nil:
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: build id collision %s", buildID)
-			case !errors.Is(readErr, state.ErrNotFound):
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
-			}
+		if prior, err := queuedSourceBuild(ctx, store, d.ID, buildID); err != nil || prior.BuildID != "" {
+			return prior, err
 		}
 	}
 
@@ -1025,6 +1027,28 @@ func OperationIDs(operationID, appID string) (deploymentID, buildID string) {
 	ns := uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/project-migration/v1"))
 	key := operationID + "\x00" + appID
 	return uuid.NewSHA1(ns, []byte(key+"\x00deployment")).String(), uuid.NewSHA1(ns, []byte(key+"\x00build")).String()
+}
+
+// queuedSourceBuild returns a nonempty result only for work already
+// committed under this delivery's deterministic identities.
+func queuedSourceBuild(ctx context.Context, store Store, deploymentID, buildID string) (EnqueueResult, error) {
+	reader, ok := store.(interface {
+		BuildByID(context.Context, string) (state.Build, error)
+	})
+	if !ok {
+		return EnqueueResult{}, nil
+	}
+	existing, err := reader.BuildByID(ctx, buildID)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return EnqueueResult{}, nil
+	case err != nil:
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, err)
+	case existing.DeploymentID != deploymentID:
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: build id collision %s", buildID)
+	default:
+		return EnqueueResult{DeploymentID: deploymentID, BuildID: existing.ID}, nil
+	}
 }
 
 func workflowScope(scope string) string {

@@ -16,6 +16,16 @@ type sourceDockerfileBuild struct {
 	options *api.DockerfileBuildOptions
 }
 
+// An inline Compose build follows the app even on reviewed source deploys
+// that do not adopt a new manifest from the repository.
+func inlineSourceBuild(app state.App) *api.DockerfileBuildOptions {
+	options := app.Manifest.DockerfileBuild
+	if options.InlineDockerfile() == "" || app.Manifest.ProjectImage != "" || app.Type == state.AppTypeFunction {
+		return nil
+	}
+	return options
+}
+
 // resolveSourceDockerfileBuild returns the Dockerfile build a manifest
 // declares, after checking that the selected Dockerfile exists under the
 // source root and passes the stateless checks. ok is false without a build:
@@ -26,7 +36,7 @@ func resolveSourceDockerfileBuild(sourcePath, sourceRoot string, app state.App, 
 		// app's Dockerfile build on every deploy path; freezing it here
 		// gives the deployment its docker profile and registry scope. The
 		// accept-time check (scanForAppStatefulShapeAtRoot) read its text.
-		if inline := app.Manifest.DockerfileBuild; inline.InlineDockerfile() != "" && app.Manifest.ProjectImage == "" && app.Type != state.AppTypeFunction {
+		if inline := inlineSourceBuild(app); inline != nil {
 			return sourceDockerfileBuild{options: inline.Clone()}, true, nil
 		}
 		return sourceDockerfileBuild{}, false, nil

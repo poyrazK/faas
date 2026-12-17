@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -59,6 +60,11 @@ func (s *server) checkSourceConfiguration(ctx context.Context, app state.App, co
 			NextAction: "Fix .gregale/required-secrets.json in the selected source and retry."})
 	} else if len(required) > 0 {
 		s.checkSourceSecrets(ctx, app, required, &report)
+	}
+	// Reviewed source retains the target's build settings. Resolve the
+	// same inline build as staging without adopting the commit's manifest.
+	for _, check := range apidsource.BuildSecretChecks(ctx, s.store, app, report.Scope, inlineSourceBuild(app)) {
+		addConfigurationCheck(&report, check)
 	}
 	dependencies, err := sourcePostgresDependencies(archive, app, api.DefaultEnvScope)
 	if err != nil {

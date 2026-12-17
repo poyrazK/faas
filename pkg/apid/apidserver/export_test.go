@@ -462,6 +462,8 @@ var BuildDebugDependencyLatencyHistory = buildDebugDependencyLatencyHistory
 var BuildEnvDiffResponse = buildEnvDiffResponse
 var BuildObsTenantUsageProfiles = buildObsTenantUsageProfiles
 var BuildSourceRefTarGz = buildSourceRefTarGz
+
+var CheckSourceConfiguration = (*server).checkSourceConfiguration
 var BuildTestAlertEvent = buildTestAlertEvent
 var BuildTestTarGz = buildTestTarGz
 var CapturedCloneConfigurationResources = capturedCloneConfigurationResources

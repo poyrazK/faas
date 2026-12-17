@@ -3697,6 +3697,8 @@ type DeploymentResponse struct {
 	Kind             string `json:"kind"`
 	Status           string `json:"status"`
 	Error            string `json:"error,omitempty"`
+	// Timings is populated on detail reads and the current deployment in a summary.
+	Timings *DeploymentTimings `json:"timings,omitempty"`
 	// ErrorCode carries the RFC 7807 code ADR-021 lifted from the
 	// puller-side sentinels (image_not_found / image_egress_denied /
 	// image_manifest_invalid). Empty for every deployment created
