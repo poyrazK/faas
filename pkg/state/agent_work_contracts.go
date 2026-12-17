@@ -230,11 +230,11 @@ func checkAgentWorkOutput(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 		// A valid settlement stays possible at quota. An invalid
 		// completion is a validation call and consumes the normal budget.
 		if in.Operation == AgentCompleteWork {
-			usage, e := q.AgentQueueCallUsage(ctx, tx, mustPgUUID(in.AccountID))
+			calls, e := q.AgentQueueDailyCalls(ctx, tx, mustPgUUID(in.AccountID))
 			if e != nil {
 				return AgentQueueResult{}, e
 			}
-			if usage.Calls > api.AgentQueueCallsPerDay {
+			if calls > api.AgentQueueCallsPerDay {
 				return AgentQueueResult{}, ErrQuotaExceeded
 			}
 		}

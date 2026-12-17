@@ -480,27 +480,6 @@ func (q *Queries) AgentQueueCallByKey(ctx context.Context, db DBTX, arg AgentQue
 	return i, err
 }
 
-const agentQueueCallUsage = `-- name: AgentQueueCallUsage :one
-SELECT count(*)::int AS calls,count(*) FILTER (WHERE next_attempt_at IS NOT NULL)::int AS waiting
- FROM (
- SELECT next_attempt_at FROM agent_queue_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours'
- UNION ALL
- SELECT next_attempt_at FROM agent_result_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours'
- ) calls
-`
-
-type AgentQueueCallUsageRow struct {
-	Calls   int32
-	Waiting int32
-}
-
-func (q *Queries) AgentQueueCallUsage(ctx context.Context, db DBTX, accountID pgtype.UUID) (AgentQueueCallUsageRow, error) {
-	row := db.QueryRow(ctx, agentQueueCallUsage, accountID)
-	var i AgentQueueCallUsageRow
-	err := row.Scan(&i.Calls, &i.Waiting)
-	return i, err
-}
-
 const agentQueueClaimByID = `-- name: AgentQueueClaimByID :one
 SELECT id, account_id, app_id, org_id, endpoint_id, thread_id, tool_call_id, binding_id, queue_name, operation, issued_at, request_hash, routing, wait_until, next_attempt_at, receipt, lease_fingerprint, created_at, answered_at FROM agent_queue_calls WHERE id=$1 AND endpoint_id=$2 AND thread_id=$3 AND operation='claim_work' FOR UPDATE
 `
@@ -536,6 +515,18 @@ func (q *Queries) AgentQueueClaimByID(ctx context.Context, db DBTX, arg AgentQue
 		&i.AnsweredAt,
 	)
 	return i, err
+}
+
+const agentQueueDailyCalls = `-- name: AgentQueueDailyCalls :one
+SELECT ((SELECT count(*) FROM agent_queue_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours')
+      + (SELECT count(*) FROM agent_result_calls WHERE account_id=$1::uuid AND created_at>statement_timestamp()-interval '24 hours'))::int AS calls
+`
+
+func (q *Queries) AgentQueueDailyCalls(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, agentQueueDailyCalls, accountID)
+	var calls int32
+	err := row.Scan(&calls)
+	return calls, err
 }
 
 const agentQueueDepth = `-- name: AgentQueueDepth :one
@@ -584,15 +575,22 @@ func (q *Queries) AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDe
 
 const agentQueueRoute = `-- name: AgentQueueRoute :one
 SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
-       (prior.id IS NOT NULL)::boolean AS receipt_replay
+       (prior.id IS NOT NULL OR result.id IS NOT NULL)::boolean AS receipt_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
  LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=$1
    AND prior.tool_call_id=$2 AND prior.operation=$3::text
-   AND prior.receipt IS NOT NULL AND prior.wait_until IS NULL
+   AND prior.receipt IS NOT NULL AND prior.next_attempt_at IS NULL
    AND prior.account_id=r.account_id AND prior.app_id=r.app_id
+ LEFT JOIN agent_result_calls result ON result.endpoint_id=r.endpoint_id AND result.thread_id=$1
+   AND result.tool_call_id=$2 AND result.operation=$3::text
+   AND result.receipt IS NOT NULL AND result.next_attempt_at IS NULL AND result.account_id=r.account_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
 WHERE r.account_id=$4 AND r.endpoint_id=$5
- AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=$6))
+ -- loadResultCall hashes the exact stored routing bytes and binding UUID.
+ -- This also identifies the original queue for receipts issued before a rename.
+ AND (b.id=prior.binding_id
+   OR (result.id IS NOT NULL AND sha256(result.routing || uuid_send(b.id))=result.request_hash)
+   OR (prior.id IS NULL AND result.id IS NULL AND b.queue_name=$6))
  AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
    AND c.thread_id=$1 AND c.revoked_at>=$7::timestamptz)
@@ -624,7 +622,8 @@ type AgentQueueRouteRow struct {
 // cutoff for both synchronous calls and resumed waiters.
 // Replay a committed mutation against its original binding even after
 // name reuse. The store still checks the full request hash and issuer.
-// New calls and parked waiters resolve the requested name.
+// A positive wait can finish immediately. Only next_attempt_at marks
+// a parked call. Resumes and new calls resolve the requested name.
 func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error) {
 	row := db.QueryRow(ctx, agentQueueRoute,
 		arg.ThreadID,
@@ -647,6 +646,19 @@ func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRo
 		&i.ReceiptReplay,
 	)
 	return i, err
+}
+
+const agentQueueWaiters = `-- name: AgentQueueWaiters :one
+SELECT ((SELECT count(*) FROM agent_queue_calls WHERE account_id=$1::uuid AND next_attempt_at IS NOT NULL)
+      + (SELECT count(*) FROM agent_result_calls WHERE account_id=$1::uuid AND next_attempt_at IS NOT NULL))::int AS waiting
+`
+
+// Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
+func (q *Queries) AgentQueueWaiters(ctx context.Context, db DBTX, accountID pgtype.UUID) (int32, error) {
+	row := db.QueryRow(ctx, agentQueueWaiters, accountID)
+	var waiting int32
+	err := row.Scan(&waiting)
+	return waiting, err
 }
 
 const agentResultCallByKey = `-- name: AgentResultCallByKey :one

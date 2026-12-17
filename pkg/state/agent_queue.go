@@ -145,7 +145,7 @@ func agentQueueTime(t time.Time) pgtype.Timestamptz {
 
 func agentQueueRoute(ctx context.Context, db sqlc.DBTX, in AgentQueueRequest) (sqlc.AgentQueueRouteRow, error) {
 	// Pool assignment reads always use the current queue name. Only a
-	// matching call in the queue ledger can supply a prior binding.
+	// matching receipt in either call table can supply a prior binding.
 	op := AgentQueueReceiptOperation(in.Operation)
 	if in.ResumeID != "" || in.Operation == AgentClaimWork && strings.HasPrefix(in.ThreadID, poolThreadPrefix) {
 		op = ""
@@ -520,17 +520,14 @@ func insertAgentQueueCall(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, 
 
 func agentQueueDeadline(ctx context.Context, tx pgx.Tx, in AgentQueueRequest, now time.Time) (pgtype.Timestamptz, error) {
 	var deadline pgtype.Timestamptz
-	usage, err := sqlc.New().AgentQueueCallUsage(ctx, tx, mustPgUUID(in.AccountID))
+	calls, err := sqlc.New().AgentQueueDailyCalls(ctx, tx, mustPgUUID(in.AccountID))
 	if err != nil {
 		return deadline, err
 	}
-	if usage.Calls >= api.AgentQueueCallsPerDay && in.Operation != AgentCompleteWork && in.Operation != AgentRetryWork {
+	if calls >= api.AgentQueueCallsPerDay && in.Operation != AgentCompleteWork && in.Operation != AgentRetryWork {
 		return deadline, ErrQuotaExceeded
 	}
 	if in.Wait > 0 {
-		if usage.Waiting >= api.AgentQueueMaxWaitersPerAccount {
-			return deadline, ErrQuotaExceeded
-		}
 		deadline = agentQueueTime(now.Add(time.Duration(in.Wait) * time.Second))
 	}
 	// A non-waiting write also commits its effects before publishing the
@@ -556,7 +553,11 @@ func (s *PgStore) saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc
 	}
 	p := sqlc.SaveAgentQueueResultParams{ID: call.ID, LeaseFingerprint: fingerprint}
 	if out.Status == "waiting" {
-		p.NextAttemptAt = agentQueueTime(minQueueTime(now.Add(3*time.Second), call.WaitUntil.Time))
+		next, err := nextAgentQueueWait(ctx, tx, call.AccountID, call.NextAttemptAt.Valid, now, call.WaitUntil.Time)
+		if err != nil {
+			return err
+		}
+		p.NextAttemptAt = next
 	} else {
 		out.Payload = nil
 		raw, err := json.Marshal(out)
@@ -575,9 +576,21 @@ func (s *PgStore) saveAgentQueueResult(ctx context.Context, tx pgx.Tx, call sqlc
 	return sqlc.New().SaveAgentQueueResult(ctx, tx, p)
 }
 
-func minQueueTime(a, b time.Time) time.Time {
-	if a.Before(b) {
-		return a
+// Both call tables park under the same account lock. A new waiter takes
+// a slot only after checking for ready work. Resumes keep their slot.
+func nextAgentQueueWait(ctx context.Context, tx pgx.Tx, account pgtype.UUID, resuming bool, now, deadline time.Time) (pgtype.Timestamptz, error) {
+	if !resuming {
+		waiting, err := sqlc.New().AgentQueueWaiters(ctx, tx, account)
+		if err != nil {
+			return pgtype.Timestamptz{}, err
+		}
+		if waiting >= api.AgentQueueMaxWaitersPerAccount {
+			return pgtype.Timestamptz{}, ErrQuotaExceeded
+		}
 	}
-	return b
+	next := now.Add(3 * time.Second)
+	if deadline.Before(next) {
+		next = deadline
+	}
+	return agentQueueTime(next), nil
 }

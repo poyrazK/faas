@@ -205,17 +205,25 @@ WHERE invocation_id=sqlc.arg(invocation_id)::uuid AND attempt=sqlc.arg(attempt):
 -- name: AgentQueueRoute :one
 -- Replay a committed mutation against its original binding even after
 -- name reuse. The store still checks the full request hash and issuer.
--- New calls and parked waiters resolve the requested name.
+-- A positive wait can finish immediately. Only next_attempt_at marks
+-- a parked call. Resumes and new calls resolve the requested name.
 SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
-       (prior.id IS NOT NULL)::boolean AS receipt_replay
+       (prior.id IS NOT NULL OR result.id IS NOT NULL)::boolean AS receipt_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
  LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=sqlc.arg(thread_id)
    AND prior.tool_call_id=sqlc.arg(tool_call_id) AND prior.operation=sqlc.arg(receipt_operation)::text
-   AND prior.receipt IS NOT NULL AND prior.wait_until IS NULL
+   AND prior.receipt IS NOT NULL AND prior.next_attempt_at IS NULL
    AND prior.account_id=r.account_id AND prior.app_id=r.app_id
+ LEFT JOIN agent_result_calls result ON result.endpoint_id=r.endpoint_id AND result.thread_id=sqlc.arg(thread_id)
+   AND result.tool_call_id=sqlc.arg(tool_call_id) AND result.operation=sqlc.arg(receipt_operation)::text
+   AND result.receipt IS NOT NULL AND result.next_attempt_at IS NULL AND result.account_id=r.account_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
 WHERE r.account_id=sqlc.arg(account_id) AND r.endpoint_id=sqlc.arg(endpoint_id)
- AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=sqlc.arg(queue_name)))
+ -- loadResultCall hashes the exact stored routing bytes and binding UUID.
+ -- This also identifies the original queue for receipts issued before a rename.
+ AND (b.id=prior.binding_id
+   OR (result.id IS NOT NULL AND sha256(result.routing || uuid_send(b.id))=result.request_hash)
+   OR (prior.id IS NULL AND result.id IS NULL AND b.queue_name=sqlc.arg(queue_name)))
  AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
    AND c.thread_id=sqlc.arg(thread_id) AND c.revoked_at>=sqlc.arg(issued_at)::timestamptz)
@@ -230,13 +238,14 @@ SELECT * FROM agent_queue_calls WHERE endpoint_id=$1 AND thread_id=$2 AND tool_c
 -- name: AgentQueueClaimByID :one
 SELECT * FROM agent_queue_calls WHERE id=$1 AND endpoint_id=$2 AND thread_id=$3 AND operation='claim_work' FOR UPDATE;
 
--- name: AgentQueueCallUsage :one
-SELECT count(*)::int AS calls,count(*) FILTER (WHERE next_attempt_at IS NOT NULL)::int AS waiting
- FROM (
- SELECT next_attempt_at FROM agent_queue_calls WHERE account_id=sqlc.arg(account_id)::uuid AND created_at>statement_timestamp()-interval '24 hours'
- UNION ALL
- SELECT next_attempt_at FROM agent_result_calls WHERE account_id=sqlc.arg(account_id)::uuid AND created_at>statement_timestamp()-interval '24 hours'
- ) calls;
+-- name: AgentQueueDailyCalls :one
+SELECT ((SELECT count(*) FROM agent_queue_calls WHERE account_id=sqlc.arg(account_id)::uuid AND created_at>statement_timestamp()-interval '24 hours')
+      + (SELECT count(*) FROM agent_result_calls WHERE account_id=sqlc.arg(account_id)::uuid AND created_at>statement_timestamp()-interval '24 hours'))::int AS calls;
+
+-- name: AgentQueueWaiters :one
+-- Retried deliveries keep their slot until acknowledged, even across the daily cutoff.
+SELECT ((SELECT count(*) FROM agent_queue_calls WHERE account_id=sqlc.arg(account_id)::uuid AND next_attempt_at IS NOT NULL)
+      + (SELECT count(*) FROM agent_result_calls WHERE account_id=sqlc.arg(account_id)::uuid AND next_attempt_at IS NOT NULL))::int AS waiting;
 
 -- name: InsertAgentQueueCall :one
 INSERT INTO agent_queue_calls(account_id,app_id,org_id,endpoint_id,thread_id,tool_call_id,binding_id,queue_name,
