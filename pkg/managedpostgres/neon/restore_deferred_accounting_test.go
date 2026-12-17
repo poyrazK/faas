@@ -18,7 +18,6 @@ import (
 
 func deferredAccountingProvider(t *testing.T, mapErr error, posted *bool, hookCalls *int, mu *sync.Mutex) *Provider {
 	t.Helper()
-	point := time.Now().Add(-time.Minute).UTC()
 	var target *branch
 	provider := testProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -50,7 +49,6 @@ func deferredAccountingProvider(t *testing.T, mapErr error, posted *bool, hookCa
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	_ = point
 	provider.historicalPoints = fakeHistoricalPointReader{read: func(context.Context, string) (string, error) {
 		if mapErr != nil {
 			return "", mapErr
@@ -62,7 +60,7 @@ func deferredAccountingProvider(t *testing.T, mapErr error, posted *bool, hookCa
 
 func deferredAccountingRequest() managedpostgres.RestoreRequest {
 	return managedpostgres.RestoreRequest{ResourceID: "logical-target", SourceResourceID: "project-source/br-source",
-		Spec: testDatabaseSpec(), PointInTime: time.Now().Add(-time.Minute).UTC(), IdempotencyKey: "restore"}
+		Spec: testDatabaseSpec(), PointInTime: time.Now().Add(-time.Minute).UTC().Truncate(time.Microsecond), IdempotencyKey: "restore"}
 }
 
 // Prod 2026-12-16: an environment clone's restore failed its point mapping in
