@@ -66,7 +66,7 @@ var cliTreeReadNouns = []string{
 	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics", "network",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
-	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
+	"results", "retention", "routes", "runs", "running", "sbom", "stats", "uptime", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
 	"stages", "regression",

@@ -665,6 +665,7 @@ touch them. The tables below map each earlier name.
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
 | `gregale preview check-build` | `gregale preview build check` |
 | `gregale preview compare-route` | `gregale preview route compare` |
+| `gregale preview first` | `gregale preview first run` |
 | `gregale preview require-browser-check` | `gregale preview browser require` |
 | `gregale preview retry-browser-check` | `gregale preview browser retry` |
 | `gregale preview submit-fix` | `gregale preview fix submit` |

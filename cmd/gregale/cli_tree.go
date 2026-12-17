@@ -147,6 +147,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview first run", "preview first"},
 	{"preview build check", "preview check-build"},
 	{"preview route compare", "preview compare-route"},
 	{"preview browser require", "preview require-browser-check"},

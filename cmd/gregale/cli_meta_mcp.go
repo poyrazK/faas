@@ -273,7 +273,7 @@ func mcpCLICommand() cliCommand {
 		{Name: "email", Short: "Turn Gregale's email to a sold server's consumers on or off", Notes: []string{
 			"When on, consumers get one email when a production deploy breaks or removes tools, at most one a day each.",
 			"Only addresses the consumer's OAuth issuer verified are mailed; every email has an unsubscribe link. Webhooks still fire.",
-			"Needs sign-up set up for the app (gregale consumers signup set), and API monetization on the account.",
+			"Needs sign-up set up for the app (gregale api consumer signup set), and API monetization on the account.",
 		}, Subcommands: []cliSub{
 			{Name: "get", Short: "Show whether consumer email is on", Flags: []cliFlag{
 				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
