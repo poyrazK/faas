@@ -279,13 +279,18 @@ never ran; the next interval read found the VM paused too. The journey
 `TestSandboxes/usage_and_live_stats` caught it.
 
 **Change.** vmmd reads the disk as soon as the last call in flight ends,
-no longer a sample interval later. The call's end wakes the sampler, which
-reads only if no reading has seen that call yet. While the read runs it
-holds the instance's activity, so the quiet pause waits for it (a few
-milliseconds), and it still takes the hold that fences a pause capture. The
-read is still not a call: it marks no session activity and thaws nothing. The
-interval read and the quiet-for-a-sample rule stay for nodes without the
-ladder.
+no longer a sample interval later. The call's end raises a quiet-pause fence
+in vmmd's activity tracker, while the call itself still holds the VM awake,
+and wakes the sampler, which reads only if no reading has seen that call
+yet and then drops the fence. The quiet pause waits for the fence (a few
+milliseconds; at most the read's 2 s timeout). The fence is not a request:
+it does not add to the request count schedd scales on, and it moves neither
+the last-request time nor the quiet time, so the idle clock still runs from
+the call's end. It never brings back the tracker entry of a VM that went,
+and a call that ends as its session closes reads nothing. The read still
+takes the hold that fences a pause capture, marks no session activity and
+thaws nothing. The interval read and the quiet-for-a-sample rule stay for
+nodes without the ladder.
 
 **Cost.** One `fs_usage` round trip over vsock per call that leaves the
 session quiet. A session with calls in flight back to back is read once its

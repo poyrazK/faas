@@ -90,10 +90,13 @@ type sandboxActivity struct {
 	holds     int
 	lastEnded time.Time
 	// diskKick asks the stats sampler for a disk reading as the last call
-	// in flight ends, before the idle ladder can quiet-pause the VM
-	// (ADR-20261214155209 amendment 2).
-	diskKick chan struct{}
-	dirty    bool
+	// in flight ends, carrying the release of the quiet-pause fence end
+	// raised, so the idle ladder cannot pause the VM before the read
+	// (ADR-20261214155209 amendment 2). quietFence raises that fence; it is
+	// nil until the sampler starts.
+	diskKick   chan func()
+	quietFence func() (release func(), ok bool)
+	dirty      bool
 	// pausing refuses new calls while a pause captures the VM
 	// (ADR-20261122132055 §2).
 	pausing bool
@@ -202,7 +205,7 @@ func (s *Server) forgetSandboxActivity(instance string, owner *sandboxActivityOw
 
 func newSandboxActivity(sandboxID string, plan api.Plan) *sandboxActivity {
 	return &sandboxActivity{sandboxID: sandboxID, plan: plan, thawed: make(chan struct{}, 1), actionLock: make(chan struct{}, 1),
-		diskKick: make(chan struct{}, 1), outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
+		diskKick: make(chan func(), 1), outbox: make(chan *vmmdpb.RunSandboxEvent), done: make(chan struct{}), handoff: make(chan struct{})}
 }
 
 // lockActions waits for the session's action lock until ctx ends: a save
@@ -276,14 +279,41 @@ func (a *sandboxActivity) end(now time.Time) {
 	a.mu.Lock()
 	a.inFlight--
 	a.lastEnded, a.dirty = now, true
-	quiet := a.inFlight == 0
+	quiet, fence := a.inFlight == 0, a.quietFence
 	a.mu.Unlock()
 	if quiet {
-		select {
-		case a.diskKick <- struct{}{}:
-		default:
+		a.kickDisk(fence)
+	}
+}
+
+// kickDisk asks the sampler for a disk reading under a quiet-pause fence
+// raised now, while the call's own activity still holds the VM awake. A
+// kick already pending keeps its own fence; a session that ended reads
+// nothing.
+func (a *sandboxActivity) kickDisk(fence func() (func(), bool)) {
+	select {
+	case <-a.done:
+		return
+	default:
+	}
+	release := func() {}
+	if fence != nil {
+		if r, ok := fence(); ok {
+			release = r
 		}
 	}
+	select {
+	case a.diskKick <- release:
+	default:
+		release()
+	}
+}
+
+// setQuietFence installs how end raises the quiet-pause fence.
+func (a *sandboxActivity) setQuietFence(f func() (func(), bool)) {
+	a.mu.Lock()
+	a.quietFence = f
+	a.mu.Unlock()
 }
 
 // lastCallEnded is when the session's last call ended, zero before one has,
