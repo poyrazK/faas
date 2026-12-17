@@ -54,6 +54,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`redis`](#redis) | Create and bind Redis-compatible caches (Valkey) |
 | [`bucket`](#bucket) | Manage object storage buckets |
 | [`export`](#export) | Verify and compare saved JSON Lines exports offline |
+| [`data-api`](#data-api) | Generate an API from a PostgreSQL schema |
 | [`ai`](#ai) | Configure the AI gateway |
 | [`realtime`](#realtime) | Manage realtime endpoints, channels and connections |
 | [`cron`](#cron) | Schedule requests and commands |
@@ -8573,6 +8574,1602 @@ Comparisons exit 0 unless --fail-on-change is enabled and changes exist, then ex
 --explain adds JSON Pointer field paths and added/removed/changed kinds for changed IDs, without field values. Arrays and added/removed objects are reported at their parent field; the default report is unchanged.
 
 --ignore-path excludes exact object fields from comparison and explanations, and lists sorted unique ignored_paths in the report. The selected key cannot be ignored; array elements cannot be selected. Added and removed records remain visible.
+
+
+## data-api
+
+Generate an API from a PostgreSQL schema
+
+`gregale data-api [<subcommand>]`
+
+### data-api advanced
+
+Qualification, recovery, rehearsal and packaging tools
+
+The earlier names (gregale data-api connect, ...) keep working.
+
+#### data-api advanced rotation
+
+Inspect credential rotation prerequisites and rollout evidence
+
+`gregale data-api advanced rotation <check|status>`
+
+##### data-api advanced rotation check
+
+Check owner catalog prerequisites and current binding rollout
+
+`gregale data-api advanced rotation check --binding <UUID> --owner-check <FILE> [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--binding <UUID>` | managed Data API binding UUID | required |
+| `--owner-check <FILE>` | trusted local read-only owner preflight command configuration | required |
+| `--timeout <DURATION>` | check deadline (default 2m, maximum 1h) |  |
+
+##### data-api advanced rotation status
+
+Inspect binding refresh and credential retirement metadata
+
+`gregale data-api advanced rotation status --binding <UUID> [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--binding <UUID>` | managed Data API binding UUID | required |
+| `--timeout <DURATION>` | check deadline (default 2m, maximum 1h) |  |
+
+#### data-api advanced write
+
+readiness · check
+
+`gregale data-api advanced write <readiness|check>`
+
+##### data-api advanced write readiness
+
+Inspect table metadata before reviewing writes
+
+`gregale data-api advanced write readiness --database <DATABASE> [--app <NAME>] [--binding <ID>] [--schema <SCHEMA>] --table <TABLE> --operations <OPS>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | existing managed PostgreSQL database | required |
+| `--app <NAME>` | Data API app with the selected writable binding |  |
+| `--binding <ID>` | exact existing data_api binding ID |  |
+| `--schema <SCHEMA>` | api for selected binding inspection |  |
+| `--table <TABLE>` | table name | required |
+| `--operations <OPS>` | comma-separated insert,update,delete | required |
+
+Default mode uses a provider-managed preview identity. Selected binding mode starts a read-only app task and checks its database target and trusted TLS peer; row authorization is not tested, so it returns review_required and a nonzero exit.
+
+##### data-api advanced write check
+
+Check reviewed write scenarios in a disposable local database
+
+`gregale data-api advanced write check [--directory <DIR>] [--config <FILE>] --schema <SCHEMA> --table <TABLE> --operations <OPS> --access-checks <FILE> --fixture <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | local Data API project directory |  |
+| `--config <FILE>` | local development configuration |  |
+| `--schema <SCHEMA>` | local schema | required |
+| `--table <TABLE>` | local table | required |
+| `--operations <OPS>` | comma-separated insert,update,delete | required |
+| `--access-checks <FILE>` | reviewed version 4 mutation manifest | required |
+| `--fixture <FILE>` | synthetic SQL fixture | required |
+
+Uses local migrations, synthetic fixture and configured test identities; it does not test or enable writes on the hosted database.
+
+#### data-api advanced migration
+
+Rehearse local database migrations
+
+`gregale data-api advanced migration <check|explain>`
+
+##### data-api advanced migration check
+
+Rebuild a disposable database and report migration checks
+
+`gregale data-api advanced migration check [--directory <DIR>] [--from-version <N>] [--fixture <FILE>] [--data-check <FILE>] --baseline <FILE> [--config <FILE>] [--output <FILE>] [--dependencies <FILE>] [--approval <FILE>] [--replay <FILE>] [--scenario <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--from-version <N>` | upgrade from an existing numbered migration version |  |
+| `--fixture <FILE>` | SQL data fixture for the older schema (default: configured seed) |  |
+| `--data-check <FILE>` | JSON manifest of post-migration SQL data assertions |  |
+| `--baseline <FILE>` | read-only schema contract baseline | required |
+| `--config <FILE>` | project-relative development config |  |
+| `--output <FILE>` | committed types path (default: project config or client/src/database.types.ts) |  |
+| `--dependencies <FILE>` | customer-declared consumer dependency manifest |  |
+| `--approval <FILE>` | fingerprint-bound breaking change approvals |  |
+| `--replay <FILE>` | saved request collection |  |
+| `--scenario <NAME>` | one named replay scenario (requires --replay) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced migration preview --baseline schema.json --replay data-api.requests.json
+```
+
+Reports API, types, client and replay checks.
+
+##### data-api advanced migration explain
+
+Generate reviewable client migration guidance offline
+
+`gregale data-api advanced migration explain --baseline <FILE> --current <FILE> [--requests <FILE>] [--dependencies <FILE>] [--coverage-policy <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | previous schema contract | required |
+| `--current <FILE>` | candidate schema contract | required |
+| `--requests <FILE>` | saved API request collection |  |
+| `--dependencies <FILE>` | customer-declared consumer dependencies |  |
+| `--coverage-policy <FILE>` | explicit verification mappings to review |  |
+
+#### data-api advanced fixture
+
+Build representative migration rehearsal data
+
+`gregale data-api advanced fixture <export>`
+
+##### data-api advanced fixture export
+
+Export allowlisted and explicitly masked related rows
+
+`gregale data-api advanced fixture export --config <FILE> --output <DIR> [--database-url-env <ENV>] [--api-role <ROLE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | JSON column allowlists, masks and root filters | required |
+| `--output <DIR>` | new fixture package directory | required |
+| `--database-url-env <ENV>` | environment variable holding the local or test PostgreSQL URL (default DATA_API_FIXTURE_DATABASE_URL) |  |
+| `--api-role <ROLE>` | source API role used for contract introspection |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced fixture build --config fixture-policy.json --output fixtures/before-upgrade --api-role gregale_data_api
+```
+
+#### data-api advanced release
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced release <verify>`
+
+##### data-api advanced release verify
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced release verify --config <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | version 1 release-check configuration | required |
+
+#### data-api advanced connect
+
+Inspect and connect an existing managed database
+
+`gregale data-api advanced connect [--database <DATABASE>] [--inspect-app <APP>] [--inspect-env <KEY>] [--apply] [--resume] [--verify] [--requalify-plan <FILE>] [--requalify-apply <FILE>] [--plan-sha256 <SHA256>] [--new-receipt <FILE>] [--status] [--receipt <FILE>] [--issuer <HTTPS_URL>] [--jwks-url <HTTPS_URL>] [--audience <AUDIENCE>] [--origins <ORIGINS>] [--output <FILE>] [--numeric-mode <MODE>] [--collection <FILE>] [--prepare-checks <FILE>] [--identities <FILE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | existing managed PostgreSQL database |  |
+| `--inspect-app <APP>` | use an existing binding and local psql instead |  |
+| `--inspect-env <KEY>` | select a binding environment key |  |
+| `--apply` | create and verify the read-only API after inspection |  |
+| `--resume` | resume verification of a recorded deployment |  |
+| `--verify` | rerun recorded read-only authorization checks |  |
+| `--requalify-plan <FILE>` | write a reviewed candidate connection plan |  |
+| `--requalify-apply <FILE>` | apply a reviewed candidate connection plan |  |
+| `--plan-sha256 <SHA256>` | digest of the reviewed requalification plan |  |
+| `--new-receipt <FILE>` | new receipt path for requalification |  |
+| `--status` | inspect recorded connection progress and resources |  |
+| `--receipt <FILE>` | connection receipt path |  |
+| `--issuer <HTTPS_URL>` | application JWT issuer |  |
+| `--jwks-url <HTTPS_URL>` | application JWKS URL |  |
+| `--audience <AUDIENCE>` | application JWT audience |  |
+| `--origins <ORIGINS>` | comma-separated browser origins |  |
+| `--output <FILE>` | new TypeScript types file |  |
+| `--numeric-mode <MODE>` | number, lossless, or exact numeric decoding |  |
+| `--collection <FILE>` | read-only two-subject request collection |  |
+| `--prepare-checks <FILE>` | generate a new collection from a reviewed visibility matrix |  |
+| `--identities <FILE>` | identity-to-JWT-environment mapping |  |
+
+Examples:
+
+```sh
+gregale data-api advanced connect notes-data --database notes-db
+gregale --json data-api advanced connect notes-data --verify --collection connect.requests.json --identities connect.identities.json
+```
+
+Preview public-schema metadata using a provider-managed read-only identity. --apply creates a read-only API, exports types and runs two-subject assertions.
+
+#### data-api advanced transaction
+
+Build a typed atomic business-operation starter
+
+`gregale data-api advanced transaction <init>`
+
+##### data-api advanced transaction init
+
+Generate an editable tenant-scoped order/inventory RPC package
+
+`gregale data-api advanced transaction init --name <NAME> --output <DIR> [--contract <VERSION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--name <NAME>` | new function/table prefix | required |
+| `--output <DIR>` | new transaction package directory | required |
+| `--contract <VERSION>` | receipt contract (default v1) | one of `v1` · `v2` |
+
+#### data-api advanced verify
+
+Verify data integrity assertions and project authorization
+
+`gregale data-api advanced verify [release|coverage|init] [--directory <DIR>] [--config <FILE>] [--checks <FILE>] [--access-checks <FILE>] [--fixture <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--config <FILE>` | project-relative development config |  |
+| `--checks <FILE>` | version 1 named SQL assertion manifest (or use --access-checks) |  |
+| `--access-checks <FILE>` | request collection or version 3/4/5 guided RLS check manifest |  |
+| `--fixture <FILE>` | SQL fixture for the current schema (default: configured seed) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced verify --checks data-checks.json --fixture fixture.sql
+```
+
+Runs locally.
+
+##### data-api advanced verify release
+
+Run local Data API release checks and consolidate reports
+
+`gregale data-api advanced verify release --config <FILE>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | version 1 release-check configuration | required |
+
+##### data-api advanced verify coverage
+
+Check customer-declared verification coverage offline
+
+`gregale data-api advanced verify coverage --schema <FILE> --policy <FILE> [--verification <FILE>] [--plans <FILE>] [--baseline-schema <FILE>] [--check]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <FILE>` | current saved schema contract | required |
+| `--policy <FILE>` | explicit relation requirements and named check mappings | required |
+| `--verification <FILE>` | data-api verify JSON report |  |
+| `--plans <FILE>` | budget-checked data-api explain JSON report |  |
+| `--baseline-schema <FILE>` | previous contract to identify newly added relations |  |
+| `--check` | fail if customer-required coverage is missing |  |
+
+##### data-api advanced verify init
+
+Generate editable verification templates offline
+
+`gregale data-api advanced verify init --schema <FILE> --config <FILE> --output <DIR> [--plans <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <FILE>` | saved schema contract | required |
+| `--config <FILE>` | development config containing identity names | required |
+| `--output <DIR>` | new verification package directory | required |
+| `--plans <FILE>` | successful explain JSON report for query budgets |  |
+
+#### data-api advanced explain
+
+Review saved read-query plans against a disposable local database
+
+`gregale data-api advanced explain [--directory <DIR>] [--config <FILE>] --collection <FILE> [--fixture <FILE>] [--scenario <NAME>] [--baseline <FILE>] [--check] [--budget <FILE>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--directory <DIR>` | Data API project directory (default .) |  |
+| `--config <FILE>` | project-relative development config |  |
+| `--collection <FILE>` | saved API request collection | required |
+| `--fixture <FILE>` | representative SQL fixture (default: configured seed) |  |
+| `--scenario <NAME>` | one named collection scenario |  |
+| `--baseline <FILE>` | previous explain JSON report for estimated plan comparison |  |
+| `--check` | fail when query budgets or coverage checks fail |  |
+| `--budget <FILE>` | version 1 query budget JSON (requires --check and --baseline) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced explain --collection data-api.requests.json --fixture fixtures/before-upgrade/fixture.sql
+```
+
+#### data-api advanced install
+
+Install or restore a verified Data API SDK bundle
+
+`gregale data-api advanced install [--bundle <MANIFEST>] [--directory <DIR>] [--client-directory <DIR>] [--workspace-root <DIR>] [--base-url <HTTPS_URL>] [--restore] [--from <DIR>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json |  |
+| `--directory <DIR>` | project directory (default .) |  |
+| `--client-directory <DIR>` | client directory relative to the project (default .) |  |
+| `--workspace-root <DIR>` | npm workspace root relative to the project |  |
+| `--base-url <HTTPS_URL>` | immutable artifact directory for future restoration |  |
+| `--restore` | restore the committed artifact pin |  |
+| `--from <DIR>` | local artifact directory for restoration |  |
+
+Examples:
+
+```sh
+gregale data-api advanced install --bundle /path/to/data-api-bundle.json
+gregale data-api advanced install --restore
+```
+
+#### data-api advanced check
+
+Check compatibility and committed types without rewriting files
+
+`gregale data-api advanced check --baseline <FILE> --types <FILE> [--current <FILE>] [--approval <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | committed JSON contract baseline | required |
+| `--types <FILE>` | committed TypeScript types to compare | required |
+| `--current <FILE>` | saved current contract for an offline check; omit the app name |  |
+| `--approval <FILE>` | reviewed breaking changes bound to both fingerprints |  |
+| `--timeout <DURATION>` | entire check deadline (default 2m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale --json data-api advanced check notes-data --baseline schema.json --types client/src/database.types.ts
+gregale data-api advanced check --current candidate.json --baseline schema.json --types client/src/database.types.ts
+```
+
+#### data-api advanced diff
+
+Compare the current schema with a saved JSON baseline
+
+`gregale data-api advanced diff --baseline <FILE> [--current <FILE>] [--check] [--check-compatible] [--approval <FILE>] [--accept-contract <FILE>] [--dependencies <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | JSON snapshot exported with types --snapshot | required |
+| `--current <FILE>` | compare a saved current contract offline; omit the app name |  |
+| `--check` | fail on unapproved breaking contract changes |  |
+| `--check-compatible` | fail on unapproved breaking changes (alias of --check) |  |
+| `--approval <FILE>` | reviewed changes bound to both contract fingerprints |  |
+| `--accept-contract <FILE>` | write an owner runtime policy; requires zero breaking changes |  |
+| `--dependencies <FILE>` | customer-declared saved-view and RPC dependencies for impact reporting |  |
+| `--timeout <DURATION>` | task wait deadline (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced diff notes-data --baseline schema.json --check
+```
+
+#### data-api advanced refresh
+
+Request a fresh restart to reload the database schema
+
+`gregale data-api advanced refresh [--wait] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait` | wait for fresh-restart completion and Data API readiness |  |
+| `--timeout <DURATION>` | complete wait deadline (default 5m, maximum 1h; requires --wait) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced refresh notes-data --wait --timeout 5m
+```
+
+#### data-api advanced replay
+
+Verify saved authorization scenarios against the hosted API
+
+`gregale data-api advanced replay --collection <FILE> --identities <FILE> [--scenario <NAME>] [--refresh-token-env <ENV>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--collection <FILE>` | saved request collection | required |
+| `--identities <FILE>` | JSON map of identities to JWT environment variables | required |
+| `--scenario <NAME>` | select one named scenario |  |
+| `--refresh-token-env <ENV>` | optional private refresh token environment variable |  |
+| `--timeout <DURATION>` | replay deadline (default 5m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api advanced replay notes-data --collection data-api.requests.json --identities data-api.identities.json --scenario notes-rls
+```
+
+### data-api serve
+
+Run a disposable local Data API with test identities
+
+`gregale data-api serve [--config <FILE>] [--directory <DIR>] [--output <FILE>] [--port <PORT>] [--check] [--check-types] [--browser] [--behavior-baseline <FILE>] [--behavior-output <FILE>] [--behavior-replays <FILE>] [--validators] [--numeric-mode <MODE>] [--once] [--follow] [--baseline <FILE>] [--check-breaking] [--approval <FILE>] [--accepted-contracts <FILE>] [--replay <FILE>] [--scenario <NAME>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--config <FILE>` | project-relative development config (default: data-api.dev.json) |  |
+| `--directory <DIR>` | project directory (default .) |  |
+| `--output <FILE>` | types output relative to the project |  |
+| `--port <PORT>` | loopback gateway port (default 8080; 0 selects a free port) |  |
+| `--check` | run configured client checks |  |
+| `--check-types` | compare committed types without rewriting them (requires --once) |  |
+| `--browser` | serve the starter browser with local test identities |  |
+| `--behavior-baseline <FILE>` | owner-only policy and RPC behavior baseline (requires --once) |  |
+| `--behavior-output <FILE>` | save behavior digests after authorization checks (requires --once) |  |
+| `--behavior-replays <FILE>` | required authorization scenarios for changed behavior objects |  |
+| `--validators` | generate runtime table and RPC argument validators alongside types |  |
+| `--numeric-mode <MODE>` | TypeScript numbers: number, lossless decimal strings, or exact tagged numbers | one of `number` · `lossless` · `exact` |
+| `--once` | verify and exit, removing disposable containers |  |
+| `--follow` | watch migrations and refresh API/types (default true; use --watch=false to disable) (also --watch) |  |
+| `--baseline <FILE>` | read-only saved contract (default: last successful local contract) |  |
+| `--check-breaking` | reject breaking changes; requires an existing baseline |  |
+| `--approval <FILE>` | reviewed compatibility approvals; requires --baseline and --check-breaking |  |
+| `--accepted-contracts <FILE>` | project-relative reviewed runtime contract policy |  |
+| `--replay <FILE>` | replay saved requests relative to the project (requires --once) |  |
+| `--scenario <NAME>` | select one named scenario (requires --replay) |  |
+
+Examples:
+
+```sh
+gregale data-api serve --check
+gregale data-api serve --port 0 --check --once
+```
+
+### data-api agents
+
+Per-agent scopes for MCP data tools: tables, functions, subject, read-only
+
+#### data-api agents mode
+
+Let unlisted agents in (all) or refuse them (only-listed)
+
+`gregale data-api agents mode <set> <name> <all|only-listed>`
+
+Examples:
+
+```sh
+gregale data-api agents mode set shop-data only-listed
+```
+
+Your own keys and sessions are never agents and keep working.
+
+##### data-api agents mode set
+
+Let unlisted agents in (all) or refuse them (only-listed)
+
+`gregale data-api agents mode set <name> <all|only-listed>`
+
+Examples:
+
+```sh
+gregale data-api agents mode set shop-data only-listed
+```
+
+Your own keys and sessions are never agents and keep working.
+
+#### data-api agents create
+
+Give an agent connection its own scope, or change it
+
+`gregale data-api agents create --connection <ID> [--tables <TABLE[,...]>] [--functions <FUNCTION[,...]>] [--subject <SUBJECT>] [--read-only] <name> <agent>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--connection <ID>` | the agent&#39;s connection id | required |
+| `--tables <TABLE[,...]>` | tables and views the agent may use (bare: the default schema; schema.name otherwise) |  |
+| `--functions <FUNCTION[,...]>` | functions the agent may call (bare: the default schema; schema.name otherwise) |  |
+| `--subject <SUBJECT>` | JWT subject the agent acts as under RLS (default: the API&#39;s --mcp-subject) |  |
+| `--read-only` | the agent may only read |  |
+
+Examples:
+
+```sh
+gregale data-api agents create shop-data support-bot --connection 55555555-5555-5555-5555-555555555555 --tables orders,customers --functions refund_order --subject svc_support --read-only
+```
+
+--connection is the id `gregale mcp connection list` shows; it covers agent keys and hosted OAuth connections alike.
+
+With neither list the agent reaches every table and function; once either is given both are allowlists, so --tables alone allows no function calls.
+
+Requests carry the gregale_agent claim for row-level security once the API runs a runtime deployed after this release.
+
+#### data-api agents list
+
+List agent scopes and whether unlisted agents may connect
+
+`gregale data-api agents list <name>`
+
+Examples:
+
+```sh
+gregale data-api agents list shop-data
+```
+
+#### data-api agents delete
+
+Remove an agent&#39;s scope
+
+`gregale data-api agents delete <name> <agent>`
+
+Examples:
+
+```sh
+gregale data-api agents delete shop-data support-bot
+```
+
+#### data-api agents activity
+
+Recent agent writes, deletes, file links and refusals
+
+`gregale data-api agents activity [--agent <AGENT>] [--limit <N>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--agent <AGENT>` | only this agent&#39;s activity |  |
+| `--limit <N>` | events to show, 1 to 100 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api agents activity shop-data --agent support-bot
+```
+
+Reads are not recorded.
+
+### data-api storage
+
+File storage governed by RLS on storage_objects
+
+#### data-api storage export
+
+Print the storage_objects migration
+
+`gregale data-api storage export [--schema <SCHEMA>] [--upgrade] [--sessions] [--maintenance]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <SCHEMA>` | the Data API&#39;s first exposed schema (default api) |  |
+| `--upgrade` | print the upgrade for a storage_objects table without object_key |  |
+| `--sessions` | include durable uploads, receipts and conditional replacement |  |
+| `--maintenance` | include owner-only cleanup leases and reference guards |  |
+
+Examples:
+
+```sh
+gregale data-api storage export > migrations/0005_storage.sql
+gregale data-api storage export --upgrade > migrations/0009_storage_object_keys.sql
+```
+
+Includes the table, RLS, guard trigger and example policies.
+
+--upgrade prints the object_key column for a table created before it.
+
+#### data-api storage enable
+
+Bind a bucket read-write and turn storage on
+
+`gregale data-api storage enable --bucket <BUCKET> [--env <SCOPE>] [--region <REGION>] [--max-object-bytes <N>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--bucket <BUCKET>` | bucket to store files in (created and bound when needed) | required |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--region <REGION>` | object-storage region for a new bucket |  |
+| `--max-object-bytes <N>` | largest upload in bytes (default 25 MiB, at most 100 MiB) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api storage enable shop-data --bucket uploads
+```
+
+#### data-api storage status
+
+Show whether storage is on and its bound buckets
+
+`gregale data-api storage status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api storage link
+
+Make a signed link to a stored file, up to 7 days
+
+`gregale data-api storage link [--expires <DURATION>] [--download] [--download-as <NAME>] <name> <bucket/file>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--expires <DURATION>` | how long the link works, 1s to 7d (default 1h) |  |
+| `--download` | save the file instead of showing it |  |
+| `--download-as <NAME>` | save the file under this name |  |
+
+Examples:
+
+```sh
+gregale data-api storage link shop-data uploads/alice/invoice.pdf --expires 7d --download
+```
+
+Anyone with the link can download the file until it expires; replacing or removing the file ends it early.
+
+Signs through the API&#39;s MCP data tools, so storage_objects&#39; policies decide as their subject (configure --mcp on).
+
+#### data-api storage disable
+
+Turn storage off; buckets stay bound and keep their files
+
+`gregale data-api storage disable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+### data-api hooks
+
+Change hooks: publish committed row changes as events
+
+#### data-api hooks export
+
+Print the change hooks migration
+
+`gregale data-api hooks export [--schema <SCHEMA>] [--upgrade]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--schema <SCHEMA>` | the Data API&#39;s first exposed schema (default api) |  |
+| `--upgrade` | print the backlog bound and observation upgrade for an existing installation |  |
+
+Examples:
+
+```sh
+gregale data-api hooks export > migrations/0006_change_hooks.sql
+gregale data-api hooks export --upgrade > migrations/0009_change_hooks_bound.sql
+```
+
+Creates the change event table, its trigger and the enable and disable helpers.
+
+Changes stop recording while 100,000 wait to publish. --upgrade prints only that bound for hooks installed before it.
+
+#### data-api hooks enable
+
+Publish recorded changes as events from the Data API app&#39;s source
+
+`gregale data-api hooks enable [--drain-every <DURATION|off>] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--drain-every <DURATION|off>` | wake a parked API this often to publish waiting changes (1m-30m dividing an hour, 1h-12h dividing a day, or 24h) |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api hooks enable shop-data
+gregale data-api hooks enable shop-data --drain-every 5m
+```
+
+--drain-every adds a platform cron that wakes a parked API so changes other writers recorded publish; it counts against the plan&#39;s cron limits and each run is app time.
+
+Only production publishes, and only on a platform that accepts runtime reports; otherwise enable changes nothing.
+
+#### data-api hooks status
+
+Show change hooks, their drain schedule and delivery
+
+`gregale data-api hooks status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api hooks disable
+
+Stop publishing and remove the drain schedule
+
+`gregale data-api hooks disable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+#### data-api hooks subscribe
+
+Deliver a table&#39;s row changes to a webhook, without code
+
+`gregale data-api hooks subscribe [--webhook <URL>] [--changed <COL[,...]>] [--where <COL=VALUE>] [--secret <SECRET>] <name> <schema.table> [insert|update|delete...]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | the URL to deliver changes to (required) |  |
+| `--changed <COL[,...]>` | deliver updates only when one of these columns changed |  |
+| `--where <COL=VALUE>` | deliver only rows holding this value (repeatable; the old row for deletes) |  |
+| `--secret <SECRET>` | signing secret for a new webhook (generated when empty) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks subscribe shop-data api.orders update --changed status --where status=paid --webhook https://example.com/orders
+gregale data-api hooks subscribe shop-data api.users insert --webhook https://hooks.zapier.com/hooks/catch/1/abc/
+```
+
+An existing webhook of the app for the URL gains the rule (a rule for the same table is replaced); otherwise a webhook for row changes only is created and its signing secret shown once.
+
+Deliveries are data_api.change events signed, retried and logged like every app webhook. The table must be hooked and change hooks enabled.
+
+#### data-api hooks unsubscribe
+
+Stop delivering a table&#39;s row changes to webhooks
+
+`gregale data-api hooks unsubscribe [--webhook <URL>] <name> <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | only this webhook (default: every webhook with a rule for the table) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks unsubscribe shop-data api.orders
+```
+
+A webhook left without rules stops receiving row changes; one that received nothing else is deleted.
+
+#### data-api hooks actions
+
+List the webhooks that receive row changes and their rules
+
+`gregale data-api hooks actions <name>`
+
+#### data-api hooks test
+
+Send a sample change to a webhook to check the receiver
+
+`gregale data-api hooks test [--webhook <URL>] [--table <SCHEMA.TABLE>] [--op <insert|update|delete>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--webhook <URL>` | the webhook&#39;s URL (required) |  |
+| `--table <SCHEMA.TABLE>` | the rule to sample (default the first) |  |
+| `--op <insert|update|delete>` | the operation to sample (default the rule&#39;s first) |  |
+
+Examples:
+
+```sh
+gregale data-api hooks test shop-data --webhook https://example.com/orders
+```
+
+The delivery is signed and retried like a real one and carries &#34;test&#34;: true; it matches one of the webhook&#39;s rules.
+
+### data-api integrate
+
+Add typed Data API access to a TypeScript app
+
+`gregale data-api integrate [--hosted <NAME>] [--receipt <FILE>] [--relation <NAME>] [--order-by <COLUMN>] [--assertion <FILE>] [--token-env <ENV>] [--directory <DIR>] [--client-directory <DIR>] [--bundle <MANIFEST>] [--sdk-version <VERSION>] [--numeric-mode <MODE>] [--resume] [--dry-run]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--hosted <NAME>` | use a verified hosted connection instead of local development |  |
+| `--receipt <FILE>` | hosted connection receipt |  |
+| `--relation <NAME>` | hosted public relation to read |  |
+| `--order-by <COLUMN>` | optional hosted relation ordering column |  |
+| `--assertion <FILE>` | JSON array of expected hosted rows |  |
+| `--token-env <ENV>` | application JWT environment variable for hosted verification |  |
+| `--directory <DIR>` | existing project directory (default .) |  |
+| `--client-directory <DIR>` | npm client directory relative to the project (default .) |  |
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json, instead of npm (offline or regulated installs) |  |
+| `--sdk-version <VERSION>` | exact public @gregale/data version (default: the version this CLI was built with) |  |
+| `--numeric-mode <MODE>` | number or exact locally; hosted mode uses the connection mode |  |
+| `--resume` | continue an existing integration without rewriting setup |  |
+| `--dry-run` | preview files and installation without writing or starting services |  |
+
+Examples:
+
+```sh
+gregale data-api integrate --dry-run
+gregale data-api integrate
+gregale data-api integrate --bundle /path/to/data-api-bundle.json
+```
+
+Default mode sets up local development and two-user authorization checks. Hosted mode uses a verified connection and a customer-supplied read assertion.
+
+### data-api onboard
+
+Create and verify a local typed application with two-user isolation
+
+`gregale data-api onboard [--template <NAME>] --path <DIR> [--bundle <MANIFEST>] [--sdk-version <VERSION>] [--start]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--template <NAME>` | data-api-starter or data-api-teams | one of `data-api-starter` · `data-api-teams` |
+| `--path <DIR>` | new starter project directory | required |
+| `--bundle <MANIFEST>` | approved local data-api-bundle.json, instead of npm (offline or regulated installs) |  |
+| `--sdk-version <VERSION>` | exact public @gregale/data version (default: the version this CLI was built with) |  |
+| `--start` | start the verified API and browser example |  |
+
+Examples:
+
+```sh
+gregale data-api onboard --path notes
+gregale data-api onboard --path notes --bundle /path/to/data-api-bundle.json
+```
+
+### data-api create
+
+Deploy a managed PostgREST Data API
+
+`gregale data-api create --database <DATABASE> [--schema <SCHEMA>] [--read-only] [--env <SCOPE>] [--issuer <HTTPS_URL>] [--jwks-url <HTTPS_URL>] [--audience <AUDIENCE>] [--origins <ORIGINS>] [--resume] [--public-read <SCHEMA.RELATION[,...]>] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--aggregates] [--migrations <DIR>] [--separate-migrations] [--release-command <COMMAND>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--database <DATABASE>` | ready managed database name or ID | required |
+| `--schema <SCHEMA>` | exposed schema (api, or public with --read-only) |  |
+| `--read-only` | use a SELECT-only public-schema binding and reject mutations |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--issuer <HTTPS_URL>` | application JWT issuer |  |
+| `--jwks-url <HTTPS_URL>` | application JWKS URL |  |
+| `--audience <AUDIENCE>` | application JWT audience |  |
+| `--origins <ORIGINS>` | comma-separated browser origins |  |
+| `--resume` | resume configuration and deployment of an existing app |  |
+| `--public-read <SCHEMA.RELATION[,...]>` | relations readable without a token (RLS tables or security-invoker views) |  |
+| `--public-rpc <SCHEMA.FUNCTION[,...]>` | approved STABLE or IMMUTABLE functions callable without a token by GET |  |
+| `--aggregates` | enable aggregate queries; requires installed SQL deadline functions |  |
+| `--migrations <DIR>` | migration directory run as the app&#39;s release task (default ./migrations when present) |  |
+| `--separate-migrations` | apply migrations from a separate app (needed for coordinated refresh) |  |
+| `--release-command <COMMAND>` | release command (default node migrations/release.mjs) |  |
+
+Examples:
+
+```sh
+gregale data-api create shop-data --database shop-db --issuer https://id.example.com/ --jwks-url https://id.example.com/jwks.json --audience shop
+```
+
+One app serves the API and runs migrations as its release task; --separate-migrations and --read-only keep the schema owned elsewhere.
+
+### data-api policy
+
+Write starter row-level security policies as a migration
+
+#### data-api policy add
+
+Write the next numbered migration enabling RLS on a table
+
+`gregale data-api policy add [--owner-column <COLUMN>] [--tenant-column <COLUMN>] [--tenant-claim <CLAIM>] [--write-roles <ROLES>] [--public-read] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--owner-column <COLUMN>` | column holding the owning user&#39;s JWT sub |  |
+| `--tenant-column <COLUMN>` | column holding the tenant |  |
+| `--tenant-claim <CLAIM>` | JWT claim compared with --tenant-column (default org_id, a Gregale Auth app&#39;s organization) |  |
+| `--write-roles <ROLES>` | org_role values that may insert, update and delete (e.g. owner,admin); other members only read |  |
+| `--public-read` | allow reading every row (pair with data-api configure --public-read) |  |
+| `--migrations <DIR>` | migration directory (default migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api policy add api.notes --owner-column subject
+gregale data-api policy add api.orders --tenant-column org_id --write-roles owner,admin
+gregale data-api policy add api.countries --public-read --print
+```
+
+Writes migrations/sql/NNNN_rls_&lt;table&gt;.sql; nothing is applied until you deploy.
+
+--owner-column and --tenant-column combine; --public-read is a separate read-only policy.
+
+Tokens carry org_id and org_role once the Auth app turns on org claims.
+
+### data-api search
+
+Add vector similarity search to a table as a migration
+
+#### data-api search add
+
+Write a migration adding a pgvector column, index and match RPC
+
+`gregale data-api search add [--dimensions <N>] [--embed-with <MODEL>] [--text <COLUMNS>] [--language <CONFIG>] [--text-column <NAME>] [--hybrid] [--drain-every <DURATION>] [--app <NAME>] [--source <COLUMNS>] [--embedding <COLUMN>] [--distance <cosine|l2|inner>] [--function <NAME>] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dimensions <N>` | embedding length of your model, at most 2000 (known for text-embedding-3-small) |  |
+| `--embed-with <MODEL>` | embedding model the Data API calls through the AI gateway |  |
+| `--text <COLUMNS>` | full-text search over these columns, most important first (search_&lt;table&gt;) |  |
+| `--language <CONFIG>` | text search configuration for --text (default english; simple, german, ...) |  |
+| `--text-column <NAME>` | generated tsvector column for --text (default search_text) |  |
+| `--hybrid` | with --text and --embed-with, also write hybrid_search_&lt;table&gt; merging keyword and vector rankings |  |
+| `--drain-every <DURATION>` | also wake the parked Data API (--app) this often to embed queued rows |  |
+| `--app <NAME>` | the Data API app, for --drain-every |  |
+| `--source <COLUMNS>` | comma-separated text columns to embed (with --embed-with) |  |
+| `--embedding <COLUMN>` | vector column, added when missing (default embedding) |  |
+| `--distance <cosine|l2|inner>` | distance the index and RPC use (default cosine) | one of `cosine` · `l2` · `inner` |
+| `--function <NAME>` | RPC name (default match_&lt;table&gt;) |  |
+| `--migrations <DIR>` | migration directory (default migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api search add api.docs --text title,body
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body --text title,body --hybrid
+gregale data-api search add api.docs --embed-with text-embedding-3-small --source title,body
+gregale data-api search add api.docs --dimensions 1536
+gregale data-api search add api.products --dimensions 768 --embedding image_vector --distance l2 --print
+```
+
+Writes migrations/sql/NNNN_search_&lt;table&gt;.sql with an HNSW index and match_&lt;table&gt;(query_embedding, match_count).
+
+The RPC runs as the caller, so row-level security filters matches. Enable pgvector first: gregale postgres extensions enable DATABASE vector on native PostgreSQL, otherwise CREATE EXTENSION IF NOT EXISTS vector in an earlier migration.
+
+With --embed-with the Data API embeds --source columns through the app&#39;s AI integration (gregale add ai --app NAME), existing rows in the background, and the RPC also takes query text.
+
+#### data-api search drain
+
+Wake a parked Data API on a schedule to embed queued rows
+
+`gregale data-api search drain [--every <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--every <DURATION>` | 1m-30m dividing an hour, 1h-12h dividing a day, 24h, or off |  |
+
+Examples:
+
+```sh
+gregale data-api search drain shop-data --every 10m
+gregale data-api search drain shop-data --every off
+```
+
+Shares the change hooks drain cron: one platform cron per app. Each wake is billed run time and counts against the plan&#39;s cron limit (none on Free).
+
+#### data-api search test
+
+Show keyword, vector and hybrid results for a query side by side
+
+`gregale data-api search test [--limit <N>] [--show <COL[,...]>] <name> <schema.table> <query>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | results per ranking, 1 to 20 (default 5) |  |
+| `--show <COL[,...]>` | columns to print per result (default id and the first text column) |  |
+
+Examples:
+
+```sh
+gregale data-api search test shop-data api.docs "refund policy"
+gregale data-api search test shop-data api.docs "how long do refunds take" --show id,title --limit 10
+```
+
+Calls search_&lt;table&gt;, match_&lt;table&gt; and hybrid_search_&lt;table&gt; through the MCP data tools, as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only).
+
+Vector and hybrid queries are embedded like any search, so they count as AI usage.
+
+#### data-api search costs
+
+Show embedding calls, tokens and cost per table
+
+`gregale data-api search costs [--days <N>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--days <N>` | UTC days to sum, ending today, 1 to 31 (default 7) |  |
+
+Examples:
+
+```sh
+gregale data-api search costs shop-data
+gregale data-api search costs shop-data --days 30
+```
+
+Reads the app&#39;s AI integrations&#39; usage by the data_api_table tag the runtime adds to every embedding call, indexing and search queries alike.
+
+#### data-api search status
+
+Show embedding progress the Data API last reported, without waking it
+
+`gregale data-api search status <name>`
+
+Examples:
+
+```sh
+gregale data-api search status shop-data
+```
+
+Per embedded table: rows waiting, rows failed and the last failure code. Reported with usage reporting, at most once a minute.
+
+### data-api insights
+
+Rank query shapes by database time and advise missing indexes
+
+`gregale data-api insights [--since <DURATION|RFC3339>] [--sort <time|p95|requests>] [--limit <N>] [--min-ms <MS>] [--compare-deploy] [--write-migration <SHAPE>] [--migrations <DIR>] [--alert-over <DURATION>] [--alert-channel <ID[,...]>] [--alert-count <N>] [--alert-window <WINDOW>] [--alert-off] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION|RFC3339>` | lookback (default 24h) |  |
+| `--sort <time|p95|requests>` | rank by total database time (default), p95 or requests | one of `time` · `p95` · `requests` |
+| `--limit <N>` | shapes to show, 1 to 100 (default 10) |  |
+| `--min-ms <MS>` | p95 below which a shape gets no index advice (default 20) |  |
+| `--compare-deploy` | compare each shape with the deployment before the live one |  |
+| `--write-migration <SHAPE>` | write the advised index for the shape with this id prefix |  |
+| `--migrations <DIR>` | migration directory whose sql/ receives the file (default migrations) |  |
+| `--alert-over <DURATION>` | alert on requests at least this slow, such as 500ms |  |
+| `--alert-channel <ID[,...]>` | notification channels the alert notifies (id or name) |  |
+| `--alert-count <N>` | slow requests in the window that fire the alert (default 5) |  |
+| `--alert-window <WINDOW>` | 5m, 15m, 1h, 6h or 24h (default 15m) | one of `5m` · `15m` · `1h` · `6h` · `24h` |
+| `--alert-off` | remove the slow-query alert |  |
+| `--no-restart` | store the slow-query setting without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api insights shop-data
+gregale data-api insights shop-data --compare-deploy
+gregale data-api insights shop-data --write-migration 3f2a9c1b04de
+gregale data-api insights shop-data --alert-over 500ms --alert-channel ops
+```
+
+Reads the request log&#39;s query shapes (columns and operators, never values; on for new Data APIs, `configure --query-shapes on` for older ones) and the live indexes through the API&#39;s MCP data tools.
+
+--write-migration writes CREATE INDEX IF NOT EXISTS to migrations/sql; building it blocks writes to the table (not reads) until it finishes.
+
+--alert-over logs requests at or over the threshold and alerts when --alert-count of them land in --alert-window.
+
+### data-api history
+
+Row history: who changed which columns of a row, and when
+
+#### data-api history add
+
+Write a migration recording every change to a table
+
+`gregale data-api history add [--exclude <COLUMNS>] [--keep <DURATION>] [--migrations <DIR>] [--print] <schema.table>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--exclude <COLUMNS>` | comma-separated columns never recorded, such as password_hash |  |
+| `--keep <DURATION>` | delete entries older than this, 1d to 3650d (default: keep forever) |  |
+| `--migrations <DIR>` | migration directory whose sql/ receives the file (default ./migrations) |  |
+| `--print` | print the migration instead of writing it |  |
+
+Examples:
+
+```sh
+gregale data-api history add api.orders
+gregale data-api history add api.users --exclude password_hash --keep 365d
+```
+
+Writes migrations/sql/NNNN_history_&lt;table&gt;.sql: a trigger records inserts, updates (changed columns only) and deletes with who made them (user sub, server key, job, or SQL session) and the request id.
+
+Read a row&#39;s history with &lt;schema&gt;.history_&lt;table&gt;(row_key =&gt; &#39;{&#34;id&#34;: 1}&#39;): callers see the history of rows they can read now; a deleted row&#39;s history only server keys and jobs see.
+
+Vectors and tsvectors are never recorded. The table needs a primary key.
+
+#### data-api history show
+
+Print a row&#39;s history as a timeline of changes
+
+`gregale data-api history show [--limit <N>] <name> <schema.table> <col=value>...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | entries to show, newest first, 1 to 200 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api history show shop-data api.orders id=42
+```
+
+Reads through the MCP data tools as their subject, so turn them on first (data-api configure NAME --mcp on --mcp-read-only).
+
+#### data-api history restore
+
+Undo a change, a request or a job run from row history
+
+`gregale data-api history restore [--request <ID>] [--job <JOB>] [--as-of] [--force] [--schema <SCHEMA>] [--yes] <name> [entry]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--request <ID>` | undo every change this request id made |  |
+| `--job <JOB>` | undo every change of this scheduled job&#39;s latest run |  |
+| `--as-of` | put the whole row back as it was right after the entry |  |
+| `--force` | restore even when a later change touched the same columns |  |
+| `--schema <SCHEMA>` | schema holding history_restore (default api) |  |
+| `--yes` | apply the restore; without it, only show what it would change |  |
+
+Examples:
+
+```sh
+gregale data-api history restore shop-data 42
+gregale data-api history restore shop-data 42 --as-of --yes
+gregale data-api history restore shop-data --job cleanup --yes
+```
+
+ENTRY is a #number from history show: an update gets its old values back, a delete re-inserts the row, an insert deletes it. --as-of puts the whole row back as it was right after the entry.
+
+--request ID or --job JOB undoes every change of one request, or of the job&#39;s latest run, newest first, in one transaction.
+
+Without --yes it is a dry run that shows the change. A later change to the same columns refuses the restore unless --force.
+
+Runs through the MCP data tools as their subject with writes on (data-api configure NAME --mcp on): row-level security decides what it may write. Excluded columns stay empty on a re-inserted row.
+
+### data-api cron
+
+Scheduled jobs: call an exposed function on a schedule
+
+#### data-api cron add
+
+Schedule a job, or change one
+
+`gregale data-api cron add --call <SCHEMA.FUNCTION> --schedule <CRON> [--args <JSON>] [--as <SUBJECT>] [--timezone <TZ>] [--alert <CHANNEL[,...]|off>] [--alert-after <N>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--call <SCHEMA.FUNCTION>` | the exposed function to call | required |
+| `--schedule <CRON>` | 5-field cron schedule, e.g. &#34;0 3 * * *&#34; | required |
+| `--args <JSON>` | JSON object of arguments, at most 4 KiB |  |
+| `--as <SUBJECT>` | JWT subject the job acts as under RLS (default: none) |  |
+| `--timezone <TZ>` | IANA timezone for the schedule (default UTC) |  |
+| `--alert <CHANNEL[,...]|off>` | notification channels (id or name) to alert when runs fail; off removes the alert |  |
+| `--alert-after <N>` | failed runs within 24h that fire the alert (default 1) |  |
+
+Examples:
+
+```sh
+gregale data-api cron add shop-data cleanup --call api.delete_expired_sessions --schedule "0 3 * * *"
+gregale data-api cron add shop-data digest --call api.send_digest --schedule "0 8 * * 1" --timezone Europe/Istanbul --args '{"days":7}' --alert ops-email
+```
+
+A job calls one function the API exposes, with fixed arguments, as the cron identity: claims gregale_access=cron and gregale_cron_job=&lt;job&gt;, plus sub with --as. RLS applies; it never runs as the owner.
+
+Each job is one cron on the Data API app and counts toward the plan&#39;s cron limit. Runs get the cron&#39;s history, retries and alerts.
+
+Stores the definition as a sealed app secret and restarts the API so it reads it (a parked API reads it on its next wake).
+
+#### data-api cron list
+
+List scheduled jobs with their schedule, function and last run
+
+`gregale data-api cron list <name>`
+
+Examples:
+
+```sh
+gregale data-api cron list shop-data
+```
+
+#### data-api cron run
+
+Run a job now and wait for its outcome
+
+`gregale data-api cron run [--wait <DURATION>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--wait <DURATION>` | how long to wait for the run, up to 10m (default 1m; 0 returns once queued) |  |
+
+Examples:
+
+```sh
+gregale data-api cron run shop-data cleanup
+```
+
+#### data-api cron runs
+
+Show a job&#39;s recent runs: outcome, duration and error
+
+`gregale data-api cron runs [--limit <N>] <name> <job>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--limit <N>` | runs to show, 1 to 100 (default 20) |  |
+
+Examples:
+
+```sh
+gregale data-api cron runs shop-data cleanup
+```
+
+#### data-api cron remove
+
+Remove a job: its cron, alert and definition
+
+`gregale data-api cron remove <name> <job>`
+
+Examples:
+
+```sh
+gregale data-api cron remove shop-data cleanup
+```
+
+### data-api deploy
+
+Deploy the current Data API runtime and run migrations on release
+
+`gregale data-api deploy [--migrations <DIR>] [--runtime-only] [--release-command <COMMAND>] [--env <SCOPE>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--migrations <DIR>` | migration directory run with MIGRATION_DATABASE_URL (default ./migrations on a single-app API) |  |
+| `--runtime-only` | deploy only the runtime, even when ./migrations exists |  |
+| `--release-command <COMMAND>` | release command (default node migrations/release.mjs) |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--timeout <DURATION>` | deployment and release wait (default 15m) |  |
+
+Examples:
+
+```sh
+gregale data-api deploy shop-data --migrations migrations
+gregale data-api deploy shop-data
+```
+
+Deploys the runtime the control plane serves.
+
+A single-app API deployed from a directory holding migrations/ runs them without --migrations; --runtime-only upgrades the runtime alone.
+
+### data-api delete
+
+Revoke a Data API&#39;s database bindings and delete the app
+
+`gregale data-api delete [--yes] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--yes` | confirm deletion without prompting |  |
+| `--timeout <DURATION>` | maximum time for the API calls (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api delete shop-data --yes
+```
+
+Deleting the app alone is refused while its bindings are live.
+
+An API with storage buckets is refused before anything is revoked: delete its buckets first.
+
+### data-api configure
+
+Change access, aggregates, usage reporting or caps
+
+`gregale data-api configure [--public-read <SCHEMA.RELATION[,...]>] [--no-public-read] [--public-rpc <SCHEMA.FUNCTION[,...]>] [--no-public-rpc] [--allow-without-rls <SCHEMA.RELATION[,...]>] [--no-allow-without-rls] [--public-read-cache <DURATION|off>] [--usage-reporting <on|off>] [--shared-budget <POLICY>] [--monthly-caps <requests=N[,anonymous=N]|off>] [--aggregates <on|off>] [--query-shapes <on|off>] [--pool <N|default>] [--server-key-concurrency <N|default>] [--server-key-rate-limit <N[,burst=M]|off>] [--mcp <on|off>] [--mcp-subject <SUBJECT>] [--mcp-read-only] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--public-read <SCHEMA.RELATION[,...]>` | relations readable without a token |  |
+| `--no-public-read` | disable anonymous reads |  |
+| `--public-rpc <SCHEMA.FUNCTION[,...]>` | approved STABLE or IMMUTABLE functions callable without a token by GET |  |
+| `--no-public-rpc` | disable anonymous RPC calls |  |
+| `--allow-without-rls <SCHEMA.RELATION[,...]>` | relations signed-in users may reach without row-level security |  |
+| `--no-allow-without-rls` | require row-level security on every relation again |  |
+| `--public-read-cache <DURATION|off>` | cache canonical public reads and RPC calls at the edge (max 1h) |  |
+| `--usage-reporting <on|off>` | report usage to the platform (on for new Data APIs) | one of `on` · `off` |
+| `--shared-budget <POLICY>` | shared requests=N,window=DURATION[,claim=JWT_CLAIM], or off |  |
+| `--monthly-caps <requests=N[,anonymous=N]|off>` | monthly owner caps; reached caps answer 429 until the next UTC month |  |
+| `--aggregates <on|off>` | aggregate queries; on also enables the SQL deadline | one of `on` · `off` |
+| `--query-shapes <on|off>` | log query shapes for data-api insights (on for new Data APIs) | one of `on` · `off` |
+| `--pool <N|default>` | engine connections per instance, 1 to 8 (default 2) |  |
+| `--server-key-concurrency <N|default>` | admission slots server keys may hold together (default: all but one) |  |
+| `--server-key-rate-limit <N[,burst=M]|off>` | requests per second per server key; refusals answer 429 |  |
+| `--mcp <on|off>` | let MCP agents read the data; each write needs approval | one of `on` · `off` |
+| `--mcp-subject <SUBJECT>` | JWT subject MCP agents act as under row-level security |  |
+| `--mcp-read-only` | MCP agents may only read |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Restarts the runtime fresh.
+
+### data-api usage
+
+Show reported requests, rows and bytes with month-to-date totals
+
+`gregale data-api usage [--since <DURATION>] [--granularity <hour|day>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION>` | lookback such as 24h, 7d or 30d (default 7d, max 90d) |  |
+| `--granularity <hour|day>` | bucket size (hour covers at most 48h) | one of `hour` · `day` |
+
+Examples:
+
+```sh
+gregale data-api usage shop-data --since 30d
+```
+
+Per hour or per day.
+
+### data-api live
+
+Live reads: results that stay current over a realtime connection
+
+#### data-api live enable
+
+Enable live queries, usage reporting and a live-only endpoint
+
+`gregale data-api live enable [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope of the Data API&#39;s database binding (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api live enable shop-data
+```
+
+Creates a live-only realtime endpoint.
+
+#### data-api live status
+
+Show what live reads need and the WebSocket URL
+
+`gregale data-api live status [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope of the Data API&#39;s database binding (also --scope) |  |
+
+### data-api import
+
+Load a CSV, JSON or NDJSON file into a table
+
+`gregale data-api import [--format <csv|json|ndjson>] [--dry-run] [--upsert-on <COL[,...]>] [--resume] [--as <SUBJECT>] [--server-key-env <ENV>] [--migration-app <APP>] [--env <SCOPE>] [--wait-timeout <DURATION>] <name> <[schema.]table> <file>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--format <csv|json|ndjson>` | input format (default: from the file extension) | one of `csv` · `json` · `ndjson` |
+| `--dry-run` | load in a transaction that rolls back and list every refused row |  |
+| `--upsert-on <COL[,...]>` | unique columns to merge on; without it a duplicate fails |  |
+| `--resume` | continue after the last committed line |  |
+| `--as <SUBJECT>` | import under RLS as this subject through the Data API |  |
+| `--server-key-env <ENV>` | variable holding the server key for --as (default GREGALE_DATA_API_SERVER_KEY) |  |
+| `--migration-app <APP>` | app holding the migration binding, when not the Data API app |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--wait-timeout <DURATION>` | maximum time to wait for the tunnel to start |  |
+
+Examples:
+
+```sh
+gregale data-api import shop-data orders orders.csv --dry-run
+gregale data-api import shop-data orders orders.csv --upsert-on id
+gregale data-api import shop-data notes notes.ndjson --as user_123
+```
+
+By default rows go in with COPY through the API&#39;s migration binding: any size, RLS not applied, one transaction per batch. A refused row stops the import at its line; fix the file and rerun with --resume.
+
+--as SUBJECT sends rows through the Data API with the server key in --server-key-env, so the table&#39;s policies decide each row.
+
+An empty CSV field and a missing JSON key are NULL; a quoted empty CSV field is an empty string.
+
+### data-api move
+
+Copy a Supabase project&#39;s database or any Postgres into a Data API
+
+`gregale data-api move [--db-url-env <ENV>] [--verify] [--since <STATE>] [--state <FILE>] [--users-file <FILE>] [--storage] [--project <REF|URL>] [--service-key-env <ENV>] [--server-key-env <ENV>] [--anon-key-env <ENV>] [--pg-bin <DIR>] [--migration-app <APP>] [--env <SCOPE>] [--wait-timeout <DURATION>] <supabase|postgres> <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--db-url-env <ENV>` | variable holding the source&#39;s postgres:// URL (default GREGALE_MOVE_SOURCE_URL) |  |
+| `--verify` | compare row counts and checksums with the source |  |
+| `--since <STATE>` | merge source writes made since the copy this state file records |  |
+| `--state <FILE>` | state file the copy writes (default gregale-move-NAME-SCOPE.json) |  |
+| `--users-file <FILE>` | where a Supabase move writes Auth users for auth import |  |
+| `--storage` | copy Supabase Storage files into the Data API&#39;s file storage |  |
+| `--project <REF|URL>` | Supabase project ref or API URL (with --storage) |  |
+| `--service-key-env <ENV>` | variable holding the Supabase service-role key (default SUPABASE_SERVICE_ROLE_KEY) |  |
+| `--server-key-env <ENV>` | variable holding a Data API server key (default GREGALE_DATA_API_SERVER_KEY) |  |
+| `--anon-key-env <ENV>` | variable holding the Supabase anon key; --verify with --project compares reads |  |
+| `--pg-bin <DIR>` | directory holding pg_dump and pg_restore |  |
+| `--migration-app <APP>` | app holding the migration binding, when not the Data API app |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--wait-timeout <DURATION>` | maximum time to wait for the tunnel to start |  |
+
+Examples:
+
+```sh
+GREGALE_MOVE_SOURCE_URL=postgres://... gregale data-api move supabase shop-data
+gregale data-api move supabase shop-data --storage --project abcdefghijklmnopqrst
+gregale data-api move supabase shop-data --verify
+gregale data-api move supabase shop-data --since gregale-move-shop-data-default.json
+```
+
+Runs on your machine with pg_dump and pg_restore: the source URL (from --db-url-env) never reaches Gregale.
+
+Copies schema, data and sequences under one snapshot in one transaction; public lands in api. Supabase policies get auth.uid(), auth.jwt() and auth.role() that read Data API claims, and service_role keeps full access.
+
+Anything it cannot carry over exactly (a policy for another role, a foreign key to auth.users) is listed, not guessed.
+
+Then --verify compares every table; --since STATE merges source writes made after the copy before you switch traffic.
+
+### data-api keys
+
+Show the URL and publishable key supabase-js needs
+
+`gregale data-api keys [--rotate] [--auth <APP>] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--rotate` | create the publishable key, or replace it |  |
+| `--auth <APP>` | serve this Gregale Auth app at URL/auth/v1 for supabase-js |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store settings without a fresh restart |  |
+
+Examples:
+
+```sh
+gregale data-api keys shop-data
+gregale data-api keys shop-data --rotate
+gregale data-api keys shop-data --auth shop-auth
+```
+
+The publishable key is not a secret: it grants what a request without a token gets. createClient(URL, KEY) works unchanged; sign-in goes through URL/auth/v1 when an Auth app is set.
+
+### data-api server-key
+
+Manage server keys for trusted backends (RLS still applies)
+
+#### data-api server-key create
+
+Generate a key, store its hash in a free slot and show the key once
+
+`gregale data-api server-key create [--read-only] [--relations <SCHEMA.RELATION[,...]>] [--rpcs <SCHEMA.FUNCTION[,...]>] [--no-subjects] [--replace-oldest] [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--read-only` | allow only GET and HEAD; RPCs need --rpcs |  |
+| `--relations <SCHEMA.RELATION[,...]>` | relations the key may use, including embeddings |  |
+| `--rpcs <SCHEMA.FUNCTION[,...]>` | approved RPCs the key may call |  |
+| `--no-subjects` | refuse X-Gregale-Subject |  |
+| `--replace-oldest` | replace the older slot when both are in use |  |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | store the hash without a fresh restart |  |
+
+#### data-api server-key list
+
+Show which key slots are in use
+
+`gregale data-api server-key list [--env <SCOPE>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+
+#### data-api server-key revoke
+
+Remove a key slot
+
+`gregale data-api server-key revoke --slot <a|b|all> [--env <SCOPE>] [--no-restart] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--slot <a|b|all>` | slot to revoke | required; one of `a` · `b` · `all` |
+| `--env <SCOPE>` | environment scope (also --scope) |  |
+| `--no-restart` | remove the hash without a fresh restart |  |
+
+### data-api types
+
+Generate TypeScript types or Python/Go clients from the contract
+
+`gregale data-api types [--output <FILE>] [--check] [--snapshot] [--validators] [--language <LANGUAGE>] [--numeric-mode <MODE>] [--package <NAME>] [--snapshot-file <FILE>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--output <FILE>` | generated TypeScript, Python, Go or snapshot output |  |
+| `--check` | fail if the output file is stale |  |
+| `--snapshot` | export a JSON baseline for data-api diff |  |
+| `--validators` | include typed runtime table and RPC argument validators |  |
+| `--language <LANGUAGE>` | client language (default typescript) | one of `typescript` · `python` · `go` |
+| `--numeric-mode <MODE>` | TypeScript JSON numbers: number, lossless decimal strings, or exact tagged numbers | one of `number` · `lossless` · `exact` |
+| `--package <NAME>` | Go package name (default gregaledata) |  |
+| `--snapshot-file <FILE>` | render Python or Go from a saved snapshot without contacting the API |  |
+| `--timeout <DURATION>` | task wait deadline (default 2m) |  |
+
+Examples:
+
+```sh
+gregale data-api types shop-data --language python --output shop_data.py
+gregale data-api types --snapshot-file contract.json --language go --package shopdata --output shopdata/client.go
+```
+
+### data-api health
+
+Check current Data API health and recent request failures
+
+`gregale data-api health [--since <DURATION|RFC3339>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--since <DURATION|RFC3339>` | retained request log window (default 15m) |  |
+| `--timeout <DURATION>` | entire report deadline (default 30s, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api health notes-data
+gregale --json data-api health notes-data --since 15m
+```
+
+### data-api diagnostics
+
+Summarize retained request logs and look up request IDs
+
+`gregale data-api diagnostics [--file <FILE>] [--since <DURATION|RFC3339>] [--release <ID>] [--request-id <UUID>] [--sort <requests|p95|errors>] [--timeout <DURATION>] [<name>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--file <FILE>` | saved runtime NDJSON or JSON log envelopes; omit the app name |  |
+| `--since <DURATION|RFC3339>` | request time lower bound (for example 15m) |  |
+| `--release <ID>` | restrict hosted logs to a deployment (also --deployment) |  |
+| `--request-id <UUID>` | look up one gateway-generated request ID |  |
+| `--sort <requests|p95|errors>` | query shape ranking (default requests; p95 uses gateway latency) |  |
+| `--timeout <DURATION>` | read deadline (default 2m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale --json data-api diagnostics notes-data --since 15m
+gregale data-api diagnostics --file request-logs.ndjson
+```
+
+### data-api status
+
+Inspect serving contracts and durable refresh state
+
+`gregale data-api status [--baseline <FILE>] [--access-token-env <ENV>] [--refresh-token-env <ENV>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--baseline <FILE>` | optional JSON snapshot to compare with the serving contract |  |
+| `--access-token-env <ENV>` | application JWT environment variable |  |
+| `--refresh-token-env <ENV>` | optional private refresh token environment variable |  |
+
+Examples:
+
+```sh
+gregale --json data-api status notes-data
+```
+
+### data-api sync
+
+Run migrations, refresh the API, export types and check the client
+
+`gregale data-api sync [--init] [--role <LOGIN>] [--runtime-directory <DIR>] [--check] [--resume-only] [--config <FILE>] [--timeout <DURATION>] <name>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--init` | generate a coordinated workflow without executing it |  |
+| `--role <LOGIN>` | serving binding login for --init |  |
+| `--runtime-directory <DIR>` | owner tooling directory for --init |  |
+| `--check` | check coordinated setup without pausing, migrating or restarting |  |
+| `--resume-only` | reverify an owned paused refresh without rerunning migrations |  |
+| `--config <FILE>` | JSON workflow with output, migrate and check argument arrays |  |
+| `--timeout <DURATION>` | entire workflow deadline (default 20m, maximum 1h) |  |
+
+Examples:
+
+```sh
+gregale data-api sync notes-data --config data-api.json
+```
+
+Run an existing workflow with gregale data-api sync --config &lt;FILE&gt; &lt;name&gt;. Use --init to generate its configuration first.
 
 
 ## ai

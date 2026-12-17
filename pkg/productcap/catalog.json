@@ -1393,7 +1393,7 @@
       "name": "Data API",
       "category": "data",
       "description": "Serve a managed Postgres database over a generated HTTP API.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

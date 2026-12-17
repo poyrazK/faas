@@ -1,5 +1,7 @@
 # Data API
 
+> Beta. The Data API is available on Hobby, Pro and Scale.
+
 A Data API serves a managed PostgreSQL database over HTTP. Your tables become
 REST endpoints, PostgreSQL row-level security (RLS) decides which rows each
 caller sees, and `gregale data-api types` generates a typed client from the
