@@ -7780,6 +7780,16 @@ func renderUsageSummary(w io.Writer, s api.UsageSummaryResponse) {
 		_, _ = fmt.Fprintf(w, "  %-*s %d ms wall / %d ms CPU\n",
 			labelWidth, "Run compute:", s.Executions.WallTimeMS, s.Executions.CPUTimeMS)
 	}
+	// ADR-20261214155209 amendment 1: sandbox running time, billed (part
+	// of Used) or, in shadow mode, what would have been.
+	if sb := s.Sandboxes; sb != nil {
+		if sb.GBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours across %d sessions (in Used)\n", labelWidth, "Sandboxes:", sb.GBHours, sb.Sessions)
+		}
+		if sb.ShadowGBHours > 0 {
+			_, _ = fmt.Fprintf(w, "  %-*s %.3f GB-hours would have been billed (not billed)\n", labelWidth, "Sandboxes:", sb.ShadowGBHours)
+		}
+	}
 	if s.EgressBillingMode != "" {
 		_, _ = fmt.Fprintf(w, "  %-*s %s\n", labelWidth, "Egress mode:", s.EgressBillingMode)
 		_, _ = fmt.Fprintf(w, "  %-*s %s\n", labelWidth, "Egress from:", s.EgressBillingFrom)
