@@ -84,6 +84,7 @@ func (s *server) agentProductionAccess(r *http.Request, c agents.CallbackCaller)
 	store, ok := s.store.(interface {
 		state.Store
 		state.AgentApprovalStore
+		ConsumeHostedAgentApproval(context.Context, state.AgentApproval, state.HostedApprovalScope) error
 		state.CheckedRollbackStore
 	})
 	if !ok {

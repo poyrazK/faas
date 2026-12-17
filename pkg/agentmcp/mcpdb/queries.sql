@@ -50,10 +50,12 @@ AND sqlc.arg(decision)::text IN ('denied','dispatching') AND expires_at>clock_ti
 RETURNING *;
 
 -- name: DispatchRemainingNanos :one
--- The database supplies the remaining budget so different apid wall clocks
--- cannot keep dispatching after a terminal transition.
+-- The proposal expiry already includes the callback cutoff. Apply it to
+-- the provider call without cutting short an in-progress OAuth token refresh.
 SELECT floor(extract(epoch FROM
-    (decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) - clock_timestamp())
+    (least(decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer),
+           CASE WHEN sqlc.arg(limit_to_proposal)::boolean THEN expires_at ELSE 'infinity'::timestamptz END)
+     - clock_timestamp())
 ) * 1000000000)::bigint AS remaining_nanos
 FROM agent_mcp_actions WHERE account_id=$1 AND id=$2 AND status='dispatching';
 

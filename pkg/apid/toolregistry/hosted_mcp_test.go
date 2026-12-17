@@ -399,6 +399,25 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}
 	transport.onList = nil
 
+	expiring := propose("expiry-during-discovery")
+	transport.onList = func() {
+		// Advance the durable proposal cutoff while the executor still has
+		// its original snapshot and the one-minute dispatch budget is live.
+		tag, err := pool.Exec(ctx, `UPDATE agent_mcp_actions
+			SET created_at=clock_timestamp()-interval '2 minutes', expires_at=clock_timestamp()-interval '1 minute'
+			WHERE id=$1 AND status='dispatching'`, uuid.MustParse(expiring.ID))
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("expire proposal during discovery: %v, %v", tag, err)
+		}
+	}
+	if code := review(expiring)("approve", expiring.Digest); code != 303 || transport.calls.Load() != 2 {
+		t.Fatalf("expired proposal reached the provider: %d, calls %d", code, transport.calls.Load())
+	}
+	transport.onList = nil
+	if row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(expiring.ID)}); err != nil || row.Status != "failed" {
+		t.Fatalf("expired proposal outcome: %s, %v", row.Status, err)
+	}
+
 	revoked := propose("six")
 	if _, err = f.Owner.RevokeToolOAuthConnection(ctx, m.Connection.ID); err != nil {
 		t.Fatal(err)

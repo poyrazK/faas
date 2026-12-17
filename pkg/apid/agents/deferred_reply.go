@@ -207,13 +207,13 @@ func matchingDeferredTool(reserved, delivering string) bool {
 // The original grant travels with the durable call, independently of the
 // run, sandbox or execution store. Check it again before sealing a reply.
 // A deployment can also drain older callbacks created before reservations.
-func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation, id string) (context.Context, CallbackToken, error) {
+func (h *Handler) deferredOwner(ctx context.Context, g CallbackToken, operation, id string, allowLegacy bool) (context.Context, CallbackToken, error) {
 	store := h.deferredStore()
 	if store == nil {
 		return ctx, g, nil
 	}
 	call, err := store.AgentDeferredReply(ctx, g.EndpointID, g.ThreadID, id)
-	if errors.Is(err, state.ErrNotFound) {
+	if allowLegacy && errors.Is(err, state.ErrNotFound) {
 		// Only drain legacy links within the reservation retention window.
 		// A missing record after cleanup must never strip an issuer.
 		if !g.IssuedAt.After(h.now().Add(-32 * 24 * time.Hour)) {

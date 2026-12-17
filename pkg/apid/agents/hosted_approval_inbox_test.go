@@ -254,4 +254,42 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	if err != nil || used.Status != api.AgentApprovalConsumed || started != 1 {
 		t.Fatal("exact retry dispatched again or lost its receipt", used.Status, started, err)
 	}
+
+	t.Run("native write claim rejects revocation", func(t *testing.T) {
+		// The handler's revocation reader is independent of the approval
+		// database here, so the final database check must reject the claim.
+		f.now = time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond)
+		const lane = "native-write"
+		token := issue(lane, false)
+		f.h.Observations.RecoveryEnabled = true
+		f.h.Observations.Health = func(context.Context, state.Account, state.App) api.AppHealthResponse {
+			return api.AppHealthResponse{}
+		}
+		c.Production.Check = func(context.Context, state.App, api.RollbackRequest) ([]api.BindingCheckFinding, *api.Problem) {
+			return nil, nil
+		}
+		c.Production.Start = func(context.Context, state.Account, state.App, api.RollbackRequest) (api.RollbackOperation, *api.Problem) {
+			t.Fatal("revoked callback reached native rollback")
+			return api.RollbackOperation{}, nil
+		}
+		rollback := map[string]any{"expected_current_deployment_id": uuid.NewString(), "target_deployment_id": uuid.NewString()}
+		proposal := invoke(token, lane, "request_rollback", uuid.NewString(), rollback)
+		var receipt struct {
+			ID string `json:"approval_id"`
+		}
+		if err := json.Unmarshal([]byte(resultText(t, proposal)), &receipt); err != nil || receipt.ID == "" {
+			t.Fatalf("missing approval: %v", err)
+		}
+		if err := s.DecideAgentApproval(ctx, receipt.ID, true, owner, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.RevokeCallbacks(ctx, owner, endpoint.ID, lane); err != nil {
+			t.Fatal(err)
+		}
+		rollback["approval_id"] = receipt.ID
+		invoke(token, lane, "request_rollback", uuid.NewString(), rollback)
+		if after, err := s.AgentApproval(ctx, receipt.ID); err != nil || after.Status != api.AgentApprovalApproved {
+			t.Fatalf("revoked callback spent approval: %s, %v", after.Status, err)
+		}
+	})
 }

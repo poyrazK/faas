@@ -213,7 +213,9 @@ func (q *Queries) Decide(ctx context.Context, db DBTX, arg DecideParams) (AgentM
 
 const dispatchRemainingNanos = `-- name: DispatchRemainingNanos :one
 SELECT floor(extract(epoch FROM
-    (decided_at + make_interval(secs => $3::integer) - clock_timestamp())
+    (least(decided_at + make_interval(secs => $3::integer),
+           CASE WHEN $4::boolean THEN expires_at ELSE 'infinity'::timestamptz END)
+     - clock_timestamp())
 ) * 1000000000)::bigint AS remaining_nanos
 FROM agent_mcp_actions WHERE account_id=$1 AND id=$2 AND status='dispatching'
 `
@@ -222,12 +224,18 @@ type DispatchRemainingNanosParams struct {
 	AccountID       uuid.UUID
 	ID              uuid.UUID
 	DispatchSeconds int32
+	LimitToProposal bool
 }
 
-// The database supplies the remaining budget so different apid wall clocks
-// cannot keep dispatching after a terminal transition.
+// The proposal expiry already includes the callback cutoff. Apply it to
+// the provider call without cutting short an in-progress OAuth token refresh.
 func (q *Queries) DispatchRemainingNanos(ctx context.Context, db DBTX, arg DispatchRemainingNanosParams) (int64, error) {
-	row := db.QueryRow(ctx, dispatchRemainingNanos, arg.AccountID, arg.ID, arg.DispatchSeconds)
+	row := db.QueryRow(ctx, dispatchRemainingNanos,
+		arg.AccountID,
+		arg.ID,
+		arg.DispatchSeconds,
+		arg.LimitToProposal,
+	)
 	var remaining_nanos int64
 	err := row.Scan(&remaining_nanos)
 	return remaining_nanos, err

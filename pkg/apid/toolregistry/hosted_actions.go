@@ -243,10 +243,10 @@ func (h *HostedMCP) audit(ctx context.Context, row mcpdb.AgentMcpAction, event s
 
 // Anchor PostgreSQL's remaining budget to the local monotonic clock before
 // asking for it. A slow lookup may shorten dispatch but cannot extend it.
-func (h *HostedMCP) dispatchContext(ctx context.Context, account, id uuid.UUID) (context.Context, context.CancelFunc, error) {
+func (h *HostedMCP) dispatchContext(ctx context.Context, account, id uuid.UUID, limitToProposal bool) (context.Context, context.CancelFunc, error) {
 	start := time.Now()
 	remaining, err := h.q.DispatchRemainingNanos(ctx, h.pool, mcpdb.DispatchRemainingNanosParams{
-		AccountID: account, ID: id, DispatchSeconds: hostedMCPDispatchSeconds,
+		AccountID: account, ID: id, DispatchSeconds: hostedMCPDispatchSeconds, LimitToProposal: limitToProposal,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -280,7 +280,7 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 		h.audit(ctx, row, decision)
 		return nil
 	}
-	deadline, cancelDeadline, err := h.dispatchContext(ctx, row.AccountID, row.ID)
+	deadline, cancelDeadline, err := h.dispatchContext(ctx, row.AccountID, row.ID, false)
 	if err != nil {
 		return err
 	}
@@ -300,7 +300,7 @@ func (h *HostedMCP) dispatch(ctx context.Context, row mcpdb.AgentMcpAction) api.
 		return failed
 	}
 	p, err := h.decode(ctx, row)
-	if err != nil || !h.live(ctx, p.Thread) || !time.Now().Before(p.ExpiresAt) {
+	if err != nil || !h.live(ctx, p.Thread) {
 		return failed
 	}
 	ref := mcpdb.BindingParams{AccountID: row.AccountID, EndpointID: uuid.MustParse(p.Thread.Endpoint), ConnectionID: row.ConnectionID}

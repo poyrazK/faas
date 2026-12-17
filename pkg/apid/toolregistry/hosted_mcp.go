@@ -230,9 +230,6 @@ func (h *HostedMCP) inspect(ctx context.Context, t agentmcp.Thread, ref mcpdb.Bi
 		if !h.live(ctx, t) || access.expiresAt == nil || !time.Now().Before(*access.expiresAt) {
 			return false
 		}
-		if dispatch != nil && !time.Now().Before(dispatch.ExpiresAt) {
-			return false
-		}
 		active, e := h.connection(ctx, ref, record.BindingSHA256)
 		return e == nil && active.Generation == current.Record.Generation && active.State == "ready"
 	}
@@ -244,7 +241,7 @@ func (h *HostedMCP) inspect(ctx context.Context, t agentmcp.Thread, ref mcpdb.Bi
 	if dispatch.ToolDigest != tool.Digest || !live(ctx) {
 		return tool, result, state.ErrConflict
 	}
-	callCtx, cancel, err := h.dispatchContext(ctx, ref.AccountID, uuid.MustParse(dispatch.ID))
+	callCtx, cancel, err := h.dispatchContext(ctx, ref.AccountID, uuid.MustParse(dispatch.ID), true)
 	if err != nil {
 		return tool, result, err
 	}

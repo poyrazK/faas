@@ -158,6 +158,27 @@ func (s *PgStore) ConsumeAgentApproval(ctx context.Context, binding AgentApprova
 	return pgUUIDString(id), true, nil
 }
 
+// ConsumeHostedAgentApproval claims a reviewed write while holding the same
+// callback thread lock as revocation. The claim is the authorization point
+// for a native operation that cannot join the platform transaction.
+func (s *PgStore) ConsumeHostedAgentApproval(ctx context.Context, want AgentApproval, scope HostedApprovalScope) error {
+	if !scope.matchesApproval(want) {
+		return ErrInvalidArgument
+	}
+	binding := AgentApprovalBinding{KeyID: want.KeyID, Method: want.Method, Path: want.Path, BodySHA256: want.BodySHA256}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		row, err := sqlc.New().GetAgentApproval(ctx, tx, mustPgUUID(want.ID))
+		if err != nil {
+			return mapErr(err)
+		}
+		a := agentApprovalFromRow(row)
+		if !validHostedProductionDecision(a, want, binding, time.Now()) {
+			return ErrNotFound
+		}
+		return consumeHostedProductionDecision(ctx, tx, a, binding, scope)
+	})
+}
+
 func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalBinding, now time.Time) bool {
 	return a.ID == want.ID && a.AccountID == want.AccountID && a.OrgID == want.OrgID && a.DecidedBy == want.AccountID &&
 		a.Category == api.AgentApprovalProduction && a.EffectiveStatus(now) == api.AgentApprovalApproved && sameApprovalBinding(a, binding)
@@ -515,6 +536,23 @@ func (m *MemStore) ConsumeAgentApproval(_ context.Context, binding AgentApproval
 	found.Status, found.ConsumedAt = api.AgentApprovalConsumed, now
 	m.agentApprovals[found.ID] = *found
 	return found.ID, true, nil
+}
+
+func (m *MemStore) ConsumeHostedAgentApproval(_ context.Context, want AgentApproval, scope HostedApprovalScope) error {
+	if !scope.matchesApproval(want) {
+		return ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	a := m.agentApprovals[want.ID]
+	now := time.Now()
+	binding := AgentApprovalBinding{KeyID: want.KeyID, Method: want.Method, Path: want.Path, BodySHA256: want.BodySHA256}
+	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
+		return ErrNotFound
+	}
+	a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now
+	m.agentApprovals[a.ID] = a
+	return nil
 }
 
 func (m *MemStore) AgentApprovalUsedWithin(_ context.Context, binding AgentApprovalBinding, window time.Duration) (string, bool, error) {

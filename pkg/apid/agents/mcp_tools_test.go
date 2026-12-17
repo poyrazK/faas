@@ -173,7 +173,8 @@ func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
 			}
 			f.h.TaskCallbacks, f.h.TaskExecutions = feed, feed
 			f.h.StartTask = func(_ context.Context, _ state.Account, _ api.InvokeExecutionTaskRequest, _ string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
-				feed.link = state.ExecutionTaskInvocation{AccountID: callbackAccount, ExecutionID: runID, Callback: callback}
+				feed.link = state.ExecutionTaskInvocation{AccountID: callbackAccount, ExecutionID: runID,
+					Ref: api.ExecutionTaskRef{Name: task.Name, Version: task.Version}, Callback: callback}
 				return feed.row, false, nil
 			}
 			args := map[string]any{"connection": "docs", "version": 1, "name": "search"}
@@ -190,8 +191,22 @@ func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
 				reserved.Grant.IssuerAccount != "issuer" || reserved.Grant.IssuerRevision != access.revision {
 				t.Fatalf("reservation lost the original issuer: %+v, %v", reserved.Grant, err)
 			}
+			for _, read := range []func(context.Context, agents.CallbackCaller, string) (state.Execution, *api.Problem){
+				f.h.TaskReceipt, f.h.TaskDeliveryReceipt,
+			} {
+				if row, p := read(ctx, caller, runID); p != nil || row.ID != runID {
+					t.Fatalf("original issuer authorized: %s, %v", row.ID, p)
+				}
+			}
 			if tc.changeRevision {
 				access.revision++
+				for _, read := range []func(context.Context, agents.CallbackCaller, string) (state.Execution, *api.Problem){
+					f.h.TaskReceipt, f.h.TaskDeliveryReceipt,
+				} {
+					if _, p := read(ctx, caller, runID); p == nil || p.Status != 404 {
+						t.Fatalf("changed issuer revision retained Run access: %v", p)
+					}
+				}
 			}
 			if n, err := f.h.DeliverTaskCallbacks(ctx); err != nil || n != 1 || !feed.done {
 				t.Fatalf("complete: %d, %v", n, err)

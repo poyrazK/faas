@@ -62,7 +62,11 @@ func hostedWriteScope(a AgentApproval, appID, kind string) (HostedApprovalScope,
 		return HostedApprovalScope{}, false
 	}
 	s := a.HostedOrigin.Scope
-	return s, s.AccountID == a.AccountID && s.OrgID == a.OrgID && s.KeyID == a.KeyID && s.AppID == appID &&
+	return s, s.AppID == appID && s.matchesApproval(a)
+}
+
+func (s HostedApprovalScope) matchesApproval(a AgentApproval) bool {
+	return s.AccountID == a.AccountID && s.OrgID == a.OrgID && s.KeyID == a.KeyID && validUUID(s.AppID) &&
 		validUUID(s.EndpointID) && s.ThreadID != "" && !s.IssuedAt.IsZero() && s.ExpiresAt.After(s.IssuedAt)
 }
 

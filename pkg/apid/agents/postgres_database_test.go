@@ -46,16 +46,22 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 		}
 		defer conn.Release()
 		// Simulate DDL after the API has prepared the reviewed task.
-		if _, err := conn.Exec(ctx, "ALTER TABLE public.orders ADD COLUMN changed integer"); err != nil {
-			t.Fatal(err)
-		}
-		_, err = conn.Exec(ctx, string(script))
-		var pgErr *pgconn.PgError
-		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
-			t.Fatalf("stale reviewed schema reached DDL: %v", err)
-		}
-		if _, err := conn.Exec(ctx, "ROLLBACK; ALTER TABLE public.orders DROP COLUMN changed"); err != nil {
-			t.Fatal(err)
+		for _, change := range []struct{ alter, undo string }{
+			{"ADD COLUMN changed integer", "DROP COLUMN changed"},
+			{"ALTER COLUMN id SET DEFAULT 9", "ALTER COLUMN id DROP DEFAULT"},
+			{"ADD CONSTRAINT positive_id CHECK (id > 0)", "DROP CONSTRAINT positive_id"},
+		} {
+			if _, err := conn.Exec(ctx, "ALTER TABLE public.orders "+change.alter); err != nil {
+				t.Fatal(err)
+			}
+			_, err = conn.Exec(ctx, string(script))
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+				t.Fatalf("stale review after %s: %v", change.alter, err)
+			}
+			if _, err := conn.Exec(ctx, "ROLLBACK; ALTER TABLE public.orders "+change.undo); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if _, err := conn.Exec(ctx, string(script)); err != nil {
 			t.Fatal(err)

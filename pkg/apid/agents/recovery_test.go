@@ -19,14 +19,14 @@ func TestAgentRollbackFencesAndUncertainOutcome(t *testing.T) {
 	f.now = time.Now().UTC()
 	ctx, owner := t.Context(), callbackAccount
 	ep := f.inbox.endpoints["ep-1"]
-	ep.Enabled = true
-	f.inbox.endpoints[ep.ID] = ep
+	ep.AppID = uuid.NewString()
 	store := &evidenceStore{MemStore: state.NewMemStore(), app: state.App{ID: ep.AppID, AccountID: owner, Slug: "service", Status: state.AppActive}}
 	org, err := store.CreateOrg(ctx, state.Org{Slug: state.PersonalOrgSlug(owner), Personal: true, PersonalOwnerAccountID: &owner})
 	if err != nil {
 		t.Fatal(err)
 	}
 	store.app.OrgID = org.ID
+	ep = registerEvidenceEndpoint(t, f, store, ep)
 	_, hash, err := api.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)

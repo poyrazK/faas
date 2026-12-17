@@ -17,15 +17,31 @@ import (
 
 type inventoryCall func(string, map[string]any) string
 
+// Keep the callback fixture and its approval store pointed at the same endpoint.
+func registerEvidenceEndpoint(t *testing.T, f *callbackFixture, store *evidenceStore, ep state.ManagedRealtimeEndpoint) state.ManagedRealtimeEndpoint {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := store.MemStore.CreateApp(ctx, store.app); err != nil {
+		t.Fatal(err)
+	}
+	ep.ID, ep.Enabled = uuid.NewString(), true
+	ep, err := store.MemStore.CreateManagedRealtimeEndpointIfUnderQuota(ctx, ep, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.inbox.endpoints[ep.ID] = ep
+	return ep
+}
+
 func newInventoryCall(t *testing.T) (*agents.CallbackCaller, *agents.Observations, inventoryCall) {
 	t.Helper()
 	f, _ := newToolFixture(t)
 	f.now = time.Now().UTC()
 	ep := f.inbox.endpoints["ep-1"]
-	ep.Enabled, ep.AppID = true, uuid.NewString()
-	f.inbox.endpoints[ep.ID] = ep
+	ep.AppID = uuid.NewString()
 	app := state.App{ID: ep.AppID, AccountID: callbackAccount, OrgID: "org", Slug: "demo", Status: state.AppActive}
 	store := &evidenceStore{MemStore: state.NewMemStore(), app: app}
+	ep = registerEvidenceEndpoint(t, f, store, ep)
 	f.h.Observations = &agents.Observations{Store: store, InfrastructureEnabled: true, CostsEnabled: true}
 	caller := keyCaller(callbackAccount)
 	caller.Observe = func(context.Context, state.App, string) bool { return true }

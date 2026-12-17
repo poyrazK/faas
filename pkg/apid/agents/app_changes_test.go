@@ -32,8 +32,7 @@ func TestAgentAppChangeBoundaries(t *testing.T) {
 	f.now = time.Now().UTC()
 	ctx, owner := t.Context(), callbackAccount
 	ep := f.inbox.endpoints["ep-1"]
-	ep.Enabled, ep.AppID = true, uuid.NewString()
-	f.inbox.endpoints[ep.ID] = ep
+	ep.AppID = uuid.NewString()
 	app := state.App{ID: ep.AppID, AccountID: owner, Slug: "web", Status: state.AppActive}
 	deployment := uuid.NewString()
 	store := &changeStore{evidenceStore: &evidenceStore{MemStore: state.NewMemStore(), app: app}, revision: 7,
@@ -43,6 +42,7 @@ func TestAgentAppChangeBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.app.OrgID = org.ID
+	ep = registerEvidenceEndpoint(t, f, store.evidenceStore, ep)
 	_, hash, err := api.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)

@@ -51,6 +51,7 @@ type ProductionAccess struct {
 	KeyID, AgentName string
 	Store            interface {
 		state.AgentApprovalStore
+		ConsumeHostedAgentApproval(context.Context, state.AgentApproval, state.HostedApprovalScope) error
 		OrgByPersonalAccount(context.Context, string) (state.Org, error)
 		GetCheckedRollback(context.Context, string, string, string) (api.RollbackOperation, error)
 	}
@@ -221,8 +222,12 @@ func (h *Handler) resumeProduction(ctx context.Context, g CallbackToken, c *Call
 	if w.executeWithApproval != nil {
 		return w.executeWithApproval(a)
 	}
-	id, used, err := r.Store.ConsumeAgentApproval(ctx, state.AgentApprovalBinding{KeyID: a.KeyID, Method: a.Method, Path: a.Path, BodySHA256: a.BodySHA256})
-	if err != nil || !used || id != a.ID {
+	endpoint, p := c.endpoint(ctx, h.Inbox, g.EndpointID)
+	if p != nil || !endpoint.Enabled {
+		return nil, state.ErrNotFound
+	}
+	scope := hostedApprovalScope(g, endpoint.AppID, a.OrgID, a.KeyID)
+	if err := r.Store.ConsumeHostedAgentApproval(ctx, want, scope); err != nil {
 		return w.progress()
 	}
 	return w.execute()

@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -171,49 +173,71 @@ func taskEndPost(grant CallbackToken, inv rapInvocation, row state.Execution, re
 	return post, p
 }
 
-// TaskReceipt authorizes an app only for task receipts linked to its endpoint.
+// TaskReceipt authorizes the owning endpoint and checks the original grant
+// for Run-backed MCP output.
 func (h *Handler) TaskReceipt(ctx context.Context, caller CallbackCaller, id string) (state.Execution, *api.Problem) {
-	if h.TaskCallbacks == nil || h.TaskExecutions == nil || h.Inbox == nil {
-		return state.Execution{}, api.ErrCapacity("task receipts unavailable")
-	}
-	link, err := h.TaskCallbacks.ExecutionTaskInvocationByID(ctx, caller.Account.ID, id)
-	if err != nil || link.Callback == nil {
-		return h.pipelineRunReceipt(ctx, caller, id)
-	}
-	if _, p := caller.endpoint(ctx, h.Inbox, link.Callback.EndpointID); p != nil {
-		return state.Execution{}, p
-	}
-	row, err := h.TaskExecutions.ExecutionByID(ctx, caller.Account.ID, id)
-	if err != nil {
-		return state.Execution{}, errRealtimeEndpointNotFound()
-	}
-	return row, nil
+	return h.taskReceipt(ctx, caller, id, false)
 }
 
 // TaskDeliveryReceipt requires a live original thread grant before converting
 // a temporary output into app-owned data. Existing deliveries use storage
 // authority instead and do not call this method again on replay.
 func (h *Handler) TaskDeliveryReceipt(ctx context.Context, caller CallbackCaller, id string) (state.Execution, *api.Problem) {
-	if h.TaskCallbacks == nil || h.TaskExecutions == nil || h.Inbox == nil || !h.callbacksConfigured() {
-		return state.Execution{}, api.ErrCapacity("task delivery authorization unavailable")
+	return h.taskReceipt(ctx, caller, id, true)
+}
+
+func (h *Handler) taskReceipt(ctx context.Context, caller CallbackCaller, id string, delivery bool) (state.Execution, *api.Problem) {
+	if h.TaskCallbacks == nil || h.TaskExecutions == nil || h.Inbox == nil || delivery && !h.callbacksConfigured() {
+		return state.Execution{}, api.ErrCapacity("task receipts unavailable")
 	}
 	link, err := h.TaskCallbacks.ExecutionTaskInvocationByID(ctx, caller.Account.ID, id)
-	if err != nil && !errors.Is(err, state.ErrNotFound) {
+	if err != nil && delivery && !errors.Is(err, state.ErrNotFound) {
 		return state.Execution{}, api.ErrCapacity("task delivery authorization unavailable")
 	}
-	if errors.Is(err, state.ErrNotFound) || link.Callback == nil {
+	if err != nil || link.Callback == nil {
 		return h.pipelineRunReceipt(ctx, caller, id)
 	}
 	c := link.Callback
 	if _, p := caller.endpoint(ctx, h.Inbox, c.EndpointID); p != nil {
 		return state.Execution{}, p
 	}
-	live, err := h.threadExists(ctx, CallbackToken{AccountID: link.AccountID, EndpointID: c.EndpointID, ThreadID: c.ThreadID, IssuedAt: c.IssuedAt, Kinds: []string{api.AgentCallbackKindToolResult}})
+	row, err := h.TaskExecutions.ExecutionByID(ctx, caller.Account.ID, id)
 	if err != nil {
-		return state.Execution{}, api.ErrCapacity("task delivery authorization unavailable")
-	}
-	if !live {
 		return state.Execution{}, errRealtimeEndpointNotFound()
 	}
-	return h.TaskReceipt(ctx, caller, id)
+	mcp := strings.HasPrefix(link.Ref.Name, agentmcp.Prefix)
+	if mcp || delivery {
+		if p := h.authorizeTaskThread(ctx, link.AccountID, c, mcp); p != nil {
+			return state.Execution{}, p
+		}
+	}
+	return row, nil
+}
+
+func (h *Handler) authorizeTaskThread(ctx context.Context, account string, c *state.ExecutionTaskCallback, mcp bool) *api.Problem {
+	if !h.callbacksConfigured() || mcp && h.deferredStore() == nil {
+		return api.ErrCapacity("task thread authorization unavailable")
+	}
+	g := CallbackToken{AccountID: account, EndpointID: c.EndpointID, ThreadID: c.ThreadID, IssuedAt: c.IssuedAt, Kinds: []string{api.AgentCallbackKindToolResult}}
+	if mcp {
+		// Direct reads require the saved issuer even for older receipts.
+		// Only the callback worker can fall back to a legacy link.
+		_, _, err := h.deferredOwner(ctx, g, toolTask, c.ToolCallID, false)
+		switch {
+		case errors.Is(err, state.ErrNotFound), errors.Is(err, state.ErrConflict):
+			return errRealtimeEndpointNotFound()
+		case err != nil:
+			return api.ErrCapacity("task thread authorization unavailable")
+		default:
+			return nil
+		}
+	}
+	live, err := h.threadExists(ctx, g)
+	if err != nil {
+		return api.ErrCapacity("task thread authorization unavailable")
+	}
+	if !live {
+		return errRealtimeEndpointNotFound()
+	}
+	return nil
 }
