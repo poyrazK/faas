@@ -1977,17 +1977,20 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 				map[string]any{"image": m.RuntimeBaseRef},
 				map[string]any{"local": true, "include": []any{"."}},
 			}
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	// imaged starts every function through its runner, never the image's
 	// start command. Without one Railpack printed its "No start command"
 	// advice, with Railway docs and RAILPACK_* variables, into every function
 	// deploy (prod hunt r38). This covers functions with a package manifest
-	// too, which the copy-only branch above does not.
+	// too, which the copy-only branch above does not. Railpack puts the
+	// placeholder in the image config in place of its Go provider's ./out,
+	// so imaged reads it back as /app/out for Go functions
+	// (pkg/imaged goFunctionExecutable).
 	if m.Function {
 		if _, configured := deploy["startCommand"]; !configured {
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	if err := devWatchRailpackConfig(config, m); err != nil {
