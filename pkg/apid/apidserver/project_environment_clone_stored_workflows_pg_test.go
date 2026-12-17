@@ -74,8 +74,9 @@ func TestPGDatalessFullCloneCopiesStoredWorkflowsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal("inbound webhook: ", err)
 	}
-	if _, err := store.SaveWebhookWorkflowBinding(ctx, state.WebhookWorkflowBindingOptions{EndpointID: endpoint.ID, AppID: app.ID, AccountID: d.acct.ID,
-		WorkflowName: "nightly", EventType: "invoice.paid"}); err != nil {
+	// Saving a binding through the store needs a live default-scoped target,
+	// which this fixture's production-scoped deployments are not.
+	if _, err := pool.Exec(ctx, `INSERT INTO workflow_webhook_bindings(endpoint_id, workflow_name, event_type, version) VALUES($1, 'nightly', 'invoice.paid', 1)`, endpoint.ID); err != nil {
 		t.Fatal("webhook binding: ", err)
 	}
 	if _, err := store.SetWorkflowRecoveryPolicy(ctx, d.acct.ID, app.ID, api.SetWorkflowRecoveryPolicyRequest{Policy: api.WorkflowRecoveryPolicy{Enabled: true, Mode: "preview",
