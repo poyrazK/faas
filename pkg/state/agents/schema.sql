@@ -581,6 +581,49 @@ CREATE TABLE sandbox_extractions (
  created_at timestamptz NOT NULL DEFAULT now(),
  finished_at timestamptz
 );
+-- ADR-20261215080439 §1–§7 (migration 20261216191258100).
+CREATE TABLE sandbox_desktop_runs (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ session_id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ idempotency_key text NOT NULL,
+ goal text NOT NULL,
+ integration_id uuid NOT NULL,
+ model text NOT NULL,
+ schema jsonb,
+ max_steps integer NOT NULL,
+ typed_credentials jsonb NOT NULL DEFAULT '[]'::jsonb,
+ steps integer NOT NULL DEFAULT 0,
+ state text NOT NULL DEFAULT 'queued',
+ claimed_at timestamptz,
+ help_reason text,
+ help_asked_at timestamptz,
+ answer text,
+ data jsonb,
+ error_code text,
+ error_detail text,
+ calls integer NOT NULL DEFAULT 0,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ cache_read_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ finished_at timestamptz,
+ CONSTRAINT sandbox_desktop_runs_idempotency_key UNIQUE (session_id, idempotency_key)
+);
+CREATE TABLE sandbox_desktop_run_steps (
+ run_id uuid NOT NULL,
+ n integer NOT NULL,
+ content jsonb NOT NULL,
+ results jsonb,
+ note text NOT NULL DEFAULT '',
+ ai_request_id text,
+ input_tokens bigint NOT NULL DEFAULT 0,
+ output_tokens bigint NOT NULL DEFAULT 0,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ acted_at timestamptz,
+ PRIMARY KEY (run_id, n)
+);
 CREATE TABLE sandbox_session_usage (
  sandbox_id uuid PRIMARY KEY,
  account_id uuid NOT NULL,
@@ -865,6 +908,13 @@ CREATE TABLE sandbox_session_billing (
  shadow_mb_ms bigint NOT NULL DEFAULT 0,
  billed_mb_ms bigint NOT NULL DEFAULT 0,
  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE sandbox_running_billing_notices (
+ account_id uuid NOT NULL,
+ live_date date NOT NULL,
+ mail_id uuid NOT NULL,
+ sent_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (account_id, live_date)
 );
 CREATE TABLE sandbox_running_shadow_usage (
  account_id uuid NOT NULL,

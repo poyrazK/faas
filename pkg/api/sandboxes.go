@@ -599,10 +599,12 @@ var SandboxBrowserActionKinds = []string{"navigate", "click", "type", "press", "
 // desktop_choose_file chooses a file in the open file dialog (amendment 26).
 // desktop_request_help asks a person for help and desktop_type_secret types
 // one of the session's typed credentials (amendment 27).
+// desktop_help_status reads how the last help request ended; only agentd
+// sends it, for a computer-use run that waits (ADR-20261215080439 §5).
 var SandboxDesktopActionKinds = []string{"desktop_screenshot", "desktop_click", "desktop_move", "desktop_drag", "desktop_mouse_down",
 	"desktop_mouse_up", "desktop_scroll", "desktop_type", "desktop_key", "desktop_launch", "desktop_open", "desktop_windows",
 	"desktop_tree", "desktop_element", SandboxDesktopActionSteps, SandboxDesktopActionFindText, SandboxDesktopActionChooseFile,
-	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret}
+	SandboxDesktopActionRequestHelp, SandboxDesktopActionTypeSecret, SandboxDesktopActionHelpStatus}
 
 // SandboxDesktopActionRequestHelp is the desktop kind that asks a person
 // for help in the live view (ADR-20261124075005 amendment 27 §1). Its text
@@ -902,9 +904,8 @@ type SandboxStorageUsage struct {
 
 // SandboxUsage is GET /v1/sandboxes/{id}/usage (ADR-20261214155209 §1): the
 // session VM's measured use so far, cumulative across pauses and resumes,
-// and what it would cost at the overage rate. Nothing bills it yet. Seconds
-// and GB-hours lag the VM by at most SandboxUsageReportSec; a session with
-// no record yet reads as zeros.
+// and its charge (amendment 1). Seconds and GB-hours lag the VM by at most
+// SandboxUsageReportSec; a session with no record yet reads as zeros.
 type SandboxUsage struct {
 	SandboxID       string  `json:"sandbox_id"`
 	MeasuredSeconds float64 `json:"measured_seconds"`
@@ -914,15 +915,42 @@ type SandboxUsage struct {
 	FrozenSeconds float64 `json:"frozen_seconds"`
 	// GBHours is the billable measured memory: GiB of private memory held
 	// for an hour, paused and frozen time excluded.
-	GBHours      float64              `json:"gb_hours"`
-	PeakMemoryMB int64                `json:"peak_memory_mb"`
-	Final        bool                 `json:"final"`
-	UpdatedAt    *time.Time           `json:"updated_at,omitempty"`
-	Estimate     SandboxUsageEstimate `json:"estimate"`
+	GBHours      float64            `json:"gb_hours"`
+	PeakMemoryMB int64              `json:"peak_memory_mb"`
+	Final        bool               `json:"final"`
+	UpdatedAt    *time.Time         `json:"updated_at,omitempty"`
+	Charge       SandboxUsageCharge `json:"charge"`
+	// Estimate is the session's GB-hours priced at the overage rate.
+	//
+	// Deprecated: read Charge. Kept for one release (ADR-20261214155209
+	// amendment 1).
+	Estimate SandboxUsageEstimate `json:"estimate"`
 }
 
+// SandboxUsageCharge is what the session's running time costs this month
+// (ADR-20261214155209 amendment 1). Basis is included while the account's
+// monthly allowance covers it (AmountMillicents 0) and overage once part of
+// it is past the allowance; AmountMillicents is that part at
+// RateMillicentsPerGBHour. The session is priced as the month's newest use.
+// Billed is true only while sandbox billing is live; in off and shadow the
+// charge is what it would be.
+type SandboxUsageCharge struct {
+	AmountMillicents        int64  `json:"amount_millicents"`
+	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`
+	Basis                   string `json:"basis"`
+	Billed                  bool   `json:"billed"`
+}
+
+// Sandbox usage charge bases.
+const (
+	SandboxUsageChargeIncluded = "included"
+	SandboxUsageChargeOverage  = "overage"
+)
+
 // SandboxUsageEstimate prices a session's GB-hours. Basis names the price
-// used; Billed is false while sandbox sessions are not billed.
+// used; Billed is false.
+//
+// Deprecated: see SandboxUsageCharge.
 type SandboxUsageEstimate struct {
 	AmountMillicents        int64  `json:"amount_millicents"`
 	RateMillicentsPerGBHour int64  `json:"rate_millicents_per_gb_hour"`

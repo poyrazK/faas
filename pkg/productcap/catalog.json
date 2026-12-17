@@ -59,7 +59,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/account-release-webhooks",
       "acceptance_test": "pkg/apid/apidserver/handlers_account_release_webhooks_test.go::TestAccountReleaseWebhooks_CRUDAndScope",
       "parent": "outbound-webhooks",
       "routes": [
@@ -670,7 +670,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/async-invocations",
       "acceptance_test": "pkg/apid/apidserver/handlers_ext_test.go::TestAsyncInvoke_AcceptedWithId",
       "consumers": [
         "schedd"
@@ -1624,7 +1624,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven#delayed-tasks",
+      "docs_url": "/docs/delayed-tasks",
       "acceptance_test": "cmd/e2e/normal_path_e2e_test.go::TestE2E_NormalPath_DelayedTaskWaitsThenUsesRealGatewayBridge",
       "consumers": [
         "schedd"
@@ -1733,7 +1733,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/security",
+      "docs_url": "/docs/deploy-scans",
       "acceptance_test": "pkg/imaged/secretscan_pure_test.go::TestWithSecretScanFindings_ScannedAtUTC",
       "routes": [
         "/v1/deployments/{}/scan",
@@ -4604,7 +4604,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/event-driven",
+      "docs_url": "/docs/webhooks",
       "acceptance_test": "pkg/webhook/dispatcher_test.go::TestDispatch_HeaderShape",
       "routes": [
         "/dashboard/apps/{}/webhooks",
@@ -6349,7 +6349,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/networking",
+      "docs_url": "/docs/session-affinity",
       "acceptance_test": "pkg/gateway/session_affinity_test.go::TestWakeCarriesSessionAffinityHint",
       "consumers": [
         "gatewayd-internal"

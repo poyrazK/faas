@@ -1,6 +1,6 @@
--- filename: 20261216214233200_environment_change_rollbacks_validate.sql
+-- filename: 20261217120401200_environment_change_rollbacks_validate.sql
 -- migration-compat: expand
--- ADR-20261205155648 slice 2: validates the checks 20261216214233100 added
+-- ADR-20261205155648 slice 2: validates the checks 20261217120401100 added
 -- NOT VALID, drops environment_changes_kind_check, which refuses a held
 -- rollback, and builds the one-pending-rollback index. Each step is its own transaction, so the validation scans under a
 -- lock that never blocks writes.
@@ -52,7 +52,7 @@ SET lock_timeout = '5s';
 DROP INDEX CONCURRENTLY IF EXISTS environment_changes_request_idx;
 DROP INDEX CONCURRENTLY IF EXISTS environment_changes_pending_rollback_uniq;
 -- The original comes back NOT VALID: held rollbacks may exist until
--- 20261216214233100's down deletes them.
+-- 20261217120401100's down deletes them.
 -- +goose StatementBegin
 DO $v1$
 BEGIN

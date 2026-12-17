@@ -1,4 +1,4 @@
--- filename: 20261216214233100_environment_change_rollbacks.sql
+-- filename: 20261217120401100_environment_change_rollbacks.sql
 -- migration-compat: expand
 -- ADR-20261205155648 slices 2–4: a rollback, or a configuration, scaling or
 -- routing request, a developer makes in a protected environment waits as a
