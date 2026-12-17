@@ -277,6 +277,37 @@ func TestIncidentRemediationInspections(t *testing.T) {
 	}
 }
 
+func TestIncidentRemediationProductionScaling(t *testing.T) {
+	m := &management{opts: Options{Toolsets: []string{ToolsetAll}}, toolNames: map[string]bool{
+		"gregale_plan_scale": true, "gregale_get_request_evidence": true, "gregale_verify_incident_recovery": true,
+	}}
+	now := time.Now().UTC()
+	for _, env := range []string{"production", "staging"} {
+		a := appArgs{App: "alpha", Project: "shop", Environment: env}
+		b := &scopedIncidentBundle{App: a.App, AppID: "app-one", Scope: env, EnvironmentID: "env-one", ProjectID: "project-one", GeneratedAt: now,
+			Diagnosis: &incidentDiagnosis{Hypothesis: "workload_oom", Confidence: "moderate", Next: RequestEvidenceRecovery(a.App, "sample")},
+			Route:     &RouteIncident{Runtime: &incidentRuntimeEvidence{Status: "correlated", Reason: "workload_oom", OOMRequests: 3, OOMInstances: 2, SampleCount: 3}},
+			VerificationBaseline: &recoveryBaseline{App: a.App, AppID: "app-one", Scope: env, EnvironmentID: "env-one", ProjectID: "project-one",
+				Observation: &recoveryObservation{EvaluatedAt: now, MetricsAsOf: now, WindowSeconds: int(api.AppHealthMetricsWindow / time.Second),
+					ServingDeploymentIDs: []string{"release"}, RequestCount: 100, ServerErrors: 24}}}
+		result := m.rankIncidentActions(t.Context(), b, a, false, false)
+		if result == nil || result.VerifyAfterChange == nil || len(result.RankedActions) == 0 {
+			t.Fatal("missing incident guidance")
+		}
+		first := result.RankedActions[0]
+		if env == "production" {
+			if len(result.RankedActions) != 1 || first.Code != "inspect_memory" || !strings.Contains(first.Impact, "unscoped") {
+				t.Fatalf("unsafe production guidance: %+v", result)
+			}
+			if _, err := m.planScale(t.Context(), scalePlanArgs{App: a.App, Project: a.Project, Environment: env, RAMMB: new(512), Reason: "review RAM"}); err == nil {
+				t.Fatal("accepted a named production scaling plan")
+			}
+		} else if first.Code != "review_memory" || first.Arguments["environment"] != env {
+			t.Fatalf("lost named staging action: %+v", first)
+		}
+	}
+}
+
 func TestIncidentRemediationScaleIdentity(t *testing.T) {
 	m, f := newOperationFixture(t)
 	ram := 512

@@ -131,18 +131,170 @@ func (m *management) readDeploymentPage(ctx context.Context, app, before string,
 	return page, nil
 }
 
+type deploymentScope struct {
+	appID, scope string
+}
+
+type visibleDeploymentPage struct {
+	items   []deploymentView
+	next    string
+	pinned  bool
+	checked map[deploymentScope]bool
+}
+
+func (p *visibleDeploymentPage) result() map[string]any {
+	return map[string]any{"items": p.items, "next_before": p.next, "inserts_pinned": p.pinned}
+}
+
+// Check each distinct named grant once during selection and again at delivery.
+// This includes the row establishing has_more, even if it is on a later page.
+func (p *visibleDeploymentPage) recheck(ctx context.Context, m *management) error {
+	for key := range p.checked {
+		if err := m.deploymentAccess(ctx, api.DeploymentResponse{AppID: key.appID, Scope: key.scope}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *visibleDeploymentPage) visible(ctx context.Context, m *management, app string, d api.DeploymentResponse) (bool, error) {
+	if !m.appIDAllowed(d.AppID) {
+		return false, nil
+	}
+	if m.opts.Environments == nil || normalizedScope(d.Scope) == api.DefaultEnvScope {
+		return true, nil
+	}
+	key := deploymentScope{d.AppID, d.Scope}
+	if p.checked[key] {
+		return true, nil
+	}
+	for _, grant := range m.opts.Environments.Named {
+		if grant.Environment != d.Scope || app != "" && grant.Apps[app] != d.AppID {
+			continue
+		}
+		for _, id := range grant.Apps {
+			if id == d.AppID {
+				if err := m.deploymentAccess(ctx, d); err != nil {
+					return false, err
+				}
+				p.checked[key] = true
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func matchingDeployments(page api.DeploymentListResponse, appID string, filter api.DeploymentHistoryFilter, returned map[string]api.DeploymentResponse) ([]api.DeploymentResponse, error) {
+	if page.Items == nil {
+		return nil, invalid("invalid_response", "deployment history is missing its items")
+	}
+	seen := make(map[string]int, len(page.Items))
+	var matches []api.DeploymentResponse
+	for i, d := range page.Items {
+		if d.AppID != appID || validateSegment(d.ID, "deployment_id") != nil {
+			return nil, invalid("invalid_response", "invalid deployment identity in app history")
+		}
+		// A restricted MCP page may span several native pages. Apply the
+		// same duplicate rules to rows already selected for this response.
+		prior, duplicate := returned[d.ID]
+		if index, ok := seen[d.ID]; ok {
+			prior, duplicate = page.Items[index], true
+		}
+		if duplicate {
+			if !reflect.DeepEqual(prior, d) {
+				return nil, invalid("invalid_response", "conflicting deployment rows. History is incomplete")
+			}
+			continue
+		}
+		seen[d.ID] = i
+		var created time.Time
+		if filter.HasRange() {
+			var err error
+			created, err = time.Parse(time.RFC3339Nano, d.CreatedAt)
+			if err != nil {
+				return nil, invalid("invalid_response", "invalid deployment creation time")
+			}
+		}
+		// Legacy servers may ignore commit_sha. Their native cursor still advances.
+		if filter.Matches(d.CommitSHA, d.Status, d.Scope, created) {
+			matches = append(matches, d)
+		} else if filter.RequiresConfirmation() {
+			return nil, invalid("invalid_response", "deployment did not match the requested filters")
+		}
+	}
+	return matches, nil
+}
+
+// A native page can include apps or environments outside the grant. Fill the
+// visible page without passing its last row, then look ahead for an authorized
+// match. Never expose the scan position of a hidden row or count it as more.
+func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, before string, limit int, filter api.DeploymentHistoryFilter) (*visibleDeploymentPage, error) {
+	out := &visibleDeploymentPage{items: []deploymentView{}, checked: make(map[deploymentScope]bool)}
+	restricted := filter.Environment == "" && (m.opts.Environments != nil || m.opts.AllowedApps != nil)
+	filtered := filter != (api.DeploymentHistoryFilter{})
+	returned := make(map[string]api.DeploymentResponse)
+	seen := map[string]bool{before: true}
+	boundary := ""
+	for {
+		size := limit - len(out.items)
+		if size == 0 {
+			size = limit // probe only, resuming later from the last visible boundary
+		}
+		page, err := m.readDeploymentPage(ctx, app, before, size, filter)
+		if err != nil {
+			return nil, err
+		}
+		if page.NextBefore != "" && seen[page.NextBefore] {
+			return nil, invalid("invalid_response", "deployment cursor repeated. History is incomplete")
+		}
+		out.pinned = page.Snapshot != ""
+		rows := page.Items
+		if filtered {
+			rows, err = matchingDeployments(page, appID, filter, returned)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, d := range rows {
+			if restricted {
+				visible, err := out.visible(ctx, m, app, d)
+				if err != nil {
+					return nil, err
+				}
+				if !visible {
+					continue
+				}
+				if len(out.items) == limit {
+					out.next = boundary
+					return out, nil
+				}
+				if filtered {
+					returned[d.ID] = d
+				}
+			}
+			out.items = append(out.items, projectDeployment(d))
+		}
+		if !restricted || page.NextBefore == "" {
+			out.next = page.NextBefore
+			return out, nil
+		}
+		seen[page.NextBefore] = true
+		if len(out.items) == limit && boundary == "" {
+			boundary = page.NextBefore
+		}
+		before = page.NextBefore
+	}
+}
+
 func (m *management) deploymentPage(ctx context.Context, app, before string, limit int) (any, error) {
-	page, err := m.readDeploymentPage(ctx, app, before, limit, api.DeploymentHistoryFilter{})
+	page, err := m.visibleDeploymentHistory(ctx, app, "", before, limit, api.DeploymentHistoryFilter{})
 	if err != nil {
 		return nil, err
 	}
-	items := make([]deploymentView, 0, len(page.Items))
-	for _, d := range page.Items {
-		if m.deploymentAccess(ctx, d) == nil {
-			items = append(items, projectDeployment(d))
-		}
-	}
-	return map[string]any{"items": items, "next_before": page.NextBefore, "inserts_pinned": page.Snapshot != ""}, nil
+	return &guardedRead{value: page.result(), check: func(ctx context.Context) error {
+		return page.recheck(ctx, m)
+	}}, nil
 }
 
 // Bind a continuation to the original selection without storing session
@@ -199,67 +351,13 @@ func (m *management) listFilteredDeployments(ctx context.Context, args appDeploy
 	if err := m.deploymentAccess(ctx, target); err != nil {
 		return nil, err
 	}
-	page, err := m.readDeploymentPage(ctx, args.App, before, args.Limit, filter)
+	page, err := m.visibleDeploymentHistory(ctx, args.App, app.ID, before, args.Limit, filter)
 	if err != nil {
 		return nil, err
 	}
-	if page.Items == nil {
-		return nil, invalid("invalid_response", "deployment history is missing its items")
-	}
-	items := []deploymentView{}
-	seen := make(map[string]int, len(page.Items))
-	for i, d := range page.Items {
-		if d.AppID != app.ID || validateSegment(d.ID, "deployment_id") != nil {
-			return nil, invalid("invalid_response", "invalid deployment identity in app history")
-		}
-		if prior, ok := seen[d.ID]; ok {
-			if !reflect.DeepEqual(page.Items[prior], d) {
-				return nil, invalid("invalid_response", "conflicting deployment rows. History is incomplete")
-			}
-			continue
-		}
-		seen[d.ID] = i
-		var created time.Time
-		if filter.HasRange() {
-			created, err = time.Parse(time.RFC3339Nano, d.CreatedAt)
-			if err != nil {
-				return nil, invalid("invalid_response", "invalid deployment creation time")
-			}
-		}
-		if !filter.Matches(d.CommitSHA, d.Status, d.Scope, created) {
-			// Older APIs return an ordinary history page even with commit_sha.
-			if !filter.RequiresConfirmation() {
-				continue
-			}
-			return nil, invalid("invalid_response", "deployment did not match the requested filters")
-		}
-		if args.Environment != "" {
-			// Every row matches the scope checked on both sides of this read.
-			items = append(items, projectDeployment(d))
-			continue
-		}
-		// Hide unconsented scopes. If a previously granted scope cannot be
-		// verified, a failed read must not look like an empty search.
-		if m.opts.Environments != nil && normalizedScope(d.Scope) != api.DefaultEnvScope {
-			granted := false
-			for _, g := range m.opts.Environments.Named {
-				if g.Environment == d.Scope && g.Apps[args.App] == app.ID {
-					granted = true
-					break
-				}
-			}
-			if !granted {
-				continue
-			}
-		}
-		if err := m.deploymentAccess(ctx, d); err != nil {
-			return nil, err
-		}
-		items = append(items, projectDeployment(d))
-	}
-	out := map[string]any{"items": items, "next_before": "", "inserts_pinned": page.Snapshot != ""}
-	if page.NextBefore != "" {
-		args.Before = commitCursor(args, app.ID, page.NextBefore)
+	out := page.result()
+	if page.next != "" {
+		args.Before = commitCursor(args, app.ID, page.next)
 		if m.clean(args.Before) != args.Before {
 			return nil, invalid("invalid_response", "unsafe deployment continuation")
 		}
@@ -274,6 +372,9 @@ func (m *management) listFilteredDeployments(ctx context.Context, args appDeploy
 		if current.ID != app.ID || current.Slug != args.App {
 			return invalid("identity_changed", "deployment history app changed")
 		}
-		return m.deploymentAccess(ctx, target)
+		if err := m.deploymentAccess(ctx, target); err != nil {
+			return err
+		}
+		return page.recheck(ctx, m)
 	}}, nil
 }

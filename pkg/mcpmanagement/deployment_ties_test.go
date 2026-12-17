@@ -12,11 +12,13 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// A grant can hide the very row that anchors the next page. Its cursor
-// must remain usable without publishing that deployment's ID.
+// Skip hidden rows between visible matches on the same timestamp. The cursor
+// resumes from the last returned row, preserving the rest of a tie.
 func TestDeploymentPaginationPrivateBoundary(t *testing.T) {
 	stamp := time.Date(2026, 12, 16, 12, 34, 56, 123456000, time.UTC)
-	hidden := strings.Repeat("f", 32)
+	firstID := strings.Repeat("f", 32)
+	hidden := strings.Repeat("e", 32)
+	resume := api.DeploymentCursor(stamp, firstID)
 	visible := strings.Repeat("a", 32)
 	native := api.DeploymentCursor(stamp, hidden)
 	for _, tool := range []string{historyPageTool, "gregale_list_deployments"} {
@@ -27,6 +29,10 @@ func TestDeploymentPaginationPrivateBoundary(t *testing.T) {
 				var page api.DeploymentListResponse
 				switch r.URL.Query().Get("before") {
 				case "":
+					page.Items = []api.DeploymentResponse{{ID: firstID, AppID: "app-one", Scope: "default", Status: "live"}}
+					page.NextBefore = stamp.Format(time.RFC3339Nano)
+					page.NextCursor = resume
+				case resume:
 					page.Items = []api.DeploymentResponse{{ID: hidden, AppID: "app-one", Scope: "outside", Status: "failed"}}
 					page.NextBefore = stamp.Format(time.RFC3339Nano)
 					page.NextCursor = native
@@ -47,7 +53,9 @@ func TestDeploymentPaginationPrivateBoundary(t *testing.T) {
 			first := a.call(tool, args, false)
 			raw := string(mustJSON(t, first))
 			next := decodeField[string](t, first, "next_before")
-			if !strings.HasPrefix(next, deploymentCursorPrefix) || strings.Contains(raw, hidden) || strings.Contains(raw, native) || string(first["items"]) != "[]" {
+			rows := decodeField[[]deploymentView](t, first, "items")
+			if !strings.HasPrefix(next, deploymentCursorPrefix) || strings.Contains(raw, hidden) || strings.Contains(raw, native) ||
+				strings.Contains(raw, resume) || len(rows) != 1 || rows[0].ID != firstID {
 				t.Fatal("boundary disclosed or lost")
 			}
 			for _, bad := range []string{next + "x", native} {
@@ -62,12 +70,12 @@ func TestDeploymentPaginationPrivateBoundary(t *testing.T) {
 				a.call(tool, args, true)
 				args["app"] = "alpha"
 			}
-			if calls.Load() != 1 {
+			if calls.Load() != 3 {
 				t.Fatal("invalid cursor reached the API")
 			}
 			page := a.call(tool, args, false)
 			items := decodeField[[]deploymentView](t, page, "items")
-			if len(items) != 1 || items[0].ID != visible || calls.Load() != 2 || decodeField[map[string]any](t, page, "pagination")["has_more"] != false {
+			if len(items) != 1 || items[0].ID != visible || calls.Load() != 5 || decodeField[map[string]any](t, page, "pagination")["has_more"] != false {
 				t.Fatal("missing visible tie")
 			}
 		})

@@ -47,6 +47,7 @@ type paginationScore struct {
 }
 
 type paginationFixture struct {
+	refill     bool
 	pages      []api.DeploymentListResponse
 	requests   atomic.Int32
 	reads      atomic.Int32
@@ -114,6 +115,17 @@ func (f *paginationFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(api.AppResponse{ID: "app-one", Slug: "alpha"})
 	case "/v1/apps/alpha/deployments":
 		i := int(f.reads.Add(1)) - 1
+		// The payload comparison permits repeated reads of the same boundary
+		// for lookahead. The agent exercise still requires a strict sequence.
+		if f.unfiltered.Load() {
+			i = 0
+			for cursor := r.URL.Query().Get("before"); cursor != "" && i < len(f.pages); {
+				i++
+				if f.pages[i-1].NextBefore == cursor {
+					break
+				}
+			}
+		}
 		before := ""
 		if i > 0 && i <= len(f.pages) {
 			before = f.pages[i-1].NextBefore
@@ -125,7 +137,11 @@ func (f *paginationFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.unfiltered.Load() {
 			filterOK = !q.Has("commit_sha")
 		}
-		if i >= len(f.pages) || q.Get("before") != before || q.Get("limit") != "100" || !filterOK {
+		requestLimit := "100"
+		if i == 1 && f.refill {
+			requestLimit = "99"
+		}
+		if i >= len(f.pages) || q.Get("before") != before || q.Get("limit") != requestLimit || !filterOK {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -349,12 +365,24 @@ func TestAgentWorkflowPaginationGuards(t *testing.T) {
 }
 
 func TestDeploymentPaginationValidation(t *testing.T) {
-	for _, change := range []string{"duplicate", "conflict", "foreign", "bad_id", "missing", "overflow", "scope", "cursor", "redacted", "too_long", "repeated", "stale", "recreated", "changed_filter", "changed_limit", "removed_filter", "tampered", "short_sha"} {
+	for _, change := range []string{"duplicate", "conflict", "refill_duplicate", "refill_conflict", "foreign", "bad_id", "missing", "overflow", "scope", "cursor", "redacted", "too_long", "repeated", "stale", "recreated", "changed_filter", "changed_limit", "removed_filter", "tampered", "short_sha"} {
 		t.Run(change, func(t *testing.T) {
 			f := newPaginationFixture("pagination_b")
 			row := &f.pages[0].Items[99]
 			switch change {
+			case "changed_filter", "changed_limit", "removed_filter", "tampered", "recreated", "repeated":
+				// Supply a full visible page and a distinct lookahead match.
+				for i := range f.pages[0].Items {
+					f.pages[0].Items[i].CommitSHA = historyCommit
+				}
+				f.pages[1].Items[0].ID = uuid.NewString()
+				if change == "repeated" {
+					f.pages[1].NextBefore = f.pages[0].NextBefore
+				}
+			case "stale":
+				f.pages[0].NextBefore = ""
 			case "duplicate", "conflict":
+				f.pages[0].NextBefore = ""
 				f.pages[0].Items[0] = *row
 				if change == "conflict" {
 					f.pages[0].Items[0].Status = "failed"
@@ -369,14 +397,18 @@ func TestDeploymentPaginationValidation(t *testing.T) {
 				f.pages[0].Items = append(f.pages[0].Items, *row)
 			case "scope":
 				row.Scope = "staging"
+				f.pages[1].Items[0].ID = uuid.NewString()
+			case "refill_duplicate", "refill_conflict":
+				f.refill = true
+				if change == "refill_conflict" {
+					f.pages[1].Items[0].Status = "failed"
+				}
 			case "cursor":
 				f.pages[0].NextBefore = "two words"
 			case "redacted":
 				f.pages[0].NextBefore = testToken
 			case "too_long":
 				f.pages[0].NextBefore = strings.Repeat("x", maxDiagnosticBytes+1)
-			case "repeated":
-				f.pages[1].NextBefore = f.pages[0].NextBefore
 			}
 			var lookups atomic.Int32
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -396,14 +428,20 @@ func TestDeploymentPaginationValidation(t *testing.T) {
 			code := "invalid_response"
 			reads := int32(1)
 			switch change {
-			case "duplicate", "scope":
+			case "refill_conflict":
+				reads = 2
+			case "duplicate", "scope", "refill_duplicate":
+				want := row.ID
+				if change == "scope" {
+					want = f.pages[1].Items[0].ID
+				}
 				out := a.call(historyPageTool, args, false)
 				items := decodeField[[]deploymentView](t, out, "items")
-				if change == "duplicate" && (len(items) != 1 || items[0].ID != row.ID) || change == "scope" && len(items) != 0 {
+				if len(items) != 1 || items[0].ID != want {
 					t.Fatal("wrong visible IDs")
 				}
-				if out["next_arguments"] == nil {
-					t.Fatal("lost continuation")
+				if out["next_arguments"] != nil {
+					t.Fatal("incorrect visible continuation")
 				}
 				return
 			case "short_sha":
@@ -412,7 +450,10 @@ func TestDeploymentPaginationValidation(t *testing.T) {
 				reads = 0
 			case "stale":
 				code = "identity_changed"
-			case "changed_filter", "changed_limit", "removed_filter", "tampered", "recreated", "repeated":
+			case "repeated":
+				reads = 2 // the visibility probe detects the repeated cursor
+			case "changed_filter", "changed_limit", "removed_filter", "tampered", "recreated":
+				reads = 2
 				out := a.call(historyPageTool, args, false)
 				args = decodeField[map[string]any](t, out, "next_arguments")
 				code = "invalid_argument"
@@ -425,9 +466,6 @@ func TestDeploymentPaginationValidation(t *testing.T) {
 					delete(args, "commit_sha")
 				case "tampered":
 					args["before"] = args["before"].(string) + "x"
-				case "repeated":
-					code = "invalid_response"
-					reads = 2
 				}
 			}
 			out := a.call(historyPageTool, args, true)
@@ -486,7 +524,13 @@ func TestDeploymentPaginationPayload(t *testing.T) {
 				delete(args, "commit_sha")
 			}
 			size, matches, rows := 0, 0, 0
-			for i := range 3 {
+			pages, reads := 3, int32(3)
+			if hosted && filter {
+				pages = 1 // skip the two empty legacy pages internally
+			} else if hosted {
+				reads += 2 // one visibility probe per continuation
+			}
+			for i := range pages {
 				res, err := a.client.CallTool(t.Context(), &mcp.CallToolParams{Name: historyPageTool, Arguments: args})
 				if err != nil || res.IsError {
 					t.Fatalf("page %d failed: %v %v", i, err, res)
@@ -506,7 +550,7 @@ func TestDeploymentPaginationPayload(t *testing.T) {
 						matches++
 					}
 				}
-				if (page.Before != "") != (i < 2) || (page.Next != nil) != (filter && i < 2) {
+				if (page.Before != "") != (i+1 < pages) || (page.Next != nil) != (filter && i+1 < pages) {
 					t.Fatal("wrong end of list")
 				}
 				if filter {
@@ -515,7 +559,7 @@ func TestDeploymentPaginationPayload(t *testing.T) {
 					args["before"] = page.Before
 				}
 			}
-			if fixture.reads.Load() != 3 || matches != 1 || (filter && rows != 1) || (!filter && rows != 201) {
+			if fixture.reads.Load() != reads || matches != 1 || (filter && rows != 1) || (!filter && rows != 201) {
 				t.Fatal("wrong matches or page count")
 			}
 			return size
@@ -530,11 +574,12 @@ func TestDeploymentPaginationPayload(t *testing.T) {
 
 func TestDeploymentCommitFilterBeforeLimit(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		hidden  bool
-		matches int
+		name               string
+		hidden, hiddenLast bool
+		matches            int
 	}{
-		{"absent", false, 0}, {"unique", false, 1}, {"ambiguous", false, 2}, {"hidden_first", true, 2},
+		{"absent", false, false, 0}, {"unique", false, false, 1}, {"ambiguous", false, false, 2},
+		{"hidden_first", true, false, 2}, {"hidden_last", false, true, 2}, {"all_hidden", true, true, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var reads atomic.Int32
@@ -569,11 +614,15 @@ func TestDeploymentCommitFilterBeforeLimit(t *testing.T) {
 							page.NextBefore = at.Format(time.RFC3339Nano)
 							page.NextCursor = advance
 						}
-					case 2:
+					case 2, 3:
 						if q.Get("before") != advance || q.Get("snapshot") != token || tc.matches < 2 {
 							t.Error("bad continuation")
 						}
-						page.Items = append(page.Items, api.DeploymentResponse{ID: second, AppID: "app-one", Scope: "default", Status: "live", CommitSHA: historyCommit})
+						scope := "default"
+						if tc.hiddenLast {
+							scope = "staging"
+						}
+						page.Items = append(page.Items, api.DeploymentResponse{ID: second, AppID: "app-one", Scope: scope, Status: "live", CommitSHA: historyCommit})
 					default:
 						t.Error("unnecessary page")
 					}
@@ -591,21 +640,28 @@ func TestDeploymentCommitFilterBeforeLimit(t *testing.T) {
 			if tc.hidden && strings.Contains(string(mustJSON(t, p)), first) {
 				t.Fatal("hidden deployment leaked")
 			}
-			want := min(1, tc.matches)
+			want, id := min(1, tc.matches), first
 			if tc.hidden {
-				want = 0
+				id = second
+				if tc.hiddenLast {
+					want = 0
+				}
 			}
-			if (p["next_arguments"] != nil) != (tc.matches > 1) || len(got) != want || (want == 1 && got[0].ID != first) {
-				t.Fatal("wrong initial page")
+			more := tc.matches > 1 && !tc.hidden && !tc.hiddenLast
+			if (p["next_arguments"] != nil) != more || decodeField[map[string]any](t, p, "pagination")["has_more"] != more ||
+				(decodeField[string](t, p, "next_before") != "") != more || len(got) != want || want == 1 && got[0].ID != id {
+				t.Fatal("wrong visible page or continuation")
 			}
-			if tc.matches > 1 {
+			wantReads := max(tc.matches, 1)
+			if more {
+				wantReads++
 				p = a.call(historyPageTool, decodeField[map[string]any](t, p, "next_arguments"), false)
 				rows := decodeField[[]deploymentView](t, p, "items")
 				if len(rows) != 1 || rows[0].ID != second || p["next_arguments"] != nil {
 					t.Fatal("missing final match")
 				}
 			}
-			if int(reads.Load()) != max(tc.matches, 1) {
+			if int(reads.Load()) != wantReads {
 				t.Fatal("unexpected history reads")
 			}
 		})

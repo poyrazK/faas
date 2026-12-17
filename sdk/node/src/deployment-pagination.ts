@@ -1,3 +1,4 @@
+import { timestamp } from './timestamp.js';
 import { bindService, type ClientConfig } from './client-instance.js';
 import type { DeploymentsService } from './generated/services/DeploymentsService.js';
 import type { DeploymentResponse } from './generated/models/DeploymentResponse.js';
@@ -52,15 +53,31 @@ type PageRules<Params, Page> = {
 };
 
 function prepareAppPage(params: AppParams, page: DeploymentListResponse): void {
+  const since = timestamp(params.since), until = timestamp(params.until);
+  if ((params.since !== undefined && since === undefined) ||
+      (params.until !== undefined && until === undefined) ||
+      (since !== undefined && until !== undefined && since > until)) {
+    throw new PaginationError('invalid_page');
+  }
   const extended = params.status !== undefined || params.environment !== undefined ||
     params.since !== undefined || params.until !== undefined;
   // Older servers silently ignore query parameters. Require confirmation
   // even on an empty page before declaring the search complete.
-  if (extended && (page.filters_applied !== true || page.items.some(row =>
-    !row || (params.status !== undefined && row.status !== params.status) ||
-    (params.environment !== undefined && (row.scope || 'default') !== params.environment) ||
-    (params.commitSha !== undefined && row.commit_sha !== params.commitSha)))) {
-    throw new PaginationError('invalid_page');
+  if (extended) {
+    if (page.filters_applied !== true) throw new PaginationError('invalid_page');
+    for (const row of page.items) {
+      if (!row || (params.status !== undefined && row.status !== params.status) ||
+          (params.environment !== undefined && (row.scope || 'default') !== params.environment) ||
+          (params.commitSha !== undefined && row.commit_sha !== params.commitSha)) {
+        throw new PaginationError('invalid_page');
+      }
+      if (since !== undefined || until !== undefined) {
+        const created = timestamp(row.created_at);
+        if (created === undefined || (since !== undefined && created < since) || (until !== undefined && created > until)) {
+          throw new PaginationError('invalid_page');
+        }
+      }
+    }
   }
   // Commit-only walks can still use legacy pages. Keep the server's
   // boundary and count only matches against the caller's item budget.

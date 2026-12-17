@@ -170,6 +170,9 @@ func (m *management) getRestart(ctx context.Context, a restartStatusArgs) (any, 
 }
 
 func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error) {
+	if a.Environment == "production" {
+		return nil, invalid("unsupported_scope", "production scaling requires a separate review of unscoped app settings")
+	}
 	if (a.ExpectedAppID != "" || a.ExpectedEnvironmentID != "") &&
 		(a.ExpectedAppID == "" || (a.Environment == "") != (a.ExpectedEnvironmentID == "")) {
 		return nil, invalid("invalid_argument", "include the captured app ID and, only for a named environment, its environment ID")

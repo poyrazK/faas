@@ -81,6 +81,9 @@ func (m *management) rankIncidentActions(ctx context.Context, b *scopedIncidentB
 	}
 	inspect := func(next *Recovery) {
 		if x := incidentInspection(d, r, next); x.Tool != "" {
+			if x.Code == "inspect_memory" && a.Environment == "production" {
+				x.Impact += " Production RAM changes require a separate review of unscoped app settings."
+			}
 			add(x)
 		}
 	}
@@ -121,7 +124,9 @@ func (m *management) rankIncidentActions(ctx context.Context, b *scopedIncidentB
 			inspect(r.Runtime.next)
 		}
 	case r.Runtime != nil && r.Runtime.Status == "correlated":
-		if eligible && d.Hypothesis == "workload_oom" && d.Confidence == "moderate" &&
+		// The native settings API rejects a named production write. Never
+		// silently switch a scoped incident to unscoped write authority.
+		if eligible && a.Environment != "production" && d.Hypothesis == "workload_oom" && d.Confidence == "moderate" &&
 			r.Postgres == nil && r.Runtime.OOMInstances >= 2 && r.Runtime.OOMRequests > r.Runtime.SampleCount/2 {
 			args := incidentScopeArguments(a)
 			args["expected_app_id"] = b.AppID

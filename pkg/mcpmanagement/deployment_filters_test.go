@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -167,6 +168,71 @@ func TestDeploymentHistoryFilterGuards(t *testing.T) {
 			}
 			if reads.Load() != want {
 				t.Fatalf("got %d history reads, want %d", reads.Load(), want)
+			}
+		})
+	}
+}
+
+func TestDeploymentHistoryMixedScopeGuards(t *testing.T) {
+	for _, mode := range []string{"many", "recreated", "lookahead_recreated"} {
+		t.Run(mode, func(t *testing.T) {
+			var environmentReads, projectReads, appReads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				enc := json.NewEncoder(w)
+				switch r.URL.Path {
+				case "/v1/apps/alpha":
+					appReads.Add(1)
+					_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "alpha"})
+				case "/v1/projects/site":
+					projectReads.Add(1)
+					_ = enc.Encode(api.ProjectResponse{ProjectSummaryResponse: api.ProjectSummaryResponse{ID: "project-one", Slug: "site"},
+						Workloads: []api.ProjectWorkloadResponse{{Slug: "alpha"}}})
+				case "/v1/projects/site/environments/staging":
+					id := "env-one"
+					if environmentReads.Add(1) > 1 && mode != "many" {
+						id = "replacement"
+					}
+					_ = enc.Encode(api.ProjectEnvironmentResponse{ID: id, ProjectID: "project-one", Slug: "staging"})
+				case "/v1/apps/alpha/deployments":
+					q := r.URL.Query()
+					if q.Get("status") != "failed" || q.Has("environment") {
+						t.Error("wrong history selection")
+					}
+					page := api.DeploymentListResponse{FiltersApplied: true}
+					for i := range 100 {
+						page.Items = append(page.Items, api.DeploymentResponse{ID: "release-" + strconv.Itoa(i), AppID: "app-one", Scope: "staging", Status: "failed"})
+					}
+					if mode == "lookahead_recreated" {
+						page.Items = page.Items[:1]
+						if q.Get("before") == "" {
+							page.Items[0].Scope, page.Items[0].ID = "default", "visible"
+							page.NextBefore = "more"
+						}
+					}
+					_ = enc.Encode(page)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			opts := catalogOptions(t, server.URL, []string{ToolsetCore}, true)
+			opts.AllowedApps = map[string]string{"alpha": "app-one"}
+			opts.Environments.Named["site/staging"] = EnvironmentGrant{Project: "site", ProjectID: "project-one", Environment: "staging", EnvironmentID: "env-one", Apps: opts.AllowedApps}
+			agent := workflowAgent(t, server, opts)
+			limit := 100
+			if mode == "lookahead_recreated" {
+				limit = 1
+			}
+			page := agent.call(historyPageTool, map[string]any{"app": "alpha", "status": "failed", "limit": limit}, mode != "many")
+			if environmentReads.Load() != 2 || projectReads.Load() != 2 || appReads.Load() > 10 {
+				t.Fatalf("unexpected access reads: project=%d environment=%d app=%d", projectReads.Load(), environmentReads.Load(), appReads.Load())
+			}
+			if mode == "many" {
+				if len(decodeField[[]deploymentView](t, page, "items")) != 100 {
+					t.Fatal("lost consented deployments")
+				}
+			} else if decodeField[string](t, page, "code") != "environment_access_denied" || page["items"] != nil || page["next_arguments"] != nil {
+				t.Fatal("released history after the environment was recreated")
 			}
 		})
 	}

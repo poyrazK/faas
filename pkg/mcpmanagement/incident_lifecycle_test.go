@@ -157,6 +157,44 @@ func TestIncidentLifecyclePreservesEvidenceAcrossGaps(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleAppHealthGap(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	observation := func(end time.Time, failures int64) *incidentSignals {
+		s := lifecycleScan(end, failures, 0)
+		s.Findings[0].Kind, s.Findings[0].Route = api.AppHealthTriageRequestErrors, nil
+		s.Checks = []signalCheck{{Signal: "health", Status: "detected"}}
+		return s
+	}
+	for _, tc := range []struct {
+		name, health, want string
+		gap, next          time.Duration
+	}{
+		{"unconfirmed", "inconclusive", "worsening", time.Minute, 2 * time.Minute},
+		{"expired", "inconclusive", "new", incidentHistoryTTL, incidentHistoryTTL + time.Minute},
+		{"clear despite route gap", "clear", "new", time.Minute, 2 * time.Minute},
+		{"same minute clear", "clear", "new", 0, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			recordSignals(t, m, observation(at, 24))
+			gap := lifecycleScan(at.Add(tc.gap), 0, 0)
+			gap.Partial, gap.Status = true, "inconclusive"
+			gap.Checks = []signalCheck{{Signal: "health", Status: tc.health}, {Signal: "errors", Status: "insufficient_evidence"}}
+			recordSignals(t, m, gap)
+			if len(gap.Findings)+len(gap.FollowUp) != 0 {
+				t.Fatal("replayed an unobserved health finding")
+			}
+			next := observation(at.Add(tc.next), 34)
+			recordSignals(t, m, next)
+			got := next.Findings[0]
+			if got.Trend != tc.want || (tc.want == "new") != (got.Previous == nil) ||
+				got.Previous != nil && (got.Previous.ServerErrors != 24 || !got.Previous.WindowEnd.Equal(at)) {
+				t.Fatalf("unexpected health comparison: %+v", got)
+			}
+		})
+	}
+}
+
 func TestIncidentLifecycleBoundaries(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	m := new(management)

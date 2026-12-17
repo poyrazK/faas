@@ -52,6 +52,7 @@ type incidentFrame struct {
 	previous, current map[string]incidentTrack
 	followUp          []incidentSignal
 	coverageGap       bool
+	healthCheck       string
 }
 
 type incidentHistory struct {
@@ -83,6 +84,10 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 			// under the lock so it cannot undo a concurrent observation or
 			// a confirmed resolution in this minute. Never replay it to the caller.
 			current := maps.Clone(prior.current)
+			// A route coverage gap must not undo a confirmed health clearance.
+			if frame.healthCheck == "clear" {
+				maps.DeleteFunc(current, func(_ string, t incidentTrack) bool { return t.route.Method == "" })
+			}
 			for id, track := range frame.current {
 				_, known := current[id]
 				if track.last.WindowEnd.Equal(frame.end) && (known || len(current) < incidentTrackLimit) {
@@ -207,6 +212,12 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 		return nil, nil
 	}
 	f.coverageGap = out.Partial
+	for _, check := range out.Checks {
+		if check.Signal == "health" {
+			f.healthCheck = check.Status
+			break
+		}
+	}
 	if len(f.releases) != 1 {
 		return f, nil
 	}
@@ -216,7 +227,15 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 	}
 	var absent []missing
 	for id, t := range f.previous {
-		if _, ok := f.current[id]; ok || t.route.Method == "" || f.end.Sub(t.last.WindowEnd) > incidentHistoryTTL {
+		if _, ok := f.current[id]; ok || f.end.Sub(t.last.WindowEnd) > incidentHistoryTTL {
+			continue
+		}
+		if t.route.Method == "" {
+			// The release can be known while its health metrics are missing.
+			// Keep the original sample silently, without renewing its TTL.
+			if f.healthCheck == "inconclusive" && len(f.current) < incidentTrackLimit {
+				f.current[id] = t
+			}
 			continue
 		}
 		absent = append(absent, missing{id, t})

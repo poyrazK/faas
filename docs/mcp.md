@@ -934,9 +934,12 @@ while the ID moves backwards. A repeated or non-advancing boundary fails
 with `invalid_response`.
 
 The native API exposes this boundary as `next_cursor` and preserves its
-legacy `next_before` timestamp. MCP protects the new cursor because its
-boundary row can be outside the connection's app or environment consent.
-It expires when the MCP server instance is replaced. Restart the search
+legacy `next_before` timestamp. MCP protects the new cursor and checks
+each named environment used for a page again before delivery. On restricted
+connections, MCP skips hidden rows and confirms another visible match before
+returning a continuation. This can require multiple native reads. If access
+changes during the read, discard the partial results and refresh the grant.
+The cursor expires when the MCP server instance is replaced. Restart the search
 on a fresh connection and discard partial counts. A cursor grants no access.
 
 ### Deployment history during a release
@@ -1005,9 +1008,9 @@ matches by creation time and deployment ID, newest first. A unique match
 can finish in one call even when the limit is one. The default is 20.
 Use a limit of at least two to detect multiple visible matches sooner.
 
-MCP reads one page per call and independently checks each SHA, app identity
-and environment grant. Older APIs may ignore the filter and return a page
-of ordinary history. On any server, an empty page can still have
+MCP independently checks each SHA, app identity and environment grant.
+Older APIs may ignore the filter and return ordinary history. On an
+unrestricted connection, an empty page can still have
 `pagination.has_more: true`. Copy `next_arguments` unchanged into the same
 tool to continue. Changing the app, commit or limit invalidates the MCP
 continuation. Native clients must repeat the same SHA with the snapshot.
@@ -3389,8 +3392,10 @@ and an actual change time or rollback receipt.
 
 History is in memory on the current bridge grant. It tracks up to 64 scopes,
 compares observations at most 15 minutes apart and resets comparisons on
-a confirmed serving release change. Stale health and partial rereads keep the
-last confirmed observations within that 15-minute limit. After a restart,
+a confirmed serving release change. An inconclusive health check preserves
+the last app measurement within that limit, even when the release is known.
+A confirmed clear health check ends the app comparison even if route data
+is incomplete. After a restart,
 eviction or a long gap, a persistent symptom can appear as `new`. No durable event log is created.
 
 ### Incident evidence bundles
@@ -3717,6 +3722,11 @@ Use the supplied `tool` and `arguments`. For `status: find_tool`, discover
 the tool with `gregale_find_tools`. A missing action can reflect the selected
 toolsets or scope. Protected environments, restricted grants, conflicting
 signals and unusable verification baselines suppress change reviews.
+
+For a named `production` environment, inspect memory use first. Production
+scaling requires a separate review of unscoped app settings. The incident
+workflow keeps the original scope and never drops the environment to suggest
+a write.
 
 Medium-risk actions require additional `required_inputs`. For
 `gregale_plan_scale`, keep `expected_app_id` and the named environment's
