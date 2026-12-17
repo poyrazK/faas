@@ -441,6 +441,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true, // hosted HTML MCP listing page over the documented listing API (ADR-20261126175800)
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
+	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
@@ -577,6 +579,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}":                   true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":        true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":               true,
+	"POST /v1/sandboxes/{id}/runs":                           true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                            true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                   true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":           true,
 	"GET /v1/sandboxes/{id}/egress":                          true,
 	"PATCH /v1/sandboxes/{id}/network":                       true, // ADR-20261210094342, dark behind FAAS_SANDBOX_NETWORK_UPDATE
 	"GET /v1/sandboxes/{id}/browser/request-rules":           true, // ADR-20261214102716, dark behind FAAS_SANDBOX_BROWSER_REQUEST_RULES
@@ -2599,6 +2605,8 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email setting
 		filepath.Join(root, "pkg", "api", "mcp_contract.go"),         // ADR-20261127191645 tool contract gate
 		filepath.Join(root, "pkg", "api", "consumer_credit_packs.go"),
 		filepath.Join(root, "pkg", "api", "consumer_credits.go"),      // ADR-1306 prepaid credit and spend caps

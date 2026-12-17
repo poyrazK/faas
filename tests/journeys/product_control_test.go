@@ -61,6 +61,7 @@ func TestProductControl(t *testing.T) {
 	s.check("owner_usage_and_review", r.ownerReview)
 	s.check("explain_run", r.explainRun)
 	s.check("idempotent_retry", r.idempotentRetry)
+	s.check("owner_lists_customer_keys", r.ownerListsCustomerKeys)
 	s.step("publish_usage_catalog", r.publishUsageCatalog)
 	s.step("usage_quote_and_start", r.usageQuoteAndStart)
 	s.check("usage_billed", r.usageBilled)
@@ -186,6 +187,18 @@ func (r *productControlRun) explainRun(t *testing.T) {
 	out := tg.ok(t, time.Minute, "product", "explain", r.operationID, "--app", r.ops.slug, "--json").stdout
 	if !strings.Contains(string(out), strconv.Itoa(productControlPrice)) {
 		t.Fatalf("explain does not show the run's price %d: %s", productControlPrice, tail(string(out), 1500))
+	}
+}
+
+// ownerListsCustomerKeys reads the customer's API keys (ADR-20261216185411)
+// as the owner. The journey customer signs in with a platform-tenant token,
+// not Application Auth, so it has no keys: the list is empty, and that the
+// owner can read it is what is checked.
+func (r *productControlRun) ownerListsCustomerKeys(t *testing.T) {
+	out := object(t, r.ops.tg.ok(t, time.Minute, "product", "customers", "keys", "--app", r.ops.slug, "--tenant", r.tenantID, "--json").stdout)
+	keys, ok := out["keys"].([]any)
+	if !ok || len(keys) != 0 {
+		t.Fatalf("customer keys: want an empty list, got %v", out)
 	}
 }
 

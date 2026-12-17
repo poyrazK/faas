@@ -800,7 +800,9 @@ jobs:
           ran=0
           # dirs:target; an adapter reruns when the shim it wraps changes.
           for sdk in agents-sandbox:test-agents-sandbox sandbox-e2b:test-sandbox-e2b sandbox-e2b-python:test-sandbox-e2b-python \
-            'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox'; do
+            'openai-agents-gregale|sandbox-e2b-python:test-openai-agents-gregale' \
+            'langchain-gregale|sandbox-e2b-python:test-langchain-gregale' 'mastra-sandbox|sandbox-e2b:test-mastra-sandbox' \
+            'deepagents-sandbox|sandbox-e2b:test-deepagents-sandbox'; do
             dir="${sdk%%:*}" target="${sdk#*:}"
             if grep -qE "^(sdk/(${dir})/|Makefile|\.github/workflows/ci-light\.yml)" "$RUNNER_TEMP/changed-paths.txt"; then
               echo "::group::make ${target}"

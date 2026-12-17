@@ -672,7 +672,8 @@ func TestPreviewFailedContractDiagnosisSurvivesNewHead(t *testing.T) {
 		comparison.After.Check == nil || comparison.After.Check.Path != "/ready" || comparison.After.Check.HTTPStatus != 200 {
 		t.Fatalf("the fix comparison did not pin the original check and its successful replacement: %+v", comparison)
 	}
-	expectedURL := apihostingreceipt.PreviewFixReviewURL("gregale.dev", app.Slug, first.ID, replacement.ID)
+	// The verified review link keeps the signed-in dashboard on the API origin.
+	expectedURL := apihostingreceipt.PreviewFixReviewURL("api.gregale.dev", app.Slug, first.ID, replacement.ID)
 	if comparisonReviewURL != expectedURL {
 		t.Fatalf("MCP review link = %q, want %q", comparisonReviewURL, expectedURL)
 	}

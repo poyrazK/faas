@@ -509,7 +509,14 @@ type ConsumerUsageEvent struct {
 	// the gateway; apid stores an HMAC of this hash under a per-account key
 	// (ADR-20261209093623). An older apid ignores it, which loses only the
 	// user count, so no receipt field holds the event for it.
-	SubjectHash   string `protobuf:"bytes,20,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	SubjectHash string `protobuf:"bytes,20,opt,name=subject_hash,json=subjectHash,proto3" json:"subject_hash,omitempty"`
+	// How the call ended for the app's status (ADR-20261209184217): "ok" and
+	// "app_error" (the guest answered, 5xx or not), "platform_error" (a 5xx
+	// the guest never began to answer) or "refused" (a gateway-authored
+	// refusal). Empty from older gateways.
+	StatusOutcome string `protobuf:"bytes,21,opt,name=status_outcome,json=statusOutcome,proto3" json:"status_outcome,omitempty"`
+	// Latency of a call the guest answered, in milliseconds; 0 otherwise.
+	LatencyMs     int32 `protobuf:"varint,22,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -682,6 +689,20 @@ func (x *ConsumerUsageEvent) GetSubjectHash() string {
 		return x.SubjectHash
 	}
 	return ""
+}
+
+func (x *ConsumerUsageEvent) GetStatusOutcome() string {
+	if x != nil {
+		return x.StatusOutcome
+	}
+	return ""
+}
+
+func (x *ConsumerUsageEvent) GetLatencyMs() int32 {
+	if x != nil {
+		return x.LatencyMs
+	}
+	return 0
 }
 
 type ConsumerUsageReceipt struct {
@@ -2404,7 +2425,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xe8\a\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\xae\b\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2431,7 +2452,10 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\vmeter_units\x18\x12 \x03(\v27.onebox.faas.apid.v1.ConsumerUsageEvent.MeterUnitsEntryR\n" +
 	"meterUnits\x128\n" +
 	"\x18discovered_deployment_id\x18\x13 \x01(\tR\x16discoveredDeploymentId\x12!\n" +
-	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x1a=\n" +
+	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x12%\n" +
+	"\x0estatus_outcome\x18\x15 \x01(\tR\rstatusOutcome\x12\x1d\n" +
+	"\n" +
+	"latency_ms\x18\x16 \x01(\x05R\tlatencyMs\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +
