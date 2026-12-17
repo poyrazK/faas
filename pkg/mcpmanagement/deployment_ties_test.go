@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -197,6 +198,95 @@ func TestDeploymentPaginationSnapshot(t *testing.T) {
 			}
 			if reads.Load() != 2 {
 				t.Fatal("unexpected history reads")
+			}
+		})
+	}
+}
+
+func TestDeploymentPaginationBatchedBoundary(t *testing.T) {
+	at := time.Date(2026, 12, 16, 12, 34, 56, 123456000, time.UTC)
+	const snapshot = "ds1.YWJj"
+	ids := []string{strings.Repeat("f", 32), strings.Repeat("e", 32), strings.Repeat("d", 32), strings.Repeat("c", 32), strings.Repeat("b", 32)}
+	for _, mode := range []string{"pinned", "shifted", "lost_snapshot"} {
+		t.Run(mode, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				enc := json.NewEncoder(w)
+				if r.URL.Path == "/v1/apps/alpha" {
+					_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "alpha"})
+					return
+				}
+				q := r.URL.Query()
+				call := reads.Add(1)
+				before := q.Get("before")
+				start := 0
+				if before == "" {
+					if q.Get("snapshot") != "start" || call != 1 {
+						t.Error("restarted snapshot during scan")
+					}
+				} else {
+					if q.Get("snapshot") != snapshot {
+						t.Error("lost snapshot")
+					}
+					for i, id := range ids {
+						if api.DeploymentCursor(at, id) == before {
+							start = i + 1
+						}
+					}
+					if start == 0 || call == 4 && start != 3 {
+						t.Error("wrong native resume point")
+					}
+				}
+				n, _ := strconv.Atoi(q.Get("limit"))
+				page := api.DeploymentListResponse{Snapshot: snapshot, FiltersApplied: true}
+				if call == 3 {
+					if start != 1 || n != 2 {
+						t.Error("missing exact boundary read")
+					}
+					if mode == "lost_snapshot" {
+						page.Snapshot = ""
+					}
+				}
+				end := min(start+n, len(ids))
+				for i := start; i < end; i++ {
+					scope := "staging"
+					if i == 2 || i == 4 {
+						scope = "default"
+					}
+					id := ids[i]
+					if call == 3 && mode == "shifted" && i == 1 {
+						id = strings.Repeat("a", 32)
+					}
+					page.Items = append(page.Items, api.DeploymentResponse{ID: id, AppID: "app-one", Scope: scope, Status: "failed", CreatedAt: at.Format(time.RFC3339)})
+				}
+				if end < len(ids) {
+					page.NextBefore = at.Format(time.RFC3339Nano)
+					page.NextCursor = api.DeploymentCursor(at, ids[end-1])
+				}
+				_ = enc.Encode(page)
+			}))
+			defer server.Close()
+			a := workflowAgent(t, server, catalogOptions(t, server.URL, []string{ToolsetCore}, true))
+			page := a.call(historyPageTool, map[string]any{"app": "alpha", "limit": 1, "status": "failed"}, mode != "pinned")
+			if mode != "pinned" {
+				if decodeField[string](t, page, "code") != "invalid_response" || page["items"] != nil || page["next_arguments"] != nil || reads.Load() != 3 {
+					t.Fatal("accepted inconsistent replay")
+				}
+				return
+			}
+			for _, index := range []int{2, 4} {
+				if index == 4 {
+					page = a.call(historyPageTool, decodeField[map[string]any](t, page, "next_arguments"), false)
+				}
+				items := decodeField[[]deploymentView](t, page, "items")
+				raw := string(mustJSON(t, page))
+				if len(items) != 1 || items[0].ID != ids[index] || !decodeField[bool](t, page, "inserts_pinned") ||
+					strings.Contains(raw, ids[1]) || strings.Contains(raw, ids[3]) || strings.Contains(raw, snapshot) {
+					t.Fatal("lost a visible tie or disclosed a hidden row")
+				}
+			}
+			if page["next_arguments"] != nil || reads.Load() != 5 {
+				t.Fatalf("unexpected terminal page after %d reads", reads.Load())
 			}
 		})
 	}

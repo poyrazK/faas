@@ -35,6 +35,14 @@ type incidentMeasurement struct {
 	P95MS        int       `json:"p95_ms,omitempty"`
 }
 
+// impact is only used for measurements with sufficient request volume.
+func (m incidentMeasurement) impact(latency bool) float64 {
+	if latency {
+		return float64(m.P95MS)
+	}
+	return 100 * float64(m.ServerErrors) / float64(m.RequestCount)
+}
+
 type incidentTrack struct {
 	kind        string
 	route       api.DebugRouteSelector
@@ -148,15 +156,13 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 		s.Trend = "stable"
 	}
 	if quantified {
-		value := 100 * float64(s.ServerErrors) / float64(s.RequestCount)
-		step := float64(api.AppHealthWarningErrorRatePct)
+		latency := s.Kind == "route_latency"
+		value := t.last.impact(latency)
 		critical := value >= api.AppHealthUnhealthyErrorRatePct
-		if s.Kind == "route_latency" {
+		if latency {
 			if known {
 				t.baselineP95 = prev.baselineP95
 			}
-			value = float64(s.P95MS)
-			step = max(api.RouteHealthLatencyDeltaMS, prev.anchor*0.2)
 			critical = s.P95MS >= 2*t.baselineP95 && s.P95MS-t.baselineP95 >= api.RouteHealthLatencyDeltaMS
 		}
 		s.Severity = "warning"
@@ -166,16 +172,27 @@ func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
 		t.anchor = value
 		t.reference = t.last
 		if known && prev.last.RequestCount >= minimum {
+			// Continuous reads keep last fresh, but small movements can
+			// leave the comparison reference much older than the TTL.
+			ref := prev.reference
+			if f.end.Sub(ref.WindowEnd) > incidentHistoryTTL {
+				ref = prev.last
+			}
+			prior := ref.impact(latency)
+			step := float64(api.AppHealthWarningErrorRatePct)
+			if latency {
+				step = max(api.RouteHealthLatencyDeltaMS, prior*0.2)
+			}
 			switch {
-			case math.Abs(value-prev.anchor) < step:
-				t.anchor = prev.anchor
-				t.reference = prev.reference
-			case value > prev.anchor:
+			case math.Abs(value-prior) < step:
+				t.anchor = prev.anchor // rebasing alone should not notify
+				t.reference = ref
+			case value > prior:
 				s.Trend = "worsening"
 			default:
 				s.Trend = "improving"
 			}
-			s.Previous = &prev.reference
+			s.Previous = &ref
 		}
 		if critical || s.Trend == "worsening" {
 			s.NextAction = "capture_now"

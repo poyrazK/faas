@@ -20,6 +20,13 @@ import (
 const commitCursorPrefix = "dc1."
 const deploymentCursorPrefix = "dp1."
 
+// Bound the entire restricted walk, including lookahead and a possible
+// shorter read to recover the exact native continuation.
+const (
+	deploymentScanBatch = 100
+	deploymentScanReads = 16
+)
+
 // A sealed cursor can contain the keyset cursor, snapshot, AEAD overhead
 // and base64 encoding. Keep legacy plaintext cursors at their smaller bound.
 const maxDeploymentCursorBytes = 6 << 10
@@ -185,12 +192,12 @@ func (p *visibleDeploymentPage) visible(ctx context.Context, m *management, app 
 	return false, nil
 }
 
-func matchingDeployments(page api.DeploymentListResponse, appID string, filter api.DeploymentHistoryFilter, returned map[string]api.DeploymentResponse) ([]api.DeploymentResponse, error) {
+func matchingDeployments(page api.DeploymentListResponse, appID string, filter api.DeploymentHistoryFilter, returned map[string]api.DeploymentResponse) ([]bool, error) {
 	if page.Items == nil {
 		return nil, invalid("invalid_response", "deployment history is missing its items")
 	}
 	seen := make(map[string]int, len(page.Items))
-	var matches []api.DeploymentResponse
+	matches := make([]bool, len(page.Items))
 	for i, d := range page.Items {
 		if d.AppID != appID || validateSegment(d.ID, "deployment_id") != nil {
 			return nil, invalid("invalid_response", "invalid deployment identity in app history")
@@ -218,7 +225,7 @@ func matchingDeployments(page api.DeploymentListResponse, appID string, filter a
 		}
 		// Legacy servers may ignore commit_sha. Their native cursor still advances.
 		if filter.Matches(d.CommitSHA, d.Status, d.Scope, created) {
-			matches = append(matches, d)
+			matches[i] = true
 		} else if filter.RequiresConfirmation() {
 			return nil, invalid("invalid_response", "deployment did not match the requested filters")
 		}
@@ -226,22 +233,31 @@ func matchingDeployments(page api.DeploymentListResponse, appID string, filter a
 	return matches, nil
 }
 
-// A native page can include apps or environments outside the grant. Fill the
-// visible page without passing its last row, then look ahead for an authorized
-// match. Never expose the scan position of a hidden row or count it as more.
+// A restricted page may require several batches to fill. Only an authorized
+// extra row establishes that there is more, and the continuation must resume
+// immediately after the last row actually returned.
 func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, before string, limit int, filter api.DeploymentHistoryFilter) (*visibleDeploymentPage, error) {
 	out := &visibleDeploymentPage{items: []deploymentView{}, checked: make(map[deploymentScope]bool)}
 	restricted := filter.Environment == "" && (m.opts.Environments != nil || m.opts.AllowedApps != nil)
 	filtered := filter != (api.DeploymentHistoryFilter{})
 	returned := make(map[string]api.DeploymentResponse)
 	seen := map[string]bool{before: true}
-	boundary := ""
-	for {
-		size := limit - len(out.items)
-		if size == 0 {
-			size = limit // probe only, resuming later from the last visible boundary
+	reads := 0
+	read := func(cursor string, size int) (api.DeploymentListResponse, error) {
+		if reads >= deploymentScanReads {
+			return api.DeploymentListResponse{}, invalid("deployment_scan_limit", "Deployment history scan limit reached. Narrow the search by app, environment, status or time range")
 		}
-		page, err := m.readDeploymentPage(ctx, app, before, size, filter)
+		reads++
+		return m.readDeploymentPage(ctx, app, cursor, size, filter)
+	}
+	var boundary, replayFrom string
+	var prefix []api.DeploymentResponse
+	// The first read cannot overshoot, so a replay always has a nonempty
+	// native continuation carrying the original snapshot when negotiated.
+	size := limit
+scan:
+	for {
+		page, err := read(before, size)
 		if err != nil {
 			return nil, err
 		}
@@ -249,14 +265,17 @@ func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, b
 			return nil, invalid("invalid_response", "deployment cursor repeated. History is incomplete")
 		}
 		out.pinned = page.Snapshot != ""
-		rows := page.Items
+		var matches []bool
 		if filtered {
-			rows, err = matchingDeployments(page, appID, filter, returned)
+			matches, err = matchingDeployments(page, appID, filter, returned)
 			if err != nil {
 				return nil, err
 			}
 		}
-		for _, d := range rows {
+		for i, d := range page.Items {
+			if filtered && !matches[i] {
+				continue
+			}
 			if restricted {
 				visible, err := out.visible(ctx, m, app, d)
 				if err != nil {
@@ -266,25 +285,42 @@ func (m *management) visibleDeploymentHistory(ctx context.Context, app, appID, b
 					continue
 				}
 				if len(out.items) == limit {
-					out.next = boundary
-					return out, nil
+					break scan // found an authorized row beyond the visible page
 				}
 				if filtered {
 					returned[d.ID] = d
 				}
 			}
 			out.items = append(out.items, projectDeployment(d))
+			if restricted && len(out.items) == limit {
+				boundary = page.NextBefore
+				if i+1 < len(page.Items) {
+					replayFrom, prefix = before, page.Items[:i+1]
+				}
+			}
 		}
 		if !restricted || page.NextBefore == "" {
 			out.next = page.NextBefore
 			return out, nil
 		}
 		seen[page.NextBefore] = true
-		if len(out.items) == limit && boundary == "" {
-			boundary = page.NextBefore
-		}
-		before = page.NextBefore
+		before, size = page.NextBefore, deploymentScanBatch
 	}
+
+	if prefix != nil {
+		// Display timestamps may be rounded. Ask the API for the precise
+		// boundary only after lookahead succeeds, and reject a shifted page.
+		exact, err := read(replayFrom, len(prefix))
+		if err != nil {
+			return nil, err
+		}
+		if exact.NextBefore == "" || seen[exact.NextBefore] || !reflect.DeepEqual(exact.Items, prefix) {
+			return nil, invalid("invalid_response", "deployment history changed during pagination. Restart the search")
+		}
+		boundary = exact.NextBefore
+	}
+	out.next = boundary
+	return out, nil
 }
 
 func (m *management) deploymentPage(ctx context.Context, app, before string, limit int) (any, error) {

@@ -15,6 +15,14 @@ export type DeploymentListResponse = {
   items: Array<DeploymentResponse>;
   next_before?: string | null;
   /**
+   * The app's deployment in the active Production release graph, when requested on an app's first deployment page.
+   */
+  production_graph_deployment_id?: string;
+  /**
+   * The app's deployment in the Production canary graph while it is receiving traffic.
+   */
+  production_graph_candidate_deployment_id?: string;
+  /**
    * Opaque boundary including the last visible deployment's creation time and ID.
    */
   next_cursor?: string;
@@ -26,13 +34,5 @@ export type DeploymentListResponse = {
    * True when the app history API applies a status, environment, since or until filter. Omitted for unfiltered and commit-only requests.
    */
   filters_applied?: boolean;
-  /**
-   * The app's deployment in the active Production release graph, when requested on an app's first deployment page.
-   */
-  production_graph_deployment_id?: string;
-  /**
-   * The app's deployment in the Production canary graph while it is receiving traffic.
-   */
-  production_graph_candidate_deployment_id?: string;
 };
 

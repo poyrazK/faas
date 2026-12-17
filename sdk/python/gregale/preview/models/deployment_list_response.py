@@ -29,6 +29,11 @@ class DeploymentListResponse:
 
     items: list[DeploymentResponse]
     next_before: datetime.datetime | None | Unset = UNSET
+    production_graph_deployment_id: UUID | Unset = UNSET
+    """The app's deployment in the active Production release graph, when requested on an app's first deployment
+    page."""
+    production_graph_candidate_deployment_id: UUID | Unset = UNSET
+    """The app's deployment in the Production canary graph while it is receiving traffic."""
     next_cursor: str | Unset = UNSET
     """Opaque boundary including the last visible deployment's creation time and ID."""
     snapshot: str | Unset = UNSET
@@ -36,11 +41,6 @@ class DeploymentListResponse:
     filters_applied: bool | Unset = UNSET
     """True when the app history API applies a status, environment, since or until filter. Omitted for unfiltered
     and commit-only requests."""
-    production_graph_deployment_id: UUID | Unset = UNSET
-    """The app's deployment in the active Production release graph, when requested on an app's first deployment
-    page."""
-    production_graph_candidate_deployment_id: UUID | Unset = UNSET
-    """The app's deployment in the Production canary graph while it is receiving traffic."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,12 +57,6 @@ class DeploymentListResponse:
         else:
             next_before = self.next_before
 
-        next_cursor = self.next_cursor
-
-        snapshot = self.snapshot
-
-        filters_applied = self.filters_applied
-
         production_graph_deployment_id: str | Unset = UNSET
         if not isinstance(self.production_graph_deployment_id, Unset):
             production_graph_deployment_id = str(self.production_graph_deployment_id)
@@ -70,6 +64,12 @@ class DeploymentListResponse:
         production_graph_candidate_deployment_id: str | Unset = UNSET
         if not isinstance(self.production_graph_candidate_deployment_id, Unset):
             production_graph_candidate_deployment_id = str(self.production_graph_candidate_deployment_id)
+
+        next_cursor = self.next_cursor
+
+        snapshot = self.snapshot
+
+        filters_applied = self.filters_applied
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -80,16 +80,16 @@ class DeploymentListResponse:
         )
         if next_before is not UNSET:
             field_dict["next_before"] = next_before
+        if production_graph_deployment_id is not UNSET:
+            field_dict["production_graph_deployment_id"] = production_graph_deployment_id
+        if production_graph_candidate_deployment_id is not UNSET:
+            field_dict["production_graph_candidate_deployment_id"] = production_graph_candidate_deployment_id
         if next_cursor is not UNSET:
             field_dict["next_cursor"] = next_cursor
         if snapshot is not UNSET:
             field_dict["snapshot"] = snapshot
         if filters_applied is not UNSET:
             field_dict["filters_applied"] = filters_applied
-        if production_graph_deployment_id is not UNSET:
-            field_dict["production_graph_deployment_id"] = production_graph_deployment_id
-        if production_graph_candidate_deployment_id is not UNSET:
-            field_dict["production_graph_candidate_deployment_id"] = production_graph_candidate_deployment_id
 
         return field_dict
 
@@ -122,12 +122,6 @@ class DeploymentListResponse:
 
         next_before = _parse_next_before(d.pop("next_before", UNSET))
 
-        next_cursor = d.pop("next_cursor", UNSET)
-
-        snapshot = d.pop("snapshot", UNSET)
-
-        filters_applied = d.pop("filters_applied", UNSET)
-
         _production_graph_deployment_id = d.pop("production_graph_deployment_id", UNSET)
         production_graph_deployment_id: UUID | Unset
         if isinstance(_production_graph_deployment_id, Unset):
@@ -142,14 +136,20 @@ class DeploymentListResponse:
         else:
             production_graph_candidate_deployment_id = UUID(_production_graph_candidate_deployment_id)
 
+        next_cursor = d.pop("next_cursor", UNSET)
+
+        snapshot = d.pop("snapshot", UNSET)
+
+        filters_applied = d.pop("filters_applied", UNSET)
+
         deployment_list_response = cls(
             items=items,
             next_before=next_before,
+            production_graph_deployment_id=production_graph_deployment_id,
+            production_graph_candidate_deployment_id=production_graph_candidate_deployment_id,
             next_cursor=next_cursor,
             snapshot=snapshot,
             filters_applied=filters_applied,
-            production_graph_deployment_id=production_graph_deployment_id,
-            production_graph_candidate_deployment_id=production_graph_candidate_deployment_id,
         )
 
         deployment_list_response.additional_properties = d

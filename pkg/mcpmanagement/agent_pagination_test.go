@@ -47,7 +47,6 @@ type paginationScore struct {
 }
 
 type paginationFixture struct {
-	refill     bool
 	pages      []api.DeploymentListResponse
 	requests   atomic.Int32
 	reads      atomic.Int32
@@ -137,11 +136,7 @@ func (f *paginationFixture) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if f.unfiltered.Load() {
 			filterOK = !q.Has("commit_sha")
 		}
-		requestLimit := "100"
-		if i == 1 && f.refill {
-			requestLimit = "99"
-		}
-		if i >= len(f.pages) || q.Get("before") != before || q.Get("limit") != requestLimit || !filterOK {
+		if i >= len(f.pages) || q.Get("before") != before || q.Get("limit") != "100" || !filterOK {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -398,11 +393,8 @@ func TestDeploymentPaginationValidation(t *testing.T) {
 			case "scope":
 				row.Scope = "staging"
 				f.pages[1].Items[0].ID = uuid.NewString()
-			case "refill_duplicate", "refill_conflict":
-				f.refill = true
-				if change == "refill_conflict" {
-					f.pages[1].Items[0].Status = "failed"
-				}
+			case "refill_conflict":
+				f.pages[1].Items[0].Status = "failed"
 			case "cursor":
 				f.pages[0].NextBefore = "two words"
 			case "redacted":
@@ -594,7 +586,11 @@ func TestDeploymentCommitFilterBeforeLimit(t *testing.T) {
 				case "/v1/apps/alpha/deployments":
 					i := reads.Add(1)
 					q := r.URL.Query()
-					if len(q["commit_sha"]) != 1 || q.Get("commit_sha") != historyCommit || q.Get("limit") != "1" {
+					wantLimit := "1"
+					if i == 2 {
+						wantLimit = "100" // restricted refill or lookahead
+					}
+					if len(q["commit_sha"]) != 1 || q.Get("commit_sha") != historyCommit || q.Get("limit") != wantLimit {
 						t.Error("lost commit selection")
 					}
 					page := api.DeploymentListResponse{Items: []api.DeploymentResponse{}, Snapshot: token}

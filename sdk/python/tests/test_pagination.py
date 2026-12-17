@@ -8,6 +8,7 @@ import importlib.util
 import json
 from dataclasses import FrozenInstanceError
 from pathlib import Path
+from uuid import UUID
 
 import httpx
 import pytest
@@ -30,6 +31,7 @@ from gregale.models.deployment_response import DeploymentResponse
 from gregale.preview import FaaSClient as PreviewClient
 from gregale.preview.api.deployments import list_app_deployments as preview_list_app
 from gregale.preview.api.deployments import list_deployments as preview_list_account
+from gregale.preview.models.deployment_list_response import DeploymentListResponse as PreviewDeploymentListResponse
 
 SDK = Path(__file__).resolve().parents[1]
 CONTRACT_PATH = SDK / "request-contracts/pagination.json"
@@ -37,6 +39,24 @@ if not CONTRACT_PATH.exists():
     CONTRACT_PATH = SDK.parent / "request-contracts/pagination.json"
 CONTRACT = json.loads(CONTRACT_PATH.read_text())
 CURSOR = "2026-11-14T00:00:00.123456789Z|opaque/+%?"
+
+
+@pytest.mark.parametrize("model", [DeploymentListResponse, PreviewDeploymentListResponse], ids=["public", "preview"])
+def test_deployment_list_positional_graph_ids(model):
+    active, candidate = UUID(int=1), UUID(int=2)
+    page = model([], None, active, candidate)
+    payload = json.loads(json.dumps(page.to_dict()))
+    assert payload == {
+        "items": [],
+        "next_before": None,
+        "production_graph_deployment_id": str(active),
+        "production_graph_candidate_deployment_id": str(candidate),
+    }
+    payload.update(next_cursor="opaque", snapshot="snapshot", filters_applied=True)
+    restored = model.from_dict(payload)
+    assert restored.production_graph_deployment_id == active
+    assert restored.production_graph_candidate_deployment_id == candidate
+    assert restored.to_dict() == payload
 
 
 def row(id="row"):

@@ -1,6 +1,7 @@
 package mcpmanagement
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -184,6 +185,57 @@ func TestIncidentSignalsCoverageAndIdentity(t *testing.T) {
 	delete(m.opts.Environments.RequestReadApps, "alpha")
 	if read.check(ctx) == nil {
 		t.Fatal("released results after diagnostic access changed")
+	}
+}
+
+func TestIncidentSignalsSubscriptionRetriesBusyDelivery(t *testing.T) {
+	const uri = "gregale://default/apps/alpha/incident-signals"
+	f, b := newIncidentSignalsFixture(t, false)
+	h := connectSubscriptionHarness(t, b, Options{APIBase: b.URL}, "2026-07-28", true)
+	var first atomic.Bool
+	busy := make(chan struct{})
+	h.manager.resourceServer.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method != "notifications/resources/updated" || !first.CompareAndSwap(false, true) {
+				return next(ctx, method, req)
+			}
+			// Only the recipient's first recheck sees a saturated bridge.
+			slots := h.manager.admission.short
+			for range cap(slots) {
+				slots <- struct{}{}
+			}
+			result, err := next(ctx, method, req)
+			for range cap(slots) {
+				<-slots
+			}
+			close(busy)
+			return result, err
+		}
+	})
+	h.subscribe(t, uri)
+	f.mode.Store("both")
+	h.manager.subscriptions.mu.Lock()
+	for group := range h.manager.subscriptions.groups {
+		group.subscriptions[uri].signalWindow = time.Time{}
+	}
+	h.manager.subscriptions.mu.Unlock()
+	select {
+	case <-busy:
+	case <-h.ctx.Done():
+		t.Fatal("first delivery never attempted")
+	}
+	select {
+	case update := <-h.updates:
+		if update.URI != uri || f.reads.Load() < 8 {
+			t.Fatalf("missing retry or recipient recheck: %+v with %d reads", update, f.reads.Load())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("busy recipient did not retry the changed window")
+	}
+	select {
+	case <-h.updates:
+		t.Fatal("duplicate update after retry")
+	case <-time.After(125 * time.Millisecond):
 	}
 }
 

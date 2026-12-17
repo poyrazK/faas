@@ -937,8 +937,13 @@ The native API exposes this boundary as `next_cursor` and preserves its
 legacy `next_before` timestamp. MCP protects the new cursor and checks
 each named environment used for a page again before delivery. On restricted
 connections, MCP skips hidden rows and confirms another visible match before
-returning a continuation. This can require multiple native reads. If access
-changes during the read, discard the partial results and refresh the grant.
+returning a continuation. After the first history read, MCP scans up to 100
+rows per batch. A call can make up to 16 history reads, including lookahead
+and any read needed to recover an exact page boundary. If MCP cannot confirm
+the result within that budget, it returns `deployment_scan_limit` without
+partial results. Use `gregale_list_app_deployments` and narrow the search by
+environment, status or time range. If access changes during the read,
+discard the partial results and refresh the grant.
 The cursor expires when the MCP server instance is replaced. Restart the search
 on a fresh connection and discard partial counts. A cursor grants no access.
 
@@ -3347,8 +3352,10 @@ and named environment identity. Health captures refresh current health.
 
 For opt-in detection, subscribe to `resource_uri` with a modern MCP client.
 Read the resource on subscription, on each update and after reconnecting.
-Renew the subscription before its reported expiry. Clients without
-subscription support can repeat the scan at the next closed minute.
+Renew the subscription before its reported expiry. If the bridge is busy
+during a delivery check, it retries on the next poll, even within the same
+closed minute. Clients without subscription support can repeat the scan at
+the next closed minute.
 A scan alone starts no background job and changes no traffic.
 
 #### Track an incident over time
@@ -3370,9 +3377,12 @@ regression webhook ID.
 
 For recurring 5xx, a five percentage point change in the error rate is
 material. For latency, p95 must change by at least 100 ms **and** 20%.
-Small changes accumulate against the last material observation, returned
-in `previous`. Consecutive five-minute windows may overlap. A repeat read
-of one closed minute uses the same comparison window.
+Small changes accumulate against the observation in `previous`. Once that
+observation is more than 15 minutes old, the comparison uses the most
+recent confirmed measurement within the last 15 minutes. The original
+latency baseline for recovery stays fixed. Consecutive five-minute windows
+may overlap. A repeat read of one closed minute uses the same comparison
+window.
 
 Severity is `critical` for a measured 5xx rate of at least 25%, or p95 at
 least twice the original latency baseline and at least 100 ms higher.

@@ -237,3 +237,60 @@ func TestDeploymentHistoryMixedScopeGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentHistorySparseVisibility(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		limit, visible, total, reads int
+		exhausted                    bool
+	}{
+		{"hidden", 1, 0, 300, 4, false},
+		{"refill", 20, 19, 300, 4, false},
+		{"lookahead", 1, 1, 300, 4, false},
+		{"exhausted", 1, 1, 2000, deploymentScanReads, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				enc := json.NewEncoder(w)
+				if r.URL.Path == "/v1/apps/alpha" {
+					_ = enc.Encode(api.AppResponse{ID: "app-one", Slug: "alpha"})
+					return
+				}
+				if r.URL.Path != "/v1/apps/alpha/deployments" {
+					http.NotFound(w, r)
+					return
+				}
+				reads.Add(1)
+				q := r.URL.Query()
+				n, _ := strconv.Atoi(q.Get("limit"))
+				i, _ := strconv.Atoi(q.Get("before"))
+				page := api.DeploymentListResponse{Items: []api.DeploymentResponse{}, FiltersApplied: true}
+				for ; i < tc.total && len(page.Items) < n; i++ {
+					scope := "staging"
+					if i < tc.visible {
+						scope = "default"
+					}
+					page.Items = append(page.Items, api.DeploymentResponse{ID: "d-" + strconv.Itoa(i), AppID: "app-one", Scope: scope, Status: "failed"})
+				}
+				if i < tc.total {
+					page.NextBefore = strconv.Itoa(i)
+				}
+				_ = enc.Encode(page)
+			}))
+			defer server.Close()
+			a := workflowAgent(t, server, catalogOptions(t, server.URL, []string{ToolsetCore}, true))
+			page := a.call(historyPageTool, map[string]any{"app": "alpha", "limit": tc.limit, "status": "failed"}, tc.exhausted)
+			if int(reads.Load()) != tc.reads || page["next_arguments"] != nil {
+				t.Fatalf("unexpected continuation or scan cost: %d reads", reads.Load())
+			}
+			if tc.exhausted {
+				if decodeField[string](t, page, "code") != "deployment_scan_limit" || page["items"] != nil || page["next_before"] != nil {
+					t.Fatal("scan exhaustion exposed a partial result")
+				}
+			} else if len(decodeField[[]deploymentView](t, page, "items")) != tc.visible || decodeField[string](t, page, "next_before") != "" {
+				t.Fatal("hidden rows changed the visible result")
+			}
+		})
+	}
+}

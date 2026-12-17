@@ -84,6 +84,40 @@ func TestIncidentLifecycleTrends(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleRollingReferenceExpiry(t *testing.T) {
+	m := new(management)
+	at := time.Now().UTC().Truncate(time.Minute).Add(-time.Hour)
+	var first [32]byte
+	// Together these movements are material over 45 minutes, but no
+	// 15-minute interval crosses either threshold.
+	for minute := 0; minute <= 46; minute++ {
+		failures, latency := int64(100+50*minute/45), 600+120*minute/45
+		want := "stable"
+		if minute == 46 {
+			failures, latency = 200, 864 // exactly 5 points and 20% above minute 45
+			want = "worsening"
+		}
+		for range 2 {
+			scan := lifecycleScan(at.Add(time.Duration(minute)*time.Minute), failures, latency)
+			scan.Findings[0].RequestCount = 1000
+			digest := recordSignals(t, m, scan)
+			if minute == 0 {
+				first = digest
+				continue
+			}
+			if (digest != first) != (want == "worsening") {
+				t.Fatalf("unexpected notification change at minute %d", minute)
+			}
+			reference := at.Add(time.Duration((minute-1)/15) * incidentHistoryTTL)
+			for _, f := range scan.Findings {
+				if f.Trend != want || f.Previous == nil || !f.Previous.WindowEnd.Equal(reference) {
+					t.Fatalf("minute %d expected %s against %s, got %+v (previous %+v)", minute, want, reference, f, f.Previous)
+				}
+			}
+		}
+	}
+}
+
 func TestIncidentLifecycleCriticalThresholdNotifies(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	for _, tc := range []struct {
