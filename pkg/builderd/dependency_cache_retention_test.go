@@ -20,6 +20,12 @@ func TestDependencySeedSurvivesSiblingChange(t *testing.T) {
 	if err != nil || seed == nil {
 		t.Fatalf("expected a sibling seed: %v", err)
 	}
+	// The owner finishes an unchanged build and refreshes its TTL while
+	// this service is still using the imported generation.
+	refreshed := seed.info.ModTime().Add(time.Minute)
+	if err := os.Chtimes(first, refreshed, refreshed); err != nil {
+		t.Fatal(err)
+	}
 	// A third service updates the family before the unchanged build finishes.
 	writeCacheFixture(t, other, "different dependencies")
 	recordDependencyCacheFamily(drive, family, otherKey)
@@ -52,7 +58,7 @@ func TestDependencySeedSurvivesSiblingChange(t *testing.T) {
 }
 
 func TestDependencySeedRetentionDoesNotReplaceOrTrustChangedGenerations(t *testing.T) {
-	for _, scenario := range []string{"newer publish", "rotated sibling", "oversize", "link", "ineligible"} {
+	for _, scenario := range []string{"newer publish", "rotated sibling", "replaced index", "oversize", "link", "ineligible"} {
 		t.Run(scenario, func(t *testing.T) {
 			drive := t.TempDir()
 			ownKey, firstKey, family := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("d", 64)
@@ -79,6 +85,14 @@ func TestDependencySeedRetentionDoesNotReplaceOrTrustChangedGenerations(t *testi
 					t.Fatal(err)
 				}
 				writeCacheFixture(t, first, "other")
+			case "replaced index":
+				index := filepath.Join(first, "index.json")
+				if err := os.Rename(index, index+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(index, []byte("other"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			case "oversize":
 				limit = 1
 			case "link":

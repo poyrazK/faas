@@ -77,8 +77,9 @@ func dependencyCacheStagePath(driveDir, ownPath, family, ownKey string) string {
 // A family pointer can move while a build runs. Remember the directory
 // used for this import, never a later generation of the sibling's cache.
 type dependencyCacheSeed struct {
-	path string
-	info os.FileInfo
+	path  string
+	info  os.FileInfo
+	index os.FileInfo
 }
 
 // The caller holds dependencyCacheMu across selection and staging.
@@ -94,7 +95,13 @@ func stageBuildDependencyCache(driveDir, ownPath, family, ownKey, dst string, ma
 	if err != nil || !info.IsDir() {
 		return nil, nil
 	}
-	return &dependencyCacheSeed{path: src, info: info}, nil
+	// The owner refreshes the directory mtime for TTL on every hit.
+	// The immutable BuildKit index identifies the imported generation.
+	index, err := os.Lstat(filepath.Join(src, "index.json"))
+	if err != nil || !index.Mode().IsRegular() {
+		return nil, nil
+	}
+	return &dependencyCacheSeed{path: src, info: info, index: index}, nil
 }
 
 // After a successful build kept an unchanged family import, retain it for
@@ -110,7 +117,11 @@ func (s *dependencyCacheSeed) retain(ownPath string, maxBytes int64) (bool, erro
 		return false, err
 	}
 	info, err := os.Lstat(s.path)
-	if err != nil || !os.SameFile(info, s.info) || !info.ModTime().Equal(s.info.ModTime()) {
+	if err != nil || !os.SameFile(info, s.info) {
+		return false, nil
+	}
+	index, err := os.Lstat(filepath.Join(s.path, "index.json"))
+	if err != nil || !os.SameFile(index, s.index) || index.Size() != s.index.Size() || !index.ModTime().Equal(s.index.ModTime()) {
 		return false, nil
 	}
 	tmp, err := os.MkdirTemp(filepath.Dir(ownPath), ".publish-*")
