@@ -285,6 +285,11 @@ func (r *requestTelemetryRecorder) RecordFromObserve(row RequestTelemetryRow) {
 	r.enqueue(row)
 }
 
+// enabled reports whether RecordFromObserve keeps rows. Nil-safe.
+func (r *requestTelemetryRecorder) enabled() bool {
+	return r != nil && r.cfg.Enabled
+}
+
 // EnableAnalyticsRollups makes the gateway count requests into per-minute
 // analytics rollups itself and ship them through cfg.Ship
 // (ADR-20261103113952 amendment 5;
