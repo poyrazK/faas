@@ -243,7 +243,8 @@ function batchReport(result, directory, review, context) {
   if (databases.every(row => row.passed) !== passed) return null;
   let nextAction = 'Review the database verdicts and rerun this job to resume saved requests.';
   if (passed) nextAction = 'The release gate can check these receipts.';
-  else if (databases.some(row => row.code === 'restore_drill_verify_run_failed')) {
+  else if (databases.some(row => row.code === 'restore_drill_verify_run_failed' ||
+    (row.code === 'restore_drill_failed' && row.request_id && !row.resumable))) {
     nextAction = 'Resolve the failed drill, then start a new workflow run with the reviewed plan and policy if fresh evidence is still missing.';
     if (databases.some(row => row.resumable)) nextAction = 'Rerun this job to resume any pending requests. ' + nextAction;
   } else if (context.recoveryOnly) {

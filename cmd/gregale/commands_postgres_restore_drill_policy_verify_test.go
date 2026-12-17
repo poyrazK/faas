@@ -55,6 +55,13 @@ func TestPostgresRestoreDrillCLIPolicyPreflight(t *testing.T) {
 		path, ok := strings.CutPrefix(req.URL.Path, prefix)
 		id, route, hasRoute := strings.Cut(path, "/restore-drill-runs")
 		i := slices.Index(ids, id)
+		if ok && hasRoute && i == 3 && req.Method == http.MethodGet {
+			request := api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: runID, ScheduleRevision: revision}
+			if route == "/"+request.RunID(id) {
+				api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "No run has that ID."))
+				return
+			}
+		}
 		if !ok || !hasRoute || i < 0 || req.Method != http.MethodGet || route != "/check" {
 			t.Errorf("unexpected request in preflight: %s %s", req.Method, req.URL)
 			http.NotFound(w, req)
@@ -265,7 +272,7 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 	created := make(map[string]int)
 	var superseded *api.ManagedPostgresRestoreDrillRun
 	var supersededReads int
-	var supersedeOnPoll, staleAdmission bool
+	var supersedeOnPoll, staleAdmission, failJoinedRun bool
 	recoveryUnavailable := lostRunner
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		mu.Lock()
@@ -295,6 +302,8 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 					check.Passed, check.Status, check.Code = true, "passed", "restore_drill_fresh"
 				} else if current.Status == "running" {
 					check.Status, check.Code = "pending", "restore_drill_pending"
+				} else if current.Status == "failed" {
+					check.Status, check.Code = "failed", "restore_drill_failed"
 				}
 				if index == 1 && staleAdmission {
 					age := ages[index] + time.Minute
@@ -335,13 +344,17 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 			runs[id] = current
 			if index == 1 && supersedeOnPoll {
 				runs[id] = newRun(id, freshRunID, true)
+				if failJoinedRun {
+					current.Status, current.CheckedAt = "failed", nil
+					current.CheckResults[0].Status = "failed"
+				}
 				supersedeOnPoll = false
 			}
 			_ = json.NewEncoder(w).Encode(current)
 		case req.Method == http.MethodGet && superseded != nil && id == superseded.SourceDatabaseID && route == "/"+superseded.RunID:
 			supersededReads++
 			_ = json.NewEncoder(w).Encode(superseded)
-		case lostRunner && req.Method == http.MethodGet && strings.HasPrefix(route, "/"):
+		case req.Method == http.MethodGet && strings.HasPrefix(route, "/"):
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "No run has that ID."))
 		default:
 			t.Errorf("unexpected verification request %s %s", req.Method, req.URL)
@@ -383,7 +396,6 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 		checkpoint.Code != "fixture_admission_response_lost" || first.Databases[2].Code != "restore_drill_policy_admission_limit_reached" {
 		t.Fatalf("unexpected initial batch: %+v", first)
 	}
-	expectedRequests := []string{checkpoint.RequestID}
 	expectedFinalAdmissions := 0
 	if lostRunner {
 		// The new runner shares the reviewed inputs. Its receipt directory is empty.
@@ -447,15 +459,32 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 		if row := recovered.Databases[1]; !lookedUpOriginal || recovered.Admissions != 0 || row.RunID != newerRunID || row.RunOrigin != "reused" {
 			t.Fatalf("retry did not use the new proof after reading the original completed run: %+v", recovered)
 		}
-	} else {
-		zero := verify("0", 1)
-		if zero.Admissions != 0 || zero.Databases[1].RequestID != checkpoint.RequestID || !zero.Databases[1].Resumable {
-			t.Fatalf("zero-admission run discarded a checkpoint or attempted a start: %+v", zero)
+		for _, code := range []string{"restore_drill_evidence_stale", "restore_drill_failed"} {
+			mu.Lock()
+			current := newRun(ids[1], newerRunID, true)
+			staleAdmission = code == "restore_drill_evidence_stale"
+			if !staleAdmission {
+				current.Status, current.CheckedAt = "failed", nil
+				current.CheckResults[0].Status = "failed"
+			}
+			runs[ids[1]] = current
+			mu.Unlock()
+			blocked := verify("1", 1)
+			if row := blocked.Databases[1]; blocked.Admissions != 0 || row.Resumable || row.Code != code ||
+				row.RequestID != checkpoint.RequestID || row.RunID != checkpoint.RunID {
+				t.Fatalf("retry consumed admission on a superseded request: %+v", blocked)
+			}
 		}
-		recovered := verify("1", 1)
-		if recovered.Admissions != 1 || recovered.Databases[1].RunOrigin != "resumed" || !recovered.Databases[1].Passed ||
-			recovered.Databases[1].RunID != checkpoint.RunID || recovered.Databases[2].Code != "restore_drill_policy_admission_limit_reached" {
-			t.Fatalf("retry did not resume the admitted run: %+v", recovered)
+		mu.Lock()
+		staleAdmission = false
+		runs[ids[1]] = newRun(ids[1], newerRunID, true)
+		mu.Unlock()
+	} else {
+		recovered := verify("0", 1)
+		if recovered.Admissions != 0 || recovered.Databases[1].RunOrigin != "resumed" || !recovered.Databases[1].Passed ||
+			recovered.Databases[1].RequestID != checkpoint.RequestID || recovered.Databases[1].RunID != checkpoint.RunID ||
+			recovered.Databases[2].Code != "restore_drill_policy_admission_limit_reached" {
+			t.Fatalf("zero-admission retry did not recover the admitted run: %+v", recovered)
 		}
 		last := verify("1", 0)
 		if last.Admissions != 1 || last.Databases[2].RunOrigin != "started" {
@@ -491,15 +520,16 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 		if row := resumed.Databases[1]; !lookedUpJoinedRun || resumed.Admissions != 0 || row.RunID != freshRunID || row.RunOrigin != "reused" {
 			t.Fatalf("ordinary retry did not reuse the newer proof after reading the saved run: %+v", resumed)
 		}
-		mu.Lock()
-		runs[ids[1]] = newRun(ids[1], newerRunID, false)
-		supersedeOnPoll = true
-		mu.Unlock()
-		joined = verify("0", 0)
-		if row := joined.Databases[1]; joined.Admissions != 0 || row.RunID != freshRunID || row.RunOrigin != "reused" {
-			t.Fatalf("initial join did not reuse proof that passed while it was waiting: %+v", joined)
+		for _, fail := range []bool{false, true} {
+			mu.Lock()
+			runs[ids[1]] = newRun(ids[1], newerRunID, false)
+			supersedeOnPoll, failJoinedRun = true, fail
+			mu.Unlock()
+			joined = verify("0", 0)
+			if row := joined.Databases[1]; joined.Admissions != 0 || row.RunID != freshRunID || row.RunOrigin != "reused" {
+				t.Fatalf("initial join did not reuse proof that passed while it was waiting (original failed: %t): %+v", fail, joined)
+			}
 		}
-		expectedRequests = append(expectedRequests, checkpoint.RequestID)
 		expectedFinalAdmissions = 1
 	}
 	if again := verify("0", 0); again.Admissions != 0 {
@@ -512,7 +542,7 @@ func testPostgresRestoreDrillPolicyVerify(t *testing.T, lostRunner bool) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(requests[ids[1]], expectedRequests) || created[ids[1]] != 1 ||
+	if !slices.Equal(requests[ids[1]], []string{checkpoint.RequestID}) || created[ids[1]] != 1 ||
 		created[ids[2]] != expectedFinalAdmissions || len(requests[ids[0]]) != 0 {
 		t.Fatalf("incorrect admissions or identities: requests %v, created %v", requests, created)
 	}

@@ -127,6 +127,7 @@ test('a fresh runner resumes the lost admission and the release gate consumes it
     GREG_VERIFY_DIRECTORY: directory, GREG_CHECKPOINT_DOWNLOAD: 'success', INPUT_API_KEY: verifyKey,
   });
   assert.equal(resumed.exit, 0, resumed.stderr);
+  assert.equal(resumed.report.admissions_attempted, 0);
   assert.equal(resumed.report.databases[0].run_origin, 'resumed');
   assert.equal(resumed.report.databases[0].receipt_path, receiptPath);
   assert.match(resumed.markdown, /restore_drill_schedule_verified.*resumed/);
@@ -142,33 +143,39 @@ test('a fresh runner resumes the lost admission and the release gate consumes it
   });
   assert.equal(gated.exit, 0, gated.stderr);
   assert.equal(gated.report.code, 'restore_drill_policy_passed');
-  assert.deepEqual(readRemote().requests, [request, request]);
+  assert.deepEqual(readRemote().requests, [request]);
   assert.equal(readRemote().admitted, 1);
 });
 
-test('a terminal drill failure directs the operator to a new reviewed workflow run', t => {
-  const { runner, readRemote } = fixture(t);
-  let checkpoint;
-  for (const attempt of [1, 2]) {
-    const runProducer = runner(attempt);
-    const prepared = runProducer(verifyScript, ['prepare']);
-    assert.equal(prepared.exit, 0, prepared.stderr);
-    const directory = prepared.outputs['work-directory'];
-    if (checkpoint) cpSync(checkpoint, join(directory, 'previous'), { recursive: true });
-    const failed = runProducer(verifyScript, ['verify'], {
-      GREG_VERIFY_DIRECTORY: directory, GREG_CHECKPOINT_DOWNLOAD: checkpoint ? 'success' : '',
-      INPUT_API_KEY: verifyKey, FIXTURE_TERMINAL_FAILURE: 'true',
-    });
-    assert.equal(failed.exit, 1, failed.stderr);
-    assert.equal(failed.report.databases[0].code, 'restore_drill_verify_run_failed');
-    assert.equal(failed.report.databases[0].resumable, undefined);
-    assert.match(failed.report.next_action, /start a new workflow run with the reviewed plan and policy/);
-    assert.doesNotMatch(failed.report.next_action, /rerun this job/i);
-    checkpoint = failed.outputs['checkpoint-directory'];
-  }
-  assert.deepEqual(readRemote().requests, [request, request]);
-  assert.equal(readRemote().admitted, 1);
-});
+for (const [input, expectedCode] of [
+  ['FIXTURE_TERMINAL_FAILURE', 'restore_drill_verify_run_failed'],
+  ['FIXTURE_LATEST_FAILED', 'restore_drill_failed'],
+]) {
+  test(`a terminal verdict (${expectedCode}) directs the operator to a new reviewed workflow run`, t => {
+    const { runner, readRemote } = fixture(t);
+    let checkpoint;
+    for (const attempt of [1, 2]) {
+      const runProducer = runner(attempt);
+      const prepared = runProducer(verifyScript, ['prepare']);
+      assert.equal(prepared.exit, 0, prepared.stderr);
+      const directory = prepared.outputs['work-directory'];
+      if (checkpoint) cpSync(checkpoint, join(directory, 'previous'), { recursive: true });
+      const failed = runProducer(verifyScript, ['verify'], {
+        GREG_VERIFY_DIRECTORY: directory, GREG_CHECKPOINT_DOWNLOAD: checkpoint ? 'success' : '',
+        INPUT_API_KEY: verifyKey, [input]: 'true',
+      });
+      assert.equal(failed.exit, 1, failed.stderr);
+      assert.equal(failed.report.databases[0].code, expectedCode);
+      assert.equal(failed.report.admissions_attempted, attempt === 1 ? 1 : 0);
+      assert.equal(failed.report.databases[0].resumable, undefined);
+      assert.match(failed.report.next_action, /start a new workflow run with the reviewed plan and policy/);
+      assert.doesNotMatch(failed.report.next_action, /rerun this job/i);
+      checkpoint = failed.outputs['checkpoint-directory'];
+    }
+    assert.deepEqual(readRemote().requests, [request]);
+    assert.equal(readRemote().admitted, 1);
+  });
+}
 
 test('a completed stale drill directs the operator to a new workflow and does not spend an admission on retry', t => {
   const { runner, readRemote } = fixture(t);

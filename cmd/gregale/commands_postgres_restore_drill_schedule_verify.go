@@ -155,6 +155,9 @@ func (v *restoreDrillVerifier) verify(ctx context.Context, requestID, runID stri
 			// request available for replay, including when the budget is zero.
 			v.setRequest(requestID, "resumed")
 		}
+		if v.admissions != nil && v.resumeAdmittedRequest(ctx, requestID) {
+			return
+		}
 		v.startAndWait(ctx, requestID, false)
 	case runID != "":
 		run, err := v.client.GetManagedPostgresRestoreDrillRun(ctx, v.receipt.Organization, v.receipt.SourceDatabaseID, runID)
@@ -168,22 +171,39 @@ func (v *restoreDrillVerifier) verify(ctx context.Context, requestID, runID stri
 			return
 		}
 		requestID := v.admissionRequestID
-		if requestID != "" && v.receipt.Evidence.Status == "stale" {
-			attempt := v.receipt.Evidence.LatestAttempt
-			request := api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: requestID, ScheduleRevision: v.receipt.ScheduleRevision}
-			if attempt != nil && attempt.Step == "complete" && attempt.RunID == request.RunID(v.receipt.SourceDatabaseID) {
-				// Replaying this key would only retrieve the stale run. Keep
-				// its identity in the report without spending an admission.
-				v.setRequest(requestID, "resumed")
-				v.waitForCurrentRun(ctx, *attempt)
-				return
-			}
+		if requestID != "" && v.resumeAdmittedRequest(ctx, requestID) {
+			return
 		}
 		if requestID == "" {
 			requestID = uuid.NewString()
 		}
 		v.startAndWait(ctx, requestID, true)
 	}
+}
+
+// resumeAdmittedRequest resolves a stable identity without submitting another
+// admission. A missing run leaves the original admission path available.
+func (v *restoreDrillVerifier) resumeAdmittedRequest(ctx context.Context, requestID string) bool {
+	r := &v.receipt
+	request := api.RunManagedPostgresRestoreDrillScheduleRequest{RequestID: requestID, ScheduleRevision: r.ScheduleRevision}
+	runID := request.RunID(r.SourceDatabaseID)
+	if attempt := r.Evidence.LatestAttempt; attempt != nil && attempt.RunID == runID {
+		v.setRequest(requestID, "resumed")
+		v.waitForCurrentRun(ctx, *attempt)
+		return true
+	}
+	run, err := v.client.GetManagedPostgresRestoreDrillRun(ctx, r.Organization, r.SourceDatabaseID, runID)
+	var problem *api.APIError
+	if errors.As(err, &problem) && problem.Problem.Status == http.StatusNotFound {
+		return false
+	}
+	v.setRequest(requestID, "resumed")
+	if err != nil {
+		r.Status, r.Code, r.Detail = "interrupted", "restore_drill_verify_run_unavailable", "Could not read the matching scheduled run. Retry with the same request ID."
+		return true
+	}
+	v.waitForCurrentRun(ctx, run)
+	return true
 }
 
 func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID string) {
@@ -222,23 +242,22 @@ func (v *restoreDrillVerifier) recover(ctx context.Context, requestID, runID str
 
 func (v *restoreDrillVerifier) waitForSavedRun(ctx context.Context, run api.ManagedPostgresRestoreDrillRun) {
 	if v.admissions == nil {
-		v.waitAndCheck(ctx, run)
+		v.waitAndCheck(ctx, run, false)
 		return
 	}
 	v.waitForCurrentRun(ctx, run)
 }
 
 func (v *restoreDrillVerifier) waitForCurrentRun(ctx context.Context, run api.ManagedPostgresRestoreDrillRun) {
-	v.waitAndCheck(ctx, run)
+	v.waitAndCheck(ctx, run, true)
 	r := &v.receipt
 	if r.Code != "restore_drill_verify_run_superseded" || v.reusePassingEvidence() {
 		return
 	}
-	// The original run passed and cleaned up. Follow the newer evidence
-	// once if its copy is still cleaning up, without requesting another run.
+	// Follow the newer passing evidence once if its copy is still cleaning up.
 	if attempt := r.Evidence.LatestAttempt; attempt != nil {
 		r.RunID, r.RunOrigin, r.RequestID = attempt.RunID, "joined", ""
-		v.waitAndCheck(ctx, *attempt)
+		v.waitAndCheck(ctx, *attempt, true)
 		if r.Code == "restore_drill_verify_run_superseded" {
 			v.reusePassingEvidence()
 		}
@@ -386,7 +405,7 @@ func (v *restoreDrillVerifier) prepareAdmission(ctx context.Context, requestID, 
 	return req, true
 }
 
-func (v *restoreDrillVerifier) waitAndCheck(ctx context.Context, run api.ManagedPostgresRestoreDrillRun) {
+func (v *restoreDrillVerifier) waitAndCheck(ctx context.Context, run api.ManagedPostgresRestoreDrillRun, followCurrent bool) {
 	r := &v.receipt
 	if !strings.EqualFold(run.SourceDatabaseID, r.SourceDatabaseID) || run.RunID != r.RunID ||
 		!validPostgresRestoreDrillRunID(run.RunID) || run.ScheduleRevision != r.ScheduleRevision ||
@@ -423,8 +442,10 @@ func (v *restoreDrillVerifier) waitAndCheck(ctx context.Context, run api.Managed
 	if !v.dryRun && !v.readEvidence(ctx) {
 		return
 	}
+	newerPassingRun := followCurrent && r.Evidence.Passed && r.Evidence.LatestAttempt != nil &&
+		r.Evidence.LatestAttempt.RunID != run.RunID && restoreDrillCleanupConfirmed(run)
 	switch {
-	case run.Status != "passed":
+	case run.Status != "passed" && !newerPassingRun:
 		r.Status, r.Code, r.Detail = "failed", "restore_drill_verify_run_failed", "The scheduled drill finished with a failed verdict."
 		r.ResumeCommandArgs = nil
 	case !restoreDrillCleanupConfirmed(run):

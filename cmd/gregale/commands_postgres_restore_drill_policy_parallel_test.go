@@ -139,7 +139,11 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(run(id, start.RunID(id), false))
 		case req.Method == http.MethodGet && i == 0:
 			start := admitted.Load()
-			if start == nil || route != "/"+start.RunID(id) {
+			if start == nil {
+				api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "Admission has not started."))
+				return
+			}
+			if route != "/"+start.RunID(id) {
 				t.Errorf("looked up the wrong first run: %s", route)
 				http.NotFound(w, req)
 				return
@@ -162,7 +166,7 @@ func TestPostgresRestoreDrillCLIPolicyParallelVerify(t *testing.T) {
 		case req.Method == http.MethodGet && i == 2 && route == "/"+existing && recovering.Load():
 			thirdComplete.Store(true)
 			_ = json.NewEncoder(w).Encode(run(id, existing, true))
-		case req.Method == http.MethodGet && recovering.Load():
+		case req.Method == http.MethodGet:
 			api.WriteProblem(w, api.NewProblem(http.StatusNotFound, "fixture_run_missing", "Run missing", "This target used scheduled evidence."))
 		default:
 			t.Errorf("unexpected verification request %s %s", req.Method, req.URL)

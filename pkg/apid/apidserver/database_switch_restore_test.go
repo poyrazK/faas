@@ -242,6 +242,14 @@ func TestRestoreSwitchPreviewBindsRehearsalEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	snapshot, err := store.RuntimeAppValuesForDeployment(ctx, app.AccountID, app.ID, f.v1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fence, err := state.NewRuntimeAppConfigFence(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rehearsal, err := store.CreateAppIfUnderQuota(ctx, state.App{
 		ID: copyID, AccountID: app.AccountID, OrgID: app.OrgID, Slug: api.APISandboxSlugPrefix + strings.ReplaceAll(id, "-", ""),
 		PreviewOfSlug: state.APISandboxPreviewParent(app.Slug), PreviewExpiresAt: &expires, PreviewPrState: state.PreviewPrStateOpen,
@@ -254,8 +262,9 @@ func TestRestoreSwitchPreviewBindsRehearsalEvidence(t *testing.T) {
 					Request: api.StartPostgresAppRehearsalRequest{Approved: true, AppID: app.ID, DeploymentID: f.v1.ID,
 						ConfigurationHash: review.ConfigurationHash, SourceDatabaseID: database.ID, SourceBindingID: member.ID,
 						EnvironmentKey: member.EnvironmentKey, PointInTime: now, ProbePath: "/proof", ExpectedSHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(probeBody)))},
-					DatabaseHash: managedpostgres.RestoreSwitchSourceHash(database, nil),
-					BindingHash:  managedpostgres.RestoreSwitchSourceHash(database, []managedpostgres.Binding{member}),
+					DatabaseHash:             managedpostgres.RestoreSwitchSourceHash(database, nil),
+					BindingHash:              managedpostgres.RestoreSwitchSourceHash(database, []managedpostgres.Binding{member}),
+					RuntimeConfigFingerprint: fence.Fingerprint,
 				},
 			}},
 	}, api.MustLimitsFor(account.Plan))

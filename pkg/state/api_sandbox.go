@@ -28,9 +28,10 @@ type APISandboxReplayBinding struct {
 // PostgresAppRehearsalPin records the exact review and source generations
 // admitted for a private, read-only rehearsal.
 type PostgresAppRehearsalPin struct {
-	Request      api.StartPostgresAppRehearsalRequest `json:"request"`
-	DatabaseHash string                               `json:"database_hash"`
-	BindingHash  string                               `json:"binding_hash"`
+	Request                  api.StartPostgresAppRehearsalRequest `json:"request"`
+	DatabaseHash             string                               `json:"database_hash"`
+	BindingHash              string                               `json:"binding_hash"`
+	RuntimeConfigFingerprint string                               `json:"runtime_config_fingerprint,omitempty"`
 }
 
 func IsPostgresAppRehearsal(app App) bool {

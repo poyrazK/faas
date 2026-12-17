@@ -69,13 +69,19 @@ func (s *server) startPostgresAppRehearsal(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	source, database, binding := inputs.source, inputs.database, inputs.binding
+	fingerprint, problem := s.postgresRecoveryRuntimeFingerprint(ctx, parent.AccountID, parent.ID, source.ID)
+	if problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	scenario := productionReplayScenario(id, request.ProbePath, []byte("{}"))
 	scenario.Name = "Postgres app recovery rehearsal"
 	app, problem := s.buildProductionReplayApp(acct, inputs.runtimeApp, source, id, scenario, state.APISandboxReplayBinding{
 		ParentAppID: parent.ID, ArtifactPin: state.APISandboxArtifactPin(source),
 		PostgresRehearsal: &state.PostgresAppRehearsalPin{
 			Request: request, DatabaseHash: managedpostgres.RestoreSwitchSourceHash(database, nil),
-			BindingHash: managedpostgres.RestoreSwitchSourceHash(database, []managedpostgres.Binding{binding}),
+			BindingHash:              managedpostgres.RestoreSwitchSourceHash(database, []managedpostgres.Binding{binding}),
+			RuntimeConfigFingerprint: fingerprint,
 		},
 	})
 	if problem != nil {
@@ -200,6 +206,32 @@ func readPostgresRehearsalReview(ctx context.Context, store state.ReleaseReviewS
 	return review, nil
 }
 
+func (s *server) postgresRecoveryRuntimeFingerprint(ctx context.Context, accountID, appID, deploymentID string) (string, *api.Problem) {
+	snapshot, err := s.store.RuntimeAppValuesForDeployment(ctx, accountID, appID, deploymentID)
+	if err != nil {
+		return "", api.ErrCapacity("could not read the serving deployment's runtime configuration")
+	}
+	fence, err := state.NewRuntimeAppConfigFence(snapshot)
+	if err != nil {
+		return "", api.ErrCapacity("could not confirm the serving deployment's runtime configuration")
+	}
+	return fence.Fingerprint, nil
+}
+
+func (s *server) matchPostgresRehearsalRuntime(ctx context.Context, accountID, deploymentID string, pin *state.PostgresAppRehearsalPin) *api.Problem {
+	if pin.RuntimeConfigFingerprint == "" {
+		return rehearsalConflict("rehearsal_configuration_changed", "The rehearsal did not record the runtime configuration. Plan a new rehearsal.")
+	}
+	fingerprint, problem := s.postgresRecoveryRuntimeFingerprint(ctx, accountID, pin.Request.AppID, deploymentID)
+	if problem != nil {
+		return problem
+	}
+	if fingerprint != pin.RuntimeConfigFingerprint {
+		return rehearsalConflict("rehearsal_configuration_changed", "The serving deployment's runtime configuration changed. Plan a new rehearsal.")
+	}
+	return nil
+}
+
 func appRehearsalCopy(app state.App) managedpostgres.AppRehearsalCopy {
 	pin := app.Manifest.APISandboxReplay.PostgresRehearsal
 	return managedpostgres.AppRehearsalCopy{
@@ -239,6 +271,13 @@ func (s *server) stagePostgresAppRehearsal(ctx context.Context, app state.App, o
 	if source.ID != app.Manifest.APISandboxSourceDeploymentID || state.APISandboxArtifactPin(source) != replay.ArtifactPin ||
 		managedpostgres.RestoreSwitchSourceHash(database, []managedpostgres.Binding{binding}) != pin.BindingHash {
 		failAPISandboxOperation(op, "rehearsal_target_changed", "The reviewed release or database binding changed.")
+		return false, nil
+	}
+	if problem := s.matchPostgresRehearsalRuntime(ctx, parent.AccountID, source.ID, pin); problem != nil {
+		if problem.Status >= http.StatusInternalServerError {
+			return false, problem
+		}
+		failAPISandboxOperation(op, problem.Code, problem.Detail)
 		return false, nil
 	}
 	copy := appRehearsalCopy(app)
@@ -290,6 +329,14 @@ func (s *server) runPostgresAppRehearsalCheck(ctx context.Context, store state.A
 			run.Status, run.FailureCode = api.APISandboxRunFailed, code
 			return nil
 		}
+	}
+	if problem := s.matchPostgresRehearsalRuntime(ctx, app.AccountID, run.SourceDeploymentID, pin); problem != nil {
+		code := problem.Code
+		if problem.Status >= http.StatusInternalServerError {
+			code = "rehearsal_source_review_unavailable"
+		}
+		run.Status, run.FailureCode = api.APISandboxRunFailed, code
+		return nil
 	}
 	probe := responsecheck.Service{Store: s.store, GatewayURL: s.gatewayControlURL(ctx)}
 	result, problem := probe.Probe(ctx, app.Slug, run.SandboxDeploymentID, api.DeploymentResponseCheckRequest{
@@ -371,7 +418,8 @@ func (s *server) readPostgresAppRehearsal(ctx context.Context, store appRehearsa
 	if run.AppID != app.ID || run.SourceDeploymentID != app.Manifest.APISandboxSourceDeploymentID {
 		return api.PostgresAppRehearsal{}, state.ErrConflict
 	}
-	request := app.Manifest.APISandboxReplay.PostgresRehearsal.Request
+	pin := app.Manifest.APISandboxReplay.PostgresRehearsal
+	request := pin.Request
 	out := api.PostgresAppRehearsal{ID: id, App: parent.Slug, SourceDatabaseID: request.SourceDatabaseID,
 		DeploymentID: request.DeploymentID, PointInTime: request.PointInTime, CreatedAt: run.CreatedAt,
 		FinishedAt: run.FinishedAt, Status: run.Status, FailureCode: run.FailureCode, Cleanup: "pending",
@@ -403,6 +451,9 @@ func (s *server) readPostgresAppRehearsal(ctx context.Context, store appRehearsa
 	if request.EnvironmentID != "" {
 		out.Scope, out.ProjectID, out.EnvironmentID = request.SourceScope(), request.ProjectID, request.EnvironmentID
 		_, reviewProblem := readPostgresRehearsalReview(ctx, store, request.Target())
+		if reviewProblem == nil {
+			reviewProblem = s.matchPostgresRehearsalRuntime(ctx, parent.AccountID, run.SourceDeploymentID, pin)
+		}
 		switch {
 		case reviewProblem != nil && reviewProblem.Status >= http.StatusInternalServerError:
 			out.SourceStatus, out.SourceCode = "unavailable", "rehearsal_source_review_unavailable"

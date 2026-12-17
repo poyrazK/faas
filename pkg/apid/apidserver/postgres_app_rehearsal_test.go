@@ -71,6 +71,10 @@ func TestPostgresAppRehearsalPrivateProbeClosesFailedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fingerprint, problem := e.s.postgresRecoveryRuntimeFingerprint(ctx, parent.AccountID, parent.ID, source.ID)
+	if problem != nil {
+		t.Fatal(problem)
+	}
 	id := uuid.NewString()
 	request := api.StartPostgresAppRehearsalRequest{
 		Approved: true, AppID: parent.ID, DeploymentID: source.ID, ConfigurationHash: strings.Repeat("a", 64),
@@ -80,7 +84,9 @@ func TestPostgresAppRehearsalPrivateProbeClosesFailedRun(t *testing.T) {
 	}
 	app, problem := e.s.buildProductionReplayApp(e.acct, parent, source, id, productionReplayScenario(id, request.ProbePath, []byte("{}")), state.APISandboxReplayBinding{
 		ParentAppID: parent.ID, ArtifactPin: state.APISandboxArtifactPin(source),
-		PostgresRehearsal: &state.PostgresAppRehearsalPin{Request: request, DatabaseHash: strings.Repeat("c", 64)},
+		PostgresRehearsal: &state.PostgresAppRehearsalPin{
+			Request: request, DatabaseHash: strings.Repeat("c", 64), RuntimeConfigFingerprint: fingerprint,
+		},
 	})
 	if problem != nil {
 		t.Fatal(problem)
@@ -431,6 +437,27 @@ func TestNamedPostgresAppRehearsalPinsEnvironmentLifetime(t *testing.T) {
 	}
 	if verdict := check("1ns"); verdict.Status != "stale" || verdict.Passed || verdict.Code != "rehearsal_evidence_too_old" {
 		t.Fatalf("old rehearsal qualified: %+v", verdict)
+	}
+	values, hash, err := api.NormalizeProjectEnvironmentConfig(json.RawMessage(`{"RECOVERY_MODE":"edited"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.CreateProjectEnvironmentConfigVersion(ctx, state.ProjectEnvironmentConfig{
+		AccountID: parent.AccountID, ProjectID: project.ID, EnvironmentSlug: environment.Slug, Values: values, ConfigHash: hash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	currentReview, err := e.store.ReadReleaseReview(ctx, parent.ID, environment.Slug)
+	if err != nil || currentReview.ConfigurationHash != request.ConfigurationHash {
+		t.Fatalf("runtime drift must leave the release review unchanged: %+v (%v)", currentReview, err)
+	}
+	if verdict := check("24h"); verdict.Passed || verdict.Status != "stale" || verdict.Code != "rehearsal_configuration_changed" ||
+		verdict.LastSuccess == nil || verdict.LastSuccess.ID != id {
+		t.Fatalf("changed runtime configuration qualified: %+v", verdict)
+	}
+	if evidence, err := e.s.inspectRestoreSwitchRehearsal(ctx, parent, selection, id, expected); err != nil ||
+		evidence.Status != "blocked" || evidence.Code != "restore_rehearsal_configuration_changed" {
+		t.Fatalf("switch evidence ignored changed runtime configuration: %+v (%v)", evidence, err)
 	}
 	parent, err = e.store.RenameApp(ctx, parent.AccountID, parent.Slug, "rehearsal-renamed")
 	if err != nil {

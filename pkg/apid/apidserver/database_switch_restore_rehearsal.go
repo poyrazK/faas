@@ -100,6 +100,9 @@ func (s *server) matchPostgresAppRehearsalSource(ctx context.Context, store stat
 	if err != nil || replay.ArtifactPin == "" || state.APISandboxArtifactPin(release) != replay.ArtifactPin {
 		return rehearsalConflict("rehearsal_release_changed", "The retained artifact for the serving release changed.")
 	}
+	if problem := s.matchPostgresRehearsalRuntime(ctx, parent.AccountID, release.ID, pin); problem != nil {
+		return problem
+	}
 	if source.ID != req.SourceDatabaseID || managedpostgres.RestoreSwitchSourceHash(source, nil) != pin.DatabaseHash {
 		return rehearsalConflict("rehearsal_source_changed", "The source database's reviewed identity or generation changed.")
 	}

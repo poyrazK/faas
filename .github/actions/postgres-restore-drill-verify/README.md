@@ -55,8 +55,9 @@ Use **Re-run failed jobs** on the same workflow run to resume an interrupted
 verification. The producer restores
 the previous attempt's checkpoints and verifies the workflow run, commit,
 organization, and exact plan and policy contents before starting the CLI.
-The CLI reuses the saved request or run IDs. GitHub increments the attempt
-number when a workflow is rerun. [GitHub retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+The CLI looks up the saved request or run IDs before trying another admission.
+A tracked run can be resumed without using the admission cap. GitHub increments
+the attempt number when a workflow is rerun. [GitHub retry behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
 A drill that finished with a failed verdict keeps its original receipt.
 Review the failure, resume any pending requests, and start a new workflow
