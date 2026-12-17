@@ -100,6 +100,8 @@ if it fails, the previous version keeps serving. See
 [Managed PostgreSQL](postgres.md#connect-an-app) and
 [Safe releases](releases.md#releases-that-change-the-database).
 
+Moving existing data? [Migrate a Django app from SQLite to PostgreSQL](https://gregale.dev/docs/migrate-django-sqlite-to-postgres) without changing its public IDs.
+
 ## Static files
 
 The build does not run `collectstatic`, and the app's own directory is

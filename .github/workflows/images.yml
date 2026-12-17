@@ -506,6 +506,11 @@ jobs:
           else
             ref="localhost:5000/pr-${GITHUB_SHA::12}"
           fi
+          # Version-pinned exceptions live in images/builder-base.grype.yaml,
+          # as for the runtime lanes below; they apply to the gate pass only.
+          if [[ -f images/builder-base.grype.yaml ]]; then
+            export GRYPE_CONFIG=images/builder-base.grype.yaml
+          fi
           for arch in $ARCHES; do
             bash scripts/ci/scan-oci-image.sh registry "${ref}" "linux/${arch}"
           done

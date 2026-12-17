@@ -62,6 +62,13 @@ func UnitBuilderd() daemonunit.Unit {
 		Slice:     "faas-cp.slice",
 		MemoryMax: "512M",
 
+		// builderd holds no capability: builder VMs start through vmmd, and
+		// its own host work is mke2fs and debugfs on regular image files
+		// under /srv/fc/builder. Emit an empty bounding set so nothing can
+		// widen it.
+		CapabilityBoundingSet: []string{},
+		AmbientCapabilities:   []string{""},
+
 		// The source-layer path follows the same shared OCI storage contract
 		// as vmmd/imaged on a multi-box fleet. Runtime base refs are loaded
 		// from the same digest-pinned contract consumed by imaged.
@@ -70,13 +77,24 @@ func UnitBuilderd() daemonunit.Unit {
 			{Key: "FAAS_BUILDERD_CONFIG", Value: "/etc/faas/builderd.toml"},
 		},
 
-		NoNewPrivileges:       true,
-		ProtectSystem:         "strict",
-		ProtectHome:           true,
-		PrivateTmp:            daemonunit.BoolPtr(true),
-		ProtectKernelTunables: true,
-		ProtectKernelModules:  true,
-		ProtectControlGroups:  true,
+		NoNewPrivileges:         true,
+		ProtectSystem:           "strict",
+		ProtectHome:             true,
+		PrivateTmp:              daemonunit.BoolPtr(true),
+		PrivateDevices:          true,
+		ProtectKernelTunables:   true,
+		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
+		ProtectControlGroups:    true,
+		SystemCallArchitectures: "native",
+		LockPersonality:         true,
+		RestrictNamespaces:      true,
+		RestrictRealtime:        true,
+		RestrictSUIDSGID:        true,
+		RestrictAddressFamilies: []string{"AF_UNIX", "AF_INET", "AF_INET6"},
+		ProtectHostname:         true,
+		ProtectClock:            true,
+		ProtectProc:             "invisible",
 
 		ReadOnlyPaths:  []string{"/etc/faas"},
 		ReadWritePaths: []string{"/srv/fc/builder", "/srv/fc/base", "-/srv/fc/run-environments", "/var/log/faas", "/var/spool/faas", "/var/lib/faas/cache", "/var/cache/faas/builds"},

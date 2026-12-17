@@ -41,7 +41,7 @@ func IsPlatformReservedSlug(slug string) bool {
 // every public allocation path must reject these names.
 func IsReservedAppSlug(slug string) bool {
 	_, ok := reservedAppSlugs[slug]
-	return ok || IsPreviewAppSlug(slug) || IsSandboxTemplateAppSlug(slug) || strings.HasPrefix(slug, APISandboxSlugPrefix) || isOperatorReservedSlug(slug)
+	return ok || IsPreviewAppSlug(slug) || ValidRepositoryPreviewSlug(slug) || IsSandboxTemplateAppSlug(slug) || strings.HasPrefix(slug, APISandboxSlugPrefix) || isOperatorReservedSlug(slug)
 }
 
 // operatorReservedSlugs holds the cell's own reserved labels
@@ -85,6 +85,23 @@ func IsSandboxTemplateAppSlug(slug string) bool {
 		return false
 	}
 	for _, c := range hex {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+const RepositoryPreviewSlugPrefix = "repo-preview-"
+
+// ValidRepositoryPreviewSlug identifies a leased preview created from a
+// repository's default branch, without a pull request.
+func ValidRepositoryPreviewSlug(slug string) bool {
+	id, ok := strings.CutPrefix(slug, RepositoryPreviewSlugPrefix)
+	if !ok || len(id) != 20 {
+		return false
+	}
+	for _, c := range id {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
