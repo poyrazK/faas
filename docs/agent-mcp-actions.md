@@ -15,10 +15,8 @@ other clients or another copy of a credential remain independent.
 ## Connect the provider
 
 This preview requires the agents and hosted tool invocation capabilities.
-The operator must first apply the [database migration](../migrations/20261217201901100_agent_mcp_actions.sql),
-configure the account seal domain and enable `FAAS_MCP_PRIVATE_TOOL_INVOCATION=1`
-and `FAAS_AGENT_MCP_OAUTH=1` on apid. Use a personal app with an enabled
-realtime inbox. The OAuth connection and the inbox must belong to that app.
+Use a personal app with an enabled realtime inbox. The OAuth connection
+and the inbox must belong to that app.
 
 Register a public client supporting authorization code with S256 PKCE,
 refresh tokens and a loopback redirect. Follow the [guided authorization
@@ -99,7 +97,8 @@ answers cannot approve it.
 Proposals expire after ten minutes or at callback expiry, whichever comes
 first. The provider catalog is checked again before dispatch. A changed
 tool definition, closed thread or revoked connection blocks the call.
-The provider endpoint must accept HTTP/1.1 over TLS for approved calls.
+Gregale checks the catalog over HTTP/1.1 with TLS before opening an approval
+and uses the same protocol to dispatch approved calls.
 
 | Status | Meaning |
 | --- | --- |

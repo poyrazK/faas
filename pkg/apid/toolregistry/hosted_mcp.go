@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
@@ -237,10 +238,19 @@ func (h *HostedMCP) inspect(ctx context.Context, t agentmcp.Thread, ref mcpdb.Bi
 	if dispatch.ToolDigest != tool.Digest || !live(ctx) {
 		return tool, result, state.ErrConflict
 	}
-	callCtx, cancel, err := h.dispatchContext(ctx, ref.AccountID, uuid.MustParse(dispatch.ID), true)
+	actionID := uuid.MustParse(dispatch.ID)
+	callCtx, cancel, err := h.dispatchContext(ctx, ref.AccountID, actionID, true)
 	if err != nil {
 		return tool, result, err
 	}
 	defer cancel()
-	return tool, client.CallBefore(ctx, callCtx, name, dispatch.Arguments), nil
+	finalCheck := func(ctx context.Context) bool {
+		allowed, err := h.q.DispatchAllowed(ctx, h.pool, mcpdb.DispatchAllowedParams{
+			AccountID: ref.AccountID, ActionID: actionID, ConnectionID: ref.ConnectionID, EndpointID: ref.EndpointID,
+			BindingSha256: dispatch.Binding, ToolName: name, Generation: current.Record.Generation,
+			ThreadID: t.ThreadID, IssuedAt: pgtype.Timestamptz{Time: t.IssuedAt, Valid: true}, DispatchSeconds: hostedMCPDispatchSeconds,
+		})
+		return err == nil && allowed
+	}
+	return tool, client.CallBefore(ctx, callCtx, name, dispatch.Arguments, finalCheck), nil
 }

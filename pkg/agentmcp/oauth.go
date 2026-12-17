@@ -115,7 +115,12 @@ type Tool struct {
 // Inspect pins the complete provider definition. No annotation is allowed
 // to turn an OAuth action into an unapproved call.
 func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
-	raw, err := c.request(ctx, &c.httpClient, "server/discover", "", map[string]any{}, nil)
+	client, err := c.approvalClient(false)
+	if err != nil {
+		return Tool{}, err
+	}
+	defer client.CloseIdleConnections()
+	raw, err := c.request(ctx, client, "server/discover", "", map[string]any{}, nil)
 	var server struct {
 		SupportedVersions []string
 		Capabilities      struct{ Tools map[string]any }
@@ -127,7 +132,7 @@ func (c *OAuthClient) Inspect(ctx context.Context, name string) (Tool, error) {
 	seen := map[string]bool{}
 	var found Tool
 	for range api.AgentMCPCatalogPages {
-		raw, err = c.request(ctx, &c.httpClient, "tools/list", "", params, nil)
+		raw, err = c.request(ctx, client, "tools/list", "", params, nil)
 		var page struct {
 			Tools      []json.RawMessage
 			NextCursor json.RawMessage
@@ -187,9 +192,33 @@ func (c *OAuthClient) reflects(raw []byte) bool {
 	}
 }
 
+// Use the same HTTP/1.1 transport for review and dispatch. The write uses
+// its own connection so HTTP/2 flow control cannot queue an authorized body.
+func (c *OAuthClient) approvalClient(singleUse bool) (*http.Client, error) {
+	client := c.httpClient
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	transport, ok := base.(*http.Transport)
+	if !ok {
+		return nil, ErrUnavailable
+	}
+	dedicated := transport.Clone()
+	dedicated.Protocols = new(http.Protocols)
+	dedicated.Protocols.SetHTTP1(true)
+	dedicated.TLSNextProto = nil
+	if dedicated.TLSClientConfig != nil {
+		dedicated.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	}
+	dedicated.DisableKeepAlives = singleUse || dedicated.DisableKeepAlives
+	client.Transport = dedicated
+	return &client, nil
+}
+
 // CallBefore bounds connection and request writes by the send window. After
 // the transport confirms the request was written, ctx bounds the response.
-func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args json.RawMessage) api.ToolInvocationOutcome {
+func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args json.RawMessage, finalCheck func(context.Context) bool) api.ToolInvocationOutcome {
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stopSend := context.AfterFunc(sendCtx, cancel)
@@ -201,27 +230,11 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 	if windowClosed() {
 		return api.ToolInvocationOutcome{Status: "failed"}
 	}
-	client := c.httpClient
-	base := client.Transport
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	transport, ok := base.(*http.Transport)
-	if !ok {
+	client, err := c.approvalClient(true)
+	if err != nil {
 		return api.ToolInvocationOutcome{Status: "failed"}
 	}
-	// Use a dedicated HTTP/1.1 connection for this write. HTTP/2 can queue
-	// a body it has already read while waiting for flow control or its writer.
-	writeTransport := transport.Clone()
-	writeTransport.Protocols = new(http.Protocols)
-	writeTransport.Protocols.SetHTTP1(true)
-	writeTransport.TLSNextProto = nil
-	if writeTransport.TLSClientConfig != nil {
-		writeTransport.TLSClientConfig.NextProtos = []string{"http/1.1"}
-	}
-	writeTransport.DisableKeepAlives = true
-	client.Transport = writeTransport
-	defer writeTransport.CloseIdleConnections()
+	defer client.CloseIdleConnections()
 
 	trace := &httptrace.ClientTrace{
 		GotConn: func(info httptrace.GotConnInfo) {
@@ -245,14 +258,15 @@ func (c *OAuthClient) CallBefore(ctx, sendCtx context.Context, name string, args
 	// Only a request that passed this check may have reached the provider.
 	var started atomic.Bool
 	authorize := sync.OnceValue(func() bool {
-		if windowClosed() || requestCtx.Err() != nil || !c.live(requestCtx) || windowClosed() || requestCtx.Err() != nil {
+		if windowClosed() || requestCtx.Err() != nil || !c.live(requestCtx) ||
+			(finalCheck != nil && !finalCheck(requestCtx)) || windowClosed() || requestCtx.Err() != nil {
 			cancel()
 			return false
 		}
 		started.Store(true)
 		return true
 	})
-	out := c.call(httptrace.WithClientTrace(requestCtx, trace), &client, name, args, authorize)
+	out := c.call(httptrace.WithClientTrace(requestCtx, trace), client, name, args, authorize)
 	if !started.Load() {
 		return api.ToolInvocationOutcome{Status: "failed"}
 	}

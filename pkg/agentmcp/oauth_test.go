@@ -130,11 +130,11 @@ func TestOAuthMCPResponseSurvivesSendCutoff(t *testing.T) {
 			}
 		},
 	}
-	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), send, "publish", json.RawMessage(`{}`))
+	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), send, "publish", json.RawMessage(`{}`), nil)
 	if out.Status != "completed" || calls.Load() != 1 {
 		t.Fatalf("sent action lost its result: %s, requests %d", out.Status, calls.Load())
 	}
-	if late := client.CallBefore(ctx, send, "publish", json.RawMessage(`{}`)); late.Status != "failed" || calls.Load() != 1 {
+	if late := client.CallBefore(ctx, send, "publish", json.RawMessage(`{}`), nil); late.Status != "failed" || calls.Load() != 1 {
 		t.Fatalf("closed window reached provider: %s, requests %d", late.Status, calls.Load())
 	}
 }
@@ -156,7 +156,7 @@ func TestOAuthMCPRechecksBeforeWritingPayload(t *testing.T) {
 		return !connected.Load()
 	})
 	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
-	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), ctx, "reviewed", json.RawMessage("{}"))
+	out := client.CallBefore(httptrace.WithClientTrace(ctx, trace), ctx, "reviewed", json.RawMessage("{}"), nil)
 	if !connected.Load() || out.Status != "failed" || payloads.Load() != 0 {
 		t.Fatalf("dispatch with withdrawn authorization: status %q, payloads %d", out.Status, payloads.Load())
 	}
@@ -191,7 +191,7 @@ func TestOAuthMCPApprovedCallUsesHTTP1(t *testing.T) {
 	if got := <-requests; got != (received{protocol: 2, body: true}) {
 		t.Fatalf("base transport request %+v", got)
 	}
-	if out := client.CallBefore(ctx, ctx, "reviewed", args); out.Status != "completed" {
+	if out := client.CallBefore(ctx, ctx, "reviewed", args, nil); out.Status != "completed" {
 		t.Fatalf("approved dispatch returned %q", out.Status)
 	}
 	if got := <-requests; got != (received{protocol: 1, body: true}) {
@@ -199,10 +199,36 @@ func TestOAuthMCPApprovedCallUsesHTTP1(t *testing.T) {
 	}
 
 	live = false
-	if out := client.CallBefore(ctx, ctx, "reviewed", args); out.Status != "failed" {
+	if out := client.CallBefore(ctx, ctx, "reviewed", args, nil); out.Status != "failed" {
 		t.Fatalf("preflight refusal returned %q", out.Status)
 	}
 	if len(requests) != 0 {
 		t.Fatal("preflight refusal contacted the provider")
+	}
+	live = true
+	if out := client.CallBefore(ctx, ctx, "reviewed", args, func(context.Context) bool { return false }); out.Status != "failed" {
+		t.Fatalf("final authority refusal returned %q", out.Status)
+	}
+}
+
+func TestOAuthMCPInspectionChecksApprovalProtocol(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[]}}`)
+	}))
+	server.EnableHTTP2 = true
+	server.Config.Protocols = new(http.Protocols)
+	server.Config.Protocols.SetHTTP2(true)
+	server.StartTLS()
+	defer server.Close()
+
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL, "test-access", nil, func(context.Context) bool { return true })
+	if out := client.Call(t.Context(), "direct", json.RawMessage(`{}`)); out.Status != "completed" {
+		t.Fatal("HTTP/2 control request failed", out.Status)
+	}
+	if _, err := client.Inspect(t.Context(), "publish"); err == nil || requests.Load() != 1 {
+		t.Fatalf("HTTP/2-only provider passed approval preflight: %v, requests %d", err, requests.Load())
 	}
 }

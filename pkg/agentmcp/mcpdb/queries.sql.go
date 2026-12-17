@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const action = `-- name: Action :one
@@ -211,6 +212,63 @@ func (q *Queries) Decide(ctx context.Context, db DBTX, arg DecideParams) (AgentM
 	return i, err
 }
 
+const dispatchAllowed = `-- name: DispatchAllowed :one
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_mcp_actions a
+    JOIN agent_mcp_bindings b ON b.account_id=a.account_id AND b.connection_id=a.connection_id
+    JOIN tool_oauth_connections c ON c.account_id=b.account_id AND c.id=b.connection_id
+    JOIN managed_realtime_endpoints e ON e.account_id=b.account_id AND e.id=b.endpoint_id AND e.app_id=c.app_id
+    WHERE a.account_id=$1::uuid AND a.id=$2::uuid
+      AND a.connection_id=$3::uuid AND a.status='dispatching'
+      AND a.expires_at>clock_timestamp()
+      AND a.decided_at + make_interval(secs => $4::integer)>clock_timestamp()
+      AND b.endpoint_id=$5::uuid AND e.enabled
+      AND b.binding_sha256=$6::text AND $7::text=ANY(b.tools)
+      AND c.payload->>'binding_sha256'=b.binding_sha256
+      AND c.generation=$8::bigint AND c.state='ready' AND c.revoked_at IS NULL
+      AND c.expires_at>clock_timestamp()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id=e.id AND r.thread_id=$9::text
+            AND r.revoked_at>=$10::timestamptz
+      )
+)
+`
+
+type DispatchAllowedParams struct {
+	AccountID       uuid.UUID
+	ActionID        uuid.UUID
+	ConnectionID    uuid.UUID
+	DispatchSeconds int32
+	EndpointID      uuid.UUID
+	BindingSha256   string
+	ToolName        string
+	Generation      int64
+	ThreadID        string
+	IssuedAt        pgtype.Timestamptz
+}
+
+// Confirm the revocation cutoff, inbox, credentials and decision in the same
+// snapshot, after any other liveness checks and immediately before the body.
+func (q *Queries) DispatchAllowed(ctx context.Context, db DBTX, arg DispatchAllowedParams) (bool, error) {
+	row := db.QueryRow(ctx, dispatchAllowed,
+		arg.AccountID,
+		arg.ActionID,
+		arg.ConnectionID,
+		arg.DispatchSeconds,
+		arg.EndpointID,
+		arg.BindingSha256,
+		arg.ToolName,
+		arg.Generation,
+		arg.ThreadID,
+		arg.IssuedAt,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const dispatchRemainingNanos = `-- name: DispatchRemainingNanos :one
 SELECT floor(extract(epoch FROM
     (least(decided_at + make_interval(secs => $3::integer),
@@ -352,6 +410,39 @@ SELECT pg_advisory_xact_lock(hashtextextended('agent_mcp_actions:' || $1::text,0
 func (q *Queries) LockCapacity(ctx context.Context, db DBTX, owner string) error {
 	_, err := db.Exec(ctx, lockCapacity, owner)
 	return err
+}
+
+const notificationThreadClosed = `-- name: NotificationThreadClosed :one
+SELECT NOT EXISTS (
+    SELECT 1 FROM managed_realtime_endpoints e
+    WHERE e.account_id=$1::uuid AND e.id=$2::uuid
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id=e.id AND r.thread_id=$3::text
+            AND r.revoked_at>=$4::timestamptz
+      )
+) AS closed
+`
+
+type NotificationThreadClosedParams struct {
+	AccountID  uuid.UUID
+	EndpointID uuid.UUID
+	ThreadID   string
+	IssuedAt   pgtype.Timestamptz
+}
+
+// A disabled inbox or paused platform feature may recover. A removed inbox
+// or a revoked callback cannot receive a notice for this original grant.
+func (q *Queries) NotificationThreadClosed(ctx context.Context, db DBTX, arg NotificationThreadClosedParams) (bool, error) {
+	row := db.QueryRow(ctx, notificationThreadClosed,
+		arg.AccountID,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.IssuedAt,
+	)
+	var closed bool
+	err := row.Scan(&closed)
+	return closed, err
 }
 
 const pending = `-- name: Pending :many

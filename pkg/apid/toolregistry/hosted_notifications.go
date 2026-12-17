@@ -6,7 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
@@ -56,12 +58,19 @@ func (h *HostedMCP) notify(ctx context.Context, row mcpdb.AgentMcpAction, send a
 		return nil
 	}
 	if time.Now().Before(p.Thread.ExpiresAt) {
-		if !h.live(ctx, p.Thread) {
-			return nil
-		}
-		notice := agentmcp.Notice{ID: p.ID, Status: status, Digest: row.RequestSha256}
-		if err := send(ctx, p.Thread, p.EventCall, notice); err != nil {
-			return err
+		if h.live(ctx, p.Thread) {
+			notice := agentmcp.Notice{ID: p.ID, Status: status, Digest: row.RequestSha256}
+			if err := send(ctx, p.Thread, p.EventCall, notice); err != nil {
+				return err
+			}
+		} else {
+			closed, err := h.q.NotificationThreadClosed(ctx, h.pool, mcpdb.NotificationThreadClosedParams{
+				AccountID: row.AccountID, EndpointID: uuid.MustParse(p.Thread.Endpoint),
+				ThreadID: p.Thread.ThreadID, IssuedAt: pgtype.Timestamptz{Time: p.Thread.IssuedAt, Valid: true},
+			})
+			if err != nil || !closed {
+				return err
+			}
 		}
 	}
 	return h.q.CompleteNotification(ctx, h.pool, mcpdb.CompleteNotificationParams{AccountID: row.AccountID, ID: row.ID})

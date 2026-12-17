@@ -6,7 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -31,19 +31,16 @@ import (
 	"github.com/onebox-faas/faas/pkg/toolgrant/granttest"
 )
 
-type hostedTransport struct {
-	provider      *granttest.GuidedFixture
+type hostedProvider struct {
 	calls         atomic.Int32
 	changed, lost atomic.Bool
-	onList        func()
+	listHook      atomic.Pointer[func()]
 }
 
-func (x *hostedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	if strings.HasPrefix(r.URL.String(), x.provider.Provider.URL+"/") {
-		return x.provider.Provider.Client().Transport.RoundTrip(r)
-	}
-	if r.URL.String() != "https://tool.example/mcp" || r.Header.Get("Authorization") != "Bearer guided-access-2" {
-		return nil, errors.New("wrong target or credential")
+func (x *hostedProvider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Host != "tool.example" || r.URL.Path != "/mcp" || r.Header.Get("Authorization") != "Bearer guided-access-2" {
+		http.Error(w, "wrong target or credential", http.StatusForbidden)
+		return
 	}
 	var rpc struct {
 		ID     int
@@ -54,28 +51,31 @@ func (x *hostedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 	}
 	if json.NewDecoder(r.Body).Decode(&rpc) != nil {
-		return nil, errors.New("invalid RPC")
+		http.Error(w, "invalid RPC", http.StatusBadRequest)
+		return
 	}
 	var result any
 	switch rpc.Method {
 	case "server/discover":
 		result = map[string]any{"supportedVersions": []string{api.MCPProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
 	case "tools/list":
-		if x.onList != nil {
-			x.onList()
+		if hook := x.listHook.Load(); hook != nil {
+			(*hook)()
 		}
 		result = map[string]any{"tools": []any{map[string]any{"name": "publish", "changed": x.changed.Load(), "inputSchema": map[string]any{"type": "object", "required": []string{"title"}}}}}
 	case "tools/call":
 		x.calls.Add(1)
 		if x.lost.Load() || rpc.Params.Name != "publish" || string(rpc.Params.Arguments) != `{"title":"release"}` {
-			return nil, errors.New("no confirmation")
+			http.Error(w, "no confirmation", http.StatusBadGateway)
+			return
 		}
 		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "done guided-access-2 guided-refresh-2"}}}
 	default:
-		return nil, errors.New("unexpected RPC")
+		http.Error(w, "unexpected RPC", http.StatusBadRequest)
+		return
 	}
-	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "result": result})
-	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "result": result})
 }
 
 type hostedReceipt struct {
@@ -105,7 +105,18 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	transport := &hostedTransport{provider: m}
+	provider := &hostedProvider{}
+	rpc := httptest.NewTLSServer(provider)
+	t.Cleanup(rpc.Close)
+	transport := rpc.Client().Transport.(*http.Transport).Clone()
+	transport.TLSClientConfig.ServerName = rpc.Listener.Addr().(*net.TCPAddr).IP.String()
+	dialer := &net.Dialer{}
+	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == "tool.example:443" {
+			address = rpc.Listener.Addr().String()
+		}
+		return dialer.DialContext(ctx, network, address)
+	}
 	live := true
 	newBridge := func() *toolregistry.HostedMCP {
 		e := toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*age.X25519Recipient, error) {
@@ -176,7 +187,7 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	status := func(id string) hostedReceipt { return invoke(agentmcp.Request{Operation: agentmcp.Status, Action: id}) }
 	first := propose("one")
 	h = newBridge()
-	if first.Status != "pending" || propose("one").ID != first.ID || transport.calls.Load() != 0 || m.RefreshExchanges.Load() != 1 {
+	if first.Status != "pending" || propose("one").ID != first.ID || provider.calls.Load() != 0 || m.RefreshExchanges.Load() != 1 {
 		t.Fatal("replay or renewal")
 	}
 	row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(first.ID)})
@@ -241,7 +252,7 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	if !(a == 303 && b == 409 || a == 409 && b == 303) {
 		t.Fatal("competing approvals", a, b)
 	}
-	if result := status(first.ID); result.Status != "completed" || !bytes.Contains(result.Result, []byte("done")) || transport.calls.Load() != 1 {
+	if result := status(first.ID); result.Status != "completed" || !bytes.Contains(result.Result, []byte("done")) || provider.calls.Load() != 1 {
 		t.Fatal("execution", result.Status)
 	}
 	if got := propose("one"); got.ID != first.ID || got.Status != "pending" || len(got.Result) != 0 {
@@ -315,24 +326,24 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 		t.Fatal("duplicate notification")
 	}
 	changed := propose("three")
-	transport.changed.Store(true)
+	provider.changed.Store(true)
 	if review(changed)("approve", changed.Digest) != 303 || status(changed.ID).Status != "failed" {
 		t.Fatal("catalog changed")
 	}
-	transport.changed.Store(false)
+	provider.changed.Store(false)
 	closed := propose("four")
 	live = false
 	if review(closed)("approve", closed.Digest) != 303 {
 		t.Fatal("closed thread")
 	}
 	live = true
-	if status(closed.ID).Status != "failed" || transport.calls.Load() != 1 {
+	if status(closed.ID).Status != "failed" || provider.calls.Load() != 1 {
 		t.Fatal("closed thread triggered dispatch")
 	}
 	lost := propose("five")
-	transport.lost.Store(true)
+	provider.lost.Store(true)
 	retry := review(lost)
-	if retry("approve", lost.Digest) != 303 || status(lost.ID).Status != "unknown" || retry("approve", lost.Digest) != 409 || transport.calls.Load() != 2 {
+	if retry("approve", lost.Digest) != 303 || status(lost.ID).Status != "unknown" || retry("approve", lost.Digest) != 409 || provider.calls.Load() != 2 {
 		t.Fatal("unknown result retried")
 	}
 	// Use the database clock to model a decision whose audit/dispatch budget
@@ -362,7 +373,7 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	latePoll := propose("late-poll")
-	if review(latePoll)("approve", latePoll.Digest) != 409 || review(late)("approve", late.Digest) != 409 || transport.calls.Load() != 2 {
+	if review(latePoll)("approve", latePoll.Digest) != 409 || review(late)("approve", late.Digest) != 409 || provider.calls.Load() != 2 {
 		t.Fatal("an expired dispatch reached the provider")
 	}
 	if got := status(latePoll.ID); got.Status != "unknown" {
@@ -388,19 +399,20 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}
 
 	fenced := propose("terminal-during-discovery")
-	transport.onList = func() {
+	onList := func() {
 		tag, err := pool.Exec(ctx, "UPDATE agent_mcp_actions SET status='unknown' WHERE id=$1 AND status='dispatching'", uuid.MustParse(fenced.ID))
 		if err != nil || tag.RowsAffected() != 1 {
 			t.Fatalf("terminal transition during discovery: %v, %v", tag, err)
 		}
 	}
-	if code := review(fenced)("approve", fenced.Digest); code != 409 || status(fenced.ID).Status != "unknown" || transport.calls.Load() != 2 {
-		t.Fatalf("terminal action reached the provider: %d, calls %d", code, transport.calls.Load())
+	provider.listHook.Store(&onList)
+	if code := review(fenced)("approve", fenced.Digest); code != 409 || status(fenced.ID).Status != "unknown" || provider.calls.Load() != 2 {
+		t.Fatalf("terminal action reached the provider: %d, calls %d", code, provider.calls.Load())
 	}
-	transport.onList = nil
+	provider.listHook.Store(nil)
 
 	expiring := propose("expiry-during-discovery")
-	transport.onList = func() {
+	expireOnList := func() {
 		// Advance the durable proposal cutoff while the executor still has
 		// its original snapshot and the one-minute dispatch budget is live.
 		tag, err := pool.Exec(ctx, `UPDATE agent_mcp_actions
@@ -410,19 +422,58 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 			t.Fatalf("expire proposal during discovery: %v, %v", tag, err)
 		}
 	}
-	if code := review(expiring)("approve", expiring.Digest); code != 303 || transport.calls.Load() != 2 {
-		t.Fatalf("expired proposal reached the provider: %d, calls %d", code, transport.calls.Load())
+	provider.listHook.Store(&expireOnList)
+	if code := review(expiring)("approve", expiring.Digest); code != 303 || provider.calls.Load() != 2 {
+		t.Fatalf("expired proposal reached the provider: %d, calls %d", code, provider.calls.Load())
 	}
-	transport.onList = nil
+	provider.listHook.Store(nil)
 	if row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(expiring.ID)}); err != nil || row.Status != "failed" {
 		t.Fatalf("expired proposal outcome: %s, %v", row.Status, err)
 	}
 
+	withEvent.ID = "closed-notice"
+	closedSub := start()
+	closedRaw, _ := json.Marshal(closedSub.Receipt)
+	var closedNotice hostedReceipt
+	if json.Unmarshal(closedRaw, &closedNotice) != nil || review(closedNotice)("deny", closedNotice.Digest) != 303 {
+		t.Fatal("deny action before closing its thread")
+	}
+	md["message_id"] = agentinbox.MessageID(agentinbox.ResultPrefix, withEvent.ID)
+	if _, err := store.AppendAgentInboxSubscription(ctx, ep.ID, closedRaw,
+		agentinbox.ReplyKey(thread.ThreadID, withEvent.ID), md, closedSub.Register); err != nil {
+		t.Fatal(err)
+	}
 	revoked := propose("six")
 	if _, err = f.Owner.RevokeToolOAuthConnection(ctx, m.Connection.ID); err != nil {
 		t.Fatal(err)
 	}
-	if review(revoked)("approve", revoked.Digest) != 303 || status(revoked.ID).Status != "failed" || transport.calls.Load() != 2 {
+	if review(revoked)("approve", revoked.Digest) != 303 || status(revoked.ID).Status != "failed" || provider.calls.Load() != 2 {
 		t.Fatal("revoked credential used")
 	}
+
+	live = false
+	undeliverable := func(context.Context, agentmcp.Thread, string, agentmcp.Notice) error {
+		t.Error("delivered notice to an unavailable thread")
+		return nil
+	}
+	checkNotice := func(wantSettled bool) {
+		t.Helper()
+		if err := h.DeliverNotifications(ctx, undeliverable); err != nil {
+			t.Fatal(err)
+		}
+		var settled bool
+		err := pool.QueryRow(ctx, `SELECT notify_after='infinity'::timestamptz FROM agent_mcp_actions WHERE id=$1`, closedNotice.ID).Scan(&settled)
+		if err != nil || settled != wantSettled {
+			t.Fatalf("notice settled %v, want %v: %v", settled, wantSettled, err)
+		}
+	}
+	checkNotice(false)
+	if _, err := pool.Exec(ctx, `UPDATE agent_mcp_actions SET notify_after=clock_timestamp() WHERE id=$1`, closedNotice.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO agent_callback_revocations (account_id, endpoint_id, thread_id, revoked_at)
+		VALUES ($1, $2, $3, clock_timestamp())`, thread.Account, thread.Endpoint, thread.ThreadID); err != nil {
+		t.Fatal(err)
+	}
+	checkNotice(true)
 }

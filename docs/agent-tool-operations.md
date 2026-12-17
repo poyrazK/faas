@@ -49,7 +49,7 @@ status 1 means a mismatch. Exit status 2 means invalid input.
 | Core | Callback signing, inbox delivery, sleep scheduler, browser and run services |
 | Task and pipeline | Execution API, V2 and task switches, plus pipelines for pipeline calls |
 | MCP | Task switches and catalog, upgraded outboundd, a [published connection](agent-mcp-connections.md) and its Runs integration grant |
-| MCP OAuth | Check the `mcp-oauth` group, account sealing, [guided authorization and human review](agent-mcp-actions.md), denial and single dispatch |
+| MCP OAuth | Apply the [database migration](../migrations/20261217201901100_agent_mcp_actions.sql), configure the account seal domain, and enable `FAAS_MCP_PRIVATE_TOOL_INVOCATION=1` and `FAAS_AGENT_MCP_OAUTH=1` on apid. Check the `mcp-oauth` group, [guided authorization and human review](agent-mcp-actions.md), denial and single dispatch. |
 | Diagnostics | Enable `FAAS_AGENT_OBSERVABILITY=1` and check `observability`. The separate `log-search` group also needs `FAAS_LOG_SEARCH_ENABLED=1`. |
 | Infrastructure | Add `FAAS_AGENT_INFRASTRUCTURE=1` for `infrastructure`. Check [project visibility, pagination and resource metadata](agent-infrastructure.md). |
 | Object storage | Add `FAAS_AGENT_STORAGE=1` to observability for `storage`. Use [a dedicated bucket and agent grant](agent-storage.md) to check visibility and revocation. |

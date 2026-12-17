@@ -59,6 +59,31 @@ SELECT floor(extract(epoch FROM
 ) * 1000000000)::bigint AS remaining_nanos
 FROM agent_mcp_actions WHERE account_id=$1 AND id=$2 AND status='dispatching';
 
+-- name: DispatchAllowed :one
+-- Confirm the revocation cutoff, inbox, credentials and decision in the same
+-- snapshot, after any other liveness checks and immediately before the body.
+SELECT EXISTS (
+    SELECT 1
+    FROM agent_mcp_actions a
+    JOIN agent_mcp_bindings b ON b.account_id=a.account_id AND b.connection_id=a.connection_id
+    JOIN tool_oauth_connections c ON c.account_id=b.account_id AND c.id=b.connection_id
+    JOIN managed_realtime_endpoints e ON e.account_id=b.account_id AND e.id=b.endpoint_id AND e.app_id=c.app_id
+    WHERE a.account_id=sqlc.arg(account_id)::uuid AND a.id=sqlc.arg(action_id)::uuid
+      AND a.connection_id=sqlc.arg(connection_id)::uuid AND a.status='dispatching'
+      AND a.expires_at>clock_timestamp()
+      AND a.decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer)>clock_timestamp()
+      AND b.endpoint_id=sqlc.arg(endpoint_id)::uuid AND e.enabled
+      AND b.binding_sha256=sqlc.arg(binding_sha256)::text AND sqlc.arg(tool_name)::text=ANY(b.tools)
+      AND c.payload->>'binding_sha256'=b.binding_sha256
+      AND c.generation=sqlc.arg(generation)::bigint AND c.state='ready' AND c.revoked_at IS NULL
+      AND c.expires_at>clock_timestamp()
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id=e.id AND r.thread_id=sqlc.arg(thread_id)::text
+            AND r.revoked_at>=sqlc.arg(issued_at)::timestamptz
+      )
+);
+
 -- name: Finish :execrows
 UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND id=$2 AND status='dispatching'
 AND decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) > clock_timestamp()
@@ -81,6 +106,19 @@ SET notify_after=now()+interval '30 seconds',
     status=CASE WHEN target.status='dispatching' THEN 'unknown' ELSE target.status END
 FROM due WHERE target.account_id=due.account_id AND target.id=due.id
 RETURNING target.*;
+
+-- name: NotificationThreadClosed :one
+-- A disabled inbox or paused platform feature may recover. A removed inbox
+-- or a revoked callback cannot receive a notice for this original grant.
+SELECT NOT EXISTS (
+    SELECT 1 FROM managed_realtime_endpoints e
+    WHERE e.account_id=sqlc.arg(account_id)::uuid AND e.id=sqlc.arg(endpoint_id)::uuid
+      AND NOT EXISTS (
+          SELECT 1 FROM agent_callback_revocations r
+          WHERE r.endpoint_id=e.id AND r.thread_id=sqlc.arg(thread_id)::text
+            AND r.revoked_at>=sqlc.arg(issued_at)::timestamptz
+      )
+) AS closed;
 
 -- name: CompleteNotification :exec
 UPDATE agent_mcp_actions SET notify_after='infinity'::timestamptz
