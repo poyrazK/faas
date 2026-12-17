@@ -94,6 +94,7 @@ func deliverConsumerUsage(ctx context.Context, q *usageoutbox.Outbox, target str
 					StatusOutcome:          event.StatusOutcome,
 					LatencyMs:              int32(min(event.LatencyMS, 86_400_000)),
 					SubjectHash:            event.SubjectHash,
+					MemberId:               event.MemberID,
 				})
 				cancel()
 				if err == nil && receipt == nil {

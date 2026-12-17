@@ -1102,6 +1102,62 @@ gregale mcp server email get --app my-mcp
 - At most 1,000 emails a day per server, and at most one a day to each
   consumer. Your webhooks (`mcp.contract.changed`) still fire.
 
+### Consumer teams
+
+A company can buy one subscription and share it with its people. The team
+is still one consumer: one plan, one bill, one Stripe customer and one pool
+of usage. Teams are in preview behind a platform flag.
+
+Allow teams on a plan by giving it more than one seat (at most 100):
+
+```
+gregale api consumer plan-update my-api --plan team --members 10
+```
+
+Active and invited members count against the seats. A plan change that would
+leave a team with more members than the new plan allows is refused until an
+admin removes some.
+
+Members manage the team with their consumer key (`GREGALE_CONSUMER_KEY`), on
+the hosted team page linked from the key page, or through
+`/v1/consumer-team/APP/…`:
+
+```
+gregale mcp server team invite --app my-api ada@example.com --role admin
+gregale mcp server team list --app my-api
+gregale mcp server team cap --app my-api MEMBER_ID 5000
+gregale mcp server team usage --app my-api --months 3
+gregale mcp server team remove --app my-api MEMBER_ID
+```
+
+- **Roles.** The owner pays and changes the plan, and is the only one who can
+  transfer ownership. Admins invite, remove, cap members and change roles
+  below owner. Members use their own keys.
+- **Joining.** An invite is valid for 7 days, and a team sends at most 20
+  invites an hour. The invite answer always carries the join URL. When
+  [consumer email](#consumer-email) is on, Gregale also emails it
+  (`emailed: true`). On a key API the join page shows the new member's first
+  key once. On an OAuth server the invitee connects the server in their MCP
+  client: they join when their sign-in's verified email matches the invite.
+  Someone who already pays for their own subscription to your API is not
+  moved into a team until they cancel it.
+- **Shared pool.** The plan's caps apply to the whole team. An admin can cap
+  one member's monthly units; a member over their cap gets
+  `429 consumer_member_limit_exceeded` while the rest of the team keeps
+  working. Only owners and admins are offered upgrade links.
+- **Removing.** Removing a member revokes their keys and unlinks their
+  OAuth sign-in in the same step; the gateway stops accepting them within
+  about 15 seconds.
+- **Usage.** Each call is attributed to the member who made it.
+  `consumer.usage_threshold` carries the `member_id` whose call crossed the
+  threshold.
+- **Webhooks.** `consumer.member_joined` and `consumer.member_removed` carry
+  the consumer, its `external_ref`, the member, their email and role.
+
+The invite email has no unsubscribe link: it is a one-time message someone
+on the team asked to send, and it does not count against the server's daily
+email limit.
+
 ### MCP listing
 
 Give a sold MCP server a public page that people and agents can find and
@@ -1374,6 +1430,8 @@ welcome mail or update your CRM:
 - `consumer.plan_changed`: a customer switched plans themselves, from and to
   which plan, and from when.
 - `consumer.closed`: a customer closed their account themselves.
+- `consumer.member_joined`, `consumer.member_removed`: someone joined a
+  customer's team or was removed from it (see [Consumer teams](#consumer-teams)).
 
 Changes you make yourself do not send these events.
 `mcp.contract.changed` (see [MCP tool contract](#mcp-tool-contract)) does

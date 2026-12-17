@@ -89,6 +89,8 @@ var WebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	"consumer.member_joined",
+	"consumer.member_removed",
 	"mcp.contract.changed",
 	"platform_tenant.statement.finalized",
 }

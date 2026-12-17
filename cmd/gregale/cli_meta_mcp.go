@@ -341,6 +341,30 @@ func mcpCLICommand() cliCommand {
 				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
 			}},
 		}},
+		{Name: "team", Short: "Share one subscription with your team (consumer key in GREGALE_CONSUMER_KEY)", Notes: []string{
+			"Members share the plan's usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.",
+			"Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.",
+		}, Subcommands: []cliSub{
+			{Name: "list", Short: "List members and seats", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "all", Short: "include removed members"},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+			{Name: "invite", Short: "Invite an address; prints the join link", Positionals: []string{"<email>"}, Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "role", Short: "admin or member (default member)", Value: "ROLE", ClosedSet: []string{"admin", "member"}},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}, Examples: []string{"GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin"}},
+			{Name: "remove", Short: "Remove a member or cancel an invite; revokes their keys", Positionals: []string{"<member-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "role", Short: "Make a member an admin or a member", Positionals: []string{"<member-id>", "<admin|member>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "cap", Short: "Cap a member's units per month inside the shared pool (0 for none)", Positionals: []string{"<member-id>", "<units>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "transfer", Short: "Make another active member the owner (owner only)", Positionals: []string{"<member-id>"}, Flags: []cliFlag{{Name: "app", Short: "app slug", Value: "SLUG", Req: true}, {Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"}}},
+			{Name: "usage", Short: "Show each member's share of the pool", Flags: []cliFlag{
+				{Name: "app", Short: "app slug", Value: "SLUG", Req: true},
+				{Name: "months", Short: "whole UTC months, the current one included (default 1, max 12)", Value: "N"},
+				{Name: "timeout", Short: "API deadline (default 30s)", Value: "DURATION"},
+			}},
+		}},
 		{Name: "listing", Short: "Publish a sold server's public page with plans and install links", Subcommands: []cliSub{
 			{Name: "publish", Short: "List the live server's tools and publish or refresh the page", Notes: []string{
 				"Republish after changing tools: the page shows the tools as of the last publish. A republish keeps the title, summary, registry name, usage and status settings unless you pass them; --summary \"\" clears the summary and --show-usage=false hides the count.",

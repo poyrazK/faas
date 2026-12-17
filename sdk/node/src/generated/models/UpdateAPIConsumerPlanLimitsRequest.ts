@@ -17,5 +17,9 @@ export type UpdateAPIConsumerPlanLimitsRequest = {
    * Replacement route limits. Omit to keep the current ones; send an empty object to remove them.
    */
   route_limits?: Record<string, APIConsumerPlanRouteLimit>;
+  /**
+   * Seats per consumer team on this plan (ADR-20261209184216). Omit to keep them; above 1 needs the api_consumer_teams release.
+   */
+  max_members?: number;
 };
 
