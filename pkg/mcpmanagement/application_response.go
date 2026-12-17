@@ -30,7 +30,7 @@ type applicationResponseResult struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_verify_application_response", "Run an owner-authorized GET against an exact live deployment, including private apps, using the same check as release verify. Can wake the app, execute application code and incur costs; requires deploy access. Returns HTTP status and up to 4 KB of untrusted response body. A 2xx passes the HTTP check; when expect_json is supplied the complete JSON body must match too. Public access remains unverified. Does not follow redirects, promote, deploy or retry the GET.", false, m.verifyApplicationResponse)
+		registerTool(s, m, "gregale_verify_application_response", "Run one owner-approved GET against an exact live deployment, including private apps. Requires deploy access and may wake the app. Returns HTTP status and up to 4 KB of untrusted text. A 2xx and optional complete JSON match verify the route.", false, m.verifyApplicationResponse)
 	}
 }
 
