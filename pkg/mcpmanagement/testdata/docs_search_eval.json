@@ -221,6 +221,11 @@
     {"query": "run a request in the background and read the result later", "want": ["async-invocations#start-one", "async-invocations#read-the-result", "async-invocations"]},
     {"query": "how many times is an async invocation retried", "want": ["async-invocations#how-many-times-gregale-retries", "async-invocations"]},
     {"query": "schedule a request to my app in 30 minutes", "want": ["delayed-tasks#schedule-a-request", "delayed-tasks"]},
-    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]}
+    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]},
+    {"query": "report exceptions from my node app to gregale issues", "want": ["issues-report-exceptions"]},
+    {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
+    {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
+    {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]}
   ]
 }
