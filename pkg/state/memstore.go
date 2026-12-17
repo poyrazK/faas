@@ -671,6 +671,9 @@ type MemStore struct {
 	scenarioPlatformCalls     []memScenarioCapturedPlatformCall
 	scenarioTestChaosPlans    map[string]chaos.Lease
 	scenarioTestChaosMatches  map[string]map[string]int64
+
+	firstGitPreviewRepositories map[firstGitPreviewRepositoryKey]FirstGitPreviewRepository
+
 	previewSets               map[string]PRPreviewSet
 	privateNetworkAttachments map[string]AppPrivateNetworkAttachment
 
@@ -5674,6 +5677,9 @@ func (m *MemStore) CreateApp(ctx context.Context, app App) (App, error) {
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}
@@ -5953,6 +5959,9 @@ func (m *MemStore) prepareAppIfUnderQuotaLocked(app App, limits api.Limits, apps
 	app.ScalingPolicyRevision = 1
 	app.ScalingRevision = 1
 	app.Visibility = api.NormalizeAppVisibility(app.Visibility)
+	if app.PreviewPrivate {
+		app.Visibility = api.AppVisibilityInternal
+	}
 	if app.CPUMillicores == 0 {
 		app.CPUMillicores = api.DefaultAppCPUMillicores
 	}
@@ -6181,13 +6190,16 @@ func (m *MemStore) SetPreviewPrState(_ context.Context, appID, prState string) (
 		return App{}, ErrNotFound
 	}
 	a.PreviewPrState = prState
+	if prState == PreviewPrStateClosed && a.PreviewPrNumber > 0 {
+		a.PreviewCloseRevision++
+	}
 	m.apps[appID] = a
 	return a, nil
 }
 
 // ClosePRPreview atomically starts the post-close grace period. Duplicate
-// close deliveries preserve the first deadline, and stale/torn-down rows
-// cannot be revived by delayed webhook events.
+// close deliveries preserve the first deadline. Each processed close advances
+// the revision used to fence preview renewal.
 func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt time.Time) (App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -6201,6 +6213,7 @@ func (m *MemStore) ClosePRPreview(_ context.Context, appID string, expiresAt tim
 		a.PreviewExpiresAt = &expiry
 	}
 	a.PreviewPrState = PreviewPrStateClosed
+	a.PreviewCloseRevision++
 	m.apps[appID] = a
 	return a, nil
 }
@@ -6905,6 +6918,17 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 			return Deployment{}, promotionAttemptError(prior, *promotionReceipt)
 		}
 	}
+	var firstActivation FirstGitActivation
+	if target, ok := ctx.Value(firstGitActivationKey{}).(FirstGitActivationTarget); ok {
+		firstActivation, err = m.acceptFirstGitActivationLocked(target, d)
+		if err != nil {
+			return Deployment{}, err
+		}
+		if err := stampFirstGitActivation(&d, firstActivation); err != nil {
+			return Deployment{}, err
+		}
+	}
+
 	automation := releaseAutomationFenceFrom(ctx)
 	if automation != nil {
 		review, err := m.releaseReviewLocked(d.AppID, api.DefaultEnvScope)
@@ -7100,6 +7124,15 @@ func (m *MemStore) updateDeploymentTraffic(ctx context.Context, id string, newPe
 	if err != nil {
 		return Deployment{}, err
 	}
+	if firstActivation.Status != "" {
+		app := m.apps[d.AppID]
+		app.Visibility = api.AppVisibilityPublic
+		if err := m.validateMemAppTrafficChangeLocked(ctx, app); err != nil {
+			return Deployment{}, err
+		}
+		m.apps[app.ID] = app
+	}
+
 	m.putDeploymentLocked(id, d)
 	for i, sibling := range siblings {
 		other := m.deployments[sibling.ID]
@@ -9372,6 +9405,10 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		if err := checkReleaseReview(*d.ExpectedReview, review); err != nil {
 			return Deployment{}, 0, err
 		}
+		if review.LatestDeploymentID != "" && d.firstGitProductionStage() &&
+			!CanRestageFirstGitProduction(app, m.deployments[review.LatestDeploymentID]) {
+			return Deployment{}, 0, ErrReleaseReviewChanged
+		}
 		if err := validateReviewedRebuild(d, m.deploymentCheckPolicyLocked(d.AppID)); err != nil {
 			return Deployment{}, 0, err
 		}
@@ -9635,6 +9672,20 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 		d.projectDeployProjectID = app.ProjectID
 		proposed[d.ID] = d
 	}
+	var reopenedPreview App
+	if reviewedPreview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		now := time.Now().UTC()
+		renew, err := reviewedPreview.needsRenewal(d, app, now)
+		if err != nil {
+			return Deployment{}, 0, err
+		}
+		if renew {
+			reopenedPreview, err = m.preparePRPreviewReopenLocked(app, now.Add(reviewedPreview.renewFor), reviewedPreview.limits)
+			if err != nil {
+				return Deployment{}, 0, err
+			}
+		}
+	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
 		m.projectEnvironmentWorkloadSpecs[reviewedSpec.ID] = reviewedSpec
@@ -9720,6 +9771,9 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 	}
 	d.StageState = m.deployments[d.ID].StageState
 	m.pinPRPreviewFixTracksLocked(d)
+	if reopenedPreview.ID != "" {
+		m.apps[app.ID] = reopenedPreview
+	}
 	return d, outboxID, nil
 }
 
@@ -13487,16 +13541,18 @@ func (m *MemStore) CreateBuild(_ context.Context, deploymentID string, kind Depl
 	return b, nil
 }
 
-func (m *MemStore) CreateBuildWithID(_ context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string) (Build, error) {
-	build, _, err := m.createBuildWithID(id, deploymentID, kind, sourceBytes, logPath, nil, nil)
+func (m *MemStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string) (Build, error) {
+	build, _, err := m.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, nil, nil)
 	return build, err
 }
 
-func (m *MemStore) CreateBuildWithIDAndActivity(_ context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity OrgActivity) (Build, int64, error) {
-	return m.createBuildWithID(id, deploymentID, kind, sourceBytes, logPath, &activity, nil)
+func (m *MemStore) CreateBuildWithIDAndActivity(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity OrgActivity) (Build, int64, error) {
+	return m.createBuildWithID(ctx, id, deploymentID, kind, sourceBytes, logPath, &activity, nil)
 }
 
-func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
+func (m *MemStore) createBuildWithID(ctx context.Context, id, deploymentID string, kind DeploymentKind, sourceBytes int64, logPath string, activity *OrgActivity, notBefore *time.Time) (Build, int64, error) {
+	var access *buildManifestAccessChange
+	defer func() { access.report(ctx) }()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.deployments[deploymentID]; !ok {
@@ -13513,6 +13569,11 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	}
 	if _, exists := m.builds[id]; exists {
 		return Build{}, 0, ErrConflict
+	}
+	if preview, ok := ctx.Value(reviewedPRPreviewKey{}).(reviewedPRPreview); ok {
+		if err := preview.checkBuildLease(dep, m.apps[dep.AppID], time.Now()); err != nil {
+			return Build{}, 0, err
+		}
 	}
 	var normalized OrgActivity
 	if activity != nil {
@@ -13537,6 +13598,7 @@ func (m *MemStore) createBuildWithID(id, deploymentID string, kind DeploymentKin
 	if activity != nil {
 		outboxID = m.enqueueOrgActivityOutboxLocked(normalized)
 	}
+	access = m.applyBuildManifestAccessLocked(ctx, dep.AppID)
 	return b, outboxID, nil
 }
 

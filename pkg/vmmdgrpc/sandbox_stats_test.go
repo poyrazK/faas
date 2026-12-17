@@ -7,6 +7,7 @@ package vmmdgrpc
 import (
 	"context"
 	"math"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 	vmmdpb "github.com/onebox-faas/faas/api/proto/onebox/faas/vmmd/v1"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/fcvm"
+	"github.com/onebox-faas/faas/pkg/fcvm/activity"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -159,5 +162,144 @@ func TestSandboxStatsRefusesAGoneSession(t *testing.T) {
 	}
 	if _, err := s.SandboxStats(context.Background(), &vmmdpb.SandboxStatsRequest{Instance: "vm-1", SandboxId: "other"}); status.Code(err) != codes.NotFound {
 		t.Fatalf("stats of another session = %v", err)
+	}
+}
+
+// diskStatsVMM answers fs_usage with used and records the quiet pause's
+// view of the instance while it answered.
+type diskStatsVMM struct {
+	VmmdAPI
+	tracker *activity.ActivityTracker
+	mu      sync.Mutex
+	used    int64
+	reads   int
+	fenced  []bool
+}
+
+func (v *diskStatsVMM) SandboxPrivateBytes(string) (int64, error) { return 1, nil }
+func (v *diskStatsVMM) FrozenState(string) (bool, time.Time)      { return false, time.Time{} }
+func (v *diskStatsVMM) QuietPauseReport(string) fcvm.QuietPauseReport {
+	return fcvm.QuietPauseReport{}
+}
+
+func (v *diskStatsVMM) SandboxFsUsage(_ context.Context, instance, _ string) (sandboxproto.FsUsageResult, error) {
+	inflight, _, _ := v.tracker.Quiet(instance)
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.reads++
+	v.fenced = append(v.fenced, inflight > 0)
+	return sandboxproto.FsUsageResult{UsedBytes: v.used, TotalBytes: 1 << 30}, nil
+}
+
+func (v *diskStatsVMM) snapshot() (int, []bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.reads, append([]bool(nil), v.fenced...)
+}
+
+func (v *diskStatsVMM) waitReads(t *testing.T, n int) []bool {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		reads, fenced := v.snapshot()
+		if reads >= n {
+			return fenced
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d disk reads, want %d", reads, n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// startDiskStats starts a session's sampler on a tracked instance whose
+// call (the quiet pause's view of it) has ended, and waits for the first
+// sample's disk read.
+func startDiskStats(t *testing.T) (*Server, *diskStatsVMM, *sandboxActivity, *activity.ActivityTracker) {
+	t.Helper()
+	tracker := activity.New(nil)
+	tracker.Begin("vm-1")
+	tracker.End("vm-1")
+	vmm := &diskStatsVMM{tracker: tracker, used: 4096}
+	s := &Server{vmm: vmm, activity: tracker, sandboxStatsEvery: time.Hour}
+	act := newSandboxActivity("sbx-1", api.PlanPro)
+	wake := fcvm.SandboxWakeRequest{Instance: "vm-1", SandboxID: "sbx-1", VcpuCount: 1, MemSizeMiB: 512}
+	act.stats = s.startSandboxStats(wake, act)
+	vmm.waitReads(t, 1)
+	return s, vmm, act, tracker
+}
+
+// A disk reading follows the last call's end at once, under a quiet-pause
+// fence the end raised: on an idle-ladder node the VM quiet-pauses a second
+// after the call, before any sample tick. The fence counts no request and
+// leaves the idle clock at the call's end (ADR-20261214155209 amendment 2).
+func TestSandboxStatsReadsDiskWhenTheLastCallEnds(t *testing.T) {
+	_, vmm, act, tracker := startDiskStats(t)
+	defer close(act.done)
+	total, _ := tracker.Total("vm-1")
+	lastAt, _ := tracker.LastAt("vm-1")
+	_, quietAt, _ := tracker.Quiet("vm-1")
+
+	act.begin()
+	act.begin()
+	vmm.mu.Lock()
+	vmm.used = 64 << 20
+	vmm.mu.Unlock()
+	act.end(time.Now())
+	time.Sleep(50 * time.Millisecond)
+	if reads, _ := vmm.snapshot(); reads != 1 {
+		t.Fatalf("read with a call still in flight: %d reads", reads)
+	}
+	act.end(time.Now())
+	if fenced := vmm.waitReads(t, 2); !fenced[1] {
+		t.Fatal("the read after the call ran without the quiet pause's fence")
+	}
+	if got := act.stats.response(false).GetDiskUsedBytes(); got != 64<<20 {
+		t.Fatalf("disk used %d, want what the call wrote", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n, since, _ := tracker.Quiet("vm-1")
+		if n == 0 {
+			if !since.Equal(quietAt) {
+				t.Fatalf("the read moved the idle clock: quiet since %s, want %s", since, quietAt)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the fence stayed up: %d in flight", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n, _ := tracker.Total("vm-1"); n != total {
+		t.Fatalf("the read counted as a request: total %d, want %d", n, total)
+	}
+	if at, _ := tracker.LastAt("vm-1"); !at.Equal(lastAt) {
+		t.Fatalf("the read moved lastAt to %s", at)
+	}
+
+	// No new call: another kick reads nothing.
+	act.kickDisk(nil)
+	time.Sleep(50 * time.Millisecond)
+	if reads, _ := vmm.snapshot(); reads != 2 {
+		t.Fatalf("read again without a new call: %d reads", reads)
+	}
+}
+
+// A call that ends as its session closes reads nothing, and its fence never
+// brings back the tracker entry of a VM that went.
+func TestSandboxStatsSkipsTheDiskOfAClosingSession(t *testing.T) {
+	_, vmm, act, tracker := startDiskStats(t)
+	defer close(act.done)
+	act.closing.Store(true)
+	tracker.Forget("vm-1")
+	act.begin()
+	act.end(time.Now())
+	time.Sleep(50 * time.Millisecond)
+	if reads, _ := vmm.snapshot(); reads != 1 {
+		t.Fatalf("read a closing session's disk: %d reads", reads)
+	}
+	if _, ok := tracker.Inflight("vm-1"); ok {
+		t.Fatal("the fence brought back a forgotten instance")
 	}
 }
