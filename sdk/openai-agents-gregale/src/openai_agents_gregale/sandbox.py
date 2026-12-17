@@ -23,11 +23,15 @@ API; the workspace is /workspace, the session's disk.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import shlex
+import time
 import uuid
+from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,6 +49,16 @@ from agents.sandbox.session import SandboxSession, SandboxSessionState
 from agents.sandbox.session.base_sandbox_session import BaseSandboxSession
 from agents.sandbox.session.dependencies import Dependencies
 from agents.sandbox.session.manager import Instrumentation
+from agents.sandbox.session.pty_output import collect_pty_output
+from agents.sandbox.session.pty_types import (
+    PTY_PROCESSES_MAX,
+    PTY_PROCESSES_WARNING,
+    PtyExecUpdate,
+    allocate_pty_process_id,
+    clamp_pty_yield_time_ms,
+    process_id_to_prune_from_meta,
+    resolve_pty_write_yield_time_ms,
+)
 from agents.sandbox.session.runtime_helpers import (
     RESOLVE_WORKSPACE_PATH_HELPER,
     RuntimeHelperScript,
@@ -68,6 +82,7 @@ from gregale_sandbox_e2b import (
     UnsupportedException,
 )
 from gregale_sandbox_e2b.aio import AsyncSandbox
+from gregale_sandbox_e2b.commands import PtySize
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +127,26 @@ class GregaleSandboxClientOptions(BaseSandboxClientOptions):
     Pro, 3,600 s Scale) rather than shortening it."""
     pause_on_exit: bool = False
     """Pause the session at shutdown instead of ending it; needs kind="persistent"."""
+    snapshot_id: str | None = None
+    """Start with /workspace restored from a workspace snapshot (persist_snapshot)."""
+    checkpoint: str | None = None
+    """Start from a ready checkpoint, by name or ID: its memory, root filesystem
+    and /workspace. It fixes the session's shape, so template, network and
+    ram_mb are not given."""
+    volume_gb: int | None = None
+    """A persistent session's /workspace volume size."""
+    vcpu: int | None = None
+    egress_proxy: str | None = None
+    """The account's egress proxy a web session leaves through, by name."""
+    browser: bool = False
+    """Boot with the sandbox browser running (web network, ram_mb >= 1024);
+    drive it through session.sandbox."""
+    browser_profile: str | None = None
+    """A saved browser profile to start the browser with."""
+    record: bool = False
+    """Record the browser session for replay."""
+    docker: bool = False
+    """Boot with Docker Engine running; a session at its default RAM is raised to 1024 MB."""
 
 
 class GregaleSandboxSessionState(SandboxSessionState):
@@ -134,6 +169,15 @@ def _create_opts(options: GregaleSandboxClientOptions) -> dict[str, Any]:
         "metadata": options.metadata,
         "ports": list(options.exposed_ports) or None,
         "port_visibility": options.port_visibility,
+        "snapshot_id": options.snapshot_id,
+        "checkpoint": options.checkpoint,
+        "volume_gb": options.volume_gb,
+        "vcpu": options.vcpu,
+        "egress_proxy": options.egress_proxy,
+        "browser_profile": options.browser_profile,
+        "browser": options.browser or None,
+        "record": options.record or None,
+        "docker": options.docker or None,
     }
     return {k: v for k, v in opts.items() if v is not None}
 
@@ -141,6 +185,8 @@ def _create_opts(options: GregaleSandboxClientOptions) -> dict[str, Any]:
 def _check_options(options: GregaleSandboxClientOptions, manifest: Manifest) -> None:
     if options.pause_on_exit and options.kind != "persistent":
         raise ValueError('pause_on_exit needs kind="persistent": an ephemeral Gregale session cannot pause')
+    if options.checkpoint and (options.template or options.network or options.ram_mb):
+        raise ValueError("a session started from a checkpoint takes its template, network and size from it: leave template, network and ram_mb unset")
     if manifest.root != WORKSPACE_ROOT:
         raise ValueError(f"a Gregale session's workspace is {WORKSPACE_ROOT}; the manifest's root is {manifest.root}")
 
@@ -176,6 +222,35 @@ def _retryable(err: BaseException) -> bool | None:
     return None
 
 
+PTY_ROWS, PTY_COLS = 24, 80
+"""A terminal command's screen size."""
+
+PTY_INPUT_TIMEOUT_S = 10.0
+"""How long one write to a terminal may take."""
+
+
+@dataclass
+class _PtyEntry:
+    """A command started by pty_exec_start, followed until it ends."""
+
+    handle: Any
+    tty: bool
+    output_chunks: deque[bytes] = field(default_factory=deque)
+    output_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    output_notify: asyncio.Event = field(default_factory=asyncio.Event)
+    output_closed: asyncio.Event = field(default_factory=asyncio.Event)
+    last_used: float = field(default_factory=time.monotonic)
+    exit_code: int | None = None
+    wait_task: asyncio.Task[None] | None = None
+
+
+def _split_user(argv: list[str]) -> tuple[str | None, list[str]]:
+    """SandboxSession prefixes `sudo -u <user> --` for a user; Gregale takes the user itself."""
+    if len(argv) >= 4 and argv[0] == "sudo" and argv[1] == "-u" and argv[3] == "--":
+        return argv[2], argv[4:]
+    return None, argv
+
+
 class GregaleSandboxSession(BaseSandboxSession):
     """A Gregale sandbox session as an Agents SDK session."""
 
@@ -186,10 +261,13 @@ class GregaleSandboxSession(BaseSandboxSession):
         self._sandbox = sandbox
         # From the client, never the serialized state: values may be secrets.
         self._envs = dict(envs or {})
+        self._pty_lock = asyncio.Lock()
+        self._pty_processes: dict[int, _PtyEntry] = {}
+        self._reserved_pty_process_ids: set[int] = set()
 
     @property
     def sandbox(self) -> AsyncSandbox:
-        """The gregale_sandbox_e2b AsyncSandbox, for what the SDK has no call for (the browser, checkpoints, forks, TCP ports)."""
+        """The gregale_sandbox_e2b AsyncSandbox, for what the SDK has no call for (the browser, forks, file links, stats)."""
         return self._sandbox
 
     @property
@@ -220,16 +298,14 @@ class GregaleSandboxSession(BaseSandboxSession):
         except CommandExitException as err:
             return err
 
-    async def _exec_internal(self, *command: str | Path, timeout: float | None = None) -> ExecResult:
-        argv = [str(c) for c in command]
-        user: str | None = None
-        # SandboxSession.exec prefixes `sudo -u <user> --` for a user.
-        if len(argv) >= 4 and argv[0] == "sudo" and argv[1] == "-u" and argv[3] == "--":
-            user, argv = argv[2], argv[4:]
+    def _exec_limit(self, timeout: float | None) -> float | None:
         if timeout is None:
-            limit = self.state.options.exec_timeout_s
-        else:
-            limit = max(float(timeout), 1.0)
+            return self.state.options.exec_timeout_s
+        return max(float(timeout), 1.0)
+
+    async def _exec_internal(self, *command: str | Path, timeout: float | None = None) -> ExecResult:
+        user, argv = _split_user([str(c) for c in command])
+        limit = self._exec_limit(timeout)
         try:
             res = await self._run(shlex.join(argv), timeout=limit, user=user)
         except SandboxException as err:
@@ -250,6 +326,164 @@ class GregaleSandboxSession(BaseSandboxSession):
             stderr=stderr.encode("utf-8", errors="replace"),
             exit_code=int(res.exit_code),
         )
+
+    # ---- interactive commands -----------------------------------------
+
+    def supports_pty(self) -> bool:
+        return True
+
+    async def pty_exec_start(
+        self,
+        *command: str | Path,
+        timeout: float | None = None,
+        shell: bool | list[str] = True,
+        user: str | User | None = None,
+        tty: bool = False,
+        yield_time_s: float | None = None,
+        max_output_tokens: int | None = None,
+    ) -> PtyExecUpdate:
+        """Starts a command in the background and reads its output for up to
+        yield_time_s (10 s by default). One still running keeps a process ID
+        that pty_write_stdin polls; with tty=True it runs on a terminal and
+        takes input there. The terminal runs the command in place of its
+        shell, so it ends with the command and reports its exit code."""
+        run_as, argv = _split_user([str(c) for c in self._prepare_exec_command(*command, shell=shell, user=user)])
+        command_text = shlex.join(argv)
+        envs = await self._resolved_envs()
+        cwd = WORKSPACE_ROOT if self.state.workspace_root_ready else None
+        limit = self._exec_limit(timeout)
+        entry = _PtyEntry(handle=None, tty=tty)
+
+        async def append(payload: Any) -> None:
+            chunk = payload if isinstance(payload, bytes) else str(payload).encode("utf-8", errors="replace")
+            async with entry.output_lock:
+                entry.output_chunks.append(chunk)
+            entry.output_notify.set()
+
+        registered = False
+        pruned: _PtyEntry | None = None
+        process_id = 0
+        process_count = 0
+        try:
+            if tty:
+                entry.handle = await self._sandbox.pty.create(PtySize(rows=PTY_ROWS, cols=PTY_COLS), user=run_as, cwd=cwd, envs=envs, timeout=limit)
+                await self._sandbox.pty.send_stdin(entry.handle.pid, f"exec {command_text}\n".encode(), request_timeout=PTY_INPUT_TIMEOUT_S)
+            else:
+                entry.handle = await self._sandbox.commands.run(command_text, background=True, envs=envs, user=run_as, cwd=cwd, timeout=limit)
+            entry.wait_task = asyncio.create_task(self._follow_pty(entry, append))
+            async with self._pty_lock:
+                process_id = allocate_pty_process_id(self._reserved_pty_process_ids)
+                self._reserved_pty_process_ids.add(process_id)
+                pruned = self._prune_pty_processes()
+                self._pty_processes[process_id] = entry
+                process_count = len(self._pty_processes)
+                registered = True
+        except BaseException as err:
+            if not registered and entry.handle is not None:
+                await self._terminate_pty(entry)
+            if isinstance(err, SandboxException):
+                ctx = _exec_context(err)
+                if isinstance(err, TimeoutException):
+                    raise ExecTimeoutError(command=command, timeout_s=timeout, context=ctx, cause=err) from err
+                raise ExecTransportError(command=command, context=ctx, cause=err, retryable=_retryable(err), message=str(err) or None) from err
+            raise
+        if pruned is not None:
+            await self._terminate_pty(pruned)
+        if process_count >= PTY_PROCESSES_WARNING:
+            logger.warning("Gregale sandbox %s holds %s interactive commands", self.state.sandbox_id, process_count)
+        yield_ms = 10_000 if yield_time_s is None else int(yield_time_s * 1000)
+        return await self._pty_update(process_id, entry, clamp_pty_yield_time_ms(yield_ms), max_output_tokens)
+
+    async def pty_write_stdin(
+        self,
+        *,
+        session_id: int,
+        chars: str,
+        yield_time_s: float | None = None,
+        max_output_tokens: int | None = None,
+    ) -> PtyExecUpdate:
+        """Types chars on a terminal command, then reads its output; with no chars, only reads."""
+        async with self._pty_lock:
+            entry = self._resolve_pty_session_entry(pty_processes=self._pty_processes, session_id=session_id)
+        if chars:
+            if not entry.tty:
+                raise RuntimeError("stdin is not available for this process: start it with tty=True")
+            try:
+                await self._sandbox.pty.send_stdin(entry.handle.pid, chars.encode("utf-8"), request_timeout=PTY_INPUT_TIMEOUT_S)
+            except SandboxException as err:
+                raise ExecTransportError(command=("write_stdin",), context=_exec_context(err), cause=err, retryable=_retryable(err)) from err
+            await asyncio.sleep(0.1)
+        yield_ms = 250 if yield_time_s is None else int(yield_time_s * 1000)
+        update = await self._pty_update(session_id, entry, resolve_pty_write_yield_time_ms(yield_time_ms=yield_ms, input_empty=chars == ""), max_output_tokens)
+        entry.last_used = time.monotonic()
+        return update
+
+    async def pty_terminate_all(self) -> None:
+        async with self._pty_lock:
+            entries = list(self._pty_processes.values())
+            self._pty_processes.clear()
+            self._reserved_pty_process_ids.clear()
+        for entry in entries:
+            await self._terminate_pty(entry)
+
+    async def _follow_pty(self, entry: _PtyEntry, append: Callable[[Any], Any]) -> None:
+        """Follows the command's output into entry until it ends."""
+        handlers = {"on_pty": append} if entry.tty else {"on_stdout": append, "on_stderr": append}
+        try:
+            result = await entry.handle.wait(**handlers)
+            # A follow cut short answers -1 with an error, not the command's exit.
+            entry.exit_code = None if getattr(result, "error", None) == "disconnected" else int(result.exit_code)
+        except asyncio.CancelledError:
+            raise
+        except CommandExitException as err:
+            entry.exit_code = int(err.exit_code)
+        except Exception as err:  # noqa: BLE001 - the command's end is all the waiter reports
+            logger.debug("following command in Gregale sandbox %s failed: %s", self.state.sandbox_id, err)
+        if entry.exit_code is not None:
+            # Behind output handlers still appending before the close is published.
+            async with entry.output_lock:
+                pass
+            entry.output_closed.set()
+            entry.output_notify.set()
+
+    async def _pty_update(self, process_id: int, entry: _PtyEntry, yield_time_ms: int, max_output_tokens: int | None) -> PtyExecUpdate:
+        output, original_token_count, closed = await collect_pty_output(
+            output_chunks=entry.output_chunks,
+            output_lock=entry.output_lock,
+            output_notify=entry.output_notify,
+            is_done=entry.output_closed.is_set,
+            yield_time_ms=yield_time_ms,
+            max_output_tokens=max_output_tokens,
+        )
+        exit_code = entry.exit_code if closed else None
+        live: int | None = process_id
+        if exit_code is not None:
+            async with self._pty_lock:
+                self._pty_processes.pop(process_id, None)
+                self._reserved_pty_process_ids.discard(process_id)
+            live = None
+        return PtyExecUpdate(process_id=live, output=output, exit_code=exit_code, original_token_count=original_token_count)
+
+    def _prune_pty_processes(self) -> _PtyEntry | None:
+        if len(self._pty_processes) < PTY_PROCESSES_MAX:
+            return None
+        meta = [(pid, e.last_used, e.output_closed.is_set()) for pid, e in self._pty_processes.items()]
+        pid = process_id_to_prune_from_meta(meta)
+        if pid is None:
+            return None
+        self._reserved_pty_process_ids.discard(pid)
+        return self._pty_processes.pop(pid, None)
+
+    async def _terminate_pty(self, entry: _PtyEntry) -> None:
+        if entry.exit_code is None and entry.handle is not None:
+            try:
+                await entry.handle.kill()
+            except Exception as err:  # noqa: BLE001 - the command may have ended already
+                logger.debug("killing a command in Gregale sandbox %s failed: %s", self.state.sandbox_id, err)
+        task = entry.wait_task
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     # ---- files ---------------------------------------------------------
 
@@ -390,9 +624,41 @@ class GregaleSandboxSession(BaseSandboxSession):
             query=f"gregale_preview_token={token}" if token else "",
         )
 
+    async def expose_tcp_port(self, port: int) -> tuple[str, int]:
+        """Gives a guest port a public TCP port on the edge, for Postgres,
+        Redis or SSH, and answers (host, public port). The port keeps its
+        preview URL, with the session's port_visibility."""
+        await self._sandbox.expose_port(port, visibility=self.state.options.port_visibility, tcp=True)
+        host, _, public = self._sandbox.get_tcp_address(port).rpartition(":")
+        return host, int(public)
+
+    async def release_tcp_port(self, port: int) -> None:
+        """Gives up a guest port's public TCP port; its preview URL stays. A
+        port this connection holds no TCP port for is left alone."""
+        try:
+            self._sandbox.get_tcp_address(port)
+        except SandboxException:
+            return
+        await self._sandbox.expose_port(port, visibility=self.state.options.port_visibility, tcp=False)
+
+    # ---- snapshots and checkpoints -----------------------------------------
+
+    async def persist_snapshot(self) -> str:
+        """Saves /workspace as a workspace snapshot and answers its ID; a new
+        session starts from it with GregaleSandboxClientOptions(snapshot_id=...)."""
+        return (await self._sandbox.create_snapshot()).snapshot_id
+
+    async def checkpoint(self, name: str, labels: dict[str, str] | None = None) -> Any:
+        """Captures the session's memory, root filesystem and /workspace as a
+        named checkpoint and waits until it is ready (gregale_sandbox_e2b's
+        CheckpointInfo). Sessions start from it with
+        GregaleSandboxClientOptions(checkpoint=name); it lives until deleted."""
+        return await self._sandbox.create_checkpoint(name, metadata=labels)
+
     # ---- lifecycle -----------------------------------------------------
 
     async def _shutdown_backend(self) -> None:
+        await self.pty_terminate_all()
         if self.state.options.pause_on_exit:
             try:
                 await self._sandbox.pause()

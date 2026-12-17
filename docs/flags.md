@@ -804,8 +804,9 @@ legacy (control)  5000     $0.00100            -       $5.00000   9000    0.000 
 new               5000     $0.00142            +42.0%  $7.10000   12000   0.005                    -
 ```
 
-These figures are descriptive: no p-value. They trail live traffic by about
-five minutes. Subject experiments have none, because AI use and issues name
+These figures are descriptive: no p-value. AI figures trail live traffic by
+about five minutes; issue figures by about 70 minutes, the time Gregale takes
+to settle which customer an issue event belongs to. Subject experiments have none, because AI use and issues name
 a customer, not a subject.
 
 To test whether a variant is cheaper, make AI cost the metric (in preview,

@@ -170,10 +170,11 @@ type Customer360ListEntry struct {
 }
 
 // Customer360CostMethod names how cost is estimated: each app's Gregale cost
-// for the period, shared by the customer's compute time over the app's total
+// for the period with the plan fee shared by compute (ADR-20261209093623
+// amendment 1), shared by the customer's execution time over the app's total
 // request time (capped at the whole), plus the AI gateway cost of the calls
 // that named the customer (ADR-20261212122309).
-const Customer360CostMethod = "app_cost_by_request_time_share_plus_ai_gateway_v2"
+const Customer360CostMethod = "app_cost_by_execution_share_plus_plan_fee_plus_ai_gateway_v3"
 
 // Customer360Cost is an estimate of what the customer costs the owner on
 // Gregale, never a bill.
@@ -184,7 +185,11 @@ type Customer360Cost struct {
 	// both are in Currency; AI cost in another currency is left out.
 	CostMillicents        int64 `json:"cost_millicents"`
 	ComputeCostMillicents int64 `json:"compute_cost_millicents"`
-	AICostMillicents      int64 `json:"ai_cost_millicents"`
+	// PlanFeeMillicents is the part of ComputeCostMillicents that is the
+	// account plan's fee, prorated to the elapsed month and shared by
+	// compute.
+	PlanFeeMillicents int64 `json:"plan_fee_millicents"`
+	AICostMillicents  int64 `json:"ai_cost_millicents"`
 	// MarginMillicents is revenue minus cost, present only when both are in
 	// the same currency.
 	MarginMillicents *int64 `json:"margin_millicents,omitempty"`
