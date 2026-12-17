@@ -2136,6 +2136,8 @@ CREATE TABLE public.apps (
     github_ci_gate jsonb,
     managed_kind text,
     github_native_preview_required boolean DEFAULT false NOT NULL,
+    preview_private boolean DEFAULT false NOT NULL,
+    preview_close_revision bigint DEFAULT 0 NOT NULL,
     CONSTRAINT apps_app_cpu_policy_revision_positive CHECK ((app_cpu_policy_revision > 0)),
     CONSTRAINT apps_app_protocol_chk CHECK ((app_protocol = ANY (ARRAY['http1'::text, 'http2'::text, 'grpc'::text]))),
     CONSTRAINT apps_autoscale_target_cpu_pct_range CHECK (((autoscale_target_cpu_pct IS NULL) OR ((autoscale_target_cpu_pct >= 0) AND (autoscale_target_cpu_pct <= 100)))),
@@ -7204,6 +7206,20 @@ BEGIN
     NEW.data_api_inspection_revision := OLD.data_api_inspection_revision;
   END IF;
   RETURN NEW;
+END;
+$$;
+
+
+--
+-- Name: bump_preview_close_revision(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bump_preview_close_revision() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.preview_close_revision := OLD.preview_close_revision + 1;
+    RETURN NEW;
 END;
 $$;
 
@@ -24000,6 +24016,20 @@ END $$;
 
 
 --
+-- Name: keep_private_preview_internal(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.keep_private_preview_internal() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    NEW.visibility := 'internal';
+    RETURN NEW;
+END;
+$$;
+
+
+--
 -- Name: lifecycle_approval_successor_bindings(uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -38990,7 +39020,7 @@ CREATE TABLE public.alert_presets (
     CONSTRAINT alert_presets_cooldown_chk CHECK (((default_cooldown_minutes >= 5) AND (default_cooldown_minutes <= 1440))),
     CONSTRAINT alert_presets_description_len_chk CHECK (((char_length(description) >= 1) AND (char_length(description) <= 512))),
     CONSTRAINT alert_presets_display_name_len_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 128))),
-    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'mcp_protocol_error_rate_pct'::text))),
+    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'mcp_protocol_error_rate_pct'::text) OR (metric = 'negative_margin_customers'::text))),
     CONSTRAINT alert_presets_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_presets_plan_chk CHECK ((minimum_plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
     CONSTRAINT alert_presets_window_chk CHECK ((window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text, '7d'::text, '15d'::text])))
@@ -39109,8 +39139,9 @@ END)::double precision)) OR ((metric <> ALL (ARRAY['mcp_protocol_error_rate_pct'
     CONSTRAINT alert_rules_mcp_readiness_action_chk CHECK (((metric <> 'mcp_readiness_unhealthy'::text) OR ((action = 'webhook'::text) AND (app_id IS NOT NULL)))),
     CONSTRAINT alert_rules_mcp_readiness_scope_chk CHECK (((mcp_readiness_scope = ''::text) OR ((metric = 'mcp_readiness_unhealthy'::text) AND (app_id IS NOT NULL) AND (mcp_readiness_scope ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text)))),
     CONSTRAINT alert_rules_mcp_tasks_notification_chk CHECK (((metric <> ALL (ARRAY['mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text])) OR (action = 'webhook'::text))),
-    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text))),
+    CONSTRAINT alert_rules_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p50_ms'::text, 'latency_p95_ms'::text, 'latency_p99_ms'::text, 'cold_start_pct'::text, 'request_count'::text, 'failed_invocations'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'cold_wake_rate_pct'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'event_pending_recipients'::text, 'event_oldest_pending_seconds'::text, 'event_retry_rate_per_second'::text, 'event_terminal_failure_pct'::text, 'event_routing_latency_p95_seconds'::text, 'event_paused_seconds'::text, 'event_drain_rate_per_second'::text, 'event_execution_dead_letters'::text, 'event_execution_dead_letter_rate_per_second'::text, 'event_handler_failure_pct'::text, 'event_completion_latency_p95_seconds'::text, 'event_recovery_stalled_jobs'::text, 'event_recovery_expiring_jobs'::text, 'event_recovery_capacity_wait_jobs'::text, 'event_recovery_execution_waiting_jobs'::text, 'event_recovery_execution_prolonged_wait_jobs'::text, 'event_recovery_execution_unknown_jobs'::text, 'event_recovery_execution_retention_risk_jobs'::text, 'event_recovery_notification_admission_overdue_jobs'::text, 'event_recovery_notification_admission_dead_jobs'::text, 'event_recovery_notification_admission_unknown_jobs'::text, 'event_recovery_notification_admission_no_receivers_jobs'::text, 'event_recovery_notification_execution_overdue_jobs'::text, 'event_recovery_notification_execution_dead_jobs'::text, 'event_recovery_notification_execution_unknown_jobs'::text, 'event_recovery_notification_execution_no_receivers_jobs'::text, 'event_retention_expiring_receipts'::text, 'event_storage_utilization_pct'::text, 'workflow_failures'::text, 'workflow_schedule_quota_skips'::text, 'workflow_pending_age_seconds'::text, 'workflow_waiting_age_seconds'::text, 'workflow_due_age_seconds'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text, 'mcp_tasks_oldest_age_seconds'::text, 'mcp_tasks_metrics_stale'::text, 'mcp_task_promotion_hold_age_seconds'::text, 'edge_rule_hits'::text, 'edge_rule_log_hits'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'custom_metric'::text) OR (metric = ANY (ARRAY['log_error_lines'::text, 'log_warn_lines'::text])) OR (metric = ANY (ARRAY['slo_budget_burn'::text, 'slo_budget_remaining_pct'::text])) OR (metric = ANY (ARRAY['synthetic_check_consecutive_failures'::text, 'synthetic_check_latency_p95_ms'::text])) OR (metric = ANY (ARRAY['mcp_protocol_error_rate_pct'::text, 'mcp_protocol_execution_p95_ms'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'edge_rule_activity'::text) OR (metric = 'route_insights_detected'::text) OR (metric = 'log_search_matches'::text) OR (metric = ANY (ARRAY['queue_backlog'::text, 'queue_oldest_age_seconds'::text])) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = 'oom_kills'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'cache_refresh_wakes'::text) OR (metric = 'negative_margin_customers'::text))),
     CONSTRAINT alert_rules_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
+    CONSTRAINT alert_rules_negative_margin_customers_chk CHECK (((metric <> 'negative_margin_customers'::text) OR ((event_subscription_id IS NULL) AND (edge_rule_id IS NULL) AND (action = 'webhook'::text) AND (comparison = ANY (ARRAY['gt'::text, 'gte'::text])) AND (threshold >= (0)::double precision) AND (threshold < 'Infinity'::double precision) AND (floor(threshold) = threshold) AND (window_spec = ANY (ARRAY['1h'::text, '6h'::text, '24h'::text]))))),
     CONSTRAINT alert_rules_observe_only_chk CHECK ((((NOT observe_only) AND (NOT observation_enabled)) OR (observe_only AND (NOT enabled) AND (app_id IS NOT NULL) AND (comparison = ANY (ARRAY['above_baseline'::text, 'below_baseline'::text]))))),
     CONSTRAINT alert_rules_observed_incidents_chk CHECK (((observed_incidents IS NULL) OR (jsonb_typeof(observed_incidents) = 'array'::text))),
     CONSTRAINT alert_rules_post_deploy_rollback_window_seconds_check CHECK (((post_deploy_rollback_window_seconds >= 0) AND (post_deploy_rollback_window_seconds <= 3600))),
@@ -45336,6 +45367,37 @@ CREATE TABLE public.customer_email_bindings (
     environment text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT customer_email_bindings_environment_check CHECK ((environment ~ '^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$'::text))
+);
+
+
+--
+-- Name: customer_margin_checks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_margin_checks (
+    account_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    checked_at timestamp with time zone NOT NULL,
+    negative_customers integer NOT NULL,
+    CONSTRAINT customer_margin_checks_check CHECK ((isfinite(checked_at) AND (checked_at >= period_start))),
+    CONSTRAINT customer_margin_checks_negative_customers_check CHECK ((negative_customers >= 0)),
+    CONSTRAINT customer_margin_checks_period_start_check CHECK ((isfinite(period_start) AND (period_start = (date_trunc('month'::text, (period_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))))
+);
+
+
+--
+-- Name: customer_margin_negatives; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.customer_margin_negatives (
+    account_id uuid NOT NULL,
+    platform_tenant_id uuid NOT NULL,
+    margin_millicents bigint NOT NULL,
+    cost_millicents bigint NOT NULL,
+    revenue_millicents bigint NOT NULL,
+    CONSTRAINT customer_margin_negatives_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT customer_margin_negatives_margin_millicents_check CHECK ((margin_millicents < 0)),
+    CONSTRAINT customer_margin_negatives_revenue_millicents_check CHECK ((revenue_millicents >= 0))
 );
 
 
@@ -52104,6 +52166,23 @@ CREATE SEQUENCE public.financial_usage_evidence_id_seq
 --
 
 ALTER SEQUENCE public.financial_usage_evidence_id_seq OWNED BY public.financial_usage_evidence.id;
+
+
+--
+-- Name: first_git_preview_repositories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_repositories (
+    account_id uuid NOT NULL,
+    installation_id bigint NOT NULL,
+    repository_id bigint NOT NULL,
+    repo_full_name text NOT NULL,
+    parent_app_id uuid NOT NULL,
+    base_branch text NOT NULL,
+    source_root text NOT NULL,
+    check_path text NOT NULL,
+    CONSTRAINT first_git_preview_repositories_repository_id_check CHECK ((repository_id > 0))
+);
 
 
 --
@@ -64589,14 +64668,23 @@ CREATE TABLE public.platform_tenant_usage_minutes (
     source_kind text DEFAULT 'consumer'::text NOT NULL,
     compute_ms bigint DEFAULT 0 NOT NULL,
     response_bytes bigint DEFAULT 0 NOT NULL,
+    unbilled_compute_ms bigint DEFAULT 0 NOT NULL,
     CONSTRAINT platform_tenant_usage_minutes_check CHECK (((error_count >= 0) AND (error_count <= request_count))),
     CONSTRAINT platform_tenant_usage_minutes_check1 CHECK (((billable_units >= 0) AND (billable_units <= request_count))),
     CONSTRAINT platform_tenant_usage_minutes_consumer_key_chk CHECK ((consumer_key ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'::text)),
     CONSTRAINT platform_tenant_usage_minutes_minute_chk CHECK ((window_start = (date_trunc('minute'::text, (window_start AT TIME ZONE 'UTC'::text)) AT TIME ZONE 'UTC'::text))),
     CONSTRAINT platform_tenant_usage_minutes_request_count_check CHECK ((request_count >= 0)),
     CONSTRAINT platform_tenant_usage_minutes_resources_chk CHECK (((compute_ms >= 0) AND (response_bytes >= 0))),
-    CONSTRAINT platform_tenant_usage_minutes_source_kind_chk CHECK ((source_kind = ANY (ARRAY['consumer'::text, 'surface'::text, 'jwt'::text])))
+    CONSTRAINT platform_tenant_usage_minutes_source_kind_chk CHECK ((source_kind = ANY (ARRAY['consumer'::text, 'surface'::text, 'jwt'::text]))),
+    CONSTRAINT platform_tenant_usage_minutes_unbilled_compute_chk CHECK ((unbilled_compute_ms >= 0))
 );
+
+
+--
+-- Name: COLUMN platform_tenant_usage_minutes.unbilled_compute_ms; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.platform_tenant_usage_minutes.unbilled_compute_ms IS 'Execution time of the minute''s unbilled requests, for Customer 360 cost shares only (ADR-20261209093623 amendment 1).';
 
 
 --
@@ -64982,6 +65070,8 @@ CREATE TABLE public.pr_preview_sets (
     branch_fallback text,
     response_verification jsonb,
     configuration_preflight jsonb,
+    first_preview_repository_id bigint,
+    first_preview_check_path text,
     CONSTRAINT pr_preview_sets_account_not_null CHECK ((account_id IS NOT NULL)),
     CONSTRAINT pr_preview_sets_commit_sha_check CHECK ((commit_sha ~ '^[0-9a-f]{7,64}$'::text)),
     CONSTRAINT pr_preview_sets_installation_id_check CHECK ((installation_id > 0)),
@@ -81497,6 +81587,22 @@ ALTER TABLE ONLY public.customer_email_bindings
 
 
 --
+-- Name: customer_margin_checks customer_margin_checks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_margin_checks
+    ADD CONSTRAINT customer_margin_checks_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: customer_margin_negatives customer_margin_negatives_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_margin_negatives
+    ADD CONSTRAINT customer_margin_negatives_pkey PRIMARY KEY (account_id, platform_tenant_id);
+
+
+--
 -- Name: customer_operation_approval_forms customer_operation_approval_for_app_id_scope_operation_step_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -84342,6 +84448,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.financial_usage_evidence
     ADD CONSTRAINT financial_usage_evidence_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: first_git_preview_repositories first_git_preview_repositories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
 
 
 --
@@ -99743,6 +99857,13 @@ CREATE INDEX deployments_failed_error_code_idx ON public.deployments USING btree
 
 
 --
+-- Name: deployments_first_git_activation_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_first_git_activation_pending_idx ON public.deployments USING btree ((((stage_state -> 'first_git_production_activation'::text) ->> 'next_check_at'::text)), id) WHERE (((stage_state -> 'first_git_production_activation'::text) ->> 'status'::text) = 'pending'::text);
+
+
+--
 -- Name: deployments_live_traffic_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -101224,6 +101345,13 @@ CREATE INDEX financial_usage_adjustment_original_idx ON public.financial_usage_e
 --
 
 CREATE INDEX financial_usage_instance_minute_idx ON public.financial_usage_evidence USING btree (instance_id, source_start, id);
+
+
+--
+-- Name: first_git_preview_repositories_repo_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX first_git_preview_repositories_repo_idx ON public.first_git_preview_repositories USING btree (lower(repo_full_name), installation_id);
 
 
 --
@@ -111766,6 +111894,13 @@ CREATE TRIGGER apps_fence_deployment_policy_changes BEFORE UPDATE OF manifest ON
 
 
 --
+-- Name: apps apps_keep_private_preview_internal; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER apps_keep_private_preview_internal BEFORE INSERT OR UPDATE OF visibility, preview_private ON public.apps FOR EACH ROW WHEN ((new.preview_private AND (new.visibility IS DISTINCT FROM 'internal'::text))) EXECUTE FUNCTION public.keep_private_preview_internal();
+
+
+--
 -- Name: apps apps_maintenance_mode_notify; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -111784,6 +111919,13 @@ CREATE TRIGGER apps_notify_cpu_policy_changed_trg AFTER UPDATE OF cpu_millicores
 --
 
 CREATE TRIGGER apps_notify_egress_allowlist_changed_trg AFTER UPDATE OF egress_allowlist, egress_ports ON public.apps FOR EACH ROW WHEN (((old.egress_allowlist IS DISTINCT FROM new.egress_allowlist) OR (old.egress_ports IS DISTINCT FROM new.egress_ports))) EXECUTE FUNCTION public.apps_notify_egress_allowlist_changed();
+
+
+--
+-- Name: apps apps_preview_close_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER apps_preview_close_revision BEFORE UPDATE OF preview_pr_state ON public.apps FOR EACH ROW WHEN (((new.preview_pr_state = 'closed'::text) AND (new.preview_of_slug IS NOT NULL) AND (new.preview_pr_number > 0))) EXECUTE FUNCTION public.bump_preview_close_revision();
 
 
 --
@@ -123688,6 +123830,30 @@ ALTER TABLE ONLY public.customer_email_bindings
 
 
 --
+-- Name: customer_margin_checks customer_margin_checks_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_margin_checks
+    ADD CONSTRAINT customer_margin_checks_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_margin_negatives customer_margin_negatives_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_margin_negatives
+    ADD CONSTRAINT customer_margin_negatives_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.customer_margin_checks(account_id) ON DELETE CASCADE;
+
+
+--
+-- Name: customer_margin_negatives customer_margin_negatives_account_id_platform_tenant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.customer_margin_negatives
+    ADD CONSTRAINT customer_margin_negatives_account_id_platform_tenant_id_fkey FOREIGN KEY (account_id, platform_tenant_id) REFERENCES public.platform_tenants(account_id, id) ON DELETE CASCADE;
+
+
+--
 -- Name: customer_operation_approval_forms customer_operation_approval_forms_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -127317,6 +127483,22 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.financial_usage_evidence
     ADD CONSTRAINT financial_usage_evidence_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.resource_namespaces(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_repositories first_git_preview_repositories_account_id_installation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_account_id_installation_id_fkey FOREIGN KEY (account_id, installation_id) REFERENCES public.github_installations(account_id, installation_id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_repositories first_git_preview_repositories_parent_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_repositories
+    ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --

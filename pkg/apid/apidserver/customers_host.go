@@ -9,7 +9,6 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/customers"
 	"github.com/onebox-faas/faas/pkg/billing"
-	"github.com/onebox-faas/faas/pkg/financial"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -45,30 +44,17 @@ func (h customersHost) ConsumerResponse(c state.APIConsumer) api.APIConsumerResp
 	return consumerResponse(c)
 }
 
-// AppCosts sums each app's net allocated cost across the account's meters
-// for the period, from the same report as GET /v1/account/financial/costs.
-func (h customersHost) AppCosts(ctx context.Context, acct state.Account, start, end time.Time) (map[string]int64, string, error) {
+// AppCosts prices each app for the period from the same report as
+// GET /v1/account/financial/costs, plus the account plan's fee shared by
+// compute (ADR-20261209093623 amendment 1).
+func (h customersHost) AppCosts(ctx context.Context, acct state.Account, start, end time.Time) (customers.AppCosts, error) {
 	report, err := billing.ReadFinancialCosts(ctx, h.s.store, acct.ID, start, end)
 	if err != nil {
-		return nil, "", err
+		return customers.AppCosts{}, err
 	}
-	return appNetCosts(report), report.Currency, nil
-}
-
-func appNetCosts(report api.FinancialCostsResponse) map[string]int64 {
-	out := map[string]int64{}
-	for _, meter := range report.Meters {
-		for _, contract := range meter.Accrued.Contracts {
-			addAllocations(out, contract.Allocations)
-		}
+	var fee int64
+	if limits, ok := api.LimitsFor(acct.Plan); ok {
+		fee = limits.PriceMillicents
 	}
-	return out
-}
-
-func addAllocations(out map[string]int64, allocations []financial.Allocation) {
-	for _, a := range allocations {
-		if a.Attribution.AppID != "" {
-			out[a.Attribution.AppID] += a.NetMillicents
-		}
-	}
+	return customers.AppCostsFromReport(report, fee), nil
 }

@@ -3,6 +3,8 @@
 package state_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -69,5 +71,61 @@ func TestPgCreateBuildWithIDWaitsForADeployHoldingTheAccount(t *testing.T) {
 	got, err := s.DeploymentByID(ctx, dep.ID)
 	if err != nil || got.Status != state.DeployBuilding {
 		t.Fatalf("deployment = %s (%v), want building", got.Status, err)
+	}
+}
+
+func TestPgBuildAcceptanceCommitsSourceManifestAccess(t *testing.T) {
+	s, ctx := pgStore(t)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	acct, err := s.CreateAccount(ctx, "build-manifest-access@example.com", api.PlanPro)
+	must(err)
+	app, err := s.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "build-manifest-access", RequireAuthn: true,
+		PublicAuthMode: api.AppPublicAuthModeBearer, RAMMB: 256, MaxConcurrency: 1})
+	must(err)
+	deploy := func() state.Deployment {
+		t.Helper()
+		d, err := s.CreateDeployment(ctx, state.Deployment{AppID: app.ID, Kind: state.DeploymentKindTarball, Status: state.DeployPending})
+		must(err)
+		return d
+	}
+	original := deploy()
+	usedID := uuid.NewString()
+	_, err = s.CreateBuildWithID(ctx, usedID, original.ID, original.Kind, 100, "")
+	must(err)
+
+	candidate := deploy()
+	want := state.AppManifestAccess{PublicAuthMode: api.AppPublicAuthModeOpen, DeclaredAccess: api.ServiceAccessPublic}
+	reports := 0
+	source := state.ContextWithBuildManifestAccess(ctx, func(state.App) state.AppManifestAccess { return want },
+		func(_ context.Context, changed state.App, _ state.AppManifestAccess, after state.AppManifestAccess) {
+			reports++
+			if changed.ID != app.ID || after != want {
+				t.Fatalf("reported wrong build access: %s, %+v", changed.ID, after)
+			}
+		})
+	if _, err := s.CreateBuildWithID(source, usedID, candidate.ID, candidate.Kind, 100, ""); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("queue with duplicate ID: %v, want a conflict", err)
+	}
+	current, err := s.AppByID(ctx, app.ID)
+	must(err)
+	if current.ManifestAccess() != app.ManifestAccess() || reports != 0 {
+		t.Fatal("the rejected build changed app access or published a change")
+	}
+	pending, err := s.DeploymentByID(ctx, candidate.ID)
+	must(err)
+	if pending.Status != state.DeployPending {
+		t.Fatalf("the rejected build left its deployment in %s", pending.Status)
+	}
+	_, err = s.CreateBuildWithID(source, uuid.NewString(), candidate.ID, candidate.Kind, 100, "")
+	must(err)
+	current, err = s.AppByID(ctx, app.ID)
+	must(err)
+	if current.ManifestAccess() != want || reports != 1 {
+		t.Fatal("queue acceptance did not atomically change access and report it once")
 	}
 }

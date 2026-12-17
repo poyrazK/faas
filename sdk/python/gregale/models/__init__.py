@@ -739,6 +739,8 @@ from .create_outbound_integration_request import CreateOutboundIntegrationReques
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_preview_request import CreatePreviewRequest
+from .create_route_split_request import CreateRouteSplitRequest
+from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
@@ -931,6 +933,10 @@ from .deployment_stage_history_entry_name import DeploymentStageHistoryEntryName
 from .deployment_stage_history_entry_status import DeploymentStageHistoryEntryStatus
 from .deployment_stage_state import DeploymentStageState
 from .deployment_stage_state_current import DeploymentStageStateCurrent
+from .deployment_stage_state_first_git_production_activation import DeploymentStageStateFirstGitProductionActivation
+from .deployment_stage_state_first_git_production_activation_status import (
+    DeploymentStageStateFirstGitProductionActivationStatus,
+)
 from .deployment_stage_state_preview_fix_publication import DeploymentStageStatePreviewFixPublication
 from .deployment_stage_state_preview_route_publications import DeploymentStageStatePreviewRoutePublications
 from .deployment_stage_state_preview_route_publications_additional_property import (
@@ -1314,6 +1320,20 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_preview import FirstGitPreview
+from .first_git_preview_operation import FirstGitPreviewOperation
+from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
+from .first_git_preview_quota import FirstGitPreviewQuota
+from .first_git_preview_secret_entry import FirstGitPreviewSecretEntry
+from .first_git_preview_secret_entry_scope import FirstGitPreviewSecretEntryScope
+from .first_git_preview_visibility import FirstGitPreviewVisibility
+from .first_git_production_activation import FirstGitProductionActivation
+from .first_git_production_activation_visibility import FirstGitProductionActivationVisibility
+from .first_git_production_stage import FirstGitProductionStage
+from .first_git_production_stage_scope import FirstGitProductionStageScope
+from .first_git_production_tracking import FirstGitProductionTracking
+from .first_git_production_tracking_status import FirstGitProductionTrackingStatus
+from .first_git_tracking_request import FirstGitTrackingRequest
 from .gdpr_audit_export_response import GdprAuditExportResponse
 from .gdpr_audit_export_response_action import GdprAuditExportResponseAction
 from .gdpr_audit_export_response_data import GdprAuditExportResponseData
@@ -1379,6 +1399,7 @@ from .git_hub_production_smoke_report import GitHubProductionSmokeReport
 from .git_hub_production_smoke_report_status import GitHubProductionSmokeReportStatus
 from .git_hub_push_actions_run import GitHubPushActionsRun
 from .git_hub_push_failed_job import GitHubPushFailedJob
+from .git_hub_push_production import GitHubPushProduction
 from .git_hub_push_release import GitHubPushRelease
 from .git_hub_push_release_check import GitHubPushReleaseCheck
 from .git_hub_push_run_failure import GitHubPushRunFailure
@@ -3565,7 +3586,15 @@ from .route_monitor_customer_impact_group_by import RouteMonitorCustomerImpactGr
 from .route_monitor_webhook_escalation import RouteMonitorWebhookEscalation
 from .route_monitor_webhook_payload import RouteMonitorWebhookPayload
 from .route_monitor_webhook_payload_status import RouteMonitorWebhookPayloadStatus
+from .route_resource_attribution import RouteResourceAttribution
+from .route_resource_split import RouteResourceSplit
+from .route_resource_split_kind import RouteResourceSplitKind
+from .route_resources_response import RouteResourcesResponse
 from .route_row import RouteRow
+from .route_split import RouteSplit
+from .route_split_kind import RouteSplitKind
+from .route_split_phase import RouteSplitPhase
+from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
@@ -5119,6 +5148,8 @@ __all__ = (
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePreviewRequest",
+    "CreateRouteSplitRequest",
+    "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
@@ -5308,6 +5339,8 @@ __all__ = (
     "DeploymentStageHistoryEntryStatus",
     "DeploymentStageState",
     "DeploymentStageStateCurrent",
+    "DeploymentStageStateFirstGitProductionActivation",
+    "DeploymentStageStateFirstGitProductionActivationStatus",
     "DeploymentStageStatePreviewFixPublication",
     "DeploymentStageStatePreviewRoutePublications",
     "DeploymentStageStatePreviewRoutePublicationsAdditionalProperty",
@@ -5678,6 +5711,20 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitPreview",
+    "FirstGitPreviewOperation",
+    "FirstGitPreviewPlanRequest",
+    "FirstGitPreviewQuota",
+    "FirstGitPreviewSecretEntry",
+    "FirstGitPreviewSecretEntryScope",
+    "FirstGitPreviewVisibility",
+    "FirstGitProductionActivation",
+    "FirstGitProductionActivationVisibility",
+    "FirstGitProductionStage",
+    "FirstGitProductionStageScope",
+    "FirstGitProductionTracking",
+    "FirstGitProductionTrackingStatus",
+    "FirstGitTrackingRequest",
     "GdprAuditExportResponse",
     "GdprAuditExportResponseAction",
     "GdprAuditExportResponseData",
@@ -5741,6 +5788,7 @@ __all__ = (
     "GitHubProductionSmokeReportStatus",
     "GitHubPushActionsRun",
     "GitHubPushFailedJob",
+    "GitHubPushProduction",
     "GitHubPushRelease",
     "GitHubPushReleaseCheck",
     "GitHubPushRunFailure",
@@ -7745,7 +7793,15 @@ __all__ = (
     "RouteMonitorWebhookEscalation",
     "RouteMonitorWebhookPayload",
     "RouteMonitorWebhookPayloadStatus",
+    "RouteResourceAttribution",
+    "RouteResourceSplit",
+    "RouteResourceSplitKind",
+    "RouteResourcesResponse",
     "RouteRow",
+    "RouteSplit",
+    "RouteSplitKind",
+    "RouteSplitPhase",
+    "RouteSplitsResponse",
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",

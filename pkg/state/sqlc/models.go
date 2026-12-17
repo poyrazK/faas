@@ -1722,6 +1722,8 @@ type App struct {
 	GithubCiGate                      []byte
 	ManagedKind                       pgtype.Text
 	GithubNativePreviewRequired       bool
+	PreviewPrivate                    bool
+	PreviewCloseRevision              int64
 }
 
 type AppApiRoute struct {
@@ -4383,6 +4385,21 @@ type CustomerEmailBinding struct {
 	AppID       pgtype.UUID
 	Environment string
 	CreatedAt   pgtype.Timestamptz
+}
+
+type CustomerMarginCheck struct {
+	AccountID         pgtype.UUID
+	PeriodStart       pgtype.Timestamptz
+	CheckedAt         pgtype.Timestamptz
+	NegativeCustomers int32
+}
+
+type CustomerMarginNegative struct {
+	AccountID         pgtype.UUID
+	PlatformTenantID  pgtype.UUID
+	MarginMillicents  int64
+	CostMillicents    int64
+	RevenueMillicents int64
 }
 
 type CustomerOperation struct {
@@ -7938,6 +7955,17 @@ type FinancialUsageEvidence struct {
 	CorrectsSourceID pgtype.Text
 	AdjustmentActor  pgtype.Text
 	AdjustmentReason pgtype.Text
+}
+
+type FirstGitPreviewRepository struct {
+	AccountID      pgtype.UUID
+	InstallationID int64
+	RepositoryID   int64
+	RepoFullName   string
+	ParentAppID    pgtype.UUID
+	BaseBranch     string
+	SourceRoot     string
+	CheckPath      string
 }
 
 type FlagConversionDaily struct {
@@ -14934,6 +14962,8 @@ type PlatformTenantUsageMinute struct {
 	SourceKind       string
 	ComputeMs        int64
 	ResponseBytes    int64
+	// Execution time of the minute's unbilled requests, for Customer 360 cost shares only (ADR-20261209093623 amendment 1).
+	UnbilledComputeMs int64
 }
 
 // Requests per platform tenant end user (subject digest) per app per minute (ADR-20261209093623).
@@ -15131,21 +15161,23 @@ type PrPreviewReviewLink struct {
 }
 
 type PrPreviewSet struct {
-	InstallationID         int64
-	RepoFullName           string
-	PrNumber               int32
-	CommitSha              string
-	RootAppID              pgtype.UUID
-	MemberAppIds           []string
-	ClosedAt               pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	SetupError             pgtype.Text
-	AccountID              pgtype.UUID
-	MemberPins             []byte
-	MemberPinsHead         pgtype.Text
-	BranchFallback         pgtype.Text
-	ResponseVerification   []byte
-	ConfigurationPreflight []byte
+	InstallationID           int64
+	RepoFullName             string
+	PrNumber                 int32
+	CommitSha                string
+	RootAppID                pgtype.UUID
+	MemberAppIds             []string
+	ClosedAt                 pgtype.Timestamptz
+	UpdatedAt                pgtype.Timestamptz
+	SetupError               pgtype.Text
+	AccountID                pgtype.UUID
+	MemberPins               []byte
+	MemberPinsHead           pgtype.Text
+	BranchFallback           pgtype.Text
+	ResponseVerification     []byte
+	ConfigurationPreflight   []byte
+	FirstPreviewRepositoryID pgtype.Int8
+	FirstPreviewCheckPath    pgtype.Text
 }
 
 type PreviewBrowserRetry struct {
