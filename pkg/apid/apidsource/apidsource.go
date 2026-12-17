@@ -152,6 +152,9 @@ type HostingPhaseObserver interface {
 // bridge stamps it from req.Pusher.Login; the apid paths leave
 // it empty.
 type EnqueueParams struct {
+	// AdmitDelivery charges a new delivery and stages its settings after
+	// source checks, before publication. Accepted deliveries skip this step.
+	AdmitDelivery        func(context.Context, *EnqueueParams) (context.Context, error)
 	ProjectDeployGroupID string
 	// IntentID gives durable non-webhook orchestration the same recovery
 	// guarantees as DeliveryID. The two namespaces cannot collide.
@@ -310,6 +313,10 @@ type EnqueueResult struct {
 	DeploymentID string
 	BuildID      string
 	StagedReview *api.AppReleaseReview
+
+	// SourceRejected means admission refused this submission before any
+	// deployment or source publication. Its caller can discard its spool.
+	SourceRejected bool
 
 	// DeploymentAcceptanceUncertain reports a failed read or write at the
 	// acceptance boundary of a replayable operation.
@@ -493,6 +500,21 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 		}
 		p.ReleaseCommand = resolved.Command
 		p.ReleaseCommandShell = resolved.CommandShell
+	}
+	if p.DeliveryID != "" {
+		if p.OperationID != "" {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: ambiguous work identity")
+		}
+		if prior, err := resumeDelivery(ctx, store, notif, p); err != nil || prior.DeploymentID != "" {
+			return prior, err
+		}
+	}
+	if p.ImageRef != "" && p.AdmitDelivery != nil {
+		var err error
+		ctx, err = p.AdmitDelivery(ctx, &p)
+		if err != nil {
+			return EnqueueResult{}, err
+		}
 	}
 	if p.ImageRef != "" {
 		return enqueueProjectImage(ctx, store, notif, p)
@@ -720,14 +742,13 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		}
 		if pipeline == markers.FrameworkDocker && p.UploadedImage == nil {
 			if problem := checkBuildSecrets(ctx, store, p, profile); problem != nil {
-				// A webhook redelivery after secret rotation must still
-				// recover the original work. Workflow replay ran above.
-				if p.DeliveryID != "" {
-					if prior, err := queuedSourceBuild(ctx, store, deploymentID, buildID); err != nil || prior.BuildID != "" {
-						return prior, err
-					}
-				}
-				return EnqueueResult{}, problem
+				return EnqueueResult{SourceRejected: true}, problem
+			}
+		}
+		if p.AdmitDelivery != nil {
+			ctx, err = p.AdmitDelivery(ctx, &p)
+			if err != nil {
+				return EnqueueResult{}, err
 			}
 		}
 		buildRegistryScope = sourceBuildRegistryScope(p)
@@ -1103,6 +1124,52 @@ func OperationIDs(operationID, appID string) (deploymentID, buildID string) {
 		}
 	}
 	return deployment.String(), build.String()
+}
+
+// The source is published before the deployment is committed. Redelivery
+// can therefore complete a missing queue handoff using the accepted archive,
+// even if settings have since changed. The worker still resolves secrets.
+func resumeDelivery(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	reader, ok := store.(interface {
+		DeploymentByID(context.Context, string) (state.Deployment, error)
+		BuildByID(context.Context, string) (state.Build, error)
+	})
+	if !ok {
+		return EnqueueResult{}, errors.New("apidsource.Enqueue: delivery recovery unavailable")
+	}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	d, err := reader.DeploymentByID(ctx, id)
+	if errors.Is(err, state.ErrNotFound) {
+		return EnqueueResult{}, nil
+	}
+	if err != nil {
+		return EnqueueResult{DeploymentAcceptanceUncertain: true}, err
+	}
+	kind := p.Kind
+	if p.ImageRef != "" {
+		kind = state.DeploymentKindImage
+	}
+	if d.ID != id || d.AppID != p.AppID || d.Kind != kind || d.CommitSHA != p.CommitSHA ||
+		workflowScope(d.Scope) != workflowScope(p.Scope) || d.DeletedAt != nil {
+		return EnqueueResult{}, state.ErrConflict
+	}
+	accepted := EnqueueResult{DeploymentID: d.ID}
+	if kind == state.DeploymentKindImage {
+		return accepted, nil
+	}
+	if prior, err := queuedSourceBuild(ctx, store, d.ID, buildID); err != nil || prior.BuildID != "" {
+		if err != nil {
+			return accepted, err
+		}
+		return prior, nil
+	}
+	if d.Status != state.DeployPending || d.BuildID != "" {
+		return accepted, state.ErrConflict
+	}
+	p.SourceBytes = d.SourceBytes
+	out, err := finishSourceEnqueue(ctx, store, notif, p, d, state.Deployment{}, buildID, true)
+	out.DeploymentID = d.ID
+	return out, err
 }
 
 // queuedSourceBuild returns a nonempty result only for work already

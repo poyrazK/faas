@@ -195,16 +195,28 @@ def measurements(deployment_id, deployment):
             if duration(ready.get(field)) and ready[field] <= row["cold_boot_ms"]:
                 row[field] = ready[field]
 
-    row.update(capture_phases(instance.get("phases"), deployment_id))
-
     # vmmd only logs failed or slow parks. Missing capture times must not
     # select the slowest deployments into the overall latency distribution.
     capture = instance.get("capture")
     captured = timestamp(capture)
-    if (captured and (primed or at) <= captured <= end and capture.get("last_phase") == "publish"
-            and "err" in capture and capture["err"] is None and duration(capture.get("total_ms"))):
-        row["snapshot_capture_ms"] = capture["total_ms"]
-        row["after_capture_to_live_ms"] = (end - captured) // ms
+    lower = primed or at
+    if "capture" in instance:
+        # A failed or conflicting park cannot establish which capture went
+        # live, even if the VMM logged successful creation before it failed.
+        if (not captured or not lower <= captured <= end or capture.get("last_phase") != "publish"
+                or "err" not in capture or capture["err"] is not None):
+            return row
+        if duration(capture.get("total_ms")):
+            row["snapshot_capture_ms"] = capture["total_ms"]
+            row["after_capture_to_live_ms"] = (end - captured) // ms
+
+    phases = instance.get("phases")
+    # JSON has a comparable clock. Only the host's timezone-less text
+    # records must rely on the matching instance and init key alone.
+    if phases:
+        phase_time = timestamp(phases)
+        if "time" not in phases or (phase_time and lower <= phase_time <= (captured or end)):
+            row.update(capture_phases(phases, deployment_id))
     return row
 
 

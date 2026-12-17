@@ -97,6 +97,31 @@ class DeploymentPrimeTimingsTest(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("by_create_mode", report(trace()))
 
+    def test_only_credit_init_phases_within_a_successful_park(self):
+        event = {"msg": "vmm: snapshot capture timing", "instance": "private-vm",
+                 "key": "snap/private/captures/id/v2/mem", "total_ms": 30, "create_ms": 25,
+                 "create_mode": "sparse_init", "time": "2026-12-10T12:00:04.500Z"}
+        for with_park in (True, False):
+            rows = trace()
+            if not with_park:
+                del rows[5]  # fast successful parks have no outer timing
+            result = report(rows + [event])
+            self.assertEqual(result["by_create_mode"]["sparse_init"]["snapshot_create_ms"]["n"], 1)
+            for stamp in ("2026-12-10T12:00:02Z", "2026-12-11T12:00:00Z", "bad", None):
+                self.assert_uncredited(rows + [{**event, "time": stamp}])
+        self.assert_uncredited(trace() + [{**event, "time": "2026-12-10T12:00:05.900Z"}])
+        for extra in ({"err": "publish failed"}, {"last_phase": "freeze"}):
+            rows = trace()
+            rows[5].update(extra)
+            self.assert_uncredited(rows + [event])
+        self.assert_uncredited(trace() + [{**trace()[5], "err": "conflicting park"}, event])
+
+    def assert_uncredited(self, rows):
+        summary = report(rows)
+        self.assertNotIn("by_create_mode", summary)
+        self.assertNotIn("snapshot_create_ms", summary["intervals_ms"])
+        self.assertEqual(summary["intervals_ms"]["pending_to_live_ms"]["n"], 1)
+
     def test_only_use_unambiguous_matching_init_capture_phases(self):
         event = {"msg": "vmm: snapshot capture timing", "instance": "private-vm",
                  "key": "snap/private/captures/id/v2/mem", "total_ms": 30, "publish_mem_drive_ms": 25}

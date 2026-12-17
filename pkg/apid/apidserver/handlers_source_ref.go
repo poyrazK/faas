@@ -548,7 +548,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		// A queued source build may have committed even when its reply was
 		// lost. Retain reviewed source on ambiguous enqueue failure.
-		if req.ExpectedSource != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
+		if req.ExpectedSource != nil && !res.SourceRejected && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
 		if reviewedFirstGit != nil && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {

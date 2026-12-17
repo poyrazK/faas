@@ -444,22 +444,6 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			return nil, err
 		}
 	}
-	// PR preview builds stop at their share of the window, so a busy pull
-	// request cannot spend the deploys production needs (ADR-20261028100000).
-	// The window belongs to the app's resource owner, as on the API path.
-	limit, limitName := resource.Plan.DeploysPerHour(), "account deploy rate limit"
-	if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview {
-		limit, limitName = resource.Plan.PreviewDeploysPerHour(), "PR preview share of the account deploy rate limit"
-	}
-	rate, err := g.store.ConsumeAccountDeployRate(ctx, resource.ResourceOwnerID(), limit, timeNow().UTC())
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
-	}
-	if !rate.Allowed {
-		return nil, status.Errorf(codes.ResourceExhausted,
-			"EnqueueBuild: %s %d reached; resets at %s",
-			limitName, rate.Limit, rate.WindowResetsAt.UTC().Format(time.RFC3339))
-	}
 	// ADR-20261028090000: a PR preview builds with its production app's
 	// pr-preview values and secrets. The production store always implements
 	// previewconfig.Store; the narrow unit-test stubs do not.
@@ -670,10 +654,6 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 			return nil, grpcerr.ToStatus(problem)
 		}
 	}
-	ctx, _, cronProblem := g.prepareDeliveryCrons(ctx, req, resource, app, manifest, kind, params)
-	if cronProblem != nil {
-		return nil, grpcerr.ToStatus(cronProblem)
-	}
 	spooled, narrowedBytes, err := g.spoolBuildSource(req.SourcePath, app)
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "EnqueueBuild: %v", err)
@@ -688,49 +668,78 @@ func (g *githubdBridge) EnqueueBuild(ctx context.Context, req *githubdpb.Enqueue
 		params.SourceRoot, params.SourceBytes = "", narrowedBytes
 	}
 	undoSettings := func(context.Context) {}
-	// A branch build serves the branch's copied settings: the pull request's
-	// gregale.yaml would otherwise change the production app's.
-	if g.applySettings != nil && manifest != nil && !req.EnvironmentBranch {
-		settings := pushSettingsManifest(manifest, params)
-		if hold != nil {
-			// A held push's function settings are refused if they would
-			// change anything, rather than dropped.
-			settings = manifest
+	// Admission belongs to a new deployment, after the effective build
+	// secrets have been checked. A redelivery resumes the accepted handoff
+	// without spending another slot or applying the settings twice.
+	admitted := false
+	params.AdmitDelivery = func(ctx context.Context, submission *apidsource.EnqueueParams) (context.Context, error) {
+		// PR preview builds stop at their share of the window, so a busy pull
+		// request cannot spend the deploys production needs (ADR-20261028100000).
+		// The window belongs to the app's resource owner, as on the API path.
+		limit, limitName := resource.Plan.DeploysPerHour(), "account deploy rate limit"
+		if eventKindToDeploymentKind(req.EventKind) == state.DeploymentKindPreview {
+			limit, limitName = resource.Plan.PreviewDeploysPerHour(), "PR preview share of the account deploy rate limit"
 		}
-		updated, undo, problem := g.applySettings(ctx, resource, app, settings, sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher, HeldIn: hold.environmentSlug()})
-		if problem != nil {
-			if spooled != req.SourcePath {
-				_ = os.Remove(spooled)
+		rate, err := g.store.ConsumeAccountDeployRate(ctx, resource.ResourceOwnerID(), limit, timeNow().UTC())
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "EnqueueBuild: deploy admission: %v", err)
+		}
+		if !rate.Allowed {
+			return nil, status.Errorf(codes.ResourceExhausted,
+				"EnqueueBuild: %s %d reached; resets at %s",
+				limitName, rate.Limit, rate.WindowResetsAt.UTC().Format(time.RFC3339))
+		}
+		ctx, _, cronProblem := g.prepareDeliveryCrons(ctx, req, resource, app, manifest, kind, *submission)
+		if cronProblem != nil {
+			return nil, grpcerr.ToStatus(cronProblem)
+		}
+		// A branch build serves the branch's copied settings: the pull request's
+		// gregale.yaml would otherwise change the production app's.
+		if g.applySettings != nil && manifest != nil && !req.EnvironmentBranch {
+			settings := pushSettingsManifest(manifest, *submission)
+			if hold != nil {
+				// A held push's function settings are refused if they would
+				// change anything, rather than dropped.
+				settings = manifest
 			}
-			return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: gregale.yaml settings: %s", problem.Detail)
-		}
-		undoSettings = undo
-		app = updated
-		params.ServiceRollout = app.Manifest.ExecutionMode == api.ExecutionModeService
-	}
-	if kind == state.DeploymentKindGitHub {
-		imported, importErr := g.importPushSiblingAddresses(ctx, resource, app, req.DeploymentScope, req.GetComposeServiceAddresses())
-		if importErr != nil {
-			undoSettings(context.WithoutCancel(ctx))
-			if spooled != req.SourcePath {
-				_ = os.Remove(spooled)
+			updated, undo, problem := g.applySettings(ctx, resource, app, settings, sourcePush{Scope: req.DeploymentScope, Pusher: req.Pusher, HeldIn: hold.environmentSlug()})
+			if problem != nil {
+				return nil, status.Errorf(codes.InvalidArgument, "EnqueueBuild: gregale.yaml settings: %s", problem.Detail)
 			}
-			code := codes.Unavailable
-			var limit *siblingAddressLimitError
-			if errors.As(importErr, &limit) {
-				code = codes.FailedPrecondition
+			undoSettings = undo
+			app = updated
+			submission.ServiceRollout = app.Manifest.ExecutionMode == api.ExecutionModeService
+		}
+		if kind == state.DeploymentKindGitHub {
+			imported, importErr := g.importPushSiblingAddresses(ctx, resource, app, req.DeploymentScope, req.GetComposeServiceAddresses())
+			if importErr != nil {
+				code := codes.Unavailable
+				var limit *siblingAddressLimitError
+				if errors.As(importErr, &limit) {
+					code = codes.FailedPrecondition
+				}
+				return nil, status.Errorf(code, "EnqueueBuild: service addresses: %v", importErr)
 			}
-			return nil, status.Errorf(code, "EnqueueBuild: service addresses: %v", importErr)
+			if len(imported) > 0 {
+				g.log.Info("githubd bridge: imported sibling service addresses", notifyAppField, app.ID, "keys", imported)
+			}
 		}
-		if len(imported) > 0 {
-			g.log.Info("githubd bridge: imported sibling service addresses", notifyAppField, app.ID, "keys", imported)
-		}
+		admitted = true
+		return ctx, nil
 	}
 	res, err := apidsource.Enqueue(ctx, g.store, g.notif, params)
+	// A new spool is disposable on replay. Once a deployment may reference
+	// this attempt's copy, keep it for the worker even on a lost response.
+	accepted := params.DeliveryID != "" && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain)
+	if spooled != req.SourcePath && (!admitted || err != nil && !accepted) {
+		_ = os.Remove(spooled)
+	}
 	if err != nil {
-		undoSettings(context.WithoutCancel(ctx))
-		if spooled != req.SourcePath {
-			_ = os.Remove(spooled)
+		if !accepted {
+			undoSettings(context.WithoutCancel(ctx))
+		}
+		if _, ok := status.FromError(err); ok {
+			return nil, err
 		}
 		return nil, g.asGRPC("enqueue", err)
 	}
@@ -1030,6 +1039,14 @@ func (g *githubdBridge) asGRPC(op string, err error) error {
 	// IS the Problem.
 	var prob *api.Problem
 	if errors.As(err, &prob) {
+		switch prob.Code {
+		case "build_secret_unavailable":
+			// githubd reports a build refusal on the commit or PR instead
+			// of retrying the webhook. Keep private key names off GitHub.
+			return status.Error(codes.InvalidArgument, "EnqueueBuild: build: A required build secret is missing or restricted. Check build secrets in the target scope and redeploy.")
+		case "build_secret_check_unavailable":
+			return status.Error(codes.Unavailable, "EnqueueBuild: could not check build secret metadata")
+		}
 		return grpcerr.ToStatus(prob)
 	}
 	// Fallback: pass-through with the op string so the operator

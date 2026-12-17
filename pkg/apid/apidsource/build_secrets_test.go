@@ -11,6 +11,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
 func TestEnqueueBuildSecretPreflight(t *testing.T) {
@@ -45,7 +46,7 @@ func TestEnqueueBuildSecretPreflight(t *testing.T) {
 			t.Fatalf("unsafe or incomplete preflight error: %v", err)
 		}
 		if _, err := store.LatestDeployment(ctx, app.ID); !errors.Is(err, state.ErrNotFound) ||
-			result.BuildID != "" || result.DeploymentID != "" || notif.callCount() != 0 {
+			!result.SourceRejected || result.BuildID != "" || result.DeploymentID != "" || notif.callCount() != 0 {
 			t.Fatalf("check published work: %+v, %v", result, err)
 		}
 		_, buildID := GitHubDeliveryIDs(p.DeliveryID, app.ID)
@@ -64,6 +65,73 @@ func TestEnqueueBuildSecretPreflight(t *testing.T) {
 	replay, err := Enqueue(ctx, store, notif, p)
 	if err != nil || replay != first {
 		t.Fatalf("accepted delivery was revalidated: %+v %v", replay, err)
+	}
+}
+
+type interruptedDeliveryStore struct {
+	MemStore       *state.MemStore
+	createBuildErr error
+}
+
+func (s *interruptedDeliveryStore) CreateBuildWithID(ctx context.Context, id, deploymentID string, kind state.DeploymentKind, size int64, path string) (state.Build, error) {
+	if s.createBuildErr != nil {
+		return state.Build{}, s.createBuildErr
+	}
+	return s.MemStore.CreateBuildWithID(ctx, id, deploymentID, kind, size, path)
+}
+
+func TestDeliveryResumesAcceptedSourceAfterSecretRotation(t *testing.T) {
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	ctx := t.Context()
+	mem := state.NewMemStore()
+	app := mustSeedApp(t, mem)
+	interrupted := errors.New("interrupted queue handoff")
+	handoff := &interruptedDeliveryStore{MemStore: mem, createBuildErr: interrupted}
+	store := statetest.NewMem(handoff)
+	path, size := stageSource(t, t.TempDir())
+	notify := &recordingNotifier{}
+	admissions := 0
+	p := EnqueueParams{
+		AppID: app.ID, Scope: "staging", Kind: state.DeploymentKindGitHub, DeliveryID: "delivery",
+		CommitSHA: strings.Repeat("a", 40), SourcePath: path, SourceBytes: size,
+		DockerfilePath: "Dockerfile", LogSpool: t.TempDir(), Log: quietLogger(),
+		DockerfileBuild: &api.DockerfileBuildOptions{Secrets: []api.DockerfileBuildSecret{{ID: "npm", Secret: "TOKEN"}}},
+		AdmitDelivery: func(ctx context.Context, _ *EnqueueParams) (context.Context, error) {
+			admissions++
+			return ctx, nil
+		},
+	}
+	if err := mem.UpsertAppSecretInScope(ctx, app.AccountID, app.ID, p.Scope, "TOKEN", []byte("sealed")); err != nil {
+		t.Fatal(err)
+	}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	first, err := Enqueue(ctx, store, notify, p)
+	if !errors.Is(err, interrupted) || first.DeploymentID != id || first.SourceRejected {
+		t.Fatalf("partial enqueue = %+v, %v", first, err)
+	}
+	if err := mem.DeleteAppSecretInScope(ctx, app.AccountID, app.ID, p.Scope, "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	handoff.createBuildErr = nil
+	p.SourcePath, p.SourceBytes = path+".missing", size+1
+	changed := p
+	changed.Scope = "other"
+	if _, err := Enqueue(ctx, store, notify, changed); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("different scope resumed the build: %v", err)
+	}
+	for range 2 {
+		res, err := Enqueue(ctx, store, notify, p)
+		if err != nil || res.BuildID != buildID || res.DeploymentID != id {
+			t.Fatalf("redelivery = %+v, %v", res, err)
+		}
+	}
+	d, err := mem.DeploymentByID(ctx, id)
+	if err != nil || d.Status != state.DeployBuilding || d.SourcePath != path || d.BuildID != buildID {
+		t.Fatalf("accepted deployment = %+v, %v", d, err)
+	}
+	b, err := mem.BuildByID(ctx, buildID)
+	if err != nil || b.SourceBytes != size || admissions != 1 || notify.callCount() != 1 {
+		t.Fatalf("build = %+v, %v, admissions = %d, notifications = %d", b, err, admissions, notify.callCount())
 	}
 }
 

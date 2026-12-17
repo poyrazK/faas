@@ -1468,7 +1468,9 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			useProjectLocalImage(&enqParams, localImage)
 		}
 		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
-		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
+		// A definite preflight refusal has no deployment referencing the
+		// archive. Keep it on uncertain acceptance or a failed handoff.
+		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" || enqRes.SourceRejected {
 			_ = os.Remove(staged)
 		}
 		if enqErr != nil {
