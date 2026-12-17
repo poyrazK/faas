@@ -224,6 +224,40 @@ Use the handoff for Paddle and Lago credit notes, which those providers can't
 take as negative documents. To invoice every customer for a month in one step,
 see billing runs in the [runbook](ops/product-control.md#bill-every-customer-in-a-billing-run).
 
+## Webhooks for your own systems
+
+Your product's app webhooks can send Product Control events to your own
+systems, so they can provision a new customer, chase a failed payment or
+reconcile each run's charge. Name the events you want; a webhook with no
+`--event` doesn't receive them:
+
+```sh
+gregale webhook create --app my-product \
+  --target-url https://hooks.example.com/gregale \
+  --event product.customer.created --event product.run.finished \
+  --event product.cap_reached
+```
+
+| Event | Sent when |
+|---|---|
+| `product.customer.created` | a customer is assigned to the product |
+| `product.customer.plan_changed` | a customer's plan or catalog revision changes |
+| `product.customer.trial_converted`, `product.customer.trial_fell_back` | a trial ends on the paid plan, or falls back |
+| `product.customer.payment_method_saved`, `product.customer.payment_method_removed` | a customer saves or removes a card |
+| `product.customer.suspended`, `product.customer.unsuspended` | you suspend a customer or lift it |
+| `product.customer.overdue_blocked`, `product.customer.overdue_unblocked` | an unpaid statement blocks new work, or the block lifts |
+| `product.run.finished` | a run succeeds, fails or is cancelled; carries its feature, plan, outcome, `charge_millicents` (before waivers and credits), units for a usage feature, and the API key that started it |
+| `product.key.created`, `product.key.rotated`, `product.key.revoked` | a customer API key is created, replaced or revoked; carries its prefix and permissions, never the secret |
+| `product.statement.issued`, `product.credit.issued` | a month's statement or a credit note is recorded |
+| `product.cap_reached` | the first start in a month refused by a plan cap or a key cap |
+
+Each delivery's `data` holds IDs and small facts: the `tenant_id`, plan,
+feature, amounts with their currency, outcomes and times. It never holds your
+customers' names, emails or addresses, a key's name or a credit's reason;
+read those from the owner API. Signing, retries and deduplication work as for
+every [webhook](webhooks.md). The same events reach your account's event bus
+as source `gregale.product`, so a workflow can react to them too.
+
 ## Retries are safe
 
 Every write above can be retried with the same arguments after a timeout:
