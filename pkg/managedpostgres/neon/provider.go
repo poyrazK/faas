@@ -320,9 +320,13 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 		mapStarted := time.Now()
 		mapped, err := p.historicalPointLSN(mapContext, resourceRef{projectID: source.projectID, branchID: parentID}, request.PointInTime)
 		managedpostgres.TimeStage(ctx, "neon_map_point", mapStarted)
+		// Read before cancel(), which sets Err on every context: checked
+		// after it, any failure read as a timeout and hid its own cause
+		// (prod 2026-12-16, an archived source branch).
+		timedOut := errors.Is(mapContext.Err(), context.DeadlineExceeded)
 		cancel()
 		if err != nil {
-			if mapContext.Err() != nil && ctx.Err() == nil {
+			if timedOut && ctx.Err() == nil {
 				err = managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: mapping before the fork timed out")
 			}
 			return managedpostgres.ObservedDatabase{}, err

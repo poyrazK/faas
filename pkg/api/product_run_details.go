@@ -18,6 +18,9 @@ type ProductRunDetails struct {
 	Allowance      *ProductRunAllowance `json:"allowance,omitempty"`
 	Outcome        ProductRunOutcome    `json:"outcome"`
 	Charge         *ProductRunCharge    `json:"charge,omitempty"`
+	// CustomerKeyID names the API key that started the run, empty when a
+	// session did (ADR-20261216185411).
+	CustomerKeyID string `json:"customer_key_id,omitempty"`
 }
 
 // Allowance describes admission, never the workspace's current balance. Older

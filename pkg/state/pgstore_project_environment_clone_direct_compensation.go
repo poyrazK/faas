@@ -71,6 +71,15 @@ const (
 	// The copied crons would take an app or the account past the plan's cron
 	// limits (ADR-20261104120000 amendment 2026-11-12).
 	CloneFailureCronLimit = "cron_limit_exceeded"
+	// The account or provider refused a target database restore outright
+	// (ADR-20261024224230 amendment 2026-12-16): a database quota, closed
+	// provisioning, or a backend that cannot restore this source. This
+	// release only recognises them as direct failures, so an apid of the
+	// next release can record them while this one still compensates its
+	// clones; it keeps recording target_database_failed itself.
+	CloneFailureDatabaseQuota        = "managed_postgres_quota_exceeded"
+	CloneFailureDatabaseProvisioning = "managed_postgres_provisioning_closed"
+	CloneFailureDatabaseUnsupported  = "managed_postgres_restore_unsupported"
 )
 
 // ProjectEnvironmentCloneFailedDirectly reports whether the coordinator ended
@@ -78,7 +87,7 @@ const (
 func ProjectEnvironmentCloneFailedDirectly(op ProjectEnvironmentCloneOperation) bool {
 	switch op.ErrorCode {
 	case CloneFailureTargetDeployment, CloneFailureTargetDatabase, CloneFailureSourceChanged, CloneFailureDeadline, CloneFailureObjectCapacity, CloneFailureObjectCopySize,
-		CloneFailureCronLimit:
+		CloneFailureCronLimit, CloneFailureDatabaseQuota, CloneFailureDatabaseProvisioning, CloneFailureDatabaseUnsupported:
 		return ProjectEnvironmentCloneIsDirectlyCompensable(op)
 	}
 	return false

@@ -1596,6 +1596,8 @@ HTTP 400 Bad Request · Image digest required
 
 The response's `title` and `detail` describe the failure.
 
+See [Read a deployment's vulnerability and secret scans](deploy-scans.md).
+
 ### `inbound_webhook_backlog_full`
 
 HTTP 429 Too Many Requests · Inbound webhook backlog full
@@ -2968,7 +2970,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 429 Too Many Requests · Per-app async backlog full
 
-See [Event-driven workloads](event-driven.md#async-backlog).
+See [Event-driven workloads](event-driven.md#async-backlog), [Run a request in the background (async invocations)](async-invocations.md).
 
 ### `plan_autoscale_not_allowed`
 
@@ -3016,7 +3018,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 403 Forbidden · Per-app delayed-task cap exceeded
 
-See [Event-driven workloads](event-driven.md#delayed-tasks).
+See [Event-driven workloads](event-driven.md#delayed-tasks), [Run a request later (delayed tasks)](delayed-tasks.md).
 
 ### `plan_edge_rule_kind_not_allowed`
 
@@ -4561,6 +4563,18 @@ HTTP 404 Not Found · No retained runtime logs
 ### `safe_release_unavailable`
 
 HTTP 503 Service Unavailable · Safe release unavailable
+
+### `sandbox_docker_unavailable`
+
+HTTP 409 Conflict · Docker unavailable
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_previews_off`
+
+HTTP 503 Service Unavailable · Sandbox previews are off
+
+See [Run Docker in a sandbox](sandbox-docker.md).
 
 ### `saved_insight_limit`
 

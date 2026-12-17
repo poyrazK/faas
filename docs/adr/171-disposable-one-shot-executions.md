@@ -186,7 +186,10 @@ profile production runs:
    with every scenario passing and clean leakchecks, and its
    `artifacts.sha256` must contain the hash of every one of those release
    files as installed on the target nodes. That cohort runs vmmd with native
-   recovery off, the producer production uses.
+   recovery off, the producer production uses. It also cold boots one Run in
+   each offered runtime (node22, node24, python312, python313) on that
+   runtime's own release base, because templates cover node24 only and the
+   other runtimes always cold boot.
 2. **Production.** `faas_code_runs_enabled` with the template account and
    shapes, then `TestDisposableCodeRuns` on production.
 

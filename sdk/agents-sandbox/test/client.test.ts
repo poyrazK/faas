@@ -36,6 +36,17 @@ class FakeGregale {
   commands: Command[] = [];
   created?: Record<string, unknown>;
   requestRules: Record<string, unknown> = {};
+  runStates: string[] = [];
+  runRequest?: Record<string, unknown>;
+  runQueries: string[] = [];
+  runView(state: string) {
+    return {
+      id: 'run-1', sandbox_id: ID, state, goal: 'export leads', model: 'claude-sonnet-5-5', steps: 2, max_steps: 40,
+      usage: { calls: 2, input_tokens: 300, output_tokens: 40, cache_read_tokens: 100 }, created_at: '2026-12-16T00:00:00Z',
+      ...(state === 'waiting_for_person' ? { help: { reason: 'sign_in', asked_at: '2026-12-16T00:01:00Z', watch: 'gregale sandbox session watch x' } } : {}),
+      ...(state === 'succeeded' ? { data: { rows: 42 }, finished_at: '2026-12-16T00:05:00Z' } : {}),
+    };
+  }
   batch?: Record<string, unknown>;
   refuseBatch = false;
   ports: Record<string, unknown>[] = [];
@@ -115,10 +126,22 @@ class FakeGregale {
       if (this.created?.kind) this.kind = String(this.created.kind);
       return json(201, this.view());
     }
+    if (control && method === 'POST' && path === `${base}/runs`) {
+      this.runRequest = JSON.parse(text);
+      return json(202, this.runView('queued'));
+    }
+    if (control && method === 'GET' && path === `${base}/runs/run-1`) {
+      this.runQueries.push(url.search);
+      return json(200, this.runView(this.runStates.shift() ?? 'succeeded'));
+    }
+    if (control && method === 'POST' && path === `${base}/runs/run-1/cancel`) {
+      return json(200, this.runView('cancelled'));
+    }
     if (control && method === 'GET' && path === `${base}/usage`) {
       return json(200, {
         sandbox_id: ID, measured_seconds: 9000, running_seconds: 5400, paused_seconds: 3600, frozen_seconds: 2400, gb_hours: 3,
         peak_memory_mb: 2100, final: true, updated_at: '2026-12-14T16:00:00Z',
+        charge: { amount_millicents: 2500, rate_millicents_per_gb_hour: 5000, basis: 'overage', billed: false },
         estimate: { amount_millicents: 15000, rate_millicents_per_gb_hour: 5000, basis: 'overage_rate', billed: false },
       });
     }
@@ -1027,6 +1050,7 @@ test('usage and stats read the session without resuming it', async () => {
   assert.equal(usage.runningSeconds, 5400);
   assert.equal(usage.gbHours, 3);
   assert.deepEqual(usage.estimate, { amountMillicents: 15000, rateMillicentsPerGbHour: 5000, basis: 'overage_rate', billed: false });
+  assert.deepEqual(usage.charge, { amountMillicents: 2500, rateMillicentsPerGbHour: 5000, basis: 'overage', billed: false });
   const stats = await session.stats();
   assert.deepEqual(stats?.current, { at: '2026-12-14T16:00:05Z', cpuPercent: 50, memoryBytes: 200, rxBytes: 7, txBytes: 9 });
   assert.deepEqual(stats?.disk, { usedBytes: 1000, totalBytes: 4000, at: '2026-12-14T16:00:05Z' });
@@ -1109,3 +1133,24 @@ test('a resume from an older volume version needs acceptOlderVolumeVersions', as
   assert.deepEqual(fake.resumeBodies, [{}, { accept_older_volume_versions: true }]);
   assert.equal(await resumed.running(), true);
 });
+
+// adr: 20261215080439 §1, §5, §8
+test('desktopRuns.run starts a run and long-polls it to its answer', async () => {
+  const { fake, client } = setup();
+  const session = await client.create({ options: { preset: 'desktop' } });
+  fake.runStates = ['thinking', 'waiting_for_person', 'acting', 'succeeded'];
+  const waits: string[] = [];
+  const run = await session.desktopRuns.run({
+    goal: 'export leads', integrationId: 'int-1', model: 'claude-sonnet-5-5', schema: { type: 'object' },
+    onWaiting: (r) => waits.push(r.help?.reason ?? ''),
+  });
+  assert.deepEqual(fake.runRequest, { goal: 'export leads', integration_id: 'int-1', model: 'claude-sonnet-5-5', schema: { type: 'object' } });
+  assert.equal(run.state, 'succeeded');
+  assert.deepEqual(run.data, { rows: 42 });
+  assert.equal(run.usage.cacheReadTokens, 100);
+  assert.deepEqual(waits, ['sign_in'], 'onWaiting fires once per wait');
+  assert.equal(fake.runQueries[0], '?wait=25&state=queued');
+  const cancelled = await session.desktopRuns.cancel('run-1');
+  assert.equal(cancelled.state, 'cancelled');
+});
+
