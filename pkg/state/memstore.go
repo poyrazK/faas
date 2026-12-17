@@ -996,6 +996,7 @@ type MemStore struct {
 	readinessAttention            map[string]readinessAttentionRecord
 	readinessAttentionActions     map[string]readinessAttentionActionRecord
 	alertRules                    map[string]AlertRule
+	customerMarginChecks          map[string]customerMarginRecord // apid's margin checks by account (ADR-20261209093623 am. 1)
 	alertDeliveries               map[string]AlertDelivery
 	// appWebhooks + appWebhookDeliveries back the issue #476
 	// outbound webhook subscription + ledger surface. Keyed by
