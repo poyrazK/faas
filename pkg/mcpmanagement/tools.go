@@ -13,26 +13,26 @@ import (
 type noArgs struct{}
 
 type appArgs struct {
-	App         string `json:"app" jsonschema:"App slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
+	App         string `json:"app" jsonschema:"Slug"`
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
 }
 
 type appsArgs struct {
-	Limit    int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100; default 20"`
-	Offset   int    `json:"offset,omitempty" jsonschema:"Non-negative offset from a previous next_offset; default 0"`
-	Selector string `json:"selector,omitempty" jsonschema:"Kubernetes label selector, e.g. team=billing,tier in (web,api); only apps whose labels match (preview)"`
+	Limit    int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
+	Offset   int    `json:"offset,omitempty" jsonschema:"next_offset or 0"`
+	Selector string `json:"selector,omitempty"`
 }
 
 type deploymentsArgs struct {
-	Limit  int    `json:"limit,omitempty" jsonschema:"Page size from 1 to 100; default 20"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"1–100 (default 20)"`
 	Before string `json:"before,omitempty" jsonschema:"Opaque next_before cursor from the previous page"`
 }
 
 type deploymentArgs struct {
-	DeploymentID     string `json:"deployment_id,omitempty" jsonschema:"Exact deployment ID; omit to inspect an app's latest deployment"`
-	App              string `json:"app,omitempty" jsonschema:"Consented app whose latest deployment to inspect; omit when supplying deployment_id"`
-	IncludeBuildLogs bool   `json:"include_build_logs,omitempty" jsonschema:"Include the newest retained build/deploy logs for this exact deployment"`
+	DeploymentID     string `json:"deployment_id,omitempty"`
+	App              string `json:"app,omitempty"`
+	IncludeBuildLogs bool   `json:"include_build_logs,omitempty"`
 }
 
 type appView struct {
@@ -62,7 +62,11 @@ func projectApp(a api.AppResponse) appView {
 	}
 }
 
-func (m *management) connection(ctx context.Context, _ noArgs) (any, error) {
+type contextArgs struct {
+	Compact bool `json:"compact,omitempty"`
+}
+
+func (m *management) connection(ctx context.Context, args contextArgs) (any, error) {
 	account, err := m.client.Whoami(ctx)
 	if err != nil {
 		return nil, err
@@ -75,16 +79,108 @@ func (m *management) connection(ctx context.Context, _ noArgs) (any, error) {
 	if selected, ok := ctx.Value(agentKeyToolsetsContextKey{}).([]string); m.opts.agentKeyToolsetSelection && ok {
 		toolsets = selected
 	}
-	return map[string]any{
+	out := map[string]any{
 		"profile": m.opts.Profile, "api_base": m.publicAPIBase(), "read_only": !m.opts.AllowWrites,
 		"toolsets":                toolsets,
 		"connection_capabilities": m.opts.Capabilities,
 		"account":                 map[string]string{"id": account.ID, "plan": account.Plan, "status": account.Status},
-		"capabilities":            summarizeCapabilities(capabilities),
-		"allowed_apps":            m.opts.AllowedApps,
-		"environment_access":      m.opts.Environments,
-		"request_access":          m.requestAccessMetadata(),
-	}, nil
+	}
+	if args.Compact {
+		out["capabilities"] = map[string]any{"plan": capabilities.Plan, "registry_version": capabilities.RegistryVersion, "conditional_parking": capabilities.ConditionalParking}
+		out["access"] = m.compactAccess()
+		out["workflow_tools"], out["workflow_next"] = m.workflowTools(ctx)
+		out["server_version"] = m.opts.Version
+	} else {
+		out["capabilities"] = summarizeCapabilities(capabilities)
+		out["allowed_apps"] = m.opts.AllowedApps
+		out["environment_access"] = m.opts.Environments
+		out["request_access"] = m.requestAccessMetadata()
+	}
+	return out, nil
+}
+
+// Omit app and environment identities from the compact view. An empty allowlist
+// grants no apps, while nil leaves authorization to the native account.
+func (m *management) compactAccess() map[string]any {
+	out := map[string]any{
+		"default_write":  m.opts.AllowWrites && m.defaultAccess(true) == nil,
+		"app_restricted": m.opts.AllowedApps != nil,
+		"diagnostics":    "native_connection",
+	}
+	if m.opts.AllowedApps != nil {
+		out["app_count"] = len(m.opts.AllowedApps)
+	}
+	if env := m.opts.Environments; env != nil {
+		out["named_environment_count"] = len(env.Named)
+		out["diagnostic_app_count"] = len(env.RequestReadApps)
+		out["diagnostics"] = "not_consented"
+		if len(env.RequestReadApps) > 0 {
+			out["diagnostics"] = "selected_apps"
+		}
+	}
+	return out
+}
+
+type workflowStep struct {
+	Action   string `json:"action"`
+	Toolset  string `json:"toolset,omitempty"`
+	Query    string `json:"query,omitempty"`
+	Fallback string `json:"fallback,omitempty"`
+}
+
+// Describe how to start a workflow, never how to bypass a missing grant.
+// Selection is per request on agent-key servers and discovery is per session.
+func (m *management) workflowTools(ctx context.Context) (map[string]string, map[string]workflowStep) {
+	visible := map[string]string{}
+	next := map[string]workflowStep{}
+	// Snapshot one listing, even if another request discovers a tool or
+	// refreshes capabilities while the context is being assembled.
+	session := toolCatalogSession(ctx)
+	c := &m.catalog
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	found := c.found[session]
+	for task, tool := range map[string]string{
+		"apps": "gregale_list_apps", "deployment": "gregale_get_deployment",
+		"logs": "gregale_get_logs", "request_evidence": "gregale_get_request_evidence",
+		"health": "gregale_get_health", "upload": "gregale_plan_upload_deploy",
+		"local_deploy": "gregale_plan_local_deploy", "resume_first_deploy": continueFirstDeployTool,
+		"wait": "gregale_wait_deployment", "verify": "gregale_verify_plan",
+		"inspect_plan": "gregale_get_plan", "verify_response": "gregale_verify_application_response",
+		"rollback_review": "gregale_plan_rollback", "find": findToolsName,
+		"image_review": "gregale_plan_deploy", "source_review": "gregale_plan_source_deploy",
+		"capture_incident": "gregale_get_scoped_incident_bundle",
+		"scan_incidents":   scanIncidentSignalsTool,
+		"preflight":        "gregale_preflight",
+		"verify_recovery":  "gregale_verify_incident_recovery",
+	} {
+		switch {
+		case !m.toolListedForContext(ctx, tool):
+			// Only suggest the two optional catalogs used by these workflows.
+			// For an agent key the server-wide maximum is known as well.
+			set := toolsetOf[tool]
+			if (set == ToolsetRelease || set == ToolsetDiagnose) && (!m.opts.agentKey || m.toolListed(tool)) {
+				next[task] = workflowStep{Action: "select_toolset", Toolset: set}
+			}
+		case c.references[tool] == nil || c.hidden[tool]:
+			// Unsupported on this connection. Do not reveal hidden definitions.
+			continue
+		case (tool == scanIncidentSignalsTool || tool == "gregale_get_request_evidence") &&
+			m.opts.Environments != nil && len(m.opts.Environments.RequestReadApps) == 0:
+			next[task] = workflowStep{Action: "review_diagnostic_consent"}
+		case c.visibleLocked(tool, found):
+			visible[task] = tool
+		default:
+			if _, deferred := c.findable[tool]; deferred {
+				next[task] = workflowStep{Action: "find_tool", Query: tool}
+			}
+		}
+	}
+	if step, ok := next["scan_incidents"]; ok && visible["health"] != "" {
+		step.Fallback = visible["health"]
+		next["scan_incidents"] = step
+	}
+	return visible, next
 }
 
 // capabilitySummary is the platform capability registry by key. The full
@@ -266,23 +362,7 @@ func (m *management) listDeployments(ctx context.Context, args deploymentsArgs) 
 	if err != nil {
 		return nil, err
 	}
-	if len(args.Before) > maxDiagnosticBytes {
-		return nil, invalid("invalid_argument", "before cursor is too long")
-	}
-	page, err := m.client.ListDeployments(ctx, args.Before, limit)
-	if err != nil {
-		return nil, err
-	}
-	if len(page.Items) > limit {
-		return nil, invalid("invalid_response", "API returned more deployments than requested")
-	}
-	items := make([]deploymentView, 0, len(page.Items))
-	for _, d := range page.Items {
-		if m.deploymentAccess(ctx, d) == nil {
-			items = append(items, projectDeployment(d))
-		}
-	}
-	return map[string]any{"items": items, "next_before": page.NextBefore}, nil
+	return m.deploymentPage(ctx, "", args.Before, limit)
 }
 
 func (m *management) getDeployment(ctx context.Context, args deploymentArgs) (any, error) {
@@ -334,10 +414,10 @@ func (m *management) getLatestDeployment(ctx context.Context, slug string, inclu
 }
 
 type metricsArgs struct {
-	App         string `json:"app" jsonschema:"App slug"`
-	Project     string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment string `json:"environment,omitempty" jsonschema:"Omit for default"`
-	Range       string `json:"range,omitempty" jsonschema:"Metrics window accepted by the Gregale API; default 5m"`
+	App         string `json:"app" jsonschema:"Slug"`
+	Project     string `json:"project,omitempty"`
+	Environment string `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Range       string `json:"range,omitempty" jsonschema:"Default 5m"`
 }
 
 func (m *management) getMetrics(ctx context.Context, args metricsArgs) (any, error) {

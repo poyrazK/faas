@@ -274,6 +274,7 @@ var toolsetOf = map[string]string{
 	subscribeRolloutOutcomesTool:               ToolsetDiagnose,
 	verifyComparisonPreviewTool:                ToolsetDiagnose,
 	"gregale_get_scoped_incident_bundle":       ToolsetDiagnose,
+	scanIncidentSignalsTool:                    ToolsetDiagnose,
 	releaseDiffTool:                            ToolsetDiagnose,
 	"gregale_verify_incident_recovery":         ToolsetDiagnose,
 	"gregale_get_running_causes":               ToolsetDiagnose,

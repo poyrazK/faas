@@ -1,0 +1,312 @@
+package mcpmanagement
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// Transient, per management grant. Never persist request evidence or actions.
+// Published frames are immutable. Native reads run outside the history lock.
+const (
+	incidentHistoryTTL   = 15 * time.Minute
+	incidentScopeLimit   = 64
+	incidentRecheckLimit = 2
+)
+
+type incidentScope struct {
+	AppID, ProjectID, EnvironmentID, Scope string
+}
+
+type incidentMeasurement struct {
+	WindowEnd    time.Time `json:"window_end"`
+	RequestCount int64     `json:"request_count"`
+	ServerErrors int64     `json:"server_errors,omitempty"`
+	P95MS        int       `json:"p95_ms,omitempty"`
+}
+
+type incidentTrack struct {
+	kind        string
+	route       api.DebugRouteSelector
+	last        incidentMeasurement
+	reference   incidentMeasurement
+	baselineP95 int
+	anchor      float64
+	checked     time.Time
+}
+
+type incidentFrame struct {
+	scope             incidentScope
+	end               time.Time
+	releases          []string
+	previous, current map[string]incidentTrack
+	followUp          []incidentSignal
+}
+
+type incidentHistory struct {
+	mu     sync.Mutex
+	frames map[incidentScope]*incidentFrame
+}
+
+func (h *incidentHistory) load(key incidentScope) *incidentFrame {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.frames[key]
+}
+
+func (h *incidentHistory) commit(frame *incidentFrame) {
+	if frame == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.frames == nil {
+		h.frames = make(map[incidentScope]*incidentFrame)
+	}
+	if prior := h.frames[frame.scope]; prior != nil && prior.end.After(frame.end) {
+		return
+	}
+	if len(h.frames) >= incidentScopeLimit && h.frames[frame.scope] == nil {
+		var oldest *incidentFrame
+		for _, f := range h.frames {
+			if oldest == nil || f.end.Before(oldest.end) {
+				oldest = f
+			}
+		}
+		delete(h.frames, oldest.scope)
+	}
+	h.frames[frame.scope] = frame
+}
+
+func (f *incidentFrame) id(s incidentSignal) string {
+	// Only fixed strings and validated selectors enter this correlation key.
+	b, _ := json.Marshal([]any{f.scope, f.releases, s.Kind, s.Route, s.DeploymentID})
+	sum := sha256.Sum256(b)
+	return fmt.Sprintf("sig_%x", sum[:16])
+}
+
+// Compare rates rather than raw volumes. Keep an anchor across small movements
+// so gradual deterioration is visible without alerting on every counter change.
+func (f *incidentFrame) observe(s *incidentSignal, comparable bool) {
+	s.IncidentID = f.id(*s)
+	s.Severity, s.Trend, s.NextAction = "unknown", "new", "capture"
+	prev, known := f.previous[s.IncidentID]
+	if f.end.Sub(prev.last.WindowEnd) > incidentHistoryTTL {
+		known = false
+	}
+	t := incidentTrack{kind: s.Kind, baselineP95: s.BeforeP95MS,
+		last: incidentMeasurement{WindowEnd: f.end, RequestCount: s.RequestCount, ServerErrors: s.ServerErrors, P95MS: s.P95MS}}
+	if s.Route != nil {
+		t.route = *s.Route
+	}
+	minimum := int64(api.AppHealthMinRequests)
+	if s.Kind == "route_latency" {
+		minimum = api.RouteHealthMinLatencyRequests
+	}
+	quantified := s.RequestCount >= minimum
+	if !comparable || len(f.releases) != 1 || (s.Route != nil || s.Kind == api.AppHealthTriageRequestErrors) && !quantified {
+		s.Trend = "inconclusive"
+		if known {
+			f.current[s.IncidentID] = prev
+		}
+		return
+	}
+	if known {
+		s.Trend = "stable"
+	}
+	if quantified {
+		value := 100 * float64(s.ServerErrors) / float64(s.RequestCount)
+		step := float64(api.AppHealthWarningErrorRatePct)
+		critical := value >= api.AppHealthUnhealthyErrorRatePct
+		if s.Kind == "route_latency" {
+			if known {
+				t.baselineP95 = prev.baselineP95
+			}
+			value = float64(s.P95MS)
+			step = max(api.RouteHealthLatencyDeltaMS, prev.anchor*0.2)
+			critical = s.P95MS >= 2*t.baselineP95 && s.P95MS-t.baselineP95 >= api.RouteHealthLatencyDeltaMS
+		}
+		s.Severity = "warning"
+		if critical {
+			s.Severity = "critical"
+		}
+		t.anchor = value
+		t.reference = t.last
+		if known && prev.last.RequestCount >= minimum {
+			switch {
+			case math.Abs(value-prev.anchor) < step:
+				t.anchor = prev.anchor
+				t.reference = prev.reference
+			case value > prev.anchor:
+				s.Trend = "worsening"
+			default:
+				s.Trend = "improving"
+			}
+			s.Previous = &prev.reference
+		}
+		if critical || s.Trend == "worsening" {
+			s.NextAction = "capture_now"
+		}
+	}
+	s.anchor = t.anchor
+	f.current[s.IncidentID] = t
+}
+
+func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSignals, args appArgs) (*incidentFrame, error) {
+	key := incidentScope{out.AppID, out.ProjectID, out.EnvironmentID, out.Scope}
+	f := &incidentFrame{scope: key, end: out.WindowEnd, releases: slices.Clone(out.ServingDeploymentIDs), current: make(map[string]incidentTrack)}
+	last := m.incidentHistory.load(key)
+	stale := last != nil && last.end.After(f.end)
+	same := false
+	if last != nil && !stale && slices.Equal(last.releases, f.releases) {
+		f.previous = last.current
+		same = last.end.Equal(f.end)
+		if same {
+			// A poll, per-recipient authorization recheck and resource reread
+			// can all see this minute. Use the same preceding window for each.
+			f.previous = last.previous
+		}
+	}
+	for i := range out.Findings {
+		f.observe(&out.Findings[i], !stale)
+		if out.Findings[i].Trend == "inconclusive" {
+			out.Partial = true
+		}
+	}
+	if stale {
+		return nil, nil
+	}
+	if len(f.releases) != 1 {
+		return f, nil
+	}
+	type missing struct {
+		id    string
+		track incidentTrack
+	}
+	var absent []missing
+	for id, t := range f.previous {
+		if _, ok := f.current[id]; ok || t.route.Method == "" || f.end.Sub(t.last.WindowEnd) > incidentHistoryTTL {
+			continue
+		}
+		absent = append(absent, missing{id, t})
+	}
+	// Rotate a bounded set of exact reads, oldest attempt first. Never fan out
+	// across every route on a single scan.
+	slices.SortFunc(absent, func(a, b missing) int {
+		if n := a.track.checked.Compare(b.track.checked); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	rechecks := 0
+	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
+	defer cancel()
+	for _, a := range absent {
+		if len(f.current) >= 2*(api.DebugRouteDiscoveryLimit+2) {
+			break
+		}
+		t := a.track
+		if out.Partial {
+			// Do not surface historical routes or issue extra reads on a
+			// coverage gap, backend backoff or diagnostic denial.
+			f.current[a.id] = t
+			continue
+		}
+		if same {
+			if i := slices.IndexFunc(last.followUp, func(s incidentSignal) bool { return s.IncidentID == a.id }); i >= 0 {
+				f.followUp = append(f.followUp, last.followUp[i])
+				if kept, ok := last.current[a.id]; ok {
+					f.current[a.id] = kept
+				}
+				continue
+			}
+		}
+		s := incidentSignal{IncidentID: a.id, Kind: t.kind, Route: &t.route, Trend: "inconclusive", Severity: "unknown", NextAction: "rescan", Previous: &t.last, Reason: "awaiting_full_window"}
+		if f.end.Sub(t.last.WindowEnd) >= api.AppHealthMetricsWindow {
+			s.Reason = "recheck_deferred"
+			if rechecks < incidentRecheckLimit && readCtx.Err() == nil {
+				rechecks++
+				t.checked = f.end
+				if err := m.recheckIncident(readCtx, args, out, &s, t); err != nil {
+					if recoveryReadBlocked(err) {
+						return nil, err
+					}
+					rechecks = incidentRecheckLimit // Honor transient read backoff.
+				}
+			}
+		}
+		if s.Reason == "http_5xx_threshold_met" || s.Reason == "p95_above_recovery_target" {
+			// A top-route scan may have selected another route. A direct
+			// measurement can still establish deterioration of the original.
+			f.observe(&s, true)
+			s.NextAction = "verify_recovery"
+		} else if s.Trend != "resolved" {
+			f.current[a.id] = t
+		}
+		f.followUp = append(f.followUp, s)
+	}
+	out.FollowUp = f.followUp
+	for _, s := range out.FollowUp {
+		if s.Trend == "inconclusive" {
+			out.Partial = true
+		} else if s.Trend != "resolved" {
+			out.Status = "detected"
+		}
+	}
+	return f, nil
+}
+
+// Disappearing from a ranked list is not recovery. Check the same release,
+// route and environment in a non-overlapping window using aggregate reads.
+func (m *management) recheckIncident(ctx context.Context, args appArgs, out *incidentSignals, s *incidentSignal, t incidentTrack) error {
+	opts := api.DebugRouteRecoveryOptions{}
+	if t.kind == "route_latency" {
+		opts.Signal = "latency"
+	}
+	s.Reason = "evidence_unavailable"
+	e, err := m.client.GetAppDebugRouteRecoveryWithOptions(ctx, args.App, args.Environment, t.route, out.WindowEnd, opts)
+	if err != nil {
+		return err
+	}
+	if !routeEvidenceMatches(e, out.AppID, out.Scope, out.ProjectID, out.EnvironmentID, t.route, out.WindowEnd, out.ServingDeploymentIDs) {
+		return nil
+	}
+	o := observeRecoveryRoute(e)
+	if o == nil {
+		return nil
+	}
+	s.RequestCount = o.RequestCount
+	if t.kind == "route_latency" {
+		if !validRecoveryLatencyMeasurement(e) || t.baselineP95 <= 0 {
+			return nil
+		}
+		s.P95MS, s.BeforeP95MS = e.Latency.P95MS, t.baselineP95
+		if o.RequestCount < api.RouteHealthMinLatencyRequests {
+			s.Reason = "insufficient_traffic"
+			return nil
+		}
+		if s.P95MS > routeLatencyTarget(t.baselineP95) {
+			s.Reason = "p95_above_recovery_target"
+			return nil
+		}
+		s.Reason = "p95_within_recovery_target"
+	} else {
+		s.ServerErrors = o.ServerErrors
+		check := RecoveryVerification{Current: o}
+		check.assessCounts()
+		s.Reason = check.Reason
+		if check.Verdict != "recovered" {
+			return nil
+		}
+	}
+	s.Trend, s.Severity, s.NextAction = "resolved", "clear", "verify_recovery"
+	return nil
+}

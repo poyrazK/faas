@@ -1,0 +1,297 @@
+package mcpmanagement
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func lifecycleScan(at time.Time, failures int64, p95 int) *incidentSignals {
+	out := &incidentSignals{App: "alpha", AppID: "app-one", Scope: "default", ProjectID: "project-one", WindowEnd: at, ServingDeploymentIDs: []string{"current-release"}, Status: "detected"}
+	if failures > 0 {
+		out.Findings = append(out.Findings, incidentSignal{Kind: "route_5xx", Route: &api.DebugRouteSelector{Method: "POST", Path: "/checkout"}, RequestCount: 100, ServerErrors: failures})
+	}
+	if p95 > 0 {
+		out.Findings = append(out.Findings, incidentSignal{Kind: "route_latency", Route: &api.DebugRouteSelector{Method: "GET", Path: "/catalog"}, RequestCount: 180, BeforeP95MS: 200, P95MS: p95})
+	}
+	return out
+}
+
+func recordSignals(t *testing.T, m *management, s *incidentSignals) [32]byte {
+	t.Helper()
+	frame, err := m.trackIncidentSignals(t.Context(), s, appArgs{App: s.App})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.incidentHistory.commit(frame)
+	digest, err := s.digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return digest
+}
+
+func TestIncidentLifecycleTrends(t *testing.T) {
+	m := new(management)
+	at := time.Now().UTC().Truncate(time.Minute)
+	var last [32]byte
+	var id string
+	for i, tc := range []struct {
+		requests, failures int64
+		p95                int
+		errors, latency    string
+		notify             bool
+	}{
+		{100, 18, 300, "new", "new", true},
+		{100, 19, 310, "stable", "stable", false},
+		{200, 40, 320, "stable", "stable", false},
+		{100, 23, 360, "worsening", "stable", true},
+		{100, 24, 370, "stable", "stable", false},
+		{100, 54, 480, "worsening", "worsening", true},
+		{100, 53, 460, "stable", "stable", false},
+		{100, 14, 300, "improving", "improving", true},
+		{100, 13, 305, "stable", "stable", false},
+	} {
+		for repeat := range 2 {
+			s := lifecycleScan(at.Add(time.Duration(i)*time.Minute), tc.failures, tc.p95)
+			s.Findings[0].RequestCount = tc.requests
+			digest := recordSignals(t, m, s)
+			a, b := s.Findings[0], s.Findings[1]
+			if i == 0 {
+				id = a.IncidentID
+			}
+			if a.Trend != tc.errors || b.Trend != tc.latency || a.IncidentID == "" || a.IncidentID != id || b.IncidentID == id || (digest != last) != (tc.notify && repeat == 0) {
+				t.Fatalf("window %d repeat %d changed %v: %+v", i, repeat, digest != last, s.Findings)
+			}
+			if i == 3 && (a.Previous == nil || a.Previous.ServerErrors != 18 || !a.Previous.WindowEnd.Equal(at)) {
+				t.Fatalf("lost gradual change reference: %+v", a)
+			}
+			if i == 5 && (a.Severity != "critical" || b.Severity != "critical" || a.NextAction != "capture_now") {
+				t.Fatalf("missed escalation: %+v", s.Findings)
+			}
+			last = digest
+		}
+	}
+}
+
+func TestIncidentLifecycleBoundaries(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	m := new(management)
+	initial := lifecycleScan(at, 18, 0)
+	recordSignals(t, m, initial)
+	for _, tc := range []struct {
+		name   string
+		change func(*incidentSignals)
+		want   string
+	}{
+		{"other app", func(s *incidentSignals) { s.AppID = "other" }, "new"},
+		{"other project", func(s *incidentSignals) { s.ProjectID = "other" }, "new"},
+		{"other environment", func(s *incidentSignals) { s.EnvironmentID = "replacement" }, "new"},
+		{"older read", func(s *incidentSignals) { s.WindowEnd = at.Add(-time.Minute) }, "inconclusive"},
+		{"less traffic", func(s *incidentSignals) { s.Findings[0].RequestCount = 10; s.Findings[0].ServerErrors = 10 }, "inconclusive"},
+		{"different release", func(s *incidentSignals) { s.ServingDeploymentIDs = []string{"next"} }, "new"},
+		{"split traffic", func(s *incidentSignals) { s.ServingDeploymentIDs = []string{"next", "other"} }, "inconclusive"},
+		{"expired", func(s *incidentSignals) { s.WindowEnd = at.Add(incidentHistoryTTL + time.Minute) }, "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			recordSignals(t, m, lifecycleScan(at, 18, 0))
+			s := lifecycleScan(at.Add(time.Minute), 50, 0)
+			tc.change(s)
+			recordSignals(t, m, s)
+			if got := s.Findings[0]; got.Trend != tc.want || got.Previous != nil || len(s.FollowUp) != 0 {
+				t.Fatalf("crossed scope: %+v", s)
+			}
+		})
+	}
+	for i := range incidentScopeLimit + 3 {
+		s := lifecycleScan(at, 20, 0)
+		s.AppID = fmt.Sprintf("app-%d", i)
+		recordSignals(t, m, s)
+	}
+	if len(m.incidentHistory.frames) != incidentScopeLimit {
+		t.Fatal("unbounded history")
+	}
+}
+
+func TestIncidentLifecycleFollowUp(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	for _, tc := range []struct {
+		mode, trend, reason string
+		latency             bool
+	}{
+		{"clear", "resolved", "http_5xx_below_threshold", false},
+		{"sparse", "inconclusive", "insufficient_traffic", false},
+		{"unchanged", "stable", "http_5xx_threshold_met", false},
+		{"wrong release", "inconclusive", "evidence_unavailable", false},
+		{"wrong route", "inconclusive", "evidence_unavailable", false},
+		{"wrong window", "inconclusive", "evidence_unavailable", false},
+		{"clear", "resolved", "p95_within_recovery_target", true},
+		{"unchanged", "stable", "p95_above_recovery_target", true},
+		{"sparse", "inconclusive", "insufficient_traffic", true},
+		{"hidden regression", "worsening", "p95_above_recovery_target", true},
+	} {
+		t.Run(tc.mode+"/"+tc.reason, func(t *testing.T) {
+			var reads atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reads.Add(1)
+				q := r.URL.Query()
+				if r.Method != "GET" || r.URL.Path != "/v1/apps/alpha/debug/requests/route-recovery" || q.Get("compare_rollout") != "" || q.Get("compare_success") != "" || (q.Get("signal") == "latency") != tc.latency {
+					t.Errorf("unexpected enrichment %s", r.URL)
+				}
+				end, _ := time.Parse(time.RFC3339, q.Get("until"))
+				e := api.DebugRouteRecoveryEvidence{AppID: "app-one", Scope: "default", Route: api.DebugRouteSelector{Method: q.Get("method"), Path: q.Get("path")}, ServingDeploymentIDs: []string{"current-release"}, Coverage: "observed_only", RequestCount: 150, WindowEnd: end, WindowStart: end.Add(-api.AppHealthMetricsWindow)}
+				p95 := 100
+				switch tc.mode {
+				case "sparse":
+					e.RequestCount = 10
+				case "unchanged":
+					e.ServerErrors = 27
+					p95 = 300
+				case "hidden regression":
+					p95 = 580
+				case "wrong release":
+					e.ServingDeploymentIDs = []string{"other"}
+				case "wrong route":
+					e.Route.Path = "/other"
+				case "wrong window":
+					e.WindowEnd = at
+				}
+				if tc.latency {
+					e.Latency = &api.DebugRouteLatencyWindow{WindowStart: e.WindowStart, WindowEnd: end, DeploymentID: "current-release", RequestCount: e.RequestCount, P95MS: p95}
+				}
+				_ = json.NewEncoder(w).Encode(e)
+			}))
+			defer server.Close()
+			m := &management{client: api.NewClient(server.URL, testToken)}
+			s := lifecycleScan(at, 18, 0)
+			if tc.latency {
+				s = lifecycleScan(at, 0, 300)
+			}
+			recordSignals(t, m, s)
+			early := lifecycleScan(at.Add(time.Minute), 0, 0)
+			recordSignals(t, m, early)
+			if len(early.FollowUp) != 1 || early.FollowUp[0].Reason != "awaiting_full_window" || !early.Partial || reads.Load() != 0 {
+				t.Fatalf("early clearance: %+v", early)
+			}
+			gap := lifecycleScan(at.Add(api.AppHealthMetricsWindow), 0, 0)
+			gap.Partial = true
+			recordSignals(t, m, gap)
+			if len(gap.FollowUp) != 0 || reads.Load() != 0 {
+				t.Fatal("read past incomplete coverage")
+			}
+			for range 2 {
+				check := lifecycleScan(at.Add(6*time.Minute), 0, 0)
+				recordSignals(t, m, check)
+				if len(check.FollowUp) != 1 || reads.Load() != 1 {
+					t.Fatalf("missing or repeated check: %+v reads=%d", check, reads.Load())
+				}
+				got := check.FollowUp[0]
+				if got.Trend != tc.trend || got.Reason != tc.reason || got.IncidentID != s.Findings[0].IncidentID || got.Capture != nil {
+					t.Fatalf("wrong follow up: %+v", got)
+				}
+			}
+			if tc.trend == "resolved" {
+				next := lifecycleScan(at.Add(7*time.Minute), 0, 0)
+				recordSignals(t, m, next)
+				if len(next.FollowUp) != 0 || reads.Load() != 1 {
+					t.Fatal("repeated resolution")
+				}
+			}
+		})
+	}
+}
+
+func TestIncidentLifecycleConcurrentScans(t *testing.T) {
+	m := new(management)
+	at := time.Now().Truncate(time.Minute)
+	var wg sync.WaitGroup
+	for i := range 32 {
+		wg.Go(func() {
+			s := lifecycleScan(at.Add(time.Duration(i)*time.Minute), int64(i+10), 0)
+			f, err := m.trackIncidentSignals(context.Background(), s, appArgs{App: "alpha"})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			m.incidentHistory.commit(f)
+		})
+	}
+	wg.Wait()
+	current := lifecycleScan(at.Add(32*time.Minute), 88, 0)
+	recordSignals(t, m, current)
+	if current.Findings[0].Trend != "worsening" {
+		t.Fatalf("stale result replaced newest: %+v", current)
+	}
+}
+
+// A real MCP client sees one URI-only update, then a tool and resource read
+// agree on the evidence. Backdate the initial frame to avoid a minute sleep.
+func TestAgentWorkflowIncidentLifecycle(t *testing.T) {
+	const uri = "gregale://default/apps/alpha/incident-signals"
+	f, b := newIncidentSignalsFixture(t, false)
+	f.mode.Store("both")
+	h := connectSubscriptionHarness(t, b, Options{APIBase: b.URL}, "2026-07-28", true)
+	h.subscribe(t, uri)
+	history := &h.manager.incidentHistory
+	history.mu.Lock()
+	for key, frame := range history.frames {
+		old := *frame
+		old.end = frame.end.Add(-time.Minute)
+		old.current = make(map[string]incidentTrack)
+		for id, row := range frame.current {
+			row.last.WindowEnd = old.end
+			row.reference.WindowEnd = old.end
+			old.current[id] = row
+		}
+		history.frames[key] = &old
+	}
+	history.mu.Unlock()
+	f.mode.Store("surge")
+	h.manager.subscriptions.mu.Lock()
+	for group := range h.manager.subscriptions.groups {
+		group.subscriptions[uri].signalWindow = time.Time{}
+	}
+	h.manager.subscriptions.mu.Unlock()
+	select {
+	case update := <-h.updates:
+		raw, _ := json.Marshal(update)
+		if update.URI != uri || strings.Contains(string(raw), "/checkout") || strings.Contains(string(raw), "critical") {
+			t.Fatalf("leaked incident: %s", raw)
+		}
+	case <-h.ctx.Done():
+		t.Fatal("missing escalation")
+	}
+	res, err := h.client.ReadResource(h.ctx, &mcp.ReadResourceParams{URI: uri})
+	if err != nil || len(res.Contents) != 1 {
+		t.Fatalf("missing resource: %v", err)
+	}
+	var out incidentSignals
+	if json.Unmarshal([]byte(res.Contents[0].Text), &out) != nil || len(out.Findings) != 2 {
+		t.Fatal("invalid resource")
+	}
+	a := out.Findings[0]
+	if a.Trend != "worsening" || a.Severity != "critical" || a.Previous == nil || a.Previous.ServerErrors != 18 || a.ServerErrors != 54 || a.Capture == nil {
+		t.Fatalf("bad comparison: %+v", a)
+	}
+	result := callTool(t, h.ctx, h.client, scanIncidentSignalsTool, appArgs{App: "alpha"}, false)
+	signals := decodeField[[]incidentSignal](t, result, "findings")
+	if len(signals) != 2 || signals[0].IncidentID != a.IncidentID || signals[0].Trend != "worsening" || signals[1].Trend != "stable" || f.captures.Load() != 0 {
+		t.Fatalf("signal changed on reread: %+v", signals)
+	}
+	select {
+	case <-h.updates:
+		t.Fatal("duplicate escalation")
+	case <-time.After(70 * time.Millisecond):
+	}
+}

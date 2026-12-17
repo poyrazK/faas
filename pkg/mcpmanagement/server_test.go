@@ -46,6 +46,11 @@ func connectSelectedTestClient(t *testing.T, c *api.Client, opts Options, versio
 	if err != nil {
 		t.Fatal(err)
 	}
+	return connectTestMCPServer(t, s, version)
+}
+
+func connectTestMCPServer(t *testing.T, s *mcp.Server, version string) (*mcp.ClientSession, context.Context) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	ct, st := mcp.NewInMemoryTransports()

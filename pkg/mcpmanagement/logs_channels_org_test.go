@@ -72,19 +72,21 @@ func (f *logsFixture) serve(w http.ResponseWriter, r *http.Request) {
 
 func TestLogSearchBoundsFilters(t *testing.T) {
 	m, f := newLogsFixture(t, "")
-	if _, err := m.searchLogs(t.Context(), logSearchArgs{App: "alpha", Level: "error", Status: "5xx", Query: "timeout"}); err != nil {
+	if _, err := m.searchLogs(t.Context(), logSearchArgs{logFilterArgs: logFilterArgs{App: "alpha", Level: "error", Status: "5xx", Query: "timeout"}}); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.logQueries) != 1 || !strings.Contains(f.logQueries[0], "since=1h") || !strings.Contains(f.logQueries[0], "q=timeout") {
 		t.Fatalf("queries = %v", f.logQueries)
 	}
-	for _, a := range []logSearchArgs{{App: "alpha", Query: "a\nb"}, {App: "alpha", Query: strings.Repeat("x", 257)}, {App: "alpha", Limit: 101}} {
+	for _, a := range []logSearchArgs{
+		{logFilterArgs: logFilterArgs{App: "alpha", Query: "a\nb"}},
+		{logFilterArgs: logFilterArgs{App: "alpha", Query: strings.Repeat("x", 257)}},
+		{logFilterArgs: logFilterArgs{App: "alpha"}, Limit: 101},
+		{logFilterArgs: logFilterArgs{App: "alpha"}, Cursor: "a\nb"},
+	} {
 		if _, err := m.searchLogs(t.Context(), a); err == nil {
 			t.Errorf("accepted %+v", a)
 		}
-	}
-	if _, err := m.getLogFacets(t.Context(), logSearchArgs{App: "alpha", Cursor: "c"}); err == nil {
-		t.Fatal("facets accepted a cursor")
 	}
 }
 

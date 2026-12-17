@@ -3,7 +3,6 @@ package mcpmanagement
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -40,8 +39,13 @@ import (
 // top-level field. PR URL review fits this budget by serving full verification
 // and embedded problem schemas as shared resources.
 // Exact protected preview requests add a small schema to the core catalog.
-// A fully consented hosted catalog is about 58 KB with preview inspection.
-const coreCatalogBudget = 58 << 10
+// After sharing preview inputs, inlining single-use output definitions and
+// shortening field guidance, keep the same tools within 56 KiB.
+const coreCatalogBudget = 56 << 10
+
+// Clients that pass just names, descriptions and input schemas to a model
+// benefit from a separate limit, independent of result schema size.
+const coreFunctionBudget = 28 << 10
 
 func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
@@ -107,21 +111,15 @@ func toolsetCatalog(t *testing.T, toolsets []string) []*mcp.Tool {
 
 func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool {
 	t.Helper()
+	return connectionCatalogWithLimit(t, toolsets, hosted, 0)
+}
+
+func connectionCatalogWithLimit(t *testing.T, toolsets []string, hosted bool, limit int) []*mcp.Tool {
+	t.Helper()
 	backend := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(backend.Close)
-	noCLI := func(context.Context, []string, []byte) (LocalCLIResult, error) { return LocalCLIResult{}, nil }
-	opts := Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, LocalCLI: noCLI, Toolsets: toolsets}
-	if hosted {
-		opts.AllowToolPublishing = true
-		opts.AllowToolInvocation = true
-		opts.AllowPrivateToolInvocation = true
-		store, err := newUploadStore(filepath.Join(t.TempDir(), "uploads"), "https://api.gregale.test/mcp")
-		if err != nil {
-			t.Fatal(err)
-		}
-		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
-		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
-	}
+	opts := catalogOptions(t, backend.URL, toolsets, hosted)
+	opts.MaxListedTools = limit
 	cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 	var tools []*mcp.Tool
 	params := &mcp.ListToolsParams{}
@@ -136,6 +134,24 @@ func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool
 		}
 		params.Cursor = page.NextCursor
 	}
+}
+
+func catalogOptions(t *testing.T, apiBase string, toolsets []string, hosted bool) Options {
+	t.Helper()
+	noCLI := func(context.Context, []string, []byte) (LocalCLIResult, error) { return LocalCLIResult{}, nil }
+	opts := Options{APIBase: apiBase, Token: testToken, AllowWrites: true, LocalCLI: noCLI, Toolsets: toolsets}
+	if hosted {
+		opts.AllowToolPublishing = true
+		opts.AllowToolInvocation = true
+		opts.AllowPrivateToolInvocation = true
+		store, err := newUploadStore(filepath.Join(t.TempDir(), "uploads"), "https://api.gregale.test/mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
+		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
+	}
+	return opts
 }
 
 func toolNamesOf(tools []*mcp.Tool) []string {
@@ -194,18 +210,41 @@ func TestToolsetsListOnlySelectedTools(t *testing.T) {
 
 func TestCoreCatalogStaysSmall(t *testing.T) {
 	for _, hosted := range []bool{false, true} {
-		core, err := json.Marshal(connectionCatalog(t, []string{ToolsetCore}, hosted))
-		if err != nil {
-			t.Fatal(err)
+		core := connectionCatalog(t, []string{ToolsetCore}, hosted)
+		checkCatalogBudget(t, hosted, "core", core)
+		all := connectionCatalog(t, []string{ToolsetAll}, hosted)
+		t.Logf("hosted=%v catalog bytes: core %d, all %d", hosted, len(mustJSON(t, core)), len(mustJSON(t, all)))
+
+		// The initial deferred catalog includes the search tool. Check the
+		// actual listing so dropping a pinned tool cannot buy back space.
+		initial := connectionCatalogWithLimit(t, []string{ToolsetAll}, hosted, DefaultMaxListedTools)
+		checkCatalogBudget(t, hosted, "deferred", initial)
+		want := append(toolNamesOf(core), findToolsName)
+		slices.Sort(want)
+		if got := toolNamesOf(initial); !slices.Equal(got, want) {
+			t.Errorf("hosted=%v deferred catalog = %v, want core plus search %v", hosted, got, want)
 		}
-		all, err := json.Marshal(connectionCatalog(t, []string{ToolsetAll}, hosted))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(core) > coreCatalogBudget {
-			t.Errorf("hosted=%v: core catalog is %d bytes, over the %d-byte budget", hosted, len(core), coreCatalogBudget)
-		}
-		t.Logf("hosted=%v catalog bytes: core %d, all %d", hosted, len(core), len(all))
+	}
+}
+
+func checkCatalogBudget(t *testing.T, hosted bool, label string, tools []*mcp.Tool) {
+	t.Helper()
+	type function struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		InputSchema any    `json:"inputSchema"`
+	}
+	functions := make([]function, 0, len(tools))
+	for _, tool := range tools {
+		functions = append(functions, function{tool.Name, tool.Description, tool.InputSchema})
+	}
+	catalogBytes, functionBytes := len(mustJSON(t, tools)), len(mustJSON(t, functions))
+	t.Logf("hosted=%v %s tools=%d function bytes=%d remaining catalog bytes=%d", hosted, label, len(tools), functionBytes, coreCatalogBudget-catalogBytes)
+	if catalogBytes > coreCatalogBudget {
+		t.Errorf("hosted=%v %s catalog is %d bytes, over the %d-byte budget", hosted, label, catalogBytes, coreCatalogBudget)
+	}
+	if functionBytes > coreFunctionBudget {
+		t.Errorf("hosted=%v %s functions are %d bytes, over the %d-byte budget", hosted, label, functionBytes, coreFunctionBudget)
 	}
 }
 

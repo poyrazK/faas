@@ -38,13 +38,18 @@ type releaseFixture struct {
 
 func newReleaseFixture(t *testing.T, writes bool) (*releaseFixture, *mcp.ClientSession, context.Context) {
 	t.Helper()
-	f := &releaseFixture{account: "account-one", app: api.AppResponse{ID: "app-one", Slug: "alpha", Type: "app", RAMMB: 256, Status: "active"}, current: "release-base", latest: "release-base", deployments: map[string]api.DeploymentResponse{}, keys: map[string]api.DeploymentResponse{}}
-	f.deployments["release-base"] = api.DeploymentResponse{ID: "release-base", AppID: "app-one", Status: "live", Scope: "default", TrafficPercent: 100}
-	f.deployments["release-old"] = api.DeploymentResponse{ID: "release-old", AppID: "app-one", Status: "superseded", Scope: "default", ImageDigest: testImage}
+	f := newReleaseFixtureData()
 	backend := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
 	t.Cleanup(backend.Close)
 	cs, ctx := connectConfiguredTestServer(t, backend, Options{APIBase: backend.URL, Token: testToken, AllowWrites: writes}, "2026-07-28")
 	return f, cs, ctx
+}
+
+func newReleaseFixtureData() *releaseFixture {
+	f := &releaseFixture{account: "account-one", app: api.AppResponse{ID: "app-one", Slug: "alpha", Type: "app", RAMMB: 256, Status: "active"}, current: "release-base", latest: "release-base", deployments: map[string]api.DeploymentResponse{}, keys: map[string]api.DeploymentResponse{}}
+	f.deployments["release-base"] = api.DeploymentResponse{ID: "release-base", AppID: "app-one", Status: "live", Scope: "default", TrafficPercent: 100}
+	f.deployments["release-old"] = api.DeploymentResponse{ID: "release-old", AppID: "app-one", Status: "superseded", Scope: "default", ImageDigest: testImage}
+	return f
 }
 
 func (f *releaseFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {

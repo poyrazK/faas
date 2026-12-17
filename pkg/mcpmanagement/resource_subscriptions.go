@@ -33,6 +33,7 @@ type resourceSubscription struct {
 	view                            string
 	appID, projectID, environmentID string
 	digest                          [32]byte
+	signalWindow                    time.Time
 }
 type resourceSubscriptions struct {
 	mu      sync.Mutex
@@ -114,8 +115,8 @@ func (m *management) listenResources(ctx context.Context, next mcp.MethodHandler
 		if err != nil {
 			return nil, m.contextError(err)
 		}
-		if args.App == "" || (view != "release" && view != "health" && view != "budgets" && view != "regressions") || seen[uri] {
-			return nil, m.contextError(invalid("invalid_subscription", "subscribe to distinct app release, health, budgets or app-wide regressions resources"))
+		if args.App == "" || (view != "release" && view != "health" && view != "budgets" && view != "regressions" && view != incidentSignalsView) || seen[uri] {
+			return nil, m.contextError(invalid("invalid_subscription", "subscribe to distinct app release, health, budgets, incident signals or app-wide regressions resources"))
 		}
 		seen[uri] = true
 	}
@@ -222,6 +223,9 @@ func (m *management) subscriptionSnapshot(ctx context.Context, args appArgs, vie
 	if view == "regressions" {
 		return m.regressionSubscriptionSnapshot(ctx, args, pin)
 	}
+	if view == incidentSignalsView {
+		return m.incidentSignalsSnapshot(ctx, args, pin)
+	}
 	app, env, err := m.appEnvironment(ctx, args.App, args.Project, args.Environment, false)
 	if err != nil {
 		return nil, zero, err
@@ -271,12 +275,17 @@ func (m *management) pollResourceGroup(ctx context.Context, group *resourceListe
 		for _, uri := range group.uris {
 			m.subscriptions.mu.Lock()
 			pin := group.subscriptions[uri]
+			// Route telemetry advances by closed minute. Do not repeatedly
+			// rescan the same window on each five-second health poll.
+			if pin != nil && pin.view == incidentSignalsView && !api.DebugRouteClientWindowEnd(time.Now()).After(pin.signalWindow) {
+				pin = nil
+			}
 			m.subscriptions.mu.Unlock()
 			if pin == nil {
 				continue
 			}
 			readCtx, cancel := context.WithTimeout(ctx, min(m.opts.Timeout, 5*time.Second))
-			_, digest, err := m.subscriptionSnapshot(readCtx, pin.args, pin.view, pin)
+			snapshot, digest, err := m.subscriptionSnapshot(readCtx, pin.args, pin.view, pin)
 			cancel()
 			if requestBusy(err) {
 				continue
@@ -286,6 +295,7 @@ func (m *management) pollResourceGroup(ctx context.Context, group *resourceListe
 				return
 			}
 			m.subscriptions.mu.Lock()
+			pin.signalWindow = snapshot.signalWindow
 			unchanged := digest == pin.digest
 			m.subscriptions.mu.Unlock()
 			if unchanged {

@@ -38,6 +38,37 @@ func toolInputSchema[In any]() *jsonschema.Schema {
 	if err != nil {
 		panic(fmt.Sprintf("mcpmanagement: input schema for %T: %v", *new(In), err))
 	}
+	switch key {
+	case reflect.TypeFor[logSearchArgs]():
+		limit := schema.Properties["limit"]
+		limit.Minimum, limit.Maximum = new(1.0), new(100.0)
+	case reflect.TypeFor[logDrainArgs]():
+		window := schema.Properties["window"]
+		for _, value := range logDrainWindows {
+			window.Enum = append(window.Enum, value)
+		}
+	case reflect.TypeFor[verifyRecoveryArgs]():
+		latency := schema.Properties["baseline"].Properties["latency"].Properties
+		shareInputPair(schema, latency, "window", "before", "regressed")
+		shareInputPair(schema, latency["request_samples"].Properties, "sample", "before", "regressed")
+		shareInputPair(schema, latency["startup_breakdown"].Properties, "cohort", "warm", "cold_start")
+	case reflect.TypeFor[previewArgs]():
+		shareInputPair(schema, schema.Properties, "lookup", "failure_evidence", "fix_handoff")
+	}
 	actual, _ := toolInputSchemas.LoadOrStore(key, schema)
 	return actual.(*jsonschema.Schema)
+}
+
+// Share large, identical constraints only within a single tool. Leave both
+// fields inline if their constraints or descriptions ever diverge.
+func shareInputPair(root *jsonschema.Schema, fields map[string]*jsonschema.Schema, name, a, b string) {
+	if fields[a] == nil || !reflect.DeepEqual(fields[a], fields[b]) || root.Defs[name] != nil {
+		return
+	}
+	if root.Defs == nil {
+		root.Defs = make(map[string]*jsonschema.Schema)
+	}
+	root.Defs[name] = fields[a]
+	fields[a] = &jsonschema.Schema{Ref: "#/$defs/" + name}
+	fields[b] = &jsonschema.Schema{Ref: "#/$defs/" + name}
 }

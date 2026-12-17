@@ -69,18 +69,18 @@ type planLocalDeployArgs struct {
 	uploaded    bool
 	firstDeploy bool
 	Path        string `json:"path" jsonschema:"Absolute project directory"`
-	App         string `json:"app" jsonschema:"App slug; created on apply if missing"`
-	Reason      string `json:"reason" jsonschema:"Reviewable release reason; at most 280 characters"`
-	CreateOnly  bool   `json:"create_only,omitempty" jsonschema:"Create the app without deploying"`
+	App         string `json:"app" jsonschema:"Slug, created on apply if missing"`
+	Reason      string `json:"reason" jsonschema:"Max 280 characters"`
+	CreateOnly  bool   `json:"create_only,omitempty" jsonschema:"Skip deployment"`
 }
 
 type planEnvChangeArgs struct {
-	App         string            `json:"app" jsonschema:"Existing Gregale app slug"`
-	Project     string            `json:"project,omitempty" jsonschema:"Project slug for a named environment"`
-	Environment string            `json:"environment,omitempty" jsonschema:"Named environment; omit for default"`
-	Values      map[string]string `json:"values" jsonschema:"1 to 50 KEY: value pairs; keys match ^[A-Za-z][A-Za-z0-9_]*$, values hold no newlines"`
-	Reason      string            `json:"reason" jsonschema:"Reviewable change reason; at most 280 characters"`
-	Restart     bool              `json:"restart,omitempty" jsonschema:"Restart so values apply now; otherwise on the next cold wake"`
+	App         string            `json:"app" jsonschema:"Existing slug"`
+	Project     string            `json:"project,omitempty"`
+	Environment string            `json:"environment,omitempty" jsonschema:"Requires project. Omit both for default."`
+	Values      map[string]string `json:"values" jsonschema:"1–50 keys matching ^[A-Za-z][A-Za-z0-9_]*$, single-line values"`
+	Reason      string            `json:"reason" jsonschema:"Max 280 characters"`
+	Restart     bool              `json:"restart,omitempty" jsonschema:"Restart now, otherwise next cold wake"`
 }
 
 func registerLocalReleases(s *mcp.Server, m *management) {
@@ -89,11 +89,11 @@ func registerLocalReleases(s *mcp.Server, m *management) {
 	if m.opts.LocalCLI == nil || m.opts.AllowedApps != nil || m.remote() {
 		return
 	}
-	register(s, m, "gregale_plan_local_deploy", "Review a local single-app directory. Pins source and release state for 15 minutes. Apply stages a serving app at 0% for promotion.", m.planLocalDeploy)
+	register(s, m, "gregale_plan_local_deploy", "Review a single-app directory. Pin source and release for 15 minutes. Apply stages serving apps at 0%.", m.planLocalDeploy)
 	if !m.opts.AllowWrites {
 		return
 	}
-	registerTool(s, m, "gregale_apply_local_deploy", "Upload the reviewed directory and create the app if planned. May incur costs. Retry the same plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
+	registerTool(s, m, "gregale_apply_local_deploy", "Upload reviewed source and create app if planned. May incur costs. Reuse plan ID and follow gregale_wait_deployment.", false, m.applyLocalDeploy)
 }
 
 func (m *management) planLocalDeploy(ctx context.Context, args planLocalDeployArgs) (any, error) {

@@ -10,8 +10,8 @@ import (
 
 type previewRegressionArgs struct {
 	previewregression.Request
-	Changes    bool `json:"changes,omitempty" jsonschema:"Diff the confirmed passing and failing releases"`
-	FixHandoff bool `json:"fix_handoff,omitempty" jsonschema:"Read the first failure repair handoff and diff"`
+	Changes    bool `json:"changes,omitempty" jsonschema:"Diff passing and failing releases"`
+	FixHandoff bool `json:"fix_handoff,omitempty" jsonschema:"First failure handoff and diff"`
 }
 
 func (m *management) findPreviewRegression(ctx context.Context, app, slug string, request previewRegressionArgs) (any, error) {

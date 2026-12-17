@@ -48,15 +48,17 @@ type operationArgs struct {
 }
 
 type scalePlanArgs struct {
-	App             string `json:"app"`
-	Project         string `json:"project,omitempty"`
-	Environment     string `json:"environment,omitempty"`
-	Reason          string `json:"reason"`
-	RAMMB           *int   `json:"ram_mb,omitempty"`
-	CPUMillicores   *int   `json:"cpu_millicores,omitempty"`
-	MaxConcurrency  *int   `json:"max_concurrency,omitempty"`
-	MinInstances    *int   `json:"min_instances,omitempty"`
-	PostgresPoolMax *int   `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per replica per bound database (1–1000), a preview assumption for a replica ceiling increase. Requires managed PostgreSQL read access."`
+	ExpectedAppID         string `json:"expected_app_id,omitempty" jsonschema:"Immutable app ID from incident capture. For named environments also include expected_environment_id."`
+	ExpectedEnvironmentID string `json:"expected_environment_id,omitempty" jsonschema:"Immutable named environment ID from incident capture. Requires expected_app_id."`
+	App                   string `json:"app"`
+	Project               string `json:"project,omitempty"`
+	Environment           string `json:"environment,omitempty"`
+	Reason                string `json:"reason"`
+	RAMMB                 *int   `json:"ram_mb,omitempty"`
+	CPUMillicores         *int   `json:"cpu_millicores,omitempty"`
+	MaxConcurrency        *int   `json:"max_concurrency,omitempty"`
+	MinInstances          *int   `json:"min_instances,omitempty"`
+	PostgresPoolMax       *int   `json:"postgres_pool_max,omitempty" jsonschema:"Total PostgreSQL connections per replica per bound database (1–1000), a preview assumption for a replica ceiling increase. Requires managed PostgreSQL read access."`
 }
 
 type configHistoryArgs struct {
@@ -93,7 +95,7 @@ func registerOperations(s *mcp.Server, m *management) {
 		register(s, m, "gregale_plan_config_rollback", "Review restoring non-secret variables to an exact configuration revision. Secret values cannot be restored. Protected environments require their approved workflow.", m.planConfigRollback)
 		register(s, m, "gregale_plan_env_change", "Review non-secret variables for a consented environment. Apply with gregale_apply_env_change.", m.planNativeEnvChange)
 		if m.opts.AllowWrites {
-			registerTool(s, m, "gregale_apply_env_change", "Apply the reviewed non-secret variables atomically. Retry the same plan ID to recover its receipt.", false, m.applyOperation)
+			registerTool(s, m, "gregale_apply_env_change", "Apply reviewed variables atomically. Lost reply? Check gregale_get_action_outcome before retrying.", false, m.applyOperation)
 		}
 	}
 	if m.opts.AllowWrites {
@@ -168,6 +170,10 @@ func (m *management) getRestart(ctx context.Context, a restartStatusArgs) (any, 
 }
 
 func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error) {
+	if (a.ExpectedAppID != "" || a.ExpectedEnvironmentID != "") &&
+		(a.ExpectedAppID == "" || (a.Environment == "") != (a.ExpectedEnvironmentID == "")) {
+		return nil, invalid("invalid_argument", "include the captured app ID and, only for a named environment, its environment ID")
+	}
 	if a.RAMMB == nil && a.CPUMillicores == nil && a.MaxConcurrency == nil && a.MinInstances == nil {
 		return nil, invalid("invalid_argument", "provide at least one scaling setting")
 	}
@@ -190,6 +196,9 @@ func (m *management) planScale(ctx context.Context, a scalePlanArgs) (any, error
 	p, err := m.operationBase(ctx, operationArgs{a.App, a.Project, a.Environment, a.Reason}, "scale", req)
 	if err != nil {
 		return nil, err
+	}
+	if a.ExpectedAppID != "" && (p.AppID != a.ExpectedAppID || p.EnvironmentID != a.ExpectedEnvironmentID) {
+		return nil, invalid("baseline_scope_changed", "the captured app or environment changed before scaling review")
 	}
 	before, err := m.client.GetAppScaling(ctx, p.App, p.Scope)
 	if err != nil {

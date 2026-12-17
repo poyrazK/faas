@@ -9,13 +9,13 @@ import (
 )
 
 type previewFixVerificationArgs struct {
-	ReviewURL            string `json:"review_url,omitempty" jsonschema:"Failed deployment, fix tracking or comparison link"`
-	FailedDeploymentID   string `json:"failed_deployment_id,omitempty" jsonschema:"Required with app and preview"`
+	ReviewURL            string `json:"review_url,omitempty" jsonschema:"Failure, fix tracking or comparison URL"`
+	FailedDeploymentID   string `json:"failed_deployment_id,omitempty" jsonschema:"Needed with app and preview"`
 	FixCommitSHA         string `json:"fix_commit_sha,omitempty" jsonschema:"Full SHA, optional with comparison URL"`
-	FixDeploymentID      string `json:"fix_deployment_id,omitempty" jsonschema:"From recheck when using app and preview"`
-	FailedBrowserCheckID string `json:"failed_browser_check_id,omitempty" jsonschema:"Required check ID from the failed preview"`
+	FixDeploymentID      string `json:"fix_deployment_id,omitempty" jsonschema:"Recheck ID with app and preview"`
+	FailedBrowserCheckID string `json:"failed_browser_check_id,omitempty" jsonschema:"Required failed preview check"`
 	FixBrowserCheckID    string `json:"fix_browser_check_id,omitempty" jsonschema:"From recheck"`
-	WaitSeconds          int    `json:"wait_seconds,omitempty" jsonschema:"Wait for a browser check, up to 30 seconds"`
+	WaitSeconds          int    `json:"wait_seconds,omitempty" jsonschema:"Browser check, max 30s"`
 }
 
 const trackPreviewFixTool = "gregale_track_preview_fix"
