@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "langchain-gregale"
-version = "0.0.0"
+version = "0.1.0b1"
 description = "Gregale sandbox sessions as a LangChain Deep Agents sandbox backend (ADR-20261027090013 §12). Not published until sandbox sessions launch."
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["deepagents>=0.7.49,<0.8.0", "gregale-sandbox-e2b"]
+dependencies = ["deepagents>=0.7.49,<0.8.0", "gregale-sandbox-e2b==0.1.0b1"]
 classifiers = ["Private :: Do Not Upload"]
 
 [tool.setuptools.packages.find]
