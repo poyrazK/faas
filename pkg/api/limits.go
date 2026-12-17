@@ -23027,6 +23027,12 @@ const (
 	ExecutionTaskCallbackMaxBytes        = 4096
 	ExecutionTaskCallbackBatch           = 64
 	ExecutionTaskCallbackIntervalSeconds = 5
+
+	// A hosted MCP connection is one immutable Run task. Bound discovery
+	// work inside a single invocation and keep summaries small for RAP.
+	AgentMCPToolsMax        = 32
+	AgentMCPConnectionsPage = 8
+	AgentMCPCatalogPages    = 8
 )
 
 var ExecutionTaskNamesByPlan = [...]int{0, 5, 25, 100}

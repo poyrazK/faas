@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -158,6 +159,26 @@ func (h *Handler) toolset() rapToolset {
 	}
 	if h.TaskToolEnabled {
 		manifest.Tools = append(manifest.Tools, taskTool())
+		if h.MCPConnections != nil {
+			manifest.Tools = append(manifest.Tools, mcpTools()...)
+		}
+	}
+	if h.InvokeMCP != nil {
+		manifest.Tools = append(manifest.Tools, oauthMCPTools()...)
+	}
+	if h.ApprovalInbox != nil {
+		manifest.Tools = append(manifest.Tools, hostedApprovalTools()...)
+	}
+	if h.Observations != nil {
+		manifest.Tools = append(manifest.Tools, h.Observations.tools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.inventoryTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.postgresTools(hasArtifacts)...)
+		manifest.Tools = append(manifest.Tools, h.Observations.hostedJobTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.hostedWorkflowTools()...)
+		manifest.Tools = append(manifest.Tools, h.Observations.storageTools(hasArtifacts)...)
+		if h.Observations.Changes != nil {
+			manifest.Tools = append(manifest.Tools, h.Observations.Changes.tools()...)
+		}
 	}
 	if h.EventSubscriptions != nil {
 		manifest.Tools = append(manifest.Tools, eventTools()...)
@@ -260,6 +281,28 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.startPipeline
 	case toolTask:
 		return h.startTask
+	case toolListMCPConnections, toolListMCPTools, toolCallMCPTool:
+		return h.mcpTool
+	case agentmcp.ListOAuth, agentmcp.ListActions, agentmcp.Propose, agentmcp.Status:
+		return h.mcpAction
+	case listHostedApprovals, getHostedApproval, watchHostedApproval:
+		return h.hostedApprovalTool
+	case observeHealth, observeLogs, observeMetrics, observeTrace, observeIssues, observeDiff, observeDiagnosis, verifyRelease, planRollback, requestRollback:
+		return h.observe
+	case pgList, pgSchema, pgQuery, pgExport, pgInsights, pgHealth, pgPlan, pgRequest:
+		return h.postgres
+	case jobList, jobRunList, jobRunGet, jobArtifacts, jobPlan, jobRequest:
+		return h.hostedJobTool
+	case storedWorkflowList, storedWorkflowRuns, storedWorkflowDiag, storedWorkflowPlan, storedWorkflowAsk:
+		return h.hostedWorkflowTool
+	case listBuckets, listObjects, listObjectVersions, getObjectMetadata, createDownloadLink, importObject, importObjects, getObjectImportBatch,
+		planObjectUpload, requestObjectUpload, planArtifactUpload, requestArtifactUpload, planObjectDeletion, requestObjectDeletion:
+		return h.storageTool
+	case listApps, listProjects, listEnvironments, listResources, getAppCosts, getAgentBudget, listCapacityCosts, estimateScalingCost:
+		return h.inventory
+	case planDeployment, requestDeployment, planScaling, requestScaling, planEnv, requestEnv,
+		listDeployments, getDeployment, requestResponse, planPromotion, requestPromotion, getPromotion:
+		return h.appChange
 	case toolRun:
 		return h.startRun
 	case toolGitHubSubscribe:

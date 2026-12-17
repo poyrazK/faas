@@ -1,0 +1,63 @@
+// adr: 20261216063414
+package toolregistry
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/agentmcp"
+	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
+	"github.com/onebox-faas/faas/pkg/state"
+)
+
+// Publish the same initial receipt on RAP replay, even after a decision.
+// Only successful inbox delivery arms the notification. Re-registration
+// cannot reset a lease or a completed delivery.
+func (h *HostedMCP) proposalReceipt(ctx context.Context, row mcpdb.AgentMcpAction, t agentmcp.Thread, hash string, notify bool) (any, error) {
+	receipt, err := h.replay(ctx, row, t, hash)
+	if err != nil || !notify {
+		return receipt, err
+	}
+	initial := actionReceipt{ID: receipt.ID, Status: "pending", Review: agentmcp.ReviewPath + "/" + receipt.ID, Digest: receipt.Digest, ExpiresAt: receipt.ExpiresAt}
+	return agentmcp.Subscription{Receipt: initial, Register: func(ctx context.Context) error {
+		return h.q.RegisterNotification(ctx, h.pool, mcpdb.RegisterNotificationParams{AccountID: row.AccountID, ID: row.ID})
+	}}, nil
+}
+
+// The lease covers only delivery of a status. It never authorizes a tool
+// execution. A lost acknowledgement retries with the same inbox message ID.
+func (h *HostedMCP) DeliverNotifications(ctx context.Context, send agentmcp.Send) error {
+	rows, err := h.q.ClaimNotifications(ctx, h.pool)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, row := range rows {
+		if err := h.notify(ctx, row, send); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func (h *HostedMCP) notify(ctx context.Context, row mcpdb.AgentMcpAction, send agentmcp.Send) error {
+	p, err := h.decode(ctx, row)
+	if err != nil || p.EventCall == "" {
+		return state.ErrNotFound
+	}
+	status := actionStatus(row)
+	if status == "pending" || status == "dispatching" {
+		return nil
+	}
+	if time.Now().Before(p.Thread.ExpiresAt) {
+		if !h.live(ctx, p.Thread) {
+			return nil
+		}
+		notice := agentmcp.Notice{ID: p.ID, Status: status, Digest: row.RequestSha256}
+		if err := send(ctx, p.Thread, p.EventCall, notice); err != nil {
+			return err
+		}
+	}
+	return h.q.CompleteNotification(ctx, h.pool, mcpdb.CompleteNotificationParams{AccountID: row.AccountID, ID: row.ID})
+}

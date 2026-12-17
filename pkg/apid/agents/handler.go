@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -83,6 +84,12 @@ type Handler struct {
 	pipelineDeliveryMu     sync.Mutex
 	pipelineCallbackCursor string
 	TaskCallbacks          TaskCallbackStore
+	MCPConnections         MCPConnectionCatalog
+	InvokeMCP              agentmcp.Invoke
+	Observations           *Observations
+	DeliverMCP             func(context.Context, agentmcp.Send) error
+	ApprovalInbox          state.HostedApprovalInboxStore
+	HostedApprovalActive   func(context.Context, state.HostedApprovalScope) (bool, error)
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool

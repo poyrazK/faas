@@ -51,10 +51,6 @@ func (h *Handler) startTask(ctx context.Context, grant CallbackToken, inv rapInv
 	if dec.Decode(&args) != nil || len(args.FileGrants) > api.AgentExecutionFileGrantMaxCount {
 		return h.answerTool(ctx, grant, inv, "gregale_task: expected name, version, optional JSON input and bounded file_grants")
 	}
-	callback := &state.ExecutionTaskCallback{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
-	if inv.CallID != nil {
-		callback.ProviderCallID = *inv.CallID
-	}
 	var files []api.ExecutionFileInput
 	for _, token := range args.FileGrants {
 		if token == "" || len(token) > api.AgentExecutionFileGrantMaxBytes {
@@ -62,15 +58,27 @@ func (h *Handler) startTask(ctx context.Context, grant CallbackToken, inv rapInv
 		}
 		files = append(files, api.ExecutionFileInput{GrantToken: token})
 	}
-	_, _, err := h.StartTask(ctx, caller.Account, api.InvokeExecutionTaskRequest{Name: args.Name, Version: args.Version, Input: args.Input, InputFiles: files}, runDedupeKey(grant, inv.ID), callback)
+	return h.admitToolTask(ctx, grant, inv, caller, api.InvokeExecutionTaskRequest{Name: args.Name, Version: args.Version, Input: args.Input, InputFiles: files})
+}
+
+func (h *Handler) admitToolTask(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, request api.InvokeExecutionTaskRequest) *api.Problem {
+	callback := &state.ExecutionTaskCallback{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
+	if inv.CallID != nil {
+		callback.ProviderCallID = *inv.CallID
+	}
+	_, _, err := h.StartTask(ctx, caller.Account, request, runDedupeKey(grant, inv.ID), callback)
 	if err == nil {
 		return nil
+	}
+	if (inv.Operation == toolListMCPTools || inv.Operation == toolCallMCPTool) &&
+		(errors.Is(err, state.ErrExecutionOutboundIntegrationUnavailable) || errors.Is(err, state.ErrExecutionTaskUnavailable)) {
+		return h.answerTool(ctx, grant, inv, "MCP connection or tool unavailable.")
 	}
 	problem := runtasks.Problem(err)
 	if errors.Is(err, state.ErrExecutionAdmissionConflict) || problem.Status >= 500 || problem.Code == "run_budget_exceeded" || problem.Code == "run_attribution_denied" {
 		return problem
 	}
-	return h.answerTool(ctx, grant, inv, fmt.Sprintf("gregale_task: %s: %s", problem.Title, problem.Detail))
+	return h.answerTool(ctx, grant, inv, fmt.Sprintf("%s: %s: %s", inv.Operation, problem.Title, problem.Detail))
 }
 
 // DeliverTaskCallbacks replays committed terminal receipts into the existing

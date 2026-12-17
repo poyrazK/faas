@@ -645,6 +645,29 @@ type AgentLockRoute struct {
 	AppSlug    string
 }
 
+type AgentMcpAction struct {
+	AccountID     pgtype.UUID
+	ID            pgtype.UUID
+	ConnectionID  pgtype.UUID
+	RequestKey    string
+	RequestSha256 string
+	SealedRequest []byte
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	ExpiresAt     pgtype.Timestamptz
+	DecidedAt     pgtype.Timestamptz
+	SealedResult  []byte
+	NotifyAfter   pgtype.Timestamptz
+}
+
+type AgentMcpBinding struct {
+	AccountID     pgtype.UUID
+	ConnectionID  pgtype.UUID
+	EndpointID    pgtype.UUID
+	BindingSha256 string
+	Tools         []string
+}
+
 type AgentMemory struct {
 	Version    pgtype.UUID
 	AccountID  pgtype.UUID
@@ -668,6 +691,23 @@ type AgentMemoryCall struct {
 	RequestHash []byte
 	Receipt     []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type AgentObjectImportBatch struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InboxAppID     pgtype.UUID
+	OrgID          pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	ToolCallID     string
+	RequestSha256  []byte
+	SessionID      pgtype.UUID
+	Items          []byte
+	ExpiresAt      pgtype.Timestamptz
 }
 
 type AgentPlatformCurrent struct {
@@ -735,6 +775,15 @@ type AgentPoolWorker struct {
 	MessageID     pgtype.UUID
 	Outcome       string
 	NextAttemptAt pgtype.Timestamptz
+}
+
+type AgentPostgresExport struct {
+	ArtifactID    pgtype.UUID
+	EndpointID    pgtype.UUID
+	ThreadID      string
+	ToolCallID    string
+	RequestSha256 []byte
+	Receipt       []byte
 }
 
 type AgentQueueCall struct {
@@ -8766,6 +8815,21 @@ type Honeytoken struct {
 	Label       string
 	PlantedAt   pgtype.Timestamptz
 	RetiredAt   pgtype.Timestamptz
+}
+
+type HostedAgentApprovalThread struct {
+	ApprovalID        pgtype.UUID
+	AppID             pgtype.UUID
+	EndpointID        pgtype.UUID
+	ThreadID          string
+	CallbackIssuedNs  int64
+	CallbackExpiresAt pgtype.Timestamptz
+	ScopeSha256       []byte
+	Kind              string
+	WatchCallID       pgtype.Text
+	WatchDueAt        pgtype.Timestamptz
+	WatchStatus       pgtype.Text
+	WatchFinishedAt   pgtype.Timestamptz
 }
 
 type HostedTaskBindingQualification struct {

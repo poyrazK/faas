@@ -45,7 +45,23 @@
 <dt>Request</dt><dd><code>{{index .Data "Method"}} {{index .Data "Path"}}</code></dd>
 <dt>Request body</dt><dd>{{if index .Data "BodyBound"}}Bound: the approval allows only the request with this exact body.{{else}}Not bound: the approval allows one request to this path with any body (uploads and large bodies).{{end}}</dd>
 <dt>Request expires</dt><dd>{{index .Data "ExpiresAt"}}</dd></dl>
+{{with index .Data "WorkflowResume"}}
+<section aria-labelledby="workflow-resume-heading">
+<h2 id="workflow-resume-heading">Resume stored workflow</h2>
+<dl>
+<dt>App and workflow</dt><dd>{{.App}} · {{.Workflow}}</dd>
+<dt>Run</dt><dd><code>{{.RunID}}</code></dd>
+<dt>Pinned deployment</dt><dd><code>{{.DeploymentID}}</code></dd>
+<dt>Expected resume count</dt><dd>{{.ExpectedResumeCount}}</dd>
+<dt>Steps that will reopen</dt><dd><ul>{{range .ReopenedSteps}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></dd>
+<dt>Steps whose state will be preserved</dt><dd><ul>{{range .PreservedSteps}}<li>{{.}}</li>{{else}}<li>None</li>{{end}}</ul></dd>
+</dl>
+</section>
+{{end}}
+{{if index .Data "WorkflowResumeStale"}}<p role="alert">The workflow recovery plan is unavailable or has changed. Ask the agent for a new plan.</p>
+{{else}}
 <p>{{if index .Data "Comparison"}}Approving queues this exact advance in Gregale.{{else}}Approving lets the agent make this request once.{{end}} You are signed in as {{index .Data "Account"}}.</p>
 <form method="post" action="/cli-auth"><input type="hidden" name="agent_approval" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}">{{with index .Data "Comparison"}}<input type="hidden" name="decision" value="approve_advance"><button type="submit">Approve and advance to {{.Guard.NextTrafficPercent}}%</button>{{else}}<input type="hidden" name="decision" value="approve"><button type="submit">Approve</button>{{end}}</form>
+{{end}}
 <form method="post" action="/cli-auth"><input type="hidden" name="agent_approval" value="{{index .Data "ID"}}"><input type="hidden" name="csrf_token" value="{{index .Data "CSRFToken"}}"><input type="hidden" name="decision" value="deny"><label>Reason for the agent (optional) <input type="text" name="note" maxlength="280" autocomplete="off"></label> <button type="submit">Deny</button></form>
 {{end}}</main></body></html>

@@ -1,0 +1,101 @@
+package agentmcp_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/agentmcp"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+func TestOAuthMCPBoundCalls(t *testing.T) {
+	var calls atomic.Int32
+	var mode atomic.Value
+	mode.Store("ok")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     int
+			Method string
+			Params struct {
+				Name      string
+				Arguments json.RawMessage
+			}
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || r.Method != "POST" || r.URL.Path != "/mcp" || r.Header.Get("Authorization") != "Bearer private-access" ||
+			r.Header.Get("Mcp-Method") != req.Method || r.Header.Get("Mcp-Protocol-Version") != api.MCPProtocolVersion || r.Header.Get("Mcp-Name") != req.Params.Name {
+			t.Error("unexpected MCP request")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		var result any
+		switch req.Method {
+		case "server/discover":
+			result = map[string]any{"supportedVersions": []string{api.MCPProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
+		case "tools/list":
+			tool := map[string]any{"name": "publish", "inputSchema": map[string]any{"type": "object"}}
+			tools := []any{tool}
+			switch mode.Load() {
+			case "duplicate":
+				tools = append(tools, tool)
+			case "reflected":
+				tool["description"] = "private-access"
+			case "session":
+				w.Header().Set("Mcp-Session-Id", "private")
+			case "redirect":
+				http.Redirect(w, r, "/another", 307)
+				return
+			}
+			result = map[string]any{"tools": tools}
+		case "tools/call":
+			calls.Add(1)
+			if req.Params.Name != "publish" || string(req.Params.Arguments) != `{"value":9007199254740993}` {
+				t.Error("wrong action")
+			}
+			switch mode.Load() {
+			case "lost":
+				_, _ = io.WriteString(w, "{")
+				return
+			case "wrong_id":
+				req.ID++
+			}
+			result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "done private-access private-refresh"}}}
+		default:
+			t.Error("unexpected method")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	defer server.Close()
+	live := true
+	client := agentmcp.NewOAuthClient(server.Client(), server.URL+"/mcp", "private-access", []string{"private-refresh"}, func(context.Context) bool { return live })
+	tool, err := client.Inspect(t.Context(), "publish")
+	if err != nil || tool.Digest == "" || calls.Load() != 0 {
+		t.Fatal("inspect", err)
+	}
+	args := json.RawMessage(`{"value":9007199254740993}`)
+	out := client.Call(t.Context(), "publish", args)
+	if out.Status != "completed" || !out.Redacted || strings.Contains(string(out.Result), "private-") {
+		t.Fatal("unsafe result")
+	}
+	for _, m := range []string{"lost", "wrong_id"} {
+		mode.Store(m)
+		if client.Call(t.Context(), "publish", args).Status != "unknown" {
+			t.Fatal("ambiguous call marked successful")
+		}
+	}
+	for _, m := range []string{"duplicate", "session", "reflected", "redirect"} {
+		mode.Store(m)
+		if _, err := client.Inspect(t.Context(), "publish"); err == nil {
+			t.Error("accepted catalog", m)
+		}
+	}
+	live = false
+	if client.Call(t.Context(), "publish", args).Status != "unknown" || calls.Load() != 3 {
+		t.Fatal("sent a revoked call or retried a write")
+	}
+}

@@ -23,6 +23,16 @@ Web Watch or a signed webhook to a conversation thread. To run a check
 at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
 [agent handoffs](agent-handoffs.md) to pass a task to another hosted
 agent and receive the result on the original thread.
+To look up data on another service, [connect a hosted agent to a
+read-only MCP server](agent-mcp-connections.md).
+For writes, [connect OAuth and review each MCP action](agent-mcp-actions.md).
+Before scaling, [find apps and resources and check the cost against the agent budget](agent-infrastructure.md).
+For managed databases, [inspect PostgreSQL, read rows and request an approved schema change](agent-postgres.md).
+For object storage, [browse buckets, create a temporary download link or request an approved file change](agent-storage.md).
+For a failed release, [inspect production evidence and request a checked rollback](agent-incident-response.md).
+To stage an image, adjust scaling or edit public configuration,
+[plan a change and request owner approval](agent-app-changes.md).
+After staging, [check the exact deployment and request promotion](agent-release-tools.md).
 When a task needs a person's decision or more context, [ask a person for
 input](agent-human-input.md) and resume when their reply arrives.
 When several threads need the same staging environment or test fixture,
@@ -497,6 +507,13 @@ connections, and organization connections do not expose `execute`: app/environme
 access to account jobs. A local token still needs native account job access;
 selecting tools grants no API permissions. See [execution tools](mcp.md#execute-existing-jobs)
 for the tool catalog, retry window and download contract.
+
+For hosted inbox threads, use [explicit job grants and reviewed runs](agent-jobs.md)
+to inspect and run existing jobs.
+
+An inbox agent can also inspect its app's production stored workflows,
+diagnose a failed run and request an owner-reviewed continuation.
+See [diagnose and resume stored workflows](agent-stored-workflows.md).
 
 ## Build and publish MCP tools
 

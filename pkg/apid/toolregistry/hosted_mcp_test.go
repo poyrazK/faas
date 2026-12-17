@@ -1,0 +1,314 @@
+// adr: 20261215203446
+package toolregistry_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/agentmcp"
+	"github.com/onebox-faas/faas/pkg/agentmcp/mcpdb"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/toolregistry"
+	auth "github.com/onebox-faas/faas/pkg/auth/middleware"
+	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/session"
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/toolgrant/granttest"
+)
+
+type hostedTransport struct {
+	provider      *granttest.GuidedFixture
+	calls         atomic.Int32
+	changed, lost atomic.Bool
+}
+
+func (x *hostedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasPrefix(r.URL.String(), x.provider.Provider.URL+"/") {
+		return x.provider.Provider.Client().Transport.RoundTrip(r)
+	}
+	if r.URL.String() != "https://tool.example/mcp" || r.Header.Get("Authorization") != "Bearer guided-access-2" {
+		return nil, errors.New("wrong target or credential")
+	}
+	var rpc struct {
+		ID     int
+		Method string
+		Params struct {
+			Arguments json.RawMessage
+			Name      string
+		}
+	}
+	if json.NewDecoder(r.Body).Decode(&rpc) != nil {
+		return nil, errors.New("invalid RPC")
+	}
+	var result any
+	switch rpc.Method {
+	case "server/discover":
+		result = map[string]any{"supportedVersions": []string{api.MCPProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
+	case "tools/list":
+		result = map[string]any{"tools": []any{map[string]any{"name": "publish", "changed": x.changed.Load(), "inputSchema": map[string]any{"type": "object", "required": []string{"title"}}}}}
+	case "tools/call":
+		x.calls.Add(1)
+		if x.lost.Load() || rpc.Params.Name != "publish" || string(rpc.Params.Arguments) != `{"title":"release"}` {
+			return nil, errors.New("no confirmation")
+		}
+		result = map[string]any{"content": []any{map[string]string{"type": "text", "text": "done guided-access-2 guided-refresh-2"}}}
+	default:
+		return nil, errors.New("unexpected RPC")
+	}
+	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rpc.ID, "result": result})
+	return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}, nil
+}
+
+type hostedReceipt struct {
+	ID     string          `json:"action_id"`
+	Status string          `json:"status"`
+	Digest string          `json:"request_sha256"`
+	Result json.RawMessage `json:"result"`
+}
+
+func TestHostedMCPActionPostgres(t *testing.T) {
+	ctx := t.Context()
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	store := state.NewPgStore(pool)
+	m := granttest.NewGuided(t, store, "")
+	f := m.Private.Base
+	m.ExpiresIn.Store(20)
+	m.Connect(t)
+	m.ExpiresIn.Store(3600)
+	ep, err := store.CreateManagedRealtimeEndpointIfUnderQuota(ctx, state.ManagedRealtimeEndpoint{
+		ID: uuid.NewString(), AccountID: f.Account.ID, AppID: f.AppA.ID, Enabled: true,
+		CallbackURL: "https://app.example/inbox", CallbackAuthTokenSealed: []byte("sealed"), AuthTokenSealed: []byte{},
+		ConnectPath: "/connect", MessagePath: "/message", DisconnectPath: "/disconnect",
+		MaxConnections: 5, MaxMessageBytes: 4096, MaxConnectionAgeSeconds: 3600}, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &hostedTransport{provider: m}
+	live := true
+	newBridge := func() *toolregistry.HostedMCP {
+		e := toolregistry.NewPrivateExecutor(store, toolregistry.PrivateExecutionOptions{Enabled: true, ConnectionIdentities: func(context.Context) []*age.X25519Identity { return []*age.X25519Identity{m.AccountIdentity} }, ConnectionRecipients: func() ([]*age.X25519Recipient, error) {
+			return []*age.X25519Recipient{m.AccountIdentity.Recipient()}, nil
+		}, HTTP: &http.Client{Transport: transport}})
+		t.Cleanup(e.Close)
+		return e.HostedMCP(pool, func(context.Context, agentmcp.Thread) bool { return live })
+	}
+	h := newBridge()
+	bind := func(key state.APIKey, tools []string) int {
+		raw, _ := json.Marshal(map[string]any{"endpoint_id": ep.ID, "tools": tools, "binding_sha256": m.Connection.BindingSHA256})
+		r := httptest.NewRequest("PUT", "/", bytes.NewReader(raw))
+		r.SetPathValue("id", m.Connection.ID)
+		r = r.WithContext(auth.WithPrincipal(ctx, f.Account, &key, nil))
+		rec := httptest.NewRecorder()
+		h.Bind(rec, r, f.Account)
+		return rec.Code
+	}
+	owner := state.APIKey{AccountID: f.Account.ID, Scopes: api.ScopesAdminOnly}
+	if code := bind(f.AgentKey, []string{"publish"}); code != 403 {
+		t.Fatal("agent set up delegation", code)
+	}
+	if code := bind(owner, []string{"publish", "publish"}); code != 400 {
+		t.Fatal("duplicate names", code)
+	}
+	if code := bind(owner, []string{"publish"}); code != 200 {
+		t.Fatal("bind", code)
+	}
+	if code := bind(owner, []string{"another"}); code != 409 {
+		t.Fatal("binding change", code)
+	}
+	thread := agentmcp.Thread{Account: f.Account.ID, Endpoint: ep.ID, ThreadID: "thread", IssuedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}
+	request := agentmcp.Request{Operation: agentmcp.Propose, Connection: m.Connection.ID, Name: "publish", Arguments: json.RawMessage(`{"title":"release"}`)}
+	for _, check := range []struct {
+		request agentmcp.Request
+		want    string
+	}{
+		{agentmcp.Request{Operation: agentmcp.ListOAuth}, m.Connection.ID},
+		{agentmcp.Request{Operation: agentmcp.ListActions, Connection: m.Connection.ID}, "publish"},
+		{agentmcp.Request{Operation: agentmcp.ListActions, Connection: m.Connection.ID, Name: "publish"}, "inputSchema"},
+	} {
+		result, err := h.Invoke(ctx, thread, check.request)
+		raw, _ := json.Marshal(result)
+		if err != nil || !bytes.Contains(raw, []byte(check.want)) || !bytes.Contains(raw, []byte(`"approval_required":true`)) || bytes.Contains(raw, []byte("guided-")) {
+			t.Fatal("catalog", check.want, err)
+		}
+	}
+	invalid := request
+	invalid.ID, invalid.Name = "other", "unlisted"
+	if _, err = h.Invoke(ctx, thread, invalid); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("allowed unlisted action", err)
+	}
+	invalid.Name, invalid.Arguments = "publish", json.RawMessage(`{}`)
+	if _, err = h.Invoke(ctx, thread, invalid); !errors.Is(err, state.ErrInvalidArgument) {
+		t.Fatal("ignored provider input schema", err)
+	}
+	invoke := func(r agentmcp.Request) hostedReceipt {
+		t.Helper()
+		result, err := h.Invoke(ctx, thread, r)
+		raw, _ := json.Marshal(result)
+		var receipt hostedReceipt
+		if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.ID == "" || bytes.Contains(raw, []byte("guided-")) {
+			t.Fatal("bad receipt", err)
+		}
+		return receipt
+	}
+	propose := func(id string) hostedReceipt { request.ID = id; return invoke(request) }
+	status := func(id string) hostedReceipt { return invoke(agentmcp.Request{Operation: agentmcp.Status, Action: id}) }
+	first := propose("one")
+	h = newBridge()
+	if first.Status != "pending" || propose("one").ID != first.ID || transport.calls.Load() != 0 || m.RefreshExchanges.Load() != 1 {
+		t.Fatal("replay or renewal")
+	}
+	row, err := mcpdb.New().Action(ctx, pool, mcpdb.ActionParams{AccountID: uuid.MustParse(f.Account.ID), ID: uuid.MustParse(first.ID)})
+	if err != nil || bytes.Contains(row.SealedRequest, []byte("release")) {
+		t.Fatal("plaintext request", err)
+	}
+	altered := request
+	altered.Arguments = json.RawMessage(`{"title":"changed"}`)
+	if _, err = h.Invoke(ctx, thread, altered); !errors.Is(err, state.ErrConflict) {
+		t.Fatal("edited action did not conflict", err)
+	}
+	other := thread
+	other.ThreadID = "other"
+	if _, err = h.Invoke(ctx, other, agentmcp.Request{Operation: agentmcp.Status, Action: first.ID}); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("cross-thread receipt")
+	}
+	sessions, err := session.NewManager(bytes.Repeat([]byte("K"), 32), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := httptest.NewRecorder()
+	h.Review(pending, httptest.NewRequest("GET", agentmcp.ReviewPath, nil), f.Account.ID, sessions)
+	if pending.Code != 200 || !strings.Contains(pending.Body.String(), first.ID) {
+		t.Fatal("pending review missing", pending.Code)
+	}
+	review := func(a hostedReceipt) func(string, string) int {
+		t.Helper()
+		page := agentmcp.ReviewPath + "/" + a.ID
+		get := httptest.NewRequest("GET", page, nil)
+		get.SetPathValue("id", a.ID)
+		rec := httptest.NewRecorder()
+		h.Review(rec, get, uuid.NewString(), sessions)
+		if rec.Code != 404 {
+			t.Fatal("cross-account review")
+		}
+		rec = httptest.NewRecorder()
+		h.Review(rec, get, f.Account.ID, sessions)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "release") || !strings.Contains(rec.Body.String(), a.Digest) || len(rec.Result().Cookies()) != 1 {
+			t.Fatal("review page", rec.Code)
+		}
+		cookie := rec.Result().Cookies()[0]
+		return func(decision, digest string) int {
+			values := url.Values{"csrf_token": {cookie.Value}, "decision": {decision}, "digest": {digest}}
+			post := httptest.NewRequest("POST", page, strings.NewReader(values.Encode()))
+			post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			post.SetPathValue("id", a.ID)
+			post.AddCookie(cookie)
+			w := httptest.NewRecorder()
+			h.Review(w, post, f.Account.ID, sessions)
+			return w.Code
+		}
+	}
+	decide := review(first)
+	if decide("approve", "wrong") != 403 {
+		t.Fatal("accepted changed proof")
+	}
+	done := make(chan int, 2)
+	for range 2 {
+		go func() { done <- decide("approve", first.Digest) }()
+	}
+	a, b := <-done, <-done
+	if !(a == 303 && b == 409 || a == 409 && b == 303) {
+		t.Fatal("competing approvals", a, b)
+	}
+	if result := status(first.ID); result.Status != "completed" || !bytes.Contains(result.Result, []byte("done")) || transport.calls.Load() != 1 {
+		t.Fatal("execution", result.Status)
+	}
+	denied := propose("two")
+	if review(denied)("deny", denied.Digest) != 303 || status(denied.ID).Status != "denied" {
+		t.Fatal("denial")
+	}
+	withEvent := request
+	withEvent.ID = "wake"
+	withEvent.Notify = true
+	start := func() agentmcp.Subscription {
+		t.Helper()
+		out, err := h.Invoke(ctx, thread, withEvent)
+		sub, ok := out.(agentmcp.Subscription)
+		if err != nil || !ok {
+			t.Fatal("subscription", err)
+		}
+		return sub
+	}
+	sub := start()
+	initial, _ := json.Marshal(sub.Receipt)
+	var wake hostedReceipt
+	if json.Unmarshal(initial, &wake) != nil || review(wake)("deny", wake.Digest) != 303 {
+		t.Fatal("deny subscribed request")
+	}
+	events := 0
+	send := func(_ context.Context, target agentmcp.Thread, call string, n agentmcp.Notice) error {
+		events++
+		if target.ThreadID != thread.ThreadID || target.Endpoint != ep.ID || call != withEvent.ID || n.ID != wake.ID || n.Status != "denied" || n.Digest != wake.Digest {
+			t.Fatal("notification mismatch")
+		}
+		return nil
+	}
+	h = newBridge()
+	if h.DeliverNotifications(ctx, send) != nil || events != 0 {
+		t.Fatal("notification overtook receipt")
+	}
+	replay := start()
+	again, _ := json.Marshal(replay.Receipt)
+	if !bytes.Equal(again, initial) || replay.Register(ctx) != nil {
+		t.Fatal("receipt replay")
+	}
+	if err := h.DeliverNotifications(ctx, send); err != nil || events != 1 {
+		t.Fatal("delivery", events, err)
+	}
+	if sub.Register(ctx) != nil || h.DeliverNotifications(ctx, send) != nil || events != 1 {
+		t.Fatal("duplicate notification")
+	}
+	changed := propose("three")
+	transport.changed.Store(true)
+	if review(changed)("approve", changed.Digest) != 303 || status(changed.ID).Status != "failed" {
+		t.Fatal("catalog changed")
+	}
+	transport.changed.Store(false)
+	closed := propose("four")
+	live = false
+	if review(closed)("approve", closed.Digest) != 303 {
+		t.Fatal("closed thread")
+	}
+	live = true
+	if status(closed.ID).Status != "failed" || transport.calls.Load() != 1 {
+		t.Fatal("closed thread triggered dispatch")
+	}
+	lost := propose("five")
+	transport.lost.Store(true)
+	retry := review(lost)
+	if retry("approve", lost.Digest) != 303 || status(lost.ID).Status != "unknown" || retry("approve", lost.Digest) != 409 || transport.calls.Load() != 2 {
+		t.Fatal("unknown result retried")
+	}
+	revoked := propose("six")
+	if _, err = f.Owner.RevokeToolOAuthConnection(ctx, m.Connection.ID); err != nil {
+		t.Fatal(err)
+	}
+	if review(revoked)("approve", revoked.Digest) != 303 || status(revoked.ID).Status != "failed" || transport.calls.Load() != 2 {
+		t.Fatal("revoked credential used")
+	}
+}

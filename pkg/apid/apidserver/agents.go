@@ -37,6 +37,9 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
 	}
 	s.configureAgentCallbacks(h)
+	s.configureObservations(h)
+	s.configureHostedApprovalInbox(h)
+	s.configureHostedMCP(pool, h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.agentAPI = h
@@ -61,6 +64,7 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		return submit.Submit(ctx, acct.ID, &principal, true, true, request)
 	}
 	h.TaskCallbacks, _ = s.store.(state.ExecutionTaskStore)
+	h.MCPConnections, _ = s.store.(agents.MCPConnectionCatalog)
 	h.TaskExecutions = s.store
 	h.TaskToolEnabled = s.executionTasksEnabled && s.executionAPIEnabled && s.executionV2Enabled
 	h.StartTask = func(ctx context.Context, acct state.Account, request api.InvokeExecutionTaskRequest, key string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
@@ -381,6 +385,28 @@ func (s *server) agentWebhookKey(w http.ResponseWriter, r *http.Request, caller 
 // bad one is refused as it is there; gregale_run requires one.
 func (s *server) agentToolInvokeRoute() http.HandlerFunc {
 	credentialed := s.agentCallbackCallerRoute(func(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+		caller.Observe = s.observationAccess(r, caller)
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && (s.agentAPI.Observations.InfrastructureEnabled || s.agentAPI.Observations.CostsEnabled) {
+			caller.Inventory = s.agentInventoryAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.PostgresEnabled {
+			caller.Postgres = s.agentPostgresAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations.StorageReady() {
+			caller.Storage = s.agentStorageAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.JobsEnabled {
+			caller.Jobs = s.hostedJobsAccess(r, caller)
+		}
+		if s.agentAPI != nil && s.agentAPI.Observations != nil && s.agentAPI.Observations.StoredWorkflowsEnabled {
+			caller.Workflows = s.agentWorkflowAccess(r, caller)
+		}
+		if h := s.agentAPI; h != nil {
+			o := h.Observations
+			if h.ApprovalInbox != nil || o != nil && (o.RecoveryEnabled || o.Changes != nil || o.PostgresMigrations || o.StorageWrites || o.JobRunsEnabled || o.WorkflowResumeEnabled) {
+				caller.Production = s.agentProductionAccess(r, caller)
+			}
+		}
 		s.invokeAgentTool(w, r, &caller)
 	})
 	return func(w http.ResponseWriter, r *http.Request) {

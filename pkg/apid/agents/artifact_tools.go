@@ -28,6 +28,10 @@ const (
 
 type artifactStore interface {
 	AgentArtifact(context.Context, agentstore.ArtifactRequest) (agentstore.ArtifactResult, error)
+	ImportBucketObject(context.Context, agentstore.ArtifactRequest, func(context.Context, string) (api.AgentArtifactReceipt, error)) error
+	ImportBucketObjects(context.Context, agentstore.ObjectImportBatchRequest, func(context.Context, int, string, int64) (api.AgentArtifactReceipt, error)) (agentstore.ObjectImportBatchReceipt, error)
+	ObjectImportBatchStatus(context.Context, agentstore.EventOwner, time.Time, string) (agentstore.ObjectImportBatchReceipt, error)
+	ExportPostgresArtifact(context.Context, agentstore.PostgresExportRequest, func(context.Context, string) (agentstore.PostgresExportReceipt, error)) (agentstore.PostgresExport, error)
 	ArtifactDownload(context.Context, string, string, string) (agentstore.Artifact, error)
 	SweepAgentArtifacts(context.Context, func(context.Context, string, string) error) error
 }
@@ -160,6 +164,18 @@ func parseArtifact(inv rapInvocation) (agentstore.ArtifactRequest, string) {
 	return in, ""
 }
 
+func (h *Handler) artifactOwner(ctx context.Context, g CallbackToken) (agentstore.EventOwner, *api.Problem) {
+	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
+	if err != nil {
+		return agentstore.EventOwner{}, api.ErrCapacity("could not verify artifact access")
+	}
+	if !g.IssuedAt.After(revoked) {
+		return agentstore.EventOwner{}, errCallbackGone
+	}
+	return agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID, IssuerOrg: g.IssuerOrgID,
+		IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}, nil
+}
+
 func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) *api.Problem {
 	if caller == nil {
 		return errSandboxNeedsCaller
@@ -176,16 +192,11 @@ func (h *Handler) artifactTool(ctx context.Context, g CallbackToken, inv rapInvo
 	if why != "" {
 		return h.answerTool(ctx, g, inv, why)
 	}
-	revoked, _, err := h.Revocations.CallbacksRevokedAt(ctx, g.EndpointID, g.ThreadID)
-	if err != nil {
-		return api.ErrCapacity("could not verify artifact access")
+	owner, problem := h.artifactOwner(ctx, g)
+	if problem != nil {
+		return problem
 	}
-	if !g.IssuedAt.After(revoked) {
-		return errCallbackGone
-	}
-	in.Plan, in.IssuedAt = caller.Account.Plan, g.IssuedAt
-	in.Owner = agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID, IssuerOrg: g.IssuerOrgID,
-		IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}
+	in.Plan, in.IssuedAt, in.Owner = caller.Account.Plan, g.IssuedAt, owner
 	out, err := s.AgentArtifact(ctx, in)
 	if err != nil {
 		var limit *agentstore.LimitError

@@ -285,6 +285,23 @@ type AgentMemoryCall struct {
 	CreatedAt   pgtype.Timestamptz
 }
 
+type AgentObjectImportBatch struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	InboxAppID     pgtype.UUID
+	OrgID          pgtype.UUID
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	ToolCallID     string
+	RequestSha256  []byte
+	SessionID      pgtype.UUID
+	Items          []byte
+	ExpiresAt      pgtype.Timestamptz
+}
+
 type AgentPlatformCurrent struct {
 	ID             pgtype.UUID
 	AccountID      pgtype.UUID
@@ -332,6 +349,15 @@ type AgentPlatformSubscription struct {
 	IssuerRevision int64
 	ExpiresAt      pgtype.Timestamptz
 	CancelledAt    pgtype.Timestamptz
+}
+
+type AgentPostgresExport struct {
+	ArtifactID    pgtype.UUID
+	EndpointID    pgtype.UUID
+	ThreadID      string
+	ToolCallID    string
+	RequestSha256 []byte
+	Receipt       []byte
 }
 
 type AgentReadyArtifact struct {

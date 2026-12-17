@@ -812,6 +812,9 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 		(job.ImageMaterializationStatus != "ready" || job.ImageStorageKey != opts.ExpectedImageStorageKey) {
 		return JobRun{}, nil, ErrConflict
 	}
+	if opts.HostedPin != nil && !opts.HostedPin.matches(m.apps[opts.HostedPin.AppID], job) {
+		return JobRun{}, nil, ErrConflict
+	}
 	if len(envOverrides) == 0 {
 		envOverrides = json.RawMessage("{}")
 	}

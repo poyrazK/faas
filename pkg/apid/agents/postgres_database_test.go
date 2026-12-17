@@ -1,0 +1,62 @@
+// adr: 20261216175400
+package agents_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/db/pgtest"
+	"github.com/onebox-faas/faas/pkg/managedpostgres"
+)
+
+// Run the reviewed script on a private customer database and read it back
+// through the same read-only transaction helper used by managed providers.
+func TestAgentPostgresCustomerDatabase(t *testing.T) {
+	pool := pgtest.OpenDatabase(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, "CREATE TABLE public.orders (id integer PRIMARY KEY); INSERT INTO public.orders VALUES (7)"); err != nil {
+		t.Fatal(err)
+	}
+	exercisePostgresApproval(t, func(script []byte) {
+		if _, err := pool.Exec(ctx, string(script)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	c, _, b, call := pgFixture(t)
+	c.Postgres.Query = func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		read, err := managedpostgres.RunReadOnlyStatement(ctx, conn.Conn(), managedpostgres.ReadOnlyQueryRequest{SQL: q.SQL, MaxRows: q.MaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes})
+		out := api.ManagedPostgresQueryResponse{DatabaseID: id, Rows: read.Rows, RowCount: read.RowCount, Truncated: read.Truncated}
+		for _, column := range read.Columns {
+			out.Columns = append(out.Columns, api.ManagedPostgresQueryColumn{Name: column.Name, Type: column.Type})
+		}
+		return out, err
+	}
+	query := func(sql string) string {
+		return call("query_postgres", map[string]any{"database_id": b.ID, "sql": sql})
+	}
+	for _, sql := range []string{"INSERT INTO public.orders (id) VALUES (8)", "SELECT 1; SELECT 2"} {
+		if body := query(sql); !strings.Contains(body, "unavailable") {
+			t.Fatal(body)
+		}
+	}
+	raw := query("SELECT id, note FROM public.orders")
+	var out api.ManagedPostgresQueryResponse
+	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Rows) != 1 || len(out.Rows[0]) != 2 || *out.Rows[0][0] != "7" || out.Rows[0][1] != nil || out.Columns[1].Type != "text" {
+		t.Fatal(raw)
+	}
+	c.Postgres.Schema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		return c.Postgres.Query(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: 100})
+	}
+	body := call("get_postgres_schema", map[string]any{"database_id": b.ID, "relation": "orders"})
+	if !strings.Contains(body, `"name":"note"`) || !strings.Contains(body, "primary_key") {
+		t.Fatal(body)
+	}
+}

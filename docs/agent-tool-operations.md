@@ -43,6 +43,26 @@ status 1 means a mismatch. Exit status 2 means invalid input.
 | --- | --- |
 | Core | Callback signing, inbox delivery, sleep scheduler, browser and run services |
 | Task and pipeline | Execution API, V2 and task switches, plus pipelines for pipeline calls |
+| MCP | Task switches and catalog, upgraded outboundd, a [published connection](agent-mcp-connections.md) and its Runs integration grant |
+| MCP OAuth | Check the `mcp-oauth` group, account sealing, [guided authorization and human review](agent-mcp-actions.md), denial and single dispatch |
+| Diagnostics | Enable `FAAS_AGENT_OBSERVABILITY=1` and check `observability`. The separate `log-search` group also needs `FAAS_LOG_SEARCH_ENABLED=1`. |
+| Infrastructure | Add `FAAS_AGENT_INFRASTRUCTURE=1` for `infrastructure`. Check [project visibility, pagination and resource metadata](agent-infrastructure.md). |
+| Object storage | Add `FAAS_AGENT_STORAGE=1` to observability for `storage`. Use [a dedicated bucket and agent grant](agent-storage.md) to check visibility and revocation. |
+| Object imports | Expect `storage-object-imports` when storage reads and artifacts are available. Upgrade agentd before enabling imports on the API host. Verify a binary file can reach an offline sandbox in its own thread. |
+| Object import batches | Expect `storage-batch-imports` with the same capabilities as single imports. [Submit a batch](agent-storage.md#import-a-batch-into-a-sandbox) with a missing object and verify that the other entries can finish and that receipt replay adds no actions. |
+| Download links | Enable `FAAS_AGENT_STORAGE_LINKS=1` for `storage-links`. Check expiry and version selection using a disposable object in a private thread. |
+| Storage writes | Enable `FAAS_AGENT_STORAGE_WRITES=1` for `storage-writes`. Check denial, a create-only conflict, grant revocation and an exact version deletion with receipt replay. |
+| Artifact uploads | Expect `storage-artifact-uploads` when both `storage-writes` and `artifacts` are available. [Copy a saved file](agent-storage.md#upload-a-saved-artifact) and verify that an expired or shared source is refused. |
+| PostgreSQL | Add `FAAS_AGENT_POSTGRES=1` to observability for `postgres`. Verify [binding and data scope checks](agent-postgres.md) on a disposable database. |
+| PostgreSQL exports | Enable `FAAS_AGENT_POSTGRES_EXPORTS=1` with PostgreSQL reads and artifacts for `postgres-exports`. [Export a bounded query](agent-postgres.md#export-a-query-to-csv), then verify the CSV, truncation flag and receipt replay. |
+| Jobs | Set `FAAS_AGENT_JOB_GRANTS` for the `jobs` group. A `run` grant enables `job-runs` when owner approvals are available. Verify [job visibility, approval and receipt replay](agent-jobs.md). |
+| Stored workflows | Set `FAAS_AGENT_STORED_WORKFLOWS=1` for `stored-workflows` and add `FAAS_AGENT_WORKFLOW_RESUME=1` for `workflow-resume`. Verify [inbox app boundaries, owner review and continuation receipts](agent-stored-workflows.md). |
+| Approval inbox | Apply the inbox migration and set `FAAS_AGENT_APPROVAL_INBOX=1` for `approval-inbox`. Verify [thread isolation and decision delivery](agent-approval-inbox.md). |
+| PostgreSQL migrations | Enable `FAAS_AGENT_POSTGRES_MIGRATIONS=1` and interactive schema runs for `postgres-migrations`. Check owner denial, changed schema and one-time execution. |
+| Costs | Add `FAAS_AGENT_COSTS=1` to observability for `costs`. Check usage access and compare [a scaling estimate](agent-infrastructure.md) with the native preview. Confirm the key's spend stays unchanged. |
+| Release recovery | Add `FAAS_AGENT_CHECKED_ROLLBACK=1` and check `release-recovery`. Test [planning, owner review, resume and serving health](agent-incident-response.md) on a disposable app. |
+| App changes | Enable observability and `FAAS_AGENT_APP_CHANGES=1` for `app-changes`. Set `FAAS_AGENT_PUBLIC_ENV_KEYS` for `env-changes`. Verify [owner approval, stale plans and receipt recovery](agent-app-changes.md). |
+| Releases | Add `FAAS_AGENT_RELEASES=1` to app changes for `releases`. Test [deployment inspection, a GET and approved promotion](agent-release-tools.md) on a disposable app with a serving predecessor. |
 | Desktop and sandbox | Respective session openers and compatible worker versions |
 | Artifacts and publications | Exec sessions, browser session store and object storage. Publications also require queues |
 | Schedules | Retained history and schedule delivery |

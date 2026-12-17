@@ -73,6 +73,12 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`feature`](#feature) | See Gregale features and join early access |
 | [`config`](#config) | Manage local CLI settings, profiles and presets |
 
+## Hosted agent MCP connections
+
+Use `gregale agent mcp generate <connection> --version N --endpoint UUID --integration UUID --tools NAMES [--path /mcp]`
+to print a Run task manifest offline. Review it before publishing.
+See [Connect a hosted agent to an MCP server](agent-mcp-connections.md).
+
 ## Hosted agent questions
 
 With the agents capability enabled, run `gregale agent input list [--json]`

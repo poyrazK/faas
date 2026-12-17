@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/onebox-faas/faas/pkg/agentmcp"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
@@ -41,6 +45,51 @@ func TestAgentToolsetRelease(t *testing.T) {
 	h.PipelineToolEnabled, h.TaskToolEnabled = true, true
 	check := func(t *testing.T, off ...string) {
 		t.Helper()
+		if h.ApprovalInbox == nil {
+			off = append(off, "approval-inbox")
+		}
+		if !h.Observations.StorageReady() {
+			off = append(off, "storage")
+		}
+		if !h.Observations.StorageReady() || !h.Observations.StorageLinks {
+			off = append(off, "storage-links")
+		}
+		if !h.Observations.StorageReady() || !h.Observations.StorageWrites {
+			off = append(off, "storage-writes")
+		}
+		if slices.Contains(off, "storage-writes") || slices.Contains(off, "artifacts") {
+			off = append(off, "storage-artifact-uploads")
+		}
+		if !h.Observations.StorageReady() || slices.Contains(off, "artifacts") {
+			off = append(off, "storage-object-imports", "storage-batch-imports")
+		}
+		if h.Observations == nil || !h.Observations.PostgresEnabled {
+			off = append(off, "postgres")
+		}
+		if h.Observations == nil || !h.Observations.PostgresEnabled || !h.Observations.PostgresMigrations {
+			off = append(off, "postgres-migrations")
+		}
+		if h.Observations == nil || !h.Observations.PostgresEnabled || !h.Observations.PostgresExports || slices.Contains(off, "artifacts") {
+			off = append(off, "postgres-exports")
+		}
+		if h.Observations == nil || !h.Observations.JobsEnabled {
+			off = append(off, "jobs")
+		}
+		if h.Observations == nil || !h.Observations.JobsEnabled || !h.Observations.JobRunsEnabled {
+			off = append(off, "job-runs")
+		}
+		if h.Observations == nil || !h.Observations.StoredWorkflowsEnabled {
+			off = append(off, "stored-workflows")
+		}
+		if h.Observations == nil || !h.Observations.StoredWorkflowsEnabled || !h.Observations.WorkflowResumeEnabled {
+			off = append(off, "workflow-resume")
+		}
+		if h.Observations == nil || !h.Observations.InfrastructureEnabled {
+			off = append(off, "infrastructure")
+		}
+		if h.Observations == nil || !h.Observations.CostsEnabled {
+			off = append(off, "costs")
+		}
 		rec := httptest.NewRecorder()
 		h.Toolset(rec, httptest.NewRequest(http.MethodGet, "/v1/agent-tools/.well-known/rap-toolset", nil))
 		var manifest struct {
@@ -99,6 +148,58 @@ func TestAgentToolsetRelease(t *testing.T) {
 			}
 		}
 	}
+	check(t, "mcp", "mcp-oauth", "observability", "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.MCPConnections = pg
+	check(t, "mcp-oauth", "observability", "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.InvokeMCP = func(context.Context, agentmcp.Thread, agentmcp.Request) (any, error) { return nil, nil }
+	check(t, "observability", "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations = &agents.Observations{Store: pg,
+		Health: func(context.Context, state.Account, state.App) api.AppHealthResponse { return api.AppHealthResponse{} },
+		Metrics: func(context.Context, string, string) (api.AppMetricsResponse, string) {
+			return api.AppMetricsResponse{}, ""
+		},
+		Previous: func(context.Context, string, state.Deployment) (*state.Deployment, error) { return nil, nil },
+	}
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.InfrastructureEnabled = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.InfrastructureEnabled = false
+	h.Observations.CostsEnabled = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.InfrastructureEnabled = true
+	h.Observations.PostgresEnabled = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.PostgresExports = true
+	h.Observations.JobsEnabled = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.JobRunsEnabled = true
+	h.Observations.StoredWorkflowsEnabled = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.WorkflowResumeEnabled = true
+	h.Observations.PostgresMigrations = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	storageOnline := false
+	h.Observations.StorageEnabled = func() bool { return storageOnline }
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	storageOnline = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.StorageWrites = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Files = nil
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases", "artifacts", "publications")
+	h.Files = files
+	h.Observations.StorageLinks = true
+	check(t, "log-search", "release-recovery", "app-changes", "env-changes", "releases")
+	h.Observations.RecoveryEnabled = true
+	check(t, "log-search", "app-changes", "env-changes", "releases")
+	h.Observations.Changes = &agents.AppChanges{Store: pg}
+	check(t, "log-search", "env-changes", "releases")
+	h.Observations.Changes.Releases = &agents.ReleaseTools{Store: pg}
+	check(t, "log-search", "env-changes")
+	h.Observations.Changes.PublicKeys = map[string]bool{"LOG_LEVEL": true}
+	check(t, "log-search")
+	h.Observations.Logs = func() state.LogEventStore { return pg }
+	h.ApprovalInbox = pg
 	check(t)
 	h.WorkQueues = nil
 	check(t, "queues", "pools", "publications")
@@ -107,5 +208,5 @@ func TestAgentToolsetRelease(t *testing.T) {
 	check(t, "sandbox", "artifacts", "publications")
 	h.SchedulesEnabled = func() bool { return false }
 	h.TaskToolEnabled, h.PipelineToolEnabled = false, false
-	check(t, "sandbox", "artifacts", "publications", "schedules", "task", "pipeline")
+	check(t, "sandbox", "artifacts", "publications", "schedules", "task", "pipeline", "mcp")
 }

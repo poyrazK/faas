@@ -57,6 +57,29 @@ class ReleaseInventory(unittest.TestCase):
                               check(self.manifest, ["queues"], self.origin)["errors"])
                 self.manifest["tools"].pop()
 
+    def test_artifact_upload_contract(self):
+        for name in INVENTORY["storage-artifact-uploads"]:
+            with self.subTest(tool=name):
+                fields = ["bucket_id", "key", "artifact_id"]
+                optional = ["app"]
+                if name == "gregale_request_artifact_upload":
+                    fields.append("review_id")
+                    optional.append("approval_id")
+                props = {k: {"type": "string"} for k in fields + optional}
+                for k in ("artifact_id", "bucket_id", "approval_id"):
+                    if k in props:
+                        props[k]["format"] = "uuid"
+                schema = {"type": "object", "properties": props, "required": fields,
+                          "additionalProperties": False}
+                self.manifest["tools"].append({"name": name, "description": "upload", "inputSchema": schema})
+                self.assertEqual(check(self.manifest, None, self.origin)["errors"], [])
+                props["url"] = {"type": "string"}
+                self.assertTrue(check(self.manifest, None, self.origin)["errors"])
+                del props["url"]
+                fields.pop()
+                self.assertTrue(check(self.manifest, None, self.origin)["errors"])
+                self.manifest["tools"].pop()
+
     def test_invalid_response(self):
         for manifest in (None, [], {}, {"name": "gregale", "tools": [None]}):
             with self.assertRaises(ValueError):

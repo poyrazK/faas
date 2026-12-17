@@ -421,6 +421,9 @@ func sandboxEndResult(end agentstore.SandboxActionEnd) sandboxToolResult {
 			result.PublicationID = parts[2]
 		}
 	}
+	if end.Kind == api.SandboxExecActionArtifactImport && end.Args.ArtifactAccessID == agentstore.ObjectImportAccess {
+		result.Action = "import_object"
+	}
 	if end.Seq == 1 && end.Args.CheckpointID != "" {
 		result.Action, result.CheckpointID = "restore", end.Args.CheckpointID
 		if end.Args.WorkspaceFork {
@@ -450,7 +453,7 @@ func sandboxEndResult(end agentstore.SandboxActionEnd) sandboxToolResult {
 		result.Bytes, result.SHA256, result.Path = &r.Bytes, r.SHA256, end.Args.Exec.Path
 		if end.Kind == api.SandboxExecActionArtifactSave {
 			result.ArtifactID, result.Name, result.ExpiresAt = end.ID, end.Args.ArtifactName, end.Args.ArtifactExpiresAt
-		} else {
+		} else if end.Args.ArtifactAccessID != agentstore.ObjectImportAccess {
 			result.ArtifactID = end.Args.Key
 		}
 	default:

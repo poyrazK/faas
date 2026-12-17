@@ -316,6 +316,12 @@ func (s *PgStore) ListWorkflowRuns(ctx context.Context, appID string, opts ListW
 	where := `app_id = $1`
 	args := []any{appID}
 	argIdx := 2
+	if opts.ProductionOnly {
+		where += ` AND platform_tenant_id IS NULL AND EXISTS (
+			SELECT 1 FROM deployments d WHERE d.id=workflow_runs.deployment_id AND d.app_id=workflow_runs.app_id
+			AND d.scope='default' AND d.deleted_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM customer_operations o WHERE o.workflow_run_id=workflow_runs.id)`
+	}
 	if opts.PlatformTenantID != "" {
 		where += fmt.Sprintf(` AND platform_tenant_id = $%d`, argIdx)
 		args = append(args, opts.PlatformTenantID)

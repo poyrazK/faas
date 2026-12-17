@@ -54,6 +54,8 @@ type AgentApproval struct {
 	// §4, §5). Neither is stored on the request.
 	ReviewURL string
 	AgentName string
+	// HostedOrigin is trusted proposal metadata, supplied by hosted tools.
+	HostedOrigin *HostedApprovalOrigin `json:"-"`
 }
 
 // AgentApprovalBinding is what an approval allows: one request of the key
@@ -211,6 +213,11 @@ func (s *PgStore) RequestAgentApproval(ctx context.Context, request AgentApprova
 		BudgetCostMillicents: budgetCostParam(request), ComparisonAdvance: comparisonAdvance,
 	}); err != nil {
 		return AgentApproval{}, mapErr(err)
+	}
+	if request.HostedOrigin != nil {
+		if err := bindHostedApproval(ctx, tx, request); err != nil {
+			return AgentApproval{}, err
+		}
 	}
 	request.Status = api.AgentApprovalPending
 	if err := enqueueAgentApprovalEvent(ctx, q, tx, api.AgentApprovalRequestedWebhookEvent, request.ID, request); err != nil {
@@ -494,6 +501,7 @@ func (m *MemStore) AgentApprovalUsedWithin(_ context.Context, binding AgentAppro
 func (m *MemStore) RequestAgentApproval(_ context.Context, request AgentApproval) (AgentApproval, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	request.HostedOrigin = nil
 	if !m.hasKeyLocked(request.KeyID) {
 		return AgentApproval{}, ErrNotFound
 	}

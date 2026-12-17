@@ -47,6 +47,11 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 		return nil, nil, 0, err
 	}
 	plan := api.Plan(target.Plan)
+	if opts.hosted != nil {
+		if err := lockHostedWorkflowApp(ctx, tx, opts); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	if !plan.WorkflowsAllowed() || (target.AccountStatus != "active" && target.AccountStatus != "past_due") || target.AbuseHoldAt.Valid || target.AppStatus == string(AppDeleted) || target.MaintenanceMode {
 		return nil, nil, 0, ErrWorkflowResumeUnavailable
 	}
@@ -73,6 +78,11 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 		return nil, nil, 0, ErrWorkflowResumeUnavailable
 	}
 	run := WorkflowRun{ID: opts.RunID, AppID: opts.AppID, DeploymentID: pgUUIDString(row.DeploymentID), PlatformTenantID: pgUUIDString(row.PlatformTenantID), WorkflowName: row.WorkflowName, Status: row.Status, CurrentStep: workflowResumeTextPtr(row.CurrentStep), Input: row.Input, Output: row.Output, DefinitionSnapshot: row.DefinitionSnapshot, ScheduledFor: row.ScheduledFor.Time, StartedAt: workflowResumeTimePtr(row.StartedAt), FinishedAt: workflowResumeTimePtr(row.FinishedAt), LastError: workflowResumeTextPtr(row.LastError), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time, ResumeCount: int(row.ResumeCount), CancelledAt: workflowResumeTimePtr(row.CancelledAt)}
+	if opts.hosted != nil {
+		if err := hostedWorkflowDefaultDeployment(ctx, tx, run); err != nil {
+			return nil, nil, 0, err
+		}
+	}
 	targetSnapshot, err := q.GetWorkflowRecoveryTarget(ctx, tx, sqlc.GetWorkflowRecoveryTargetParams{RunID: mustPgUUID(run.ID), StaleMs: int64(WorkflowRunStaleAfter / time.Millisecond)})
 	if err != nil {
 		return nil, nil, 0, err
@@ -91,6 +101,11 @@ func resumeWorkflowRunTx(ctx context.Context, tx pgx.Tx, opts WorkflowResumeOpti
 	spec, names, err := workflowResumePlan(run, steps, opts.ExpectedResumeCount, plan)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if opts.hosted != nil {
+		if err := opts.hosted.check(run, steps, names); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	running, err := q.WorkflowResumeHasRunningAttempts(ctx, tx, mustPgUUID(run.ID))
 	if err != nil {
