@@ -739,6 +739,8 @@ from .create_outbound_integration_request import CreateOutboundIntegrationReques
 from .create_outbound_integration_request_ai_provider import CreateOutboundIntegrationRequestAiProvider
 from .create_outbound_integration_request_allowed_methods_item import CreateOutboundIntegrationRequestAllowedMethodsItem
 from .create_preview_request import CreatePreviewRequest
+from .create_route_split_request import CreateRouteSplitRequest
+from .create_route_split_request_kind import CreateRouteSplitRequestKind
 from .create_scenario_objects_request import CreateScenarioObjectsRequest
 from .create_scenario_postgres_request import CreateScenarioPostgresRequest
 from .create_secret_group_link_request import CreateSecretGroupLinkRequest
@@ -3584,7 +3586,15 @@ from .route_monitor_customer_impact_group_by import RouteMonitorCustomerImpactGr
 from .route_monitor_webhook_escalation import RouteMonitorWebhookEscalation
 from .route_monitor_webhook_payload import RouteMonitorWebhookPayload
 from .route_monitor_webhook_payload_status import RouteMonitorWebhookPayloadStatus
+from .route_resource_attribution import RouteResourceAttribution
+from .route_resource_split import RouteResourceSplit
+from .route_resource_split_kind import RouteResourceSplitKind
+from .route_resources_response import RouteResourcesResponse
 from .route_row import RouteRow
+from .route_split import RouteSplit
+from .route_split_kind import RouteSplitKind
+from .route_split_phase import RouteSplitPhase
+from .route_splits_response import RouteSplitsResponse
 from .run_budget_kind import RunBudgetKind
 from .run_budget_refusal import RunBudgetRefusal
 from .run_budget_refusal_metric import RunBudgetRefusalMetric
@@ -5138,6 +5148,8 @@ __all__ = (
     "CreateOutboundIntegrationRequestAiProvider",
     "CreateOutboundIntegrationRequestAllowedMethodsItem",
     "CreatePreviewRequest",
+    "CreateRouteSplitRequest",
+    "CreateRouteSplitRequestKind",
     "CreateScenarioObjectsRequest",
     "CreateScenarioPostgresRequest",
     "CreateSecretGroupLinkRequest",
@@ -7781,7 +7793,15 @@ __all__ = (
     "RouteMonitorWebhookEscalation",
     "RouteMonitorWebhookPayload",
     "RouteMonitorWebhookPayloadStatus",
+    "RouteResourceAttribution",
+    "RouteResourceSplit",
+    "RouteResourceSplitKind",
+    "RouteResourcesResponse",
     "RouteRow",
+    "RouteSplit",
+    "RouteSplitKind",
+    "RouteSplitPhase",
+    "RouteSplitsResponse",
     "RunBudgetKind",
     "RunBudgetRefusal",
     "RunBudgetRefusalMetric",
