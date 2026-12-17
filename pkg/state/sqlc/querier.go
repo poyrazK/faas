@@ -204,9 +204,9 @@ type Querier interface {
 	AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDepthParams) (AgentQueueDepthRow, error)
 	// ADR-20261214193800. Validate the live production endpoint and callback
 	// cutoff for both synchronous calls and resumed waiters.
-	// An accepted enqueue replays against its original binding even if the
-	// request name has since been reused. The full request hash is checked
-	// before returning the receipt. New calls and waiters still use the name.
+	// Replay a committed mutation against its original binding even after
+	// name reuse. The store still checks the full request hash and issuer.
+	// New calls and parked waiters resolve the requested name.
 	AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error)
 	AgentResultCallByKey(ctx context.Context, db DBTX, arg AgentResultCallByKeyParams) (AgentResultCall, error)
 	AgentSharedWorkOutputs(ctx context.Context, db DBTX, arg AgentSharedWorkOutputsParams) ([]AgentSharedWorkOutputsRow, error)
@@ -581,6 +581,8 @@ type Querier interface {
 	// Sharing also needs the live producer checked by AgentWorkProducer.
 	CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinishAgentWorkParams) (bool, error)
 	CanaryEventLossPendingReceipts(ctx context.Context, db DBTX, arg CanaryEventLossPendingReceiptsParams) ([]CanaryEventLossPendingReceiptsRow, error)
+	// Retain prerequisite_ids for history. Remove only the cancelled child's
+	// outstanding links, leaving jobs which depend on it blocked.
 	CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error)
 	// A queued fork has no instance yet and is cancelled directly. A restoring or
 	// running fork only records the request; schedd destroys the instance and
@@ -5825,6 +5827,9 @@ type Querier interface {
 	// per-account advisory lock so the active-fork limits hold under concurrent
 	// requests; expired-but-unswept rows do not count against the limits.
 	LockAccountAppForks(ctx context.Context, db DBTX, accountID pgtype.UUID) error
+	// Use the parent completion trigger's lock order, child links before
+	// invocations. The caller has already verified the producer's selection.
+	LockAgentCancellationHolds(ctx context.Context, db DBTX, arg LockAgentCancellationHoldsParams) error
 	// An operator can hold the ledger row before locking an unkeyed job.
 	// Refuse that race instead of waiting for a lock held in reverse order.
 	LockAgentFailureEvent(ctx context.Context, db DBTX, arg LockAgentFailureEventParams) (DeadLetterEvent, error)
@@ -5835,6 +5840,8 @@ type Querier interface {
 	LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (AgentWorkerPool, error)
 	// ADR-20261215125900. Serialize dependency registration with native acks.
 	// A later statement sees any completion that raced the lock acquisition.
+	// Older writers may have left links on cancelled jobs. Only a child
+	// still waiting for this parent consumes a fan-out slot.
 	LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error)
 	LockAgentQueueCalls(ctx context.Context, db DBTX, accountID string) error
 	// ADR-20261215113800. The caller locked and verified the worker's claim

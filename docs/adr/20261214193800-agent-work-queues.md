@@ -31,17 +31,22 @@ attempt. This keeps claim queries bounded even when native-only messages
 precede every eligible job. Changing the wire limit requires rebuilding
 the hosted indexes with a matching predicate.
 
-Check running work across invocation and trigger lanes before limiting
-the candidate list. Recheck capacity under the fairness lock. An empty
-pool poll discards its provisional call and commits any dead letters or
-lane expiries without consuming a worker attempt.
+Before limiting the candidate list, check both invocations and broker
+records for earlier work on the same key and for running work that fills
+the fairness limit. Otherwise a page of blocked jobs can hide ready work
+on unrelated keys. Recheck ordering and capacity under the lane and
+fairness locks. An empty pool poll discards its provisional call and
+commits any dead letters or lane expiries without consuming a worker
+attempt.
 
 For a legacy message with no binding ID, match the current receipt and
 attempt to the hosted claim using the indexed lease fingerprint. Charge
 the live lease to that claim's binding across a rename. Native receipts
-without a hosted claim continue to use the queue name. An enqueue retry
-resolves the accepted binding by call ID and checks the original request
-hash, even if a different queue now uses the old name.
+without a hosted claim continue to use the queue name. When a synchronous
+queue mutation has a receipt, a retry resolves the original binding by
+thread, operation and call ID. Check the original request hash and issuer
+before returning the receipt, even if a different queue now uses the old
+name. Parked calls still require the name to match their binding.
 
 A positive wait creates a durable pending call if the queue is empty or
 at capacity. The existing callback loop takes due waiters with skip-locked

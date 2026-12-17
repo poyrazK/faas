@@ -173,10 +173,14 @@ prerequisite receipt expires. Cleanup cancels it.
 Each job accepts 1–16 distinct prerequisite message IDs. Only existing
 jobs can be named. Gregale assigns the new ID and fixes the prerequisites
 at creation, so cycles and forward references are impossible. A parent
-can have up to 128 outstanding links. Blocked jobs count toward queue
-depth and backlog bytes. They count as pending in waits, with `blocked`
-as a subset, and consume no worker attempts. Retries and replays use the
-usual budgets. Reuse the same call ID and arguments for a transport retry.
+can have up to 128 outstanding links. Cancelling a blocked job or letting
+it expire frees a slot on each parent it still needed. The original list
+of prerequisites remains available for the life of the receipt.
+
+Blocked jobs count toward queue depth and backlog bytes. They count as
+pending in waits, with `blocked` as a subset, and consume no worker
+attempts. Retries and replays use the usual budgets. Reuse the same call
+ID and arguments for a transport retry.
 
 ### Cancel one job
 
@@ -459,8 +463,9 @@ consumes a worker-pool attempt.
 - After a queue rename, use the new name to settle existing claims, read
   results and start new dependency file imports. A live hosted lease still
   counts against the original queue’s concurrency limit, even for an older
-  message addressed only by name. To recover an accepted enqueue or import,
-  retry with the original call ID and arguments, including the old name.
+  message addressed only by name. If a reply was lost after Gregale accepted
+  an enqueue, completion or import, retry with the original call ID and
+  arguments, including the old name.
   The original binding must still be enabled. If the old name disappears
   or points to another binding, parked claims and result waits receive an
   unavailable response. Start a new call with the new name.

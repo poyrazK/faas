@@ -54,6 +54,40 @@ func TestAgentQueueLegacyLeaseRename(t *testing.T) {
 	}
 }
 
+func TestAgentQueueCompletionReceiptAfterRename(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	submitBatch(t, f, "data")
+	claim := queueResult(t, f.call(t, "worker", "claim_work", "lease", map[string]string{"queue": "jobs"}), "claimed")
+	f.h.Inbox = pg
+	token, code := f.issue(t, callbackAccount, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: "worker"})
+	if code != 201 {
+		t.Fatal(code)
+	}
+	invoke := func(q, result string) int {
+		req := invocation(token, "worker", "ack", map[string]any{"queue": q, "claim_id": claim.ClaimID, "result": result})
+		req["operation"] = "gregale_complete_work"
+		return f.invokeAs(t, req, &f.caller)
+	}
+	f.sql(t, "ALTER TABLE managed_realtime_channel_messages ADD CONSTRAINT fail_append CHECK (false) NOT VALID")
+	if n := invoke("jobs", "done"); n != 500 {
+		t.Fatalf("failed append: %d", n)
+	}
+	f.sql(t, "ALTER TABLE managed_realtime_channel_messages DROP CONSTRAINT fail_append")
+	assertInboxCount(t, f, "SELECT count(*) FROM invocations WHERE state='completed'", 1)
+	assertInboxCount(t, f, "SELECT count(*) FROM agent_queue_calls WHERE tool_call_id='ack' AND receipt IS NOT NULL AND answered_at IS NULL AND next_attempt_at IS NULL", 1)
+	renameAgentTestQueue(t, pg)
+	if invoke("renamed", "done") != 409 || invoke("jobs", "changed") != 409 {
+		t.Fatal("changed completion reused the receipt")
+	}
+	for range 2 {
+		if n := invoke("jobs", "done"); n != 200 {
+			t.Fatalf("retry after name reuse: %d", n)
+		}
+	}
+	assertInboxCount(t, f, "SELECT count(*) FROM managed_realtime_channel_messages", 1)
+	assertInboxCount(t, f, "SELECT count(*) FROM agent_queue_calls WHERE tool_call_id='ack' AND answered_at IS NOT NULL", 1)
+}
+
 func TestAgentQueueReplayAfterRename(t *testing.T) {
 	f, pg := newAgentQueueFixture(t)
 	f.h.Inbox = pg
@@ -109,6 +143,71 @@ func TestAgentQueuePoolExhaustedPage(t *testing.T) {
 	if got.MessageID != good.MessageID || got.Attempt != 1 {
 		t.Fatal(got)
 	}
+}
+
+// The broker and pull messages share one ordered lane per key, with no fairness cap.
+func TestAgentQueueBrokerLanePrefix(t *testing.T) {
+	f, pg := poolFixture(t)
+	ctx := t.Context()
+	rows, err := pg.ListQueueBindingsForApp(ctx, callbackAccount, eventApp)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("bindings: %d %v", len(rows), err)
+	}
+	p, err := pg.UpsertAppWorkPolicy(ctx, callbackAccount, eventApp, workpolicy.Policy{Name: "shared", MaxRunningPerKey: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trigger, err := pg.CreateTriggerIfUnderQuota(ctx, eventApp, "kafka", "earlier", true, []byte(`{}`), "", 10, 1000, 3, 1<<20, "commit", api.MustLimitsFor(api.PlanPro))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first string
+	for i := range 32 {
+		id := fmt.Sprintf("key-%d", i)
+		if _, err := pg.InsertKeyedTriggerRecord(ctx, trigger.ID.String(), id, []byte(`{}`), nil, nil, p, "s:"+id, ""); err != nil {
+			t.Fatal(err)
+		}
+		inv := state.Invocation{AccountID: callbackAccount, AppID: eventApp, Source: state.InvocationQueue, QueueName: "jobs",
+			QueueBindingID: rows[0].ID, DueAt: time.Now().Add(-time.Minute), Payload: json.RawMessage(`{}`), WorkPolicyRevision: p.Revision}
+		job, err := pg.EnqueueKeyedInvocation(ctx, inv, p.Policy, "s:"+id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			first = job.ID
+		}
+	}
+	ready := func(id string) string {
+		t.Helper()
+		return queueResult(t, f.call(t, "producer", "enqueue", id, map[string]string{"queue": "jobs", "payload": id}), "queued").MessageID
+	}
+	q := map[string]string{"queue": "jobs"}
+	manualID := ready("manual")
+	manual := queueResult(t, f.call(t, "worker", "claim_work", "one", q), "claimed")
+	if manual.MessageID != manualID {
+		t.Fatal(manual)
+	}
+	pooled := ready("pooled")
+	poolResult(t, f.call(t, "owner", "create_worker_pool", "create", poolArgs(1, 1)), "active")
+	threads := tickPool(t, f, 1)
+	if got := queueResult(t, poolWorkerCall(t, f, threads[0], "claim_work", "worker", q), "claimed"); got.MessageID != pooled {
+		t.Fatal(got)
+	}
+	native := ready("native")
+	leases, err := pg.LeaseQueueMessages(ctx, state.QueueLeaseRequest{AccountID: callbackAccount, AppID: eventApp, QueueName: "jobs", MaxMessages: 1})
+	if err != nil || len(leases) != 1 || leases[0].Invocation.ID != native {
+		t.Fatalf("native leases: %v, err %v", leases, err)
+	}
+	assertInboxCount(t, f, "SELECT count(*) FROM invocations WHERE work_policy_name='shared' AND state='pending' AND attempts=0", 32)
+
+	// A never-started broker record past its deadline can be expired
+	// under the lane lock by the next job on that key.
+	queueResult(t, f.call(t, "worker", "complete_work", "done", map[string]string{"queue": "jobs", "claim_id": manual.ClaimID}), "completed")
+	f.sql(t, "UPDATE trigger_records SET work_expires_at=now()-interval '1 minute' WHERE trigger_id=$1 AND item_identifier='key-0'", trigger.ID.String())
+	if got := queueResult(t, f.call(t, "worker", "claim_work", "two", q), "claimed"); got.MessageID != first {
+		t.Fatal(got)
+	}
+	assertInboxCount(t, f, "SELECT count(*) FROM trigger_records WHERE state='expired'", 1)
 }
 
 func TestAgentQueueFairnessPage(t *testing.T) {

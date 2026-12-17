@@ -584,27 +584,29 @@ func (q *Queries) AgentQueueDepth(ctx context.Context, db DBTX, arg AgentQueueDe
 
 const agentQueueRoute = `-- name: AgentQueueRoute :one
 SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
-       (prior.id IS NOT NULL)::boolean AS enqueue_replay
+       (prior.id IS NOT NULL)::boolean AS receipt_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
  LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=$1
-   AND prior.tool_call_id=$2::text AND prior.operation='enqueue' AND prior.receipt IS NOT NULL
+   AND prior.tool_call_id=$2 AND prior.operation=$3::text
+   AND prior.receipt IS NOT NULL AND prior.wait_until IS NULL
    AND prior.account_id=r.account_id AND prior.app_id=r.app_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
-WHERE r.account_id=$3 AND r.endpoint_id=$4
- AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=$5))
+WHERE r.account_id=$4 AND r.endpoint_id=$5
+ AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=$6))
  AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
-   AND c.thread_id=$1 AND c.revoked_at>=$6::timestamptz)
+   AND c.thread_id=$1 AND c.revoked_at>=$7::timestamptz)
 ORDER BY b.created_at,b.id LIMIT 1
 `
 
 type AgentQueueRouteParams struct {
-	ThreadID      string
-	EnqueueCallID pgtype.Text
-	AccountID     pgtype.UUID
-	EndpointID    pgtype.UUID
-	QueueName     string
-	IssuedAt      pgtype.Timestamptz
+	ThreadID         string
+	ToolCallID       string
+	ReceiptOperation string
+	AccountID        pgtype.UUID
+	EndpointID       pgtype.UUID
+	QueueName        string
+	IssuedAt         pgtype.Timestamptz
 }
 
 type AgentQueueRouteRow struct {
@@ -615,18 +617,19 @@ type AgentQueueRouteRow struct {
 	MaxConcurrency int32
 	RetryPolicy    []byte
 	AppRetryPolicy []byte
-	EnqueueReplay  bool
+	ReceiptReplay  bool
 }
 
 // ADR-20261214193800. Validate the live production endpoint and callback
 // cutoff for both synchronous calls and resumed waiters.
-// An accepted enqueue replays against its original binding even if the
-// request name has since been reused. The full request hash is checked
-// before returning the receipt. New calls and waiters still use the name.
+// Replay a committed mutation against its original binding even after
+// name reuse. The store still checks the full request hash and issuer.
+// New calls and parked waiters resolve the requested name.
 func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRouteParams) (AgentQueueRouteRow, error) {
 	row := db.QueryRow(ctx, agentQueueRoute,
 		arg.ThreadID,
-		arg.EnqueueCallID,
+		arg.ToolCallID,
+		arg.ReceiptOperation,
 		arg.AccountID,
 		arg.EndpointID,
 		arg.QueueName,
@@ -641,7 +644,7 @@ func (q *Queries) AgentQueueRoute(ctx context.Context, db DBTX, arg AgentQueueRo
 		&i.MaxConcurrency,
 		&i.RetryPolicy,
 		&i.AppRetryPolicy,
-		&i.EnqueueReplay,
+		&i.ReceiptReplay,
 	)
 	return i, err
 }
@@ -1184,12 +1187,18 @@ func (q *Queries) CanFinishAgentWork(ctx context.Context, db DBTX, arg CanFinish
 }
 
 const cancelAgentWork = `-- name: CancelAgentWork :many
-UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
+WITH cancelled AS (
+ UPDATE invocations i SET state='cancelled',completed_at=clock_timestamp(),lease_expires_at=NULL,instance_id=NULL
  FROM agent_work_items w WHERE i.id=w.message_id
  AND (w.producer_id=$1::uuid OR w.message_id=$2::uuid)
  AND i.account_id=$3::uuid AND i.app_id=$4::uuid AND i.queue_binding_id=$5::uuid
  AND i.state IN ('pending','dispatching') AND i.source='queue' AND NOT i.quota_reserved AND i.work_policy_name IS NULL
  RETURNING i.id
+), detached AS (
+ UPDATE agent_work_dependencies SET remaining_ids='{}'
+ WHERE message_id IN (SELECT id FROM cancelled) AND cardinality(remaining_ids)>0
+)
+SELECT id FROM cancelled
 `
 
 type CancelAgentWorkParams struct {
@@ -1200,6 +1209,8 @@ type CancelAgentWorkParams struct {
 	BindingID pgtype.UUID
 }
 
+// Retain prerequisite_ids for history. Remove only the cancelled child's
+// outstanding links, leaving jobs which depend on it blocked.
 func (q *Queries) CancelAgentWork(ctx context.Context, db DBTX, arg CancelAgentWorkParams) ([]pgtype.UUID, error) {
 	rows, err := db.Query(ctx, cancelAgentWork,
 		arg.BatchID,
@@ -1474,12 +1485,15 @@ func (q *Queries) ExhaustExpiredQueueLease(ctx context.Context, db DBTX, arg Exh
 }
 
 const expireHeldAgentWork = `-- name: ExpireHeldAgentWork :exec
-UPDATE invocations SET state='cancelled',completed_at=clock_timestamp() WHERE id IN (
- SELECT d.message_id FROM agent_work_dependencies d JOIN invocations i ON i.id=d.message_id
- WHERE cardinality(d.remaining_ids)>0 AND d.expires_at<=statement_timestamp()
- AND i.state='pending' AND i.source='queue'
- ORDER BY d.expires_at,d.message_id LIMIT 512 FOR UPDATE OF i SKIP LOCKED
+WITH expired AS (
+ UPDATE invocations SET state='cancelled',completed_at=clock_timestamp() WHERE id IN (
+  SELECT d.message_id FROM agent_work_dependencies d JOIN invocations i ON i.id=d.message_id
+  WHERE cardinality(d.remaining_ids)>0 AND d.expires_at<=statement_timestamp()
+  AND i.state='pending' AND i.source='queue'
+  ORDER BY d.expires_at,d.message_id LIMIT 512 FOR UPDATE OF d,i SKIP LOCKED
+ ) RETURNING id
 )
+UPDATE agent_work_dependencies SET remaining_ids='{}' WHERE message_id IN (SELECT id FROM expired)
 `
 
 func (q *Queries) ExpireHeldAgentWork(ctx context.Context, db DBTX) error {
@@ -2059,6 +2073,24 @@ func (q *Queries) ListAgentDependencyArtifacts(ctx context.Context, db DBTX, arg
 	return items, nil
 }
 
+const lockAgentCancellationHolds = `-- name: LockAgentCancellationHolds :exec
+SELECT d.message_id FROM agent_work_dependencies d JOIN agent_work_items w ON w.message_id=d.message_id
+ WHERE (w.producer_id=$1::uuid OR w.message_id=$2::uuid)
+ AND cardinality(d.remaining_ids)>0 ORDER BY d.message_id FOR UPDATE OF d
+`
+
+type LockAgentCancellationHoldsParams struct {
+	BatchID   pgtype.UUID
+	MessageID pgtype.UUID
+}
+
+// Use the parent completion trigger's lock order, child links before
+// invocations. The caller has already verified the producer's selection.
+func (q *Queries) LockAgentCancellationHolds(ctx context.Context, db DBTX, arg LockAgentCancellationHoldsParams) error {
+	_, err := db.Exec(ctx, lockAgentCancellationHolds, arg.BatchID, arg.MessageID)
+	return err
+}
+
 const lockAgentFailureEvent = `-- name: LockAgentFailureEvent :one
 SELECT d.id, d.account_id, d.app_id, d.source, d.source_id, d.origin, d.trigger_id, d.event_payload, d.headers, d.error_kind, d.error_detail, d.retry_count, d.first_failed_at, d.last_failed_at, d.replayed_at, d.created_at, d.environment_owned FROM dead_letter_events d JOIN production_dead_letter_events p ON p.id=d.id
  WHERE d.source='invocation' AND d.source_id=$1 AND d.account_id=$2 AND d.app_id=$3
@@ -2150,7 +2182,8 @@ func (q *Queries) LockAgentPool(ctx context.Context, db DBTX, id pgtype.UUID) (A
 
 const lockAgentPrerequisites = `-- name: LockAgentPrerequisites :many
 SELECT i.id,(SELECT count(*) FROM agent_work_dependencies d
- WHERE d.remaining_ids @> ARRAY[i.id])::int AS dependents
+ JOIN invocations child ON child.id=d.message_id AND child.state='pending'
+ WHERE d.remaining_ids @> ARRAY[i.id] AND d.expires_at>statement_timestamp())::int AS dependents
 FROM invocations i
 WHERE i.id=ANY($1::uuid[]) AND i.source='queue'
  AND i.account_id=$2::uuid AND i.app_id=$3::uuid
@@ -2172,6 +2205,8 @@ type LockAgentPrerequisitesRow struct {
 
 // ADR-20261215125900. Serialize dependency registration with native acks.
 // A later statement sees any completion that raced the lock acquisition.
+// Older writers may have left links on cancelled jobs. Only a child
+// still waiting for this parent consumes a fan-out slot.
 func (q *Queries) LockAgentPrerequisites(ctx context.Context, db DBTX, arg LockAgentPrerequisitesParams) ([]LockAgentPrerequisitesRow, error) {
 	rows, err := db.Query(ctx, lockAgentPrerequisites,
 		arg.Ids,
@@ -2504,14 +2539,24 @@ WITH due AS NOT MATERIALIZED (
            WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
              AND tr.work_fairness_digest=w.work_fairness_digest AND tr.state='claimed'
              AND tr.claim_expires_at>statement_timestamp()) < w.work_fairness_limit)
-      -- Only the lane head can be claimed, even when an older row is
-      -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
-      AND (w.work_policy_name IS NULL OR NOT EXISTS (
+      -- Mirror KeyedWorkLaneHead across both sources before LIMIT. A
+      -- claimed record owns its lane even across replay. Ignore pending
+      -- heads the lane lock will expire before checking the sequence.
+      AND (w.work_policy_name IS NULL OR (
+        NOT EXISTS (
           SELECT 1 FROM invocations o
           WHERE o.app_id=w.app_id AND o.work_policy_name=w.work_policy_name
             AND o.work_key_digest=w.work_key_digest AND o.id<>w.id
             AND o.state IN ('pending','dispatching')
-            AND (o.work_sequence<w.work_sequence OR o.state='dispatching')))
+            AND (o.state='dispatching' OR (o.work_sequence<w.work_sequence
+              AND (o.attempts>0 OR o.work_expires_at IS NULL OR o.work_expires_at>statement_timestamp()))))
+        AND NOT EXISTS (
+          SELECT 1 FROM trigger_records tr JOIN triggers t ON t.id=tr.trigger_id
+          WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
+            AND tr.work_key_digest=w.work_key_digest AND tr.state IN ('pending','retry','claimed')
+            AND (tr.state='claimed' OR (tr.work_sequence<w.work_sequence
+              AND (tr.attempts>0 OR tr.work_expires_at IS NULL OR tr.work_expires_at>statement_timestamp()))))
+      ))
 ), legacy AS NOT MATERIALIZED (
     SELECT w.id, w.due_at, w.created_at, w.work_policy_name, w.work_key_digest, w.work_fairness_digest, w.work_fairness_limit, w.work_sequence, w.app_id, w.queue_binding_id, w.queue_name, w.payload FROM due w WHERE w.queue_binding_id IS NULL
       AND w.queue_name=$5::text AND w.work_policy_name IS NULL

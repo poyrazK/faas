@@ -144,14 +144,15 @@ func agentQueueTime(t time.Time) pgtype.Timestamptz {
 }
 
 func agentQueueRoute(ctx context.Context, db sqlc.DBTX, in AgentQueueRequest) (sqlc.AgentQueueRouteRow, error) {
-	var enqueueCall pgtype.Text
-	switch in.Operation {
-	case AgentEnqueue, AgentEnqueueBatch, AgentEnqueueAfter:
-		enqueueCall = pgtype.Text{String: in.CallID, Valid: true}
+	// Pool assignment reads always use the current queue name. Only a
+	// matching call in the queue ledger can supply a prior binding.
+	op := AgentQueueReceiptOperation(in.Operation)
+	if in.ResumeID != "" || in.Operation == AgentClaimWork && strings.HasPrefix(in.ThreadID, poolThreadPrefix) {
+		op = ""
 	}
 	row, err := sqlc.New().AgentQueueRoute(ctx, db, sqlc.AgentQueueRouteParams{
-		EnqueueCallID: enqueueCall,
-		AccountID:     mustPgUUID(in.AccountID), EndpointID: mustPgUUID(in.EndpointID), QueueName: in.Queue,
+		ToolCallID: in.CallID, ReceiptOperation: op,
+		AccountID: mustPgUUID(in.AccountID), EndpointID: mustPgUUID(in.EndpointID), QueueName: in.Queue,
 		ThreadID: in.ThreadID, IssuedAt: agentQueueTime(in.IssuedAt)})
 	return row, mapErr(err)
 }
@@ -292,7 +293,7 @@ func (s *PgStore) prepareAgentEnqueue(ctx context.Context, in AgentQueueRequest)
 	// A committed submission needs no new release resolution. Keep the
 	// original request untouched for the receipt hash. Under the account
 	// lock, only a matching receipt can succeed without a prepared job.
-	if r.EnqueueReplay {
+	if r.ReceiptReplay {
 		return Invocation{}, nil
 	}
 	headers, err := api.WithAsyncHop(nil, api.NextAsyncHop(""))
@@ -415,7 +416,7 @@ func (s *PgStore) agentQueueWrite(ctx context.Context, tx pgx.Tx, in AgentQueueR
 		}
 	case !errors.Is(err, pgx.ErrNoRows):
 		return out, err
-	case in.ResumeID != "" || r.EnqueueReplay:
+	case in.ResumeID != "" || r.ReceiptReplay:
 		return out, ErrNotFound
 	default:
 		if canonicalErr != nil {
