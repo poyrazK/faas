@@ -40,10 +40,13 @@ go build ./cmd/s3-bucket-replicator
 
 Enrollment prints the policy UUID. Use `run --once` to process at most one
 due row. The worker needs private scratch space for one staged object.
-Concurrent workers coordinate through a database lease. Multipart attempts
-have a ten-minute transfer deadline and a twelve-minute lease. PostgreSQL
-keeps the upload identity, verified part checksums and ETags, and completion
-intent. A replacement worker may reread the pinned source version into
+Concurrent workers coordinate through a database lease. The worker budgets time
+for source staging, upload, and destination verification based on object size
+and the minimum supported gateway transfer rate. It renews the lease during
+longer transfers. If a worker stops, its lease expires within two minutes for a
+single PUT or twelve minutes for multipart. PostgreSQL keeps the upload identity,
+verified part checksums and ETags, and completion intent. A replacement worker
+may reread the pinned source version into
 scratch space and uploads only parts the destination has yet to confirm.
 After completion the worker reads the exact destination version and verifies
 its full SHA-256, headers, metadata, and tags before recording success.
@@ -377,7 +380,8 @@ last completed coverage scan. Use the policy's `source_audit` and
 
 Use a finding's `audit_id` from `source-audit --open-gaps` to preview a batch
 of confirmed gaps from that completed audit. Add `--apply` to enqueue eligible
-versions in the normal copy queue.
+versions in the normal copy queue. Applying a replay requires INSERT and UPDATE
+on `object_replication_work` in addition to the permissions used by preview.
 
 ```sh
 ./s3-bucket-replicator source-replay --policy POLICY_UUID --audit-id AUDIT_UUID --limit 25
