@@ -1,0 +1,85 @@
+"""Offline contract tests for the discovery checks in the Codex client probe."""
+
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location("client", Path(__file__).with_name("management-mcp-client-acceptance.py"))
+client = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(client)
+
+
+class WorkflowDiscoveryTest(unittest.TestCase):
+    def setUp(self):
+        self.health = "gregale_get_health"
+        self.names = {self.health, "gregale_context", "gregale_search_docs", "gregale_get_docs_page"}
+        self.steps = {task: {"action": "select_toolset", "toolset": group} for group, tasks in (
+            ("release", ("preflight", "image_review", "source_review")),
+            ("diagnose", ("scan_incidents", "capture_incident", "verify_recovery")),
+        ) for task in tasks}
+        self.steps["scan_incidents"]["fallback"] = self.health
+        self.info = {"server_version": "fixture", "toolsets": ["core"],
+                     "workflow_tools": {"health": self.health}, "workflow_next": self.steps}
+        self.calls = []
+
+    def request(self, method, params):
+        self.assertEqual(method, "mcpServer/tool/call")
+        tool = params["tool"]
+        self.calls.append((tool, params["arguments"]))
+        page = "mcp-tools/" + self.health
+        return {"structuredContent": {
+            "gregale_context": self.info,
+            self.health: {"serving_deployment_ids": ["release-base"]},
+            "gregale_search_docs": {"results": [{"page": page}]},
+            "gregale_get_docs_page": {"markdown": 'serving_deployment_ids "routes"'},
+        }[tool]}
+
+    def test_follows_health_only_in_fixture(self):
+        for fixture in (False, True):
+            self.calls.clear()
+            result = client.check_core_reads(self, "thread", self.names, fixture)
+            self.assertEqual(self.calls[0], ("gregale_context", {"compact": True}))
+            self.assertEqual((self.health, {"app": "alpha"}) in self.calls, fixture)
+            self.assertEqual(result["workflow_steps"], 6)
+
+    def test_rejects_unsafe_or_ambiguous_fallback(self):
+        for tool in ("gregale_apply_deploy", "gregale_scan_incidents", None):
+            self.steps["scan_incidents"]["fallback"] = tool
+            with self.assertRaises(RuntimeError):
+                client.check_core_reads(self, "thread", self.names, True)
+        self.assertEqual({tool for tool, _ in self.calls}, {"gregale_context"})
+
+    def test_rejects_invisible_and_conflicting_tools(self):
+        self.info["workflow_tools"]["preflight"] = "gregale_preflight"
+        for names in (self.names, self.names | {"gregale_preflight"}):
+            with self.assertRaises(RuntimeError):
+                client.check_workflow_discovery(self.info, names)
+
+    def test_search_requires_discovery_and_an_unlisted_tool(self):
+        self.info["toolsets"].append("release")
+        for task in ("preflight", "image_review", "source_review"):
+            self.steps.pop(task)
+        self.steps["preflight"] = {"action": "find_tool", "query": "gregale_preflight"}
+        with self.assertRaises(RuntimeError):
+            client.check_workflow_discovery(self.info, self.names)
+        self.names.add("gregale_find_tools")
+        self.info["workflow_tools"]["find"] = "gregale_find_tools"
+        client.check_workflow_discovery(self.info, self.names)
+        self.names.add("gregale_preflight")
+        with self.assertRaises(RuntimeError):
+            client.check_workflow_discovery(self.info, self.names)
+
+    def test_consent_is_independent_of_tool_selection(self):
+        self.info["workflow_next"] = {"scan_incidents": {"action": "review_diagnostic_consent", "fallback": self.health}}
+        self.info["toolsets"].append("diagnose")
+        client.check_workflow_discovery(self.info, self.names | {"gregale_scan_incidents"})
+
+    def test_rejects_reselecting_the_current_catalog(self):
+        for selected in (["core", "release"], ["all"], None):
+            self.info["toolsets"] = selected
+            with self.assertRaises(RuntimeError):
+                client.check_workflow_discovery(self.info, self.names)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,6 +20,8 @@ on:
       - 'cmd/gregale/templates/mcp-python-tasks/**'
       - 'pkg/mcphosting/**'
       - 'pkg/mcpmanagement/**'
+      - 'scripts/agent-eval/mcp_benchmark*.py'
+      - 'scripts/agent-eval/mcp_response_gate.py'
       - 'pkg/apid/toolregistry/**'
       - 'pkg/apid/trafficguard/**'
       - 'pkg/apid/mcpreadiness/**'
@@ -40,6 +42,7 @@ on:
       - 'pkg/apid/apidserver/binding_release_traffic*'
       - 'pkg/gateway/mcp_policy*'
       - 'scripts/ops/management-mcp-client-acceptance.py'
+      - 'scripts/ops/management-mcp-client-acceptance_test.py'
       - 'scripts/ops/management-mcp-triage-acceptance.py'
       - 'scripts/ops/management-mcp-metrics-acceptance.py'
       - 'scripts/ops/management-mcp-drain-acceptance.py'
@@ -179,12 +182,25 @@ jobs:
             setup-go-${{ runner.os }}-x64-ubuntu24-go-
       - name: Native management harness portable checks
         run: |
+          python3 -B scripts/agent-eval/mcp_benchmark_test.py
+          python3 -I scripts/ops/management-mcp-client-acceptance_test.py
           python3 scripts/ops/management-mcp-native-acceptance_test.py
           for scenario in scripts/ops/fixtures/management-mcp/*.json; do
             python3 scripts/ops/management-mcp-native-acceptance.py "$scenario" --validate-only
           done
-      - name: Management MCP contracts
-        run: go test -race -p=1 ./pkg/mcpmanagement ./pkg/apphealth ./pkg/apid/apidsource ./pkg/apid/regressiontriage ./pkg/routemonitor -count=1
+      - name: Management MCP contracts and agent evaluations
+        id: management-contracts
+        run: >-
+          go test -race -p=1 -count=1 ./pkg/mcpmanagement
+          -args -gregale-eval-report "$RUNNER_TEMP/management-mcp-agent-evals.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.management-contracts.outcome != 'skipped' }}
+        with:
+          name: management-mcp-agent-evals
+          path: ${{ runner.temp }}/management-mcp-agent-evals.json
+          if-no-files-found: error
+      - name: Management API contracts
+        run: go test -race -p=1 ./pkg/apphealth ./pkg/apid/apidsource ./pkg/apid/regressiontriage ./pkg/routemonitor -count=1
       - name: Build Gregale management server
         id: management-build
         run: go build -p=1 -o "$RUNNER_TEMP/gregale-management" ./cmd/gregale
@@ -216,6 +232,11 @@ jobs:
           cache-dependency-path: scripts/ci/management-mcp-client/package-lock.json
       - name: Install pinned Codex client
         run: npm ci --prefix scripts/ci/management-mcp-client --ignore-scripts --no-audit --no-fund
+      - name: Verify default core schemas and workflow discovery in Codex
+        run: >-
+          python3 scripts/ops/management-mcp-client-acceptance.py --fixture --check-core read
+          --gregale-binary "$RUNNER_TEMP/gregale-management"
+          --codex-binary scripts/ci/management-mcp-client/node_modules/.bin/codex
       - name: Real Codex discovery and read acceptance
         run: >-
           python3 scripts/ops/management-mcp-client-acceptance.py --fixture
@@ -572,7 +593,7 @@ jobs:
           GOMAXPROCS: 2
         run: |
           go test -race -v -p=1 ./pkg/apid/apidserver ./migrations -run 'TestPGHandler_RegressionTriageGuardAndReplay|TestPGHandler_DebugRegressionReopensWhenErrorsAppear|TestRegressionReviewVersionFastDefaultAndLegacyHistory|TestScopedRouteMonitor|TestScopedTelemetry|TestScopedWorkerObservation|TestWorkerRolloutObservationHTTP|TestReviewedWorkloadRollout|TestMemReviewedRollout|TestPgReviewedRollout|TestMemReviewedServiceRecovery|TestPgReviewedServiceRecovery|TestMemReviewedPinnedServiceReadiness|TestPgReviewedPinnedServiceReadiness|TestReviewedNativeSource|TestReviewedSourceRef|TestSourceRef_|TestReleaseReviewHTTP|TestMemReleaseReview|TestPgReleaseReview|TestMemReviewedNamedStaging|TestPgReviewedNamedStaging|TestPrivatePublicationExactReplicaProtocol|TestMCP|TestStateless|TestClient|TestCall|TestLegacyStateless|TestMirrored|TestConfig|TestOAuth|TestMem_UpdateDeploymentTraffic_Expected|TestNpmIntegrity|TestScanExtractedMCP|TestListTemplates|TestScorecard' -count=1
-          DATABASE_URL=postgres://mcp:mcp-ci-only@localhost:5432/mcp?sslmode=disable go test -race -v -p=1 ./pkg/apid/apidserver -run '^TestHostedTaskNativeAcceptance$' -count=1
+          DATABASE_URL='postgres://mcp:mcp-ci-only@localhost:5432/mcp?sslmode=disable' go test -race -v -p=1 ./pkg/apid/apidserver -run '^TestHostedTaskNativeAcceptance$' -count=1
       - name: Native hosted FastAPI upload approval restart
         env:
           DATABASE_URL: postgres://mcp:mcp-ci-only@localhost:5432/mcp?sslmode=disable

@@ -1542,6 +1542,96 @@ def remote_fixture_acceptance(args):
         print(json.dumps({"action_history": "passed", "workload_action_history": "passed", "environment_action_history": "passed", "environment_rollback_outcomes": "passed", "environment_promotion_outcomes": "passed", "budget_action_history": "passed", "action_outcomes": "passed", "outcome_discovery": "passed", "deployment_outcomes": "passed", "promotion_outcomes": "passed", "rollback_outcomes": "passed", "service_rollback_outcomes": "passed", "service_abort_outcomes": "passed", "named_service_abort_outcomes": "passed", "saved_plan_review": "passed", "plan_applicability": "passed", "plan_drift": "passed", "recovery_resources": "passed", "recovery_discovery": "passed", "client": "codex", "fixture": True, "transport": "streamable-http", "tools": tools, "oauth_login": "passed", "discovery": "passed", "read_calls": "passed", "source_planning": "passed", "scoped_telemetry": "passed", "rollout_watch": "passed", "resources": "passed", "restart": "passed", "refresh": "passed", "revocation": "passed", "request_diagnostics": request_mode, "request_discovery": "passed" if request_mode else "not_requested", "performance_diagnosis": "passed" if request_mode else "not_requested", "empty_performance": "passed" if request_mode == "approved" else "not_requested", "residency_diagnosis": "passed" if request_mode else "not_requested", "empty_residency": "passed" if request_mode == "approved" else "not_requested", "critical_paths": "passed" if request_mode else "not_requested", "empty_critical_paths": "passed" if request_mode == "approved" else "not_requested", "deployment_comparison": "passed" if request_mode else "not_requested", "empty_comparison": "passed" if request_mode == "approved" else "not_requested", "regression_inbox": "passed" if request_mode else "not_requested", "regression_resource": "passed" if request_mode else "not_requested", "fleet_regressions": "passed" if request_mode else "not_requested", "incident_bundle": "passed" if request_mode else "not_requested", "selected_trace": "passed" if request_mode else "not_requested", "partial_trace": "passed" if request_mode == "approved" else "not_requested", "empty_regressions": "passed" if request_mode == "approved" else "not_requested", "request_explanations": "passed" if request_mode else "not_requested", "empty_request_explanation": "passed" if request_mode == "approved" else "not_requested", "request_critical_path": "passed" if request_mode else "not_requested", "empty_request_critical_path": "passed" if request_mode == "approved" else "not_requested", "guest_execution": "passed" if request_mode else "not_requested", "missing_guest_execution": "passed" if request_mode == "approved" else "not_requested", "request_regression_context": "passed" if request_mode else "not_requested", "missing_request_regression": "passed" if request_mode == "approved" else "not_requested", "request_dependency_comparison": "passed" if request_mode else "not_requested", "missing_request_dependency_comparison": "passed" if request_mode == "approved" else "not_requested", "truncated_request_dependency_comparison": "passed" if request_mode == "approved" else "not_requested", "dependency_impact": "passed" if request_mode else "not_requested", "empty_dependency_impact": "passed" if request_mode == "approved" else "not_requested", "request_analytics": "passed" if request_mode else "not_requested", "empty_request_analytics": "passed" if request_mode == "approved" else "not_requested", "request_analytics_timeseries": "passed" if request_mode else "not_requested", "empty_request_analytics_timeseries": "passed" if request_mode == "approved" else "not_requested", "request_wake": "passed" if request_mode else "not_requested", "missing_request_wake": "passed" if request_mode == "approved" else "not_requested", "invalid_request_wake": "passed" if request_mode == "approved" else "not_requested", "request_wake_recommendation": "passed" if request_mode == "approved" else "not_requested", "wake_pagination": "passed" if request_mode else "not_requested", "wake_history_pagination": "passed" if request_mode else "not_requested", "wake_timeline": "passed" if request_mode else "not_requested", "empty_wake_timeline": "passed" if request_mode == "approved" else "not_requested", "wake_history": "passed" if request_mode else "not_requested", "empty_wake_history": "passed" if request_mode == "approved" else "not_requested", "error_triage": "passed" if request_mode else "not_requested", "empty_error_triage": "passed" if request_mode == "approved" else "not_requested", "profiles": "passed" if request_mode else "not_requested", "empty_profiles": "passed" if request_mode == "approved" else "not_requested", "model_requests": 0, "deployment_writes": 0}))
 
 
+def check_core_catalog(inventory, uploads):
+    """Check the schemas Codex imported, including changes that keep the same tool name."""
+    tools = inventory if isinstance(inventory, dict) else {item["name"]: item for item in inventory}
+    required = {
+        "gregale_context": (["compact"], ["workflow_tools", "workflow_next", "access", "server_version"]),
+        "gregale_get_health": (["routes"], ["triage", "serving_deployment_ids", "routes"]),
+        "gregale_get_logs": (["project", "service"], ["source", "truncated", "items"]),
+        "gregale_wait_deployment": (["until", "promotion_attempt_id"], ["pending", "terminal"]),
+        "gregale_search_docs": (["query"], ["results"]),
+        "gregale_get_docs_page": (["page"], ["markdown"]),
+    }
+    if uploads:
+        required.update({
+            "gregale_plan_upload_deploy": (["first_deploy"], ["plan_id"]),
+            "gregale_continue_first_deploy": (["plan_id", "apply"], ["status", "verified"]),
+        })
+    missing = []
+    for name, (inputs, outputs) in required.items():
+        if name not in tools:
+            missing.append(name)
+            continue
+        for key, fields in [("inputSchema", inputs), ("outputSchema", outputs)]:
+            properties = (tools[name].get(key) or {}).get("properties", {})
+            missing.extend(f"{name}.{key}.{field}" for field in fields if field not in properties)
+    if missing:
+        raise RuntimeError("Codex core catalog is missing " + ", ".join(missing))
+
+
+def check_workflow_discovery(context, names):
+    tools, steps = context.get("workflow_tools"), context.get("workflow_next")
+    selected = context.get("toolsets")
+    if not isinstance(tools, dict) or not isinstance(steps, dict) or not context.get("server_version") or not isinstance(selected, list):
+        raise RuntimeError("Missing compact workflow discovery")
+    if tools.get("health") != "gregale_get_health" or any(
+            not isinstance(tool, str) or tool not in names for tool in tools.values()):
+        raise RuntimeError("Workflow entry point missing from the imported catalog")
+    if steps.keys() & tools.keys():
+        raise RuntimeError("Ambiguous workflow guidance")
+    for step in steps.values():
+        if not isinstance(step, dict):
+            raise RuntimeError("Invalid workflow step")
+        if "fallback" in step and step["fallback"] != tools["health"]:
+            raise RuntimeError("Unrecognized workflow fallback")
+        action = step.get("action")
+        if action == "select_toolset":
+            if step.get("toolset") not in ("release", "diagnose") or "all" in selected or step["toolset"] in selected:
+                raise RuntimeError("Invalid toolset recommendation")
+        elif action == "find_tool":
+            query = step.get("query")
+            if tools.get("find") != "gregale_find_tools" or not isinstance(query, str) or not query.startswith("gregale_") or query in names:
+                raise RuntimeError("Unusable deferred workflow search")
+        elif action != "review_diagnostic_consent":
+            raise RuntimeError("Unknown workflow action")
+
+
+def check_core_reads(rpc, thread_id, names, fixture):
+    def read(tool, arguments):
+        result = rpc.request("mcpServer/tool/call", {
+            "threadId": thread_id, "server": "gregale", "tool": tool, "arguments": arguments,
+        })
+        if result.get("isError"):
+            raise RuntimeError(f"Core read failed for {tool}")
+        value = result.get("structuredContent")
+        if not isinstance(value, dict):
+            value = json.loads(next(item["text"] for item in result["content"] if item["type"] == "text"))
+        return value
+
+    context = read("gregale_context", {"compact": True})
+    check_workflow_discovery(context, names)
+    if fixture:
+        steps = context["workflow_next"]
+        for task, group in (("preflight", "release"), ("image_review", "release"), ("source_review", "release"),
+                            ("scan_incidents", "diagnose"), ("capture_incident", "diagnose"), ("verify_recovery", "diagnose")):
+            step = steps.get(task, {})
+            if step.get("action") != "select_toolset" or step.get("toolset") != group:
+                raise RuntimeError(f"Wrong core next step for {task}")
+        fallback = steps["scan_incidents"].get("fallback")
+        if fallback != "gregale_get_health" or read(fallback, {"app": "alpha"}).get("serving_deployment_ids") != ["release-base"]:
+            raise RuntimeError("Core fallback did not identify the serving release")
+    results = read("gregale_search_docs", {"query": "gregale_get_health", "limit": 1})["results"]
+    if not results or results[0]["page"] != "mcp-tools/gregale_get_health":
+        raise RuntimeError("Codex did not find the connection's health reference")
+    page = read("gregale_get_docs_page", {"page": results[0]["page"]})
+    if "serving_deployment_ids" not in page["markdown"] or '"routes"' not in page["markdown"]:
+        raise RuntimeError("Health reference is missing route or serving release fields")
+    return {"server_version": context["server_version"],
+            "workflow_entries": len(context["workflow_tools"]), "workflow_steps": len(context["workflow_next"]),
+            "context_bytes": len(json.dumps(context, separators=(",", ":"), ensure_ascii=False).encode())}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex-binary", default=shutil.which("codex"))
@@ -1551,9 +1641,15 @@ def main():
     parser.add_argument("--fixture", action="store_true")
     parser.add_argument("--remote-fixture", action="store_true", help="isolated HTTPS/OAuth fixture driven by TestCodexRemoteOAuthAcceptance")
     parser.add_argument("--remote-url")
+    parser.add_argument("--check-core", choices=["read", "upload"],
+                        help="verify core schemas and read-only calls, optionally requiring hosted upload tools")
     parser.add_argument("--codex-config-dir", help="optional writable Codex profile with an existing remote OAuth login")
     parser.add_argument("--diagnostics-file", help="new private file for client diagnostics; never included in the report")
     args = parser.parse_args()
+    if args.check_core and args.remote_fixture:
+        parser.error("--remote-fixture has its own catalog")
+    if args.check_core == "upload" and not args.remote_url:
+        parser.error("--check-core upload requires --remote-url with upload consent")
     if not args.codex_binary:
         parser.error("Codex must be installed or supplied with --codex-binary")
     # app-server runs in a disposable directory, so resolve the caller's path.
@@ -1580,7 +1676,7 @@ def main():
         command_args = ["--non-interactive"]
         if args.profile:
             command_args += ["--profile", args.profile]
-        command_args += ["mcp", "serve", "--transport", "stdio", "--tools", "all"]
+        command_args += ["mcp", "serve", "--transport", "stdio", "--tools", "core" if args.check_core else "all"]
         fields += ["command=" + toml_string(binary), "args=" + json.dumps(command_args)]
         fields.append('env_vars=["FAAS_TOKEN","FAAS_API","XDG_CONFIG_HOME"]')
         env_fields = []
@@ -1605,6 +1701,17 @@ def main():
                     raise RuntimeError("Codex could not discover Gregale MCP tools")
                 inventory = server["tools"]
                 names = set(inventory) if isinstance(inventory, dict) else {tool["name"] for tool in inventory}
+                if args.check_core:
+                    check_core_catalog(inventory, args.check_core == "upload")
+                    if args.fixture and any(n.startswith("gregale_apply_") or n == "gregale_promote_deployment" for n in names):
+                        raise RuntimeError("Core read fixture exposed writes")
+                    evidence = check_core_reads(rpc, thread_id, names, args.fixture)
+                    if args.fixture and (FixtureAPI.calls < 2 or FixtureAPI.mutations):
+                        raise RuntimeError("Unexpected core fixture activity")
+                    print(json.dumps({"client": "codex", "fixture": args.fixture, "tools": len(names),
+                                      "core": args.check_core, "discovery": "passed", "read_calls": "passed",
+                                      "model_requests": 0, "deployment_writes": 0, **evidence}))
+                    return
                 required = {"gregale_get_route_budgets", "gregale_plan_route_budgets", "gregale_preflight", "gregale_watch_rollout", "gregale_context", "gregale_list_apps", "gregale_plan_deploy", "gregale_plan_source_deploy", "gregale_plan_workload_rollout", "gregale_plan_service_abort", "gregale_get_rollout", "gregale_plan_rollback", "gregale_wait_deployment", "gregale_list_environments", "gregale_get_environment", "gregale_plan_environment_promotion", "gregale_plan_environment_rollback"}
                 if not required <= names:
                     raise RuntimeError("Gregale MCP tool inventory is incomplete")
