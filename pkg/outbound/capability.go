@@ -187,7 +187,12 @@ type preflightTool interface {
 	preparationTimeout() time.Duration
 }
 
-type capabilityCall func(context.Context) (string, bool, error)
+// Keep the policy and plan used to prepare the call with it. An approval
+// wait can span a plan change, so reserve using this refreshed snapshot.
+type capabilityCall struct {
+	caps   AgentRunCapabilities
+	invoke func(context.Context) (string, bool, error)
+}
 
 var errCapabilityConfiguration = errors.New("integration or credential unavailable")
 
@@ -306,11 +311,11 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		}
 		began := time.Now()
 		reserveCtx := ctx
-		invoke := capabilityCall(func(ctx context.Context) (string, bool, error) {
+		call := capabilityCall{caps: cr.caps, invoke: func(ctx context.Context) (string, bool, error) {
 			ctx, cancel := context.WithTimeout(ctx, g.toolTimeout())
 			defer cancel()
 			return tool.Call(ctx, cr.run, req.Params.Arguments)
-		})
+		}}
 		if checked {
 			var cancel, stop context.CancelFunc
 			ctx, cancel = context.WithTimeout(ctx, g.toolTimeout())
@@ -318,13 +323,13 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			reserveCtx, stop = context.WithTimeout(ctx, preflight.preparationTimeout())
 			defer stop()
 			var err error
-			invoke, err = preflight.prepare(reserveCtx, cr.run, req.Params.Arguments)
+			call, err = preflight.prepare(reserveCtx, cr.run, req.Params.Arguments)
 			if err != nil {
 				g.Metrics.observe(CapabilityFailed, began)
 				return capabilityErrorResult(tool.Name(), err)
 			}
 		}
-		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
+		budget := call.caps.Policy.ToolCallBudget(call.caps.Plan)
 		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget)
 		if err != nil {
 			g.Metrics.observe(CapabilityFailed, began)
@@ -335,7 +340,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			g.record(ctx, cr.run, tool.Name(), CapabilityBudget)
 			return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget)), nil
 		}
-		text, isError, err := invoke(ctx)
+		text, isError, err := call.invoke(ctx)
 		if err != nil {
 			g.Metrics.observe(CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil

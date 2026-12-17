@@ -157,7 +157,7 @@ Search has no dependency on direct fetching. It does not open the returned URLs.
 - The existing internal agents entitlement and agent-run relay are prerequisites.
 - `FAAS_AGENT_WEB_SEARCH=1` on apid admits a new agent or version with
   `web.search`. Other values leave the previous validation and discovery in place.
-- The same switch on outboundd registers the tool and its metrics. An agent
+- The same switch on outboundd enables the tool and its metrics. An agent
   also needs a live lease, a usable integration and an explicit grant on its
   immutable version. Only `allow` and `approve` expose a tool.
 - The CLI switch `GREGALE_EXPERIMENTAL_WEB_SEARCH=1` adds the setup command
@@ -167,7 +167,9 @@ Search has no dependency on direct fetching. It does not open the returned URLs.
 - For an isolated test cell, restart outboundd with the switch first, then
   apid. To stop new provider requests, unset it on all outboundd instances
   and restart them, then disable admission on apid. In-flight calls may
-  finish. Stored policies remain readable. Remove the CLI opt-in to hide
+  finish. Stored policies remain readable. The gateway keeps the disabled
+  name internally to record a `disabled` decision for a saved grant without
+  listing the tool or opening a key. Remove the CLI opt-in to hide
   setup. No production secrets, unit changes or migrations are required.
 
 ### Configure an integration
@@ -235,23 +237,33 @@ provider, omit `fallback`.
   missing key or unavailable store hides the tool without recording a policy
   denial. Input validation precedes approval. After approval outboundd checks
   the live run, resolves the integration and prepares the authenticated request
-  before charging either budget. Anonymous SearXNG requires no stored key.
+  before charging either budget. The reservation uses the plan read after
+  approval. After admission the gateway checks the live lease and grant
+  immediately before each provider request. Cancellation at that point
+  stops dispatch, records the outcome and releases the admission lease.
+  The run call and the admitted attempt still count toward their limits.
+  Anonymous SearXNG requires no stored key.
 - One logical call uses the existing atomic per-run tool budget. Admission
   rechecks the positive daily limit under the integration row lock. Each
   admitted attempt also consumes its integration's UTC-day quota, shared
   across all users of that integration. Use separate integrations for
   independent agent quotas. Default CLI limit is 500 per day, subject to
   plan ceilings. Ordinary rate, concurrency, circuit and cooldown gates apply.
+  For HTTP 429 and 503 the gateway honors a valid `Retry-After` in seconds
+  or HTTP-date form, up to the shared one-hour cooldown ceiling.
 - Only an explicit HTTP 429 or 5xx response can send the query to the one
   configured fallback. The gateway checks the lease again. Local limits,
   revocation, redirects, invalid bodies and transport errors do not trigger it.
   No automatic retries, result cache or model-provider fallback.
 - The model supplies only `query` (1–512 Unicode code points, nonblank with
-  no control characters) and optional `limit` (1–10, default 5). Brave as
-  primary or fallback also limits the query to 75 words. The version may
-  lower the result cap. Each attempt has a 10-second deadline including
-  up to 500 ms for cleanup. A response is limited to 1 MiB. A malformed or
-  oversized body counts as a circuit failure. Titles, URLs and snippets are bounded at
+  no control characters) and optional `limit` (1–10, default 5). The gateway
+  applies a conservative 400-character limit for Tavily and a 75-word limit
+  for Brave. The query must satisfy the limits of both the primary and any
+  fallback provider. The version may lower the result cap.
+- Each attempt has a 10-second deadline including up to 500 ms for cleanup.
+  A malformed or oversized response (over 1 MiB) counts as a circuit failure.
+  A null result item or missing URL is malformed. An empty list or a list
+  entirely removed by domain filters is valid. Titles, URLs and snippets are bounded at
   256, 2048 and 768 bytes respectively. Up to 32 combined domain rules filter
   returned citations including subdomains. Deny takes precedence. These rules
   neither limit the provider's underlying crawl nor authorize subsequent fetches.
@@ -259,9 +271,12 @@ provider, omit `fallback`.
   provider, result_count, untrusted, optional truncated and ranked results. Treat all titles, links and snippets
   as untrusted. Send only public queries. The selected services receive the
   query, and approval mode retains the existing argument digest and bounded
-  summary for operator review. Search metrics record adapter and outcome only.
+  summary for operator review. Search latency metrics record adapter and outcome only.
   Use `outbound_agent_web_search_seconds_count` and the histogram buckets to
   track volume, rejection and latency. Integration usage reports admissions.
+  Circuit, cooldown, lease release and audit writes have separate deadlines
+  within the cleanup window. `outbound_agent_web_search_cleanup_errors_total`
+  counts failed writes by provider and operation.
 - Each primary or fallback admission attempt writes an `agent.web_search.attempt`
   event to the account's audit log with run ID, integration ID, provider,
   fallback status, duration in milliseconds, outcome and returned result count.
@@ -271,5 +286,5 @@ provider, omit `fallback`.
 
 For dark verification use the adapter fixtures, mock HTTP transport, MCP
 gateway tests and isolated Postgres grant tests. Confirm that an unflagged
-CLI rejects setup, unflagged apid rejects policy writes, and a gateway with
-no registered search tool cannot list or invoke it even with a saved grant.
+CLI rejects setup, unflagged apid rejects policy writes, and an unflagged
+gateway cannot list or invoke search even with a saved grant.

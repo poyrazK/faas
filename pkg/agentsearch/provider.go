@@ -24,9 +24,19 @@ type Query struct {
 	Limit int    `json:"limit,omitempty"`
 }
 
-// A query has to be valid for every provider that could receive it.
-func (p Policy) UsesBrave() bool {
-	return p.Provider == Brave || (p.Fallback != nil && p.Fallback.Provider == Brave)
+// A query must be valid for every provider that could receive it.
+func (p Policy) uses(provider string) bool {
+	return p.Provider == provider || (p.Fallback != nil && p.Fallback.Provider == provider)
+}
+
+func (p Policy) UsesBrave() bool { return p.uses(Brave) }
+
+// MaxQueryChars is shared by MCP discovery and validation before approval.
+func (p Policy) MaxQueryChars() int {
+	if p.uses(Tavily) {
+		return api.AgentSearchTavilyMaxQueryChars
+	}
+	return api.AgentSearchMaxQueryChars
 }
 
 func (p Policy) Decode(raw []byte) (Query, error) {
@@ -37,8 +47,11 @@ func (p Policy) Decode(raw []byte) (Query, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if !utf8.Valid(raw) || dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF ||
-		utf8.RuneCountInString(input.Query) > api.AgentSearchMaxQueryChars || strings.TrimSpace(input.Query) == "" || strings.IndexFunc(input.Query, unicode.IsControl) >= 0 {
+		strings.TrimSpace(input.Query) == "" || strings.IndexFunc(input.Query, unicode.IsControl) >= 0 {
 		return Query{}, errors.New("invalid web_search query or limit")
+	}
+	if maxChars := p.MaxQueryChars(); utf8.RuneCountInString(input.Query) > maxChars {
+		return Query{}, fmt.Errorf("web_search accepts at most %d characters", maxChars)
 	}
 	q := Query{Query: strings.TrimSpace(input.Query), Limit: api.AgentSearchDefaultResults}
 	if input.Limit != nil {
@@ -164,6 +177,13 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 	}
 	if hits == nil {
 		return "", 0, invalid
+	}
+	// Validate the wire shape before deduplication, result caps or domain
+	// filtering. A null entry or missing URL signals an adapter mismatch.
+	for _, h := range hits {
+		if strings.TrimSpace(h.URL) == "" {
+			return "", 0, invalid
+		}
 	}
 	out := Response{Source: "provider:" + provider, Provider: provider, Results: []Result{}, Untrusted: true}
 	seen := map[string]bool{}

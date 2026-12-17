@@ -15,13 +15,14 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-// WebSearch is registered only on opted-in outboundd processes. It uses
+// WebSearch is enabled only on opted-in outboundd processes. It uses
 // the same sealed keys, transport and shared admission backend as outbound
 // integrations, but cannot proxy arbitrary methods, paths or headers.
 type WebSearch struct {
-	handler *Handler
-	runs    WebSearchStore
-	seconds *prometheus.HistogramVec
+	handler       *Handler
+	runs          WebSearchStore
+	seconds       *prometheus.HistogramVec
+	cleanupErrors *prometheus.CounterVec
 }
 
 func NewWebSearch(h *Handler, runs WebSearchStore, reg prometheus.Registerer) (*WebSearch, error) {
@@ -32,7 +33,15 @@ func NewWebSearch(h *Handler, runs WebSearchStore, reg prometheus.Registerer) (*
 	if err := reg.Register(seconds); err != nil {
 		return nil, fmt.Errorf("register web search latency: %w", err)
 	}
-	return &WebSearch{handler: h, runs: runs, seconds: seconds}, nil
+	cleanupErrors := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "outbound_agent_web_search_cleanup_errors_total",
+		Help: "Failed search accounting writes by provider and operation.",
+	}, []string{"provider", "operation"})
+	if err := reg.Register(cleanupErrors); err != nil {
+		reg.Unregister(seconds)
+		return nil, fmt.Errorf("register web search cleanup errors: %w", err)
+	}
+	return &WebSearch{handler: h, runs: runs, seconds: seconds, cleanupErrors: cleanupErrors}, nil
 }
 
 func (w *WebSearch) Name() string  { return api.AgentCapabilityWebSearch }
@@ -63,18 +72,21 @@ type WebSearchAttempt struct {
 var _ preflightTool = (*WebSearch)(nil)
 
 func (w *WebSearch) InputSchema() map[string]any {
-	return searchSchema(false)
+	return searchSchema(agentsearch.Policy{})
 }
 
 func (w *WebSearch) inputSchemaFor(caps AgentRunCapabilities) map[string]any {
 	p, err := agentsearch.Parse(caps.Policy.Web)
-	return searchSchema(err == nil && p.UsesBrave())
+	if err != nil {
+		return w.InputSchema()
+	}
+	return searchSchema(*p)
 }
 
-func searchSchema(brave bool) map[string]any {
-	query := map[string]any{"type": "string", "minLength": 1, "maxLength": api.AgentSearchMaxQueryChars,
+func searchSchema(p agentsearch.Policy) map[string]any {
+	query := map[string]any{"type": "string", "minLength": 1, "maxLength": p.MaxQueryChars(),
 		"description": "A nonblank public query without control characters."}
-	if brave {
+	if p.UsesBrave() {
 		query["description"] = fmt.Sprintf("A public query of 1 to %d words without control characters.", api.AgentSearchBraveMaxWords)
 		query["pattern"] = fmt.Sprintf(`^\s*\S+(\s+\S+){0,%d}\s*$`, api.AgentSearchBraveMaxWords-1)
 	}
@@ -127,11 +139,11 @@ func (w *WebSearch) validateInput(caps AgentRunCapabilities, raw json.RawMessage
 }
 
 func (w *WebSearch) Call(ctx context.Context, run AgentRunIdentity, raw json.RawMessage) (string, bool, error) {
-	invoke, err := w.prepare(ctx, run, raw)
+	call, err := w.prepare(ctx, run, raw)
 	if err != nil {
 		return capabilityFailure(w.Name(), err), true, err
 	}
-	return invoke(ctx)
+	return call.invoke(ctx)
 }
 
 func (w *WebSearch) preparationTimeout() time.Duration {
@@ -140,48 +152,51 @@ func (w *WebSearch) preparationTimeout() time.Duration {
 
 func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.RawMessage) (capabilityCall, error) {
 	if !w.Enabled() {
-		return nil, errCapabilityConfiguration
+		return capabilityCall{}, errCapabilityConfiguration
 	}
 	started := time.Now()
 	ctx, cancel := searchWorkContext(ctx, started)
 	defer cancel()
 	caps, live, err := w.runs.AgentRunCapabilities(ctx, run)
 	if err != nil {
-		return nil, err
+		return capabilityCall{}, err
 	}
 	if !live || !caps.Policy.Lists(w.Name()) {
-		return nil, ErrUnauthorized
+		return capabilityCall{}, ErrUnauthorized
 	}
 	p, err := agentsearch.Parse(caps.Policy.Web)
 	if err != nil {
-		return nil, errCapabilityConfiguration
+		return capabilityCall{}, errCapabilityConfiguration
 	}
 	q, err := p.Decode(raw)
 	if err != nil {
-		return nil, err
+		return capabilityCall{}, err
 	}
 	primary, err := w.prepareRequest(ctx, run, p.Binding, q, started)
 	if err != nil {
-		return nil, err
+		return capabilityCall{}, err
 	}
-	return func(ctx context.Context) (string, bool, error) {
-		result := w.attempt(ctx, run, p, q, primary)
+	cr := capabilityRun{run: run, caps: caps}
+	invoke := func(ctx context.Context) (string, bool, error) {
+		result := w.attempt(ctx, cr, p, q, primary)
 		// Only an explicit HTTP 429 or 5xx permits sending the query elsewhere.
 		if result.outcome == "transient" && p.Fallback != nil && ctx.Err() == nil {
-			fallback, err := w.prepareFallback(ctx, run, caps.Policy.Web, *p.Fallback, q)
+			fallback, err := w.prepareFallback(ctx, cr, *p.Fallback, q)
 			if errors.Is(err, ErrUnauthorized) || errors.Is(err, errCapabilityConfiguration) {
 				return capabilityFailure(w.Name(), err), true, nil
 			}
 			if err != nil {
 				return capabilityFailure(w.Name(), err), true, err
 			}
-			result = w.attempt(ctx, run, p, q, fallback)
+			result = w.attempt(ctx, cr, p, q, fallback)
 		}
 		switch result.outcome {
 		case "ok":
 			return result.text, false, nil
 		case "limit":
 			return "web_search: integration request limit reached", true, nil
+		case "not_authorized":
+			return capabilityFailure(w.Name(), ErrUnauthorized), true, nil
 		case "configuration":
 			return capabilityFailure(w.Name(), errCapabilityConfiguration), true, nil
 		case "audit_error":
@@ -189,21 +204,30 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 		default:
 			return "web_search: provider unavailable", true, nil
 		}
-	}, nil
+	}
+	return capabilityCall{caps: caps, invoke: invoke}, nil
 }
 
-func (w *WebSearch) prepareFallback(ctx context.Context, run AgentRunIdentity, web json.RawMessage, b agentsearch.Binding, q agentsearch.Query) (searchRequest, error) {
+// A new provider and any wait for admission require a fresh lease check.
+func (w *WebSearch) checkRun(ctx context.Context, cr capabilityRun) error {
+	fresh, active, err := w.runs.AgentRunCapabilities(ctx, cr.run)
+	if err != nil {
+		return err
+	}
+	if !active || !fresh.Policy.Lists(w.Name()) || fresh.Policy.Mode(w.Name()) != cr.caps.Policy.Mode(w.Name()) || !bytes.Equal(fresh.Policy.Web, cr.caps.Policy.Web) {
+		return ErrUnauthorized
+	}
+	return ctx.Err()
+}
+
+func (w *WebSearch) prepareFallback(ctx context.Context, cr capabilityRun, b agentsearch.Binding, q agentsearch.Query) (searchRequest, error) {
 	started := time.Now()
 	ctx, cancel := searchWorkContext(ctx, started)
 	defer cancel()
-	fresh, active, err := w.runs.AgentRunCapabilities(ctx, run)
-	if err != nil {
+	if err := w.checkRun(ctx, cr); err != nil {
 		return searchRequest{}, err
 	}
-	if !active || !fresh.Policy.Lists(w.Name()) || !bytes.Equal(fresh.Policy.Web, web) {
-		return searchRequest{}, ErrUnauthorized
-	}
-	return w.prepareRequest(ctx, run, b, q, started)
+	return w.prepareRequest(ctx, cr.run, b, q, started)
 }
 
 type searchRequest struct {

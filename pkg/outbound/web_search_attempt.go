@@ -27,7 +27,7 @@ type searchResult struct {
 	cooldown time.Duration
 }
 
-func (w *WebSearch) attempt(parent context.Context, run AgentRunIdentity, p *agentsearch.Policy, q agentsearch.Query, r searchRequest) searchResult {
+func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentsearch.Policy, q agentsearch.Query, r searchRequest) searchResult {
 	ctx, cancel := searchWorkContext(parent, r.started)
 	defer cancel()
 	i := r.integration
@@ -44,9 +44,9 @@ func (w *WebSearch) attempt(parent context.Context, run AgentRunIdentity, p *age
 	case !d.Granted:
 		result.outcome = "limit"
 	default:
-		result = w.send(ctx, r, d, p, q.Limit)
+		result = w.send(ctx, cr, r, d, p, q.Limit)
 	}
-	if err := w.finishAttempt(parent, run, r, d, result, r.binding != p.Binding); err != nil {
+	if err := w.finishAttempt(parent, cr.run, r, d, result, r.binding != p.Binding); err != nil {
 		// A failed audit write must be visible and must not trigger fallback.
 		result = searchResult{outcome: "audit_error"}
 	}
@@ -54,7 +54,7 @@ func (w *WebSearch) attempt(parent context.Context, run AgentRunIdentity, p *age
 	return result
 }
 
-func (w *WebSearch) send(ctx context.Context, r searchRequest, d Decision, p *agentsearch.Policy, limit int) searchResult {
+func (w *WebSearch) send(ctx context.Context, cr capabilityRun, r searchRequest, d Decision, p *agentsearch.Policy, limit int) searchResult {
 	h, i := w.handler, r.integration
 	timeout := d.RequestTimeout
 	if timeout <= 0 {
@@ -91,6 +91,15 @@ func (w *WebSearch) send(ctx context.Context, r searchRequest, d Decision, p *ag
 			}
 		}
 	}
+	// Admission and circuit checks can block after approval and budget
+	// reservation. Recheck the lease at the last point before dispatch.
+	if err := w.checkRun(ctx, cr); err != nil {
+		unavailable.circuit = CircuitOutcomeNeutral
+		if errors.Is(err, ErrUnauthorized) {
+			unavailable.outcome = "not_authorized"
+		}
+		return unavailable
+	}
 	resp, err := h.Client.Do(r.req.WithContext(ctx))
 	result := searchResult{outcome: "unavailable", circuit: outboundCircuitOutcome(resp, err)}
 	if err != nil {
@@ -98,7 +107,7 @@ func (w *WebSearch) send(ctx context.Context, r searchRequest, d Decision, p *ag
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusServiceUnavailable {
-		if delay, valid := retryAfterDelay(resp.Header.Get("Retry-After"), time.Now()); valid {
+		if delay, valid := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now()); valid {
 			result.cooldown = delay
 		}
 	}
@@ -125,8 +134,8 @@ func (w *WebSearch) send(ctx context.Context, r searchRequest, d Decision, p *ag
 	return result
 }
 
-// Circuit state, lease release and audit share a short cleanup budget. Bound
-// the first two stages separately so a stuck write cannot starve the others.
+// Each write gets its own deadline within the shared cleanup window. A
+// stalled circuit update must leave time for cooldown, release and audit.
 func (w *WebSearch) finishAttempt(parent context.Context, run AgentRunIdentity, r searchRequest, d Decision, result searchResult, fallback bool) error {
 	now := time.Now()
 	end := r.started.Add(api.AgentSearchTimeoutSec * time.Second)
@@ -138,20 +147,36 @@ func (w *WebSearch) finishAttempt(parent context.Context, run AgentRunIdentity, 
 	i := r.integration
 	if d.Granted {
 		backend := w.handler.Backend
-		observe, done := context.WithDeadline(ctx, now.Add(searchCleanup/3))
+		slot := end.Sub(now) / 4
 		if circuit, ok := backend.(CircuitBreakerBackend); ok && d.CircuitBreakerFailureThreshold > 0 && result.circuit != "" {
-			_ = circuit.RecordCircuitOutcome(observe, i.ID, d.LeaseID, d.CircuitBreakerFailureThreshold, d.CircuitBreakerOpenSeconds, result.circuit)
+			observe, done := context.WithDeadline(ctx, now.Add(slot))
+			err := circuit.RecordCircuitOutcome(observe, i.ID, d.LeaseID, d.CircuitBreakerFailureThreshold, d.CircuitBreakerOpenSeconds, result.circuit)
+			done()
+			if err != nil {
+				w.cleanupErrors.WithLabelValues(r.binding.Provider, "circuit").Inc()
+			}
 		}
 		if cooldown, ok := backend.(ProviderCooldownBackend); ok && result.cooldown > 0 {
-			_ = cooldown.RecordProviderCooldown(observe, i.ID, i.PolicyRevision, result.cooldown)
+			record, done := context.WithDeadline(ctx, now.Add(2*slot))
+			err := cooldown.RecordProviderCooldown(record, i.ID, i.PolicyRevision, result.cooldown)
+			done()
+			if err != nil {
+				w.cleanupErrors.WithLabelValues(r.binding.Provider, "cooldown").Inc()
+			}
 		}
-		done()
-		release, stop := context.WithDeadline(ctx, now.Add(2*searchCleanup/3))
-		_ = backend.Release(release, i.ID, d.LeaseID)
+		release, stop := context.WithDeadline(ctx, now.Add(3*slot))
+		err := backend.Release(release, i.ID, d.LeaseID)
 		stop()
+		if err != nil {
+			w.cleanupErrors.WithLabelValues(r.binding.Provider, "release").Inc()
+		}
 	}
-	return w.runs.RecordWebSearchAttempt(ctx, run.AccountID, WebSearchAttempt{
+	err := w.runs.RecordWebSearchAttempt(ctx, run.AccountID, WebSearchAttempt{
 		RunID: run.RunID, IntegrationID: i.ID, Provider: r.binding.Provider, Fallback: fallback,
 		DurationMS: now.Sub(r.started).Milliseconds(), ResultCount: result.count, Outcome: result.outcome,
 	})
+	if err != nil {
+		w.cleanupErrors.WithLabelValues(r.binding.Provider, "audit").Inc()
+	}
+	return err
 }

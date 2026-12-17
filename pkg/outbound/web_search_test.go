@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/onebox-faas/faas/pkg/agentsearch"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -92,14 +93,17 @@ func TestWebSearchDarkWithSavedGrant(t *testing.T) {
 		t.Error("disabled gateway sent a request")
 		return searchReply(403, ""), nil
 	})
-	// Simulate restarting outboundd without registering the search tool.
-	cs := connect(t, serveCapabilities(t, store))
+	// Rollback keeps the disabled name for decision rows only.
+	cs := connect(t, serveCapabilities(t, store, &WebSearch{}))
 	if got := listed(t, cs); len(got) != 0 {
 		t.Fatalf("dark tools: %v", got)
 	}
 	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "gregale"}})
 	if err != nil || !res.IsError || store.calls != 0 {
 		t.Fatalf("dark search was not refused before admission: %v, %v", res, err)
+	}
+	if !slices.Equal(store.decisions, []string{"web_search:disabled"}) || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "switched off") {
+		t.Fatalf("rollback response %v, decisions %v", res, store.decisions)
 	}
 }
 
@@ -360,6 +364,7 @@ func TestWebSearchCircuitAndCleanup(t *testing.T) {
 	}{
 		{"valid", `{"web":{"results":[]}}`, CircuitOutcomeSuccess, false},
 		{"invalid", `{"web":`, CircuitOutcomeFailure, true},
+		{"null hit", `{"web":{"results":[null]}}`, CircuitOutcomeFailure, false},
 		{"oversize", strings.Repeat(" ", api.AgentSearchMaxResponseBytes+1), CircuitOutcomeFailure, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -386,6 +391,11 @@ func TestWebSearchAuditFailureStopsFallback(t *testing.T) {
 		return searchReply(503, ""), nil
 	})
 	store.search.auditErr = errors.New("database unavailable")
+	t.Cleanup(func() {
+		if n := testutil.ToFloat64(tool.cleanupErrors.WithLabelValues("brave", "audit")); n != 1 {
+			t.Errorf("audit errors = %v", n)
+		}
+	})
 	msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
 	if err != nil || !failed || !strings.Contains(msg, "audit") || len(store.search.attempts) != 1 {
 		t.Fatalf("msg %s err %v attempts %v", msg, err, store.search.attempts)
@@ -396,5 +406,48 @@ func TestWebSearchMemoryRequiresDailyLimit(t *testing.T) {
 	d, err := NewMemoryBackend().Admit(t.Context(), AdmissionSpec{IntegrationID: firstSearchID, AgentRun: true, RequireDailyLimit: true, RatePerSecond: 1, Burst: 1, MaxInFlight: 1})
 	if err != nil || d.Granted || d.Reason != ReasonMissingDailyLimit {
 		t.Fatalf("missing limit decision %+v err %v", d, err)
+	}
+}
+
+func TestWebSearchReservesWithPlanAfterApproval(t *testing.T) {
+	tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+		t.Error("dispatched after downgrade exhausted the run budget")
+		return searchReply(200, ""), nil
+	})
+	approvals := &fakeApprovalStore{expires: time.Now().Add(time.Minute)}
+	approvals.caps, approvals.running = store.caps, true
+	approvals.caps.Policy.Tools[0].Mode = api.AgentCapabilityApprove
+	approvals.caps.Plan = api.PlanScale
+	ceiling := api.AgentToolCallsPerRunMax[api.PlanPro.PlanIndex()]
+	approvals.calls = ceiling
+	approvals.decide = func(int) string {
+		approvals.caps.Plan = api.PlanPro
+		return api.AgentRunApprovalDecisionApprove
+	}
+	tool.runs = approvals
+	srv, _ := serveApprovals(t, approvals, tool)
+	cs := connect(t, srv)
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name(), Arguments: map[string]any{"query": "public"}})
+	if err != nil || !res.IsError || !slices.Equal(approvals.budgets, []int{ceiling}) || approvals.calls != ceiling ||
+		!slices.Equal(approvals.decisions, []string{"web_search:budget"}) || len(approvals.search.attempts) != 0 {
+		t.Fatalf("result=%v err=%v budgets=%v calls=%d decisions=%v", res, err, approvals.budgets, approvals.calls, approvals.decisions)
+	}
+}
+
+func TestWebSearchAdvertisesBothProviderLimits(t *testing.T) {
+	tool, store, _ := searchFixture(t, true, func(*http.Request) (*http.Response, error) {
+		t.Error("discovery or invalid query dispatched")
+		return searchReply(400, ""), nil
+	})
+	schema := tool.inputSchemaFor(store.caps)
+	properties := schema["properties"].(map[string]any)
+	query := properties["query"].(map[string]any)
+	if query["maxLength"] != api.AgentSearchTavilyMaxQueryChars || query["pattern"] == nil {
+		t.Fatalf("Brave and Tavily limits missing: %v", query)
+	}
+	cs := connect(t, serveCapabilities(t, store, tool))
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name(), Arguments: map[string]any{"query": strings.Repeat("x", 401)}})
+	if err != nil || !res.IsError || store.calls != 0 || len(store.search.attempts) != 0 {
+		t.Fatalf("result=%v err=%v calls=%d", res, err, store.calls)
 	}
 }

@@ -99,7 +99,7 @@ func TestSearchBoundedResults(t *testing.T) {
 }
 
 func TestSearchQueryContract(t *testing.T) {
-	p := Policy{Binding: Binding{Provider: Tavily}, MaxResults: api.AgentSearchMaxResults}
+	p := Policy{Binding: Binding{Provider: Exa}, MaxResults: api.AgentSearchMaxResults}
 	decode := func(query string) error {
 		raw, err := json.Marshal(Query{Query: query})
 		if err != nil {
@@ -117,6 +117,16 @@ func TestSearchQueryContract(t *testing.T) {
 	if _, err := p.Decode([]byte(`{"query":"term","limit":null}`)); err == nil {
 		t.Fatal("accepted a null limit")
 	}
+	for _, primary := range []bool{true, false} {
+		p.Binding, p.Fallback = Binding{Provider: Tavily}, nil
+		if !primary {
+			p.Binding, p.Fallback = Binding{Provider: Exa}, &Binding{Provider: Tavily}
+		}
+		if decode(strings.Repeat("界", 400)) != nil || decode(strings.Repeat("界", 401)) == nil {
+			t.Fatalf("incorrect Tavily character limit, primary=%v", primary)
+		}
+	}
+	p.Binding, p.Fallback = Binding{Provider: Exa}, nil
 	words := strings.TrimSpace(strings.Repeat("word ", 76))
 	if err := decode(words); err != nil {
 		t.Fatal(err)
@@ -130,5 +140,28 @@ func TestSearchQueryContract(t *testing.T) {
 		if decode(words) == nil || decode(strings.TrimPrefix(words, "word ")) != nil {
 			t.Fatalf("incorrect Brave word limit, primary=%v", primary)
 		}
+	}
+}
+
+func TestSearchResponseShapeBeforeFiltering(t *testing.T) {
+	p := Policy{AllowDomains: []string{"allowed.example"}}
+	for _, tc := range []struct {
+		name, provider, body string
+		invalid              bool
+	}{
+		{"empty", Custom, `{"results":[]}`, false},
+		{"filtered", Custom, `{"results":[{"url":"https://other.example/"}]}`, false},
+		{"null hit", Custom, `{"results":[null]}`, true},
+		{"wrong field", Custom, `{"results":[{"link":"https://allowed.example/"}]}`, true},
+		{"blank URL", Tavily, `{"results":[{"url":"   "}]}`, true},
+		{"null URL", Brave, `{"web":{"results":[{"url":null}]}}`, true},
+		{"malformed after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},null]}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, n, err := p.Normalize(tc.provider, 1, []byte(tc.body), "")
+			if (err != nil) != tc.invalid || n != 0 {
+				t.Fatalf("count=%d err=%v, want invalid=%t", n, err, tc.invalid)
+			}
+		})
 	}
 }
