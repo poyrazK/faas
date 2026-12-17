@@ -98,9 +98,9 @@ func historicalDSN(material managedpostgres.CredentialMaterial, primary endpoint
 	return u.String(), nil
 }
 
-// wakeArchived lets the pre-fork mapping of a restore wake an archived source
-// (wakeArchivedSource). Later mappings only observe: they never start the
-// customer's compute, which would count as database activity.
+// wakeArchived lets a restore that is not yet proven wake an archived source
+// (wakeArchivedSource): its mapping connects to the source's compute anyway,
+// which starts it just the same. Callers that only observe pass false.
 func (p *Provider) historicalPointLSN(ctx context.Context, source resourceRef, point time.Time, wakeArchived bool) (string, error) {
 	if p.historicalPoints == nil || source.branchID == "" || point.IsZero() || point.After(p.now()) {
 		return "", managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: no reader or invalid point")
@@ -187,7 +187,10 @@ func (p *Provider) observeRestoredBranch(ctx context.Context, projectID, parentI
 	source := resourceRef{projectID: projectID, branchID: parentID}
 	resolved := resolvedLSN
 	if forkLSN, parseErr := parseLSN(resolvedLSN); resolvedLSN == "" || parseErr != nil || forkLSN != actualLSN {
-		resolved, err = p.historicalPointLSN(ctx, source, request.PointInTime, false)
+		// Only an unproven restore re-maps (a recorded verification is
+		// confirmed instead), so waking an archived source here never touches
+		// a finished restore's database.
+		resolved, err = p.historicalPointLSN(ctx, source, request.PointInTime, true)
 		if err != nil {
 			return managedpostgres.ObservedDatabase{}, err
 		}
@@ -312,8 +315,9 @@ var _ managedpostgres.RestoreInspector = (*Provider)(nil)
 func (p *Provider) wakeArchivedSource(ctx context.Context, source resourceRef, primary endpoint) error {
 	if endpointDisabled(primary) {
 		// A held compute (a deletion hold, say) cannot be started, so nothing
-		// will restore the branch until the hold ends.
-		return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch archived and its compute is disabled; it cannot be woken")
+		// will restore the branch: the restore fails now instead of retrying
+		// to its deadline.
+		return managedpostgres.Reasonf(managedpostgres.ErrRestoreSourceHeld, "historical point: source branch archived and its compute is disabled; it cannot be woken")
 	}
 	if primary.CurrentState != "idle" {
 		return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch archived; its compute is starting, waiting for Neon to restore it")
@@ -323,13 +327,17 @@ func (p *Provider) wakeArchivedSource(ctx context.Context, source resourceRef, p
 		if ctx.Err() != nil {
 			return err
 		}
-		// Any refusal of the start (a 409 while another operation runs on
-		// the project, say) is retried: the branch is only waking.
-		reason := managedpostgres.LoggableReason(err)
-		if reason == "" {
-			reason = err.Error()
+		// A busy project (409 while another operation runs, 423, 429, 5xx)
+		// is retried: the branch is only waking. Any other refusal (the
+		// endpoint gone, a key scope problem) keeps its own class.
+		if projectBusy(err) || errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrUnavailable) {
+			reason := managedpostgres.LoggableReason(err)
+			if reason == "" {
+				reason = err.Error()
+			}
+			return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: wake archived source branch failed: %s", reason)
 		}
-		return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: wake archived source branch failed: %s", reason)
+		return managedpostgres.Reasonf(err, "historical point: wake archived source branch")
 	}
 	return managedpostgres.Reasonf(managedpostgres.ErrUnavailable, "historical point: source branch archived; waking it")
 }

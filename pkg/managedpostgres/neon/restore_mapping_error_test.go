@@ -55,8 +55,8 @@ func TestRestoreReportsWhyTheMappingBeforeTheForkFailed(t *testing.T) {
 // Prod 2026-12-16: Neon archived an idle project's source branch and a full
 // clone retried to its deadline. The restore now starts the branch's compute,
 // which makes Neon restore the branch, retries while it is archived, and maps
-// and forks only once it is ready (ADR-1259 amendment 2026-12-17). Only the
-// pre-fork mapping wakes it; a later observation never starts the compute.
+// and forks only once it is ready (ADR-1259 amendment 2026-12-17). A caller
+// that only observes (wakeArchived false) never starts the compute.
 func TestRestoreWakesAnArchivedSourceBranch(t *testing.T) {
 	point := time.Now().Add(-time.Minute).UTC()
 	request := managedpostgres.RestoreRequest{ResourceID: "logical-target", SourceResourceID: "project-source/br-source",
@@ -68,13 +68,15 @@ func TestRestoreWakesAnArchivedSourceBranch(t *testing.T) {
 		startStatus   int
 		observeOnly   bool
 		starts        int
+		class         error
 		reason        string
 	}{
 		{name: "idle compute is started", compute: "idle", startStatus: http.StatusOK, starts: 1, reason: "waking it"},
 		{name: "starting compute is left to finish", compute: "active", starts: 0, reason: "waiting for Neon"},
-		{name: "held compute is named, not waited on", compute: "idle", disabled: &held, starts: 0, reason: "cannot be woken"},
-		{name: "a refused start is retried", compute: "idle", startStatus: http.StatusConflict, starts: 1, reason: "wake archived source branch failed"},
-		{name: "an observation never wakes it", compute: "idle", observeOnly: true, starts: 0, reason: "source branch archived"},
+		{name: "held compute fails at once", compute: "idle", disabled: &held, starts: 0, class: managedpostgres.ErrRestoreSourceHeld, reason: "cannot be woken"},
+		{name: "a busy project's refusal is retried", compute: "idle", startStatus: http.StatusConflict, starts: 1, reason: "wake archived source branch failed"},
+		{name: "a gone endpoint keeps its class", compute: "idle", startStatus: http.StatusNotFound, starts: 1, class: managedpostgres.ErrNotFound, reason: "wake archived source branch"},
+		{name: "an observation only maps", compute: "idle", observeOnly: true, starts: 0, reason: "source branch archived"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var mu sync.Mutex
@@ -111,8 +113,12 @@ func TestRestoreWakesAnArchivedSourceBranch(t *testing.T) {
 			} else {
 				_, err = provider.Restore(t.Context(), request)
 			}
-			if !errors.Is(err, managedpostgres.ErrUnavailable) || !strings.Contains(managedpostgres.LoggableReason(err), tc.reason) {
-				t.Fatalf("archived source = %v (%q); want unavailable, %q", err, managedpostgres.LoggableReason(err), tc.reason)
+			want := tc.class
+			if want == nil {
+				want = managedpostgres.ErrUnavailable
+			}
+			if !errors.Is(err, want) || !strings.Contains(managedpostgres.LoggableReason(err), tc.reason) {
+				t.Fatalf("archived source = %v (%q); want %v, %q", err, managedpostgres.LoggableReason(err), want, tc.reason)
 			}
 			if starts != tc.starts || forks != 0 {
 				t.Fatalf("starts = %d, forks = %d; want %d starts and no fork from an archived branch", starts, forks, tc.starts)

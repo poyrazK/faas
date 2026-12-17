@@ -165,12 +165,21 @@ deadline.
 When the mapping finds the source branch archived and its read-write compute
 idle, the provider now starts that compute (the same request as
 `StartCompute`) and answers unavailable, so the restore retries. While the
-compute is already running and the branch is still archived, it only waits. A
-refused start is retried the same way. A disabled (held) compute cannot be
-started; the restore says so instead of claiming to wait. Only the mapping
-taken before the fork wakes the source: later observations of a restore
-never start the customer's compute, because that would count as database
-activity.
+compute is already running and the branch is still archived, it only waits.
+A busy project's refusal of the start (409, 423, 429, 5xx) is retried the
+same way; any other refusal keeps its own class.
+
+A disabled (held) compute cannot be started, so the branch would never be
+restored. The provider answers `ErrRestoreSourceHeld`, and the service fails
+the target at once with `restore_source_held` instead of retrying it until a
+clone or branch deadline.
+
+Any mapping of a restore that is not yet proven may wake the source, the one
+before the fork and the re-mapping after it alike. That mapping's own
+connection to the source starts its compute anyway, so the explicit start
+adds no new kind of activity, and it touches no target, so it needs no
+accounting reservation. A proven restore confirms its recorded verification
+and never maps again, so a finished restore never wakes its source.
 Nothing is mapped or forked from an archived branch: the restore proceeds once
 Neon reports the branch `ready`, and the proof is unchanged. The start
 costs the source a short compute run, which suspends again on its own timeout.

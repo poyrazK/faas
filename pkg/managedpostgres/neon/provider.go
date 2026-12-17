@@ -265,7 +265,9 @@ func (p *Provider) RestoreWithCreationReceipt(ctx context.Context, request manag
 // RestoreWithDeferredAccounting makes only read-only Neon calls (find the
 // branch, map the point) before it adopts or creates the target, and calls
 // beginAccounting, when set, immediately before either
-// (managedpostgres.DeferredRestoreAccounting).
+// (managedpostgres.DeferredRestoreAccounting). Mapping an archived source may
+// start the source's own compute (wakeArchivedSource), as the mapping's
+// connection to it would: that touches no target, so it needs no reservation.
 func (p *Provider) RestoreWithDeferredAccounting(ctx context.Context, request managedpostgres.RestoreRequest, accepted *managedpostgres.CreationAcknowledgement, record managedpostgres.CreationRecorder, beginAccounting managedpostgres.AccountingHook) (managedpostgres.ObservedDatabase, error) {
 	if beginAccounting == nil {
 		beginAccounting = func(context.Context) error { return nil }
