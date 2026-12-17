@@ -305,11 +305,40 @@ func (s *server) notifyCheckedRollback(ctx context.Context, r api.RollbackOperat
 		}
 	}
 }
-func (s *server) checkedRollbackSweep(ctx context.Context) error {
-	return s.sweepCheckedRollbacks(ctx, ctx)
+
+type checkedRollbackProbes struct {
+	ctx      context.Context
+	mu       sync.Mutex
+	inFlight map[string]bool
+	workers  sync.WaitGroup
 }
 
-func (s *server) sweepCheckedRollbacks(ctx, probeParent context.Context) error {
+func (p *checkedRollbackProbes) start(operation api.RollbackOperation, check func(context.Context, api.RollbackOperation)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ctx.Err() != nil || p.inFlight[operation.ID] || len(p.inFlight) >= promotionCheckBatch {
+		return
+	}
+	p.inFlight[operation.ID] = true
+	p.workers.Go(func() {
+		defer func() {
+			p.mu.Lock()
+			delete(p.inFlight, operation.ID)
+			p.mu.Unlock()
+		}()
+		work, cancel := context.WithTimeout(p.ctx, checkedRollbackSweepTimeout())
+		defer cancel()
+		check(work, operation)
+	})
+}
+
+func (s *server) checkedRollbackSweep(ctx context.Context) error {
+	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
+	defer probes.workers.Wait()
+	return s.sweepCheckedRollbacks(ctx, &probes)
+}
+
+func (s *server) sweepCheckedRollbacks(ctx context.Context, probes *checkedRollbackProbes) error {
 	store, ok := s.store.(state.CheckedRollbackStore)
 	if !ok {
 		return nil
@@ -348,24 +377,14 @@ func (s *server) sweepCheckedRollbacks(ctx, probeParent context.Context) error {
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
-	// Keep slow prepared probes out of the ordinary routing loop. The
-	// receipt claim also prevents overlapping workers probing the same app.
-	var probes sync.WaitGroup
-	defer probes.Wait()
-	started := 0
+	// Keep prepared probes running across sweeps so a passed check can
+	// advance while another app still has a probe in flight.
 	for _, operation := range operations {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if h := operation.PreCutoverHealth; h != nil && (h.Status == "pending" || operation.ActiveRollbackStage() != nil) && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(time.Now()) {
-			if started < promotionCheckBatch {
-				started++
-				probes.Go(func() {
-					work, cancel := context.WithTimeout(probeParent, checkedRollbackSweepTimeout())
-					defer cancel()
-					check(work, operation)
-				})
-			}
+			probes.start(operation, check)
 			continue
 		}
 		check(ctx, operation)
@@ -375,9 +394,11 @@ func (s *server) sweepCheckedRollbacks(ctx, probeParent context.Context) error {
 func (s *server) runCheckedRollbackWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Duration(api.ServiceBindingCheckIntervalSeconds) * time.Second)
 	defer ticker.Stop()
+	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
+	defer probes.workers.Wait()
 	for {
 		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := s.sweepCheckedRollbacks(bounded, ctx); err != nil && ctx.Err() == nil {
+		if err := s.sweepCheckedRollbacks(bounded, &probes); err != nil && ctx.Err() == nil {
 			s.log.Warn("checked rollback sweep", "err", err)
 		}
 		cancel()

@@ -356,6 +356,15 @@ func (w rollbackHealthWrite) applyTraffic(r *api.RollbackOperation, live bool, n
 				Status: "checking", Reason: "awaiting_gateways", MonitorRevision: g.MonitorRevision,
 				VerifyLatency: g.VerifyLatency, RouteGeneration: g.RouteGeneration, Deadline: g.Deadline, CheckedAt: &now,
 			}
+		} else if anchor := w.traffic.Report.ObservationAnchor; r.Progressive && r.Routing != nil &&
+			anchor != nil && run.StableSince != nil && run.StableSince.Before(*anchor) {
+			// The locked traffic anchor covers a new gateway acknowledgement.
+			// Both gates need fresh evidence within the original traffic deadline.
+			started := rollbackTrafficAnchor(now, *anchor)
+			r.Verification.Current = &api.DatabaseSwitchVerificationRun{ID: run.ID, Status: "checking", StartedAt: started}
+			*g = api.RollbackLiveTraffic{Status: "pending", MonitorRevision: g.MonitorRevision,
+				VerifyLatency: g.VerifyLatency, RouteGeneration: g.RouteGeneration, Deadline: g.Deadline}
+			return &now, nil
 		} else {
 			*g = rollbackTrafficResult(*r, *w.traffic, now)
 		}

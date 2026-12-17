@@ -74,6 +74,15 @@ func TestCheckedRollbackProgressiveReceipt(t *testing.T) {
 	if !r.VerifiedProduction() {
 		t.Fatal("matching regression decisions were rejected")
 	}
+	r.Routing = &api.RollbackRouting{Generation: full.RouteGeneration, Status: "applied",
+		ExpectedGateways: 1, AcknowledgedGateways: 1, AppliedAt: &cutover}
+	newTraffic := evidence(finish)
+	newTraffic.RouteGeneration = full.RouteGeneration
+	r.LiveTraffic = &newTraffic
+	if r.VerifiedProduction() {
+		t.Fatal("accepted probes from before the traffic evidence anchor")
+	}
+	r.LiveTraffic = &full
 	r.Stages[1].RegressionGuard.RouteGeneration = 1
 	if r.VerifiedProduction() {
 		t.Fatal("accepted a decision from a different split")

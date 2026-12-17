@@ -32,6 +32,36 @@ func TestCheckedRollbackSweepReservesTimeForProbeAndWrite(t *testing.T) {
 	}
 }
 
+func TestCheckedRollbackProbesLeaveOtherOperationsRunnable(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
+	defer probes.workers.Wait()
+	defer cancel()
+	slowStarted := make(chan struct{})
+	probes.start(api.RollbackOperation{ID: "slow"}, func(ctx context.Context, _ api.RollbackOperation) {
+		close(slowStarted)
+		<-ctx.Done()
+	})
+	select {
+	case <-slowStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first probe never started")
+	}
+
+	fastDone := make(chan struct{})
+	probes.start(api.RollbackOperation{ID: "slow"}, func(context.Context, api.RollbackOperation) {
+		t.Error("started a second probe for the same operation")
+	})
+	probes.start(api.RollbackOperation{ID: "fast"}, func(context.Context, api.RollbackOperation) {
+		close(fastDone)
+	})
+	select {
+	case <-fastDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("unrelated probe was blocked by the first operation")
+	}
+}
+
 func TestCodeRollbackHealthPrepared(t *testing.T) {
 	old := routeProbeChallengeDelay
 	routeProbeChallengeDelay = 0
@@ -82,17 +112,21 @@ func TestCodeRollbackHealthPrepared(t *testing.T) {
 			if response.Code != 202 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.RollbackOperation == nil || result.RollbackOperation.PreCutoverHealth == nil || result.RollbackOperation.PreCutoverHealth.Status != "pending" {
 				t.Fatalf("admit %d %s", response.Code, response.Body)
 			}
-			sweep := func() api.RollbackOperation {
+			read := func() api.RollbackOperation {
 				t.Helper()
-				if err := e.s.checkedRollbackSweep(ctx); err != nil {
-					t.Fatal(err)
-				}
 				resp := e.do(t, http.MethodGet, path+"s/"+result.RollbackOperation.ID, nil, nil)
 				var op api.RollbackOperation
 				if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &op) != nil || op.PreCutoverHealth == nil {
 					t.Fatalf("read %d %s", resp.Code, resp.Body)
 				}
 				return op
+			}
+			sweep := func() api.RollbackOperation {
+				t.Helper()
+				if err := e.s.checkedRollbackSweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+				return read()
 			}
 			if err := e.store.MarkDeploymentLive(ctx, target.ID); err != nil {
 				t.Fatal(err)
@@ -131,7 +165,17 @@ func TestCodeRollbackHealthPrepared(t *testing.T) {
 					}
 				}
 				assertPromotionWeights(t, e, target, current, 100)
-				got := sweep()
+				work, cancel := context.WithTimeout(ctx, 5*time.Second)
+				pool := checkedRollbackProbes{ctx: work, inFlight: make(map[string]bool)}
+				defer pool.workers.Wait()
+				defer cancel()
+				pool.start(api.RollbackOperation{ID: "other app"}, func(ctx context.Context, _ api.RollbackOperation) {
+					<-ctx.Done()
+				})
+				if err := e.s.sweepCheckedRollbacks(work, &pool); err != nil || work.Err() != nil {
+					t.Fatalf("passed operation waited on an unrelated probe: %v (%v)", err, work.Err())
+				}
+				got := read()
 				if got.Status != "complete" || !got.PassedPreCutover() || got.Verification.Current == nil || got.Verification.Current.Status != "checking" || got.VerifiedProduction() || len(seen) != 2 {
 					t.Fatalf("cutover %+v, paths %v", got, seen)
 				}

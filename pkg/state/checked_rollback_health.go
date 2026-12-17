@@ -231,6 +231,16 @@ func (m *MemStore) ClaimRollbackHealth(_ context.Context, limit int) ([]Rollback
 	return out, nil
 }
 
+// RollbackHealthProbeDeadline caps fresh GET checks by any open traffic deadline.
+func RollbackHealthProbeDeadline(r api.RollbackOperation) time.Time {
+	v := r.Verification
+	deadline := v.Current.StartedAt.Add(time.Duration(v.Policy.TimeoutSeconds) * time.Second)
+	if g := r.LiveTraffic; g != nil && g.Deadline != nil && g.Deadline.Before(deadline) {
+		return *g.Deadline
+	}
+	return deadline
+}
+
 type rollbackHealthWrite struct {
 	traffic                                         *RollbackTrafficObservation
 	latencyConfirmation                             *rollbackLatencyConfirmationWrite
@@ -295,7 +305,7 @@ func (w rollbackHealthWrite) apply(r *api.RollbackOperation, due *time.Time, liv
 	if prev.Status != "checking" || run.ID != prev.ID || !run.StartedAt.Equal(prev.StartedAt) {
 		return nil, ErrConflict
 	}
-	deadline := prev.StartedAt.Add(time.Duration(v.Policy.TimeoutSeconds) * time.Second)
+	deadline := RollbackHealthProbeDeadline(*r)
 	if !live {
 		run.Status, run.Code, run.FinishedAt = "failed", "health_release_changed", &now
 	} else if w.gatewaysChanged {
@@ -305,7 +315,7 @@ func (w rollbackHealthWrite) apply(r *api.RollbackOperation, due *time.Time, liv
 		if !now.Before(deadline) {
 			run.Status, run.Code, run.FinishedAt = "failed", "rollback_gateway_timeout", &now
 		}
-	} else if !now.Before(deadline) && run.Status == "checking" {
+	} else if !now.Before(deadline) && (run.Status == "checking" || run.Status == "passed") {
 		run.Status, run.Code, run.FinishedAt = "failed", "health_timeout", &now
 	}
 	v.Current = &run
@@ -322,8 +332,11 @@ func (w rollbackHealthWrite) apply(r *api.RollbackOperation, due *time.Time, liv
 			return nil, ErrInvalidArgument
 		}
 		if g := r.LiveTraffic; g != nil {
-			until := run.FinishedAt.Add(5 * time.Minute)
-			g.Status, g.Deadline = "checking", &until
+			if g.Deadline == nil {
+				until := run.FinishedAt.Add(5 * time.Minute)
+				g.Deadline = &until
+			}
+			g.Status = "checking"
 			return &now, nil
 		}
 	case "failed":

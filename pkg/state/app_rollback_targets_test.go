@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -89,7 +90,7 @@ func TestAppRollbackTargets(t *testing.T) {
 		for i := 0; i < 12; i++ {
 			current = deploy()
 		}
-		page, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, 0, "")
+		page, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, 0, nil)
 		if err != nil || len(page.Targets) != 10 || page.NextBeforeRevision <= 0 || !strings.HasSuffix(page.NextCursor, ":"+next.ID) || page.LastHealthyDeploymentID != next.ID {
 			t.Fatalf("first page: %+v %v", page, err)
 		}
@@ -100,9 +101,13 @@ func TestAppRollbackTargets(t *testing.T) {
 		if !seen[next.ID] {
 			t.Fatal("first page skipped the older last-healthy target")
 		}
-		more, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision, next.ID)
+		more, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision, &next.ID)
 		if err != nil || more.NextBeforeRevision != 0 || more.CurrentDeploymentID != current.ID || more.LastHealthyDeploymentID != next.ID {
 			t.Fatalf("second page: %+v %v", more, err)
+		}
+		numeric, err := store.AppRollbackTargetsPage(ctx, a.ID, app.ID, current.ID, page.NextBeforeRevision, nil)
+		if err != nil || !reflect.DeepEqual(more, numeric) {
+			t.Fatalf("numeric continuation differs from cursor: %+v %v", numeric, err)
 		}
 		for _, target := range more.Targets {
 			if seen[target.DeploymentID] || target.Revision >= page.NextBeforeRevision {

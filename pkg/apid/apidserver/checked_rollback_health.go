@@ -147,7 +147,7 @@ func (s *server) runRollbackHealthRound(ctx context.Context, store state.Rollbac
 		s.recordRollbackHealthResult(ctx, claim, saved, err)
 		return
 	}
-	deadline := v.Current.StartedAt.Add(time.Duration(v.Policy.TimeoutSeconds) * time.Second)
+	deadline := state.RollbackHealthProbeDeadline(op)
 	report := databaseswitch.HealthReport{Result: databaseswitch.HealthUnavailable}
 	if time.Now().Before(deadline) && (!op.Progressive || op.Routing == nil || claim.GatewayAppliedAt != nil) {
 		probeCtx, cancel := context.WithDeadline(ctx, deadline)

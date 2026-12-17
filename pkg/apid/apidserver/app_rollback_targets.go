@@ -13,7 +13,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) rollbackCandidates(ctx context.Context, app state.App, before int, pinned string) (api.AppRollbackTargets, *api.Problem) {
+func (s *server) rollbackCandidates(ctx context.Context, app state.App, before int, pinned *string) (api.AppRollbackTargets, *api.Problem) {
 	var empty api.AppRollbackTargets
 	store, ok := s.store.(state.AppRollbackTargetStore)
 	if !ok {
@@ -68,35 +68,37 @@ func (s *server) appRollbackTargets(w http.ResponseWriter, r *http.Request, acct
 	writeJSON(w, http.StatusOK, list)
 }
 
-func appRollbackTargetCursor(r *http.Request) (int, string, *api.Problem) {
+func appRollbackTargetCursor(r *http.Request) (int, *string, *api.Problem) {
 	query := r.URL.Query()
 	before, cursor := query.Get("before_revision"), query.Get("cursor")
-	var pinned string
+	var cursorPin *string
 	if cursor != "" {
 		if before != "" {
-			return 0, "", api.ErrValidation("provide cursor or before_revision")
+			return 0, nil, api.ErrValidation("provide cursor or before_revision")
 		}
+		var pinned string
 		var found bool
 		before, pinned, found = strings.Cut(cursor, ":")
 		if !found || before == "" || len(cursor) > 48 {
-			return 0, "", api.ErrValidation("provide the next_cursor from the previous page")
+			return 0, nil, api.ErrValidation("provide the next_cursor from the previous page")
 		}
 		if pinned != "" {
 			id, err := uuid.Parse(pinned)
 			if err != nil || id == uuid.Nil {
-				return 0, "", api.ErrValidation("provide the next_cursor from the previous page")
+				return 0, nil, api.ErrValidation("provide the next_cursor from the previous page")
 			}
 			pinned = id.String()
 		}
+		cursorPin = &pinned
 	}
 	if before == "" {
-		return 0, "", nil
+		return 0, nil, nil
 	}
 	revision, err := strconv.ParseInt(before, 10, 32)
 	if err != nil || revision <= 0 {
-		return 0, "", api.ErrValidation("provide a valid cursor or a positive before_revision")
+		return 0, nil, api.ErrValidation("provide a valid cursor or a positive before_revision")
 	}
-	return int(revision), pinned, nil
+	return int(revision), cursorPin, nil
 }
 
 func (s *server) inspectAppRollbackTarget(r *http.Request, app state.App, req api.RollbackRequest, t *api.AppRollbackTarget) ([]state.ProjectRollbackProtectionArtifact, *api.Problem) {
@@ -193,7 +195,7 @@ func (s *server) pinLastHealthy(r *http.Request, app state.App, req *api.Rollbac
 	if req.TargetDeploymentID == nil || req.ExpectedCurrentDeploymentID == nil || req.AcknowledgeReleases || req.RestoreDatabases || req.PromotionAttemptID != "" || req.ComparisonID != "" || req.RestoreLastPassing || req.AlertRuleID != nil {
 		return r, api.ErrValidation("last_healthy requires an exact deployment pair without release acknowledgement, database restore or other selectors")
 	}
-	list, problem := s.rollbackCandidates(r.Context(), app, 0, "")
+	list, problem := s.rollbackCandidates(r.Context(), app, 0, nil)
 	if problem != nil {
 		return r, problem
 	}

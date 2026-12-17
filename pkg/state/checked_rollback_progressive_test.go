@@ -45,7 +45,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 	}
 	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
-		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired",
+		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
@@ -726,7 +726,20 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				t.Fatalf("final cutover not acknowledged: %+v", final)
 			}
 			if latencyUndo {
-				testProgressiveLatencyUndo(t, s, pool, read(), a.ID, scenario, exec, telemetry)
+				reack := func() {
+					t.Helper()
+					const node = "rollback-ack-a"
+					epoch, err := s.RegisterGatewayTrafficEpoch(ctx, node, uuid.NewString(), epochs[node].Generation)
+					if err != nil {
+						t.Fatal(err)
+					}
+					epochs[node] = epoch
+					reportGateway(t, epoch)
+					if err := ack(full, node); err != nil {
+						t.Fatal(err)
+					}
+				}
+				testProgressiveLatencyUndo(t, s, pool, read(), a.ID, scenario, exec, telemetry, reack)
 				return
 			}
 			claims, err := s.ClaimRollbackHealth(ctx, 1)
@@ -763,7 +776,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 }
 
 func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Pool, source api.RollbackOperation, account, scenario string,
-	exec func(string, ...any), telemetry func(string, time.Time, int32, int32, int32, bool)) {
+	exec func(string, ...any), telemetry func(string, time.Time, int32, int32, int32, bool), reack func()) {
 	t.Helper()
 	ctx := t.Context()
 	claim := func() state.RollbackHealthClaim {
@@ -822,6 +835,34 @@ func testProgressiveLatencyUndo(t *testing.T, s *state.PgStore, pool *pgxpool.Po
 	o, err := s.ObserveRollbackTraffic(ctx, trafficClaim.Operation)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scenario == "guard_latency_undo_gateway_restart" {
+		reack()
+		paused, err := s.FinishRollbackTraffic(ctx, trafficClaim, o)
+		if err != nil || paused.LiveTraffic.Reason != "awaiting_gateways" {
+			t.Fatalf("accepted traffic read before the new acknowledgement: %+v %v", paused, err)
+		}
+		exec("update deployment_rollback_operations set rollback_health_after=clock_timestamp() where id=$1", source.ID)
+		trafficClaim = claim()
+		fresh, err := s.ObserveRollbackTraffic(ctx, trafficClaim.Operation)
+		if err != nil || fresh.Report.ObservationAnchor == nil || !fresh.Report.ObservationAnchor.After(now) {
+			t.Fatalf("new traffic anchor: %+v %v", fresh, err)
+		}
+		reopened, err := s.FinishRollbackTraffic(ctx, trafficClaim, fresh)
+		reset := reopened.Verification
+		if err != nil || reset == nil || reset.Current == nil || reset.Current.Status != "checking" || reset.Current.ID != run.ID ||
+			reset.Current.StartedAt.Before(*fresh.Report.ObservationAnchor) || reset.Current.Successes != 0 || len(reset.Current.Probes) != 0 ||
+			reopened.LiveTraffic.Status != "pending" || !reopened.LiveTraffic.Deadline.Equal(*paused.LiveTraffic.Deadline) {
+			t.Fatalf("kept pre-restart health verification: %+v %v", reopened, err)
+		}
+		probeClaim := claim()
+		retry := *probeClaim.Operation.Verification.Current
+		retry.Status, retry.Code, retry.FinishedAt = "failed", "health_http_error", new(time.Now().UTC())
+		failed, err := s.FinishRollbackHealth(ctx, probeClaim, retry)
+		if err != nil || failed.VerifiedProduction() || failed.LiveTraffic.Reason != "probe_verification_failed" {
+			t.Fatalf("ignored failing post-restart health checks: %+v %v", failed, err)
+		}
+		return
 	}
 	if scenario == "guard_latency_undo" {
 		var previousAcks []byte

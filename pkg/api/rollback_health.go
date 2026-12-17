@@ -26,7 +26,10 @@ func (r RollbackOperation) VerifiedProduction() bool {
 		return false
 	}
 	g := r.LiveTraffic
-	return g == nil || g.Status == "passed" && g.HasSettledWindows() && g.passedLatency() && !g.ObserveAfter.Before(r.Verification.Current.StartedAt)
+	run := r.Verification.Current
+	return g == nil || g.Status == "passed" && g.HasSettledWindows() && g.passedLatency() &&
+		!g.ObserveAfter.Before(run.StartedAt) &&
+		(!r.Progressive || r.Routing == nil || !g.ObserveAfter.After(*run.StableSince))
 }
 
 // VerifiedRollbackProbes checks the GET evidence independently of traffic.

@@ -18,7 +18,7 @@ import (
 // Only internal production observers can record health.
 type AppRollbackTargetStore interface {
 	AppRollbackTargets(context.Context, string, string, string) (api.AppRollbackTargets, error)
-	AppRollbackTargetsPage(context.Context, string, string, string, int, string) (api.AppRollbackTargets, error)
+	AppRollbackTargetsPage(context.Context, string, string, string, int, *string) (api.AppRollbackTargets, error)
 	AppRollbackUndoTarget(context.Context, string, string, string) (api.AppRollbackTarget, error)
 	AppRollbackArtifacts(context.Context, string, string, string) ([]ProjectRollbackProtectionArtifact, error)
 	ProtectAppRollback(context.Context, string, string, string, int, []ProjectRollbackProtectionArtifact) (api.AppRollbackProtection, error)
@@ -85,13 +85,17 @@ func summarizeAppTargets(app, current string, rows []api.AppRollbackTarget, now 
 }
 
 // Include a last-healthy candidate on the first page even when its revision
-// is older than the page. The cursor covers the other candidates in order.
-func paginateAppTargets(out api.AppRollbackTargets, before int, pinned string) api.AppRollbackTargets {
+// is older than the page. An opaque cursor carries that original pin,
+// including an empty pin. Numeric paging uses the current last-healthy release.
+func paginateAppTargets(out api.AppRollbackTargets, before int, cursorPin *string) api.AppRollbackTargets {
+	pinned := out.LastHealthyDeploymentID
+	if cursorPin != nil {
+		pinned = *cursorPin
+	}
 	page := make([]api.AppRollbackTarget, 0, appRollbackTargetPageSize)
-	if before == 0 && out.LastHealthyDeploymentID != "" {
+	if before == 0 && pinned != "" {
 		for _, target := range out.Targets {
-			if target.DeploymentID == out.LastHealthyDeploymentID {
-				pinned = target.DeploymentID
+			if target.DeploymentID == pinned {
 				page = append(page, target)
 				break
 			}
@@ -113,7 +117,7 @@ func paginateAppTargets(out api.AppRollbackTargets, before int, pinned string) a
 	return out
 }
 
-func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current string, before int, pinned string) (api.AppRollbackTargets, error) {
+func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current string, before int, cursorPin *string) (api.AppRollbackTargets, error) {
 	rows, err := db.Query(ctx, `
  with recent as (
   select d.id from deployments d where d.app_id=$2 and d.scope='default' and d.deleted_at is null
@@ -125,7 +129,7 @@ func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current str
     and (p.observed_at<greatest(d.promoted_at,d.rollout_completed_at)) is not true
   order by p.observed_at desc,d.id desc limit 1
  ), pin as (
-  select case when $4::int=0 then (select id from last_healthy) else nullif($6,'')::uuid end as id
+  select case when $6::text is null then (select id from last_healthy) else nullif($6,'')::uuid end as id
  ), page as (
   select d.id from deployments d
   where d.app_id=$2 and d.scope='default' and d.id<>$3
@@ -146,7 +150,7 @@ func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current str
  from selected c join deployments d on d.id=c.id join apps a on a.id=d.app_id
  left join app_rollback_protections p on p.deployment_id=d.id and p.app_id=a.id
  where a.account_id=$1 and a.id=$2 and a.status<>'deleted' and d.scope='default'
- order by d.revision desc,d.id desc`, account, app, current, before, appRollbackTargetPageSize+1, pinned)
+ order by d.revision desc,d.id desc`, account, app, current, before, appRollbackTargetPageSize+1, cursorPin)
 	if err != nil {
 		return api.AppRollbackTargets{}, err
 	}
@@ -170,12 +174,12 @@ func readAppTargets(ctx context.Context, db sqlc.DBTX, account, app, current str
 }
 
 func (s *PgStore) AppRollbackTargets(ctx context.Context, account, app, current string) (api.AppRollbackTargets, error) {
-	return s.AppRollbackTargetsPage(ctx, account, app, current, 0, "")
+	return s.AppRollbackTargetsPage(ctx, account, app, current, 0, nil)
 }
 
-func (s *PgStore) AppRollbackTargetsPage(ctx context.Context, account, app, current string, before int, pinned string) (api.AppRollbackTargets, error) {
-	out, err := readAppTargets(ctx, s.pool, account, app, current, before, pinned)
-	return paginateAppTargets(out, before, pinned), err
+func (s *PgStore) AppRollbackTargetsPage(ctx context.Context, account, app, current string, before int, cursorPin *string) (api.AppRollbackTargets, error) {
+	out, err := readAppTargets(ctx, s.pool, account, app, current, before, cursorPin)
+	return paginateAppTargets(out, before, cursorPin), err
 }
 
 func (m *MemStore) appRollbackTargetsLocked(account, app, current string) (api.AppRollbackTargets, error) {
@@ -210,14 +214,14 @@ func (m *MemStore) appRollbackTargetsLocked(account, app, current string) (api.A
 }
 
 func (m *MemStore) AppRollbackTargets(ctx context.Context, account, app, current string) (api.AppRollbackTargets, error) {
-	return m.AppRollbackTargetsPage(ctx, account, app, current, 0, "")
+	return m.AppRollbackTargetsPage(ctx, account, app, current, 0, nil)
 }
 
-func (m *MemStore) AppRollbackTargetsPage(_ context.Context, account, app, current string, before int, pinned string) (api.AppRollbackTargets, error) {
+func (m *MemStore) AppRollbackTargetsPage(_ context.Context, account, app, current string, before int, cursorPin *string) (api.AppRollbackTargets, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out, err := m.appRollbackTargetsLocked(account, app, current)
-	return paginateAppTargets(out, before, pinned), err
+	return paginateAppTargets(out, before, cursorPin), err
 }
 
 // Read the exact displaced release independently of the target list cursor.
@@ -549,7 +553,7 @@ func checkLastHealthy(ctx context.Context, db sqlc.DBTX, account, app, target, c
 	if !ok {
 		return nil
 	}
-	list, err := readAppTargets(ctx, db, account, app, current, 0, "")
+	list, err := readAppTargets(ctx, db, account, app, current, 0, nil)
 	if err != nil {
 		return err
 	}
