@@ -9232,6 +9232,12 @@ func (h *Handler) observe(r *http.Request, status int, appID, plan string, cold 
 	}
 	if !rawUpgradeObserved(r.Context()) {
 		h.observeCustomerRequest(r, status, plan, cold, target, elapsed, pendingRoute, routeLabel, decision)
+		if appID != "" && appID != "-" && h.requestTelemetry.enabled() && !isRouteProbe(r.Context()) &&
+			(accountIDFromContext(r.Context()) == uuid.Nil || appIDFromContext(r.Context()) == uuid.Nil) {
+			// Counted in gateway_requests_total for an app, but with no
+			// account or app ID the request recorded no telemetry row.
+			h.metrics.IncRequestTelemetryUnrecorded()
+		}
 	}
 }
 
@@ -9395,6 +9401,9 @@ func (h *Handler) observeCustomerRequest(r *http.Request, status int, plan strin
 			}
 			if h.requestTelemetry != nil {
 				h.requestTelemetry.RecordFromObserve(row)
+				if h.requestTelemetry.enabled() {
+					h.metrics.IncRequestTelemetryRecorded()
+				}
 			}
 			if !row.PlatformRefusal && !row.DeploymentPinned {
 				h.countInstanceRoute(acctUUID, appUUID, plan, row.InstanceID, row.Route, row.Method, row.ReceivedAt, elapsed)
