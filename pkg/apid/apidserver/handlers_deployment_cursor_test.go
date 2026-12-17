@@ -15,7 +15,48 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
 	"github.com/onebox-faas/faas/pkg/mcpmanagement"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
+
+func TestDeploymentHistoryLegacyAccountCursor(t *testing.T) {
+	e := apidserver.Setup(t, api.PlanPro)
+	app := apidserver.MustSeedApp(t, e, "legacy-cursor")
+	stamp := time.Date(2026, 11, 1, 3, 4, 5, 678901234, time.UTC)
+	ids := []string{strings.Repeat("b", 32), strings.Repeat("a", 32)}
+	for _, id := range ids {
+		_, err := (*e.Store()).CreateDeployment(t.Context(), state.Deployment{
+			AppID: app, ID: id, ImageDigest: "sha256:test", Status: state.DeployFailed, CreatedAt: stamp,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// This adapter only implements the original state.Store interface.
+	*(*e.S()).Store() = &statetest.Store{Store: *e.Store()}
+	get := func(before string) api.DeploymentListResponse {
+		t.Helper()
+		rec := e.Do(t, http.MethodGet, "/v1/deployments?limit=1&before="+url.QueryEscape(before), nil, nil)
+		var p api.DeploymentListResponse
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &p) != nil {
+			t.Fatalf("account page: %d %s", rec.Code, rec.Body.String())
+		}
+		return p
+	}
+	first := get("")
+	if len(first.Items) != 1 || first.Items[0].ID != ids[0] || first.NextBefore != stamp.Format(time.RFC3339Nano) {
+		t.Fatalf("unexpected first page: %+v", first)
+	}
+	next, err := first.Continuation("")
+	if err != nil || next == "" || next != first.NextCursor {
+		t.Fatalf("missing tie-breaker: %q, %v", next, err)
+	}
+	if second := get(next); len(second.Items) != 1 || second.Items[0].ID != ids[1] {
+		t.Fatalf("lost visible deployment: %+v", second)
+	}
+	if cutoff := get(first.NextBefore); len(cutoff.Items) != 0 {
+		t.Fatal("explicit timestamp included tied rows")
+	}
+}
 
 func TestDeploymentHistoryCursorThroughMCP(t *testing.T) {
 	e := apidserver.Setup(t, api.PlanPro)

@@ -228,11 +228,26 @@ func (h pgDeploymentHistory) accountPage(ctx context.Context, accountID string, 
 	return h.deploymentPage(ctx, query, accountID, api.DeploymentHistoryFilter{}, before, limit, appIDs)
 }
 
+// PostgreSQL stores whole microseconds. Both >= since and < before
+// need the next representable instant when the input falls between ticks.
+func deploymentTimeCeil(t time.Time) time.Time {
+	floor := t.Truncate(time.Microsecond)
+	if floor.Before(t) {
+		return floor.Add(time.Microsecond)
+	}
+	return floor
+}
+
 func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any, appIDs []string) ([]Deployment, error) {
 	// Clearing a deployment takes effect even on a pinned walk. Keep the
 	// audit row in storage but exclude it before applying the page limit.
 	query += " and d.deleted_at is null"
 	args := []any{owner, limit}
+	if cutoff := deploymentTimeCeil(before.CreatedAt); !cutoff.Equal(before.CreatedAt) {
+		// No row can tie the original timestamp. Exclude the entire next
+		// microsecond, even when a caller supplied a tuple.
+		before = cursor.Key{CreatedAt: cutoff}
+	}
 	switch {
 	case before.ID != "":
 		query += " and (d.created_at, d.id) < ($3, $4)"
@@ -261,11 +276,7 @@ func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner st
 	// PostgreSQL stores microseconds. Round inward so a sub-microsecond
 	// boundary never admits a timestamp outside the requested interval.
 	if !f.Since.IsZero() {
-		low := f.Since.Truncate(time.Microsecond)
-		if low.Before(f.Since) {
-			low = low.Add(time.Microsecond)
-		}
-		add("d.created_at >=", low)
+		add("d.created_at >=", deploymentTimeCeil(f.Since))
 	}
 	if !f.Until.IsZero() {
 		add("d.created_at <=", f.Until.Truncate(time.Microsecond))

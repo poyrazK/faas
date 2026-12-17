@@ -7627,10 +7627,10 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	keyset := history != nil
-	raw := r.URL.Query().Get("before")
-	before, err := api.ParseDeploymentCursor(raw)
-	if err != nil || (before.ID != "" && !keyset) {
+	// Even adapters without snapshot history support the account export
+	// keyset used by VisibleDeploymentPage. Keep ties across public pages.
+	before, err := api.ParseDeploymentCursor(r.URL.Query().Get("before"))
+	if err != nil {
 		badDeploymentCursor(w)
 		return
 	}
@@ -7681,7 +7681,7 @@ func (s *server) listDeployments(w http.ResponseWriter, r *http.Request, acct st
 			api.WriteProblem(w, api.ErrCapacity("deployment visibility changed during pagination"))
 			return
 		}
-		setDeploymentBoundary(&resp, visible[len(visible)-1], keyset)
+		setDeploymentBoundary(&resp, visible[len(visible)-1], true)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

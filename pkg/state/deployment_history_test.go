@@ -96,6 +96,20 @@ func exerciseDeploymentHistoryTies(t *testing.T, s historyStore, setTime func(st
 		if err != nil || len(rows) != 1 || !rows[0].CreatedAt.Before(stamp) {
 			t.Fatalf("legacy %s timestamp: %d rows, %v", scope, len(rows), err)
 		}
+		// Only the first row is at the following microsecond. All ties at
+		// stamp precede this cutoff, regardless of the optional ID.
+		for _, tie := range []string{"", want[len(want)-1].ID} {
+			key := cursor.Key{CreatedAt: stamp.Add(789 * time.Nanosecond), ID: tie}
+			rows, err := read(ctx, id, key, 10)
+			if err != nil || len(rows) != len(want)-1 {
+				t.Fatalf("%s between microseconds: %d rows, %v", scope, len(rows), err)
+			}
+			for i, row := range rows {
+				if row.ID != want[i+1].ID {
+					t.Fatalf("%s between microseconds: unexpected row %d (%s)", scope, i, row.ID)
+				}
+			}
+		}
 	}
 	check("app", app, a.ID, s.ListAppDeploymentPage)
 	check("account", all, account.ID, s.ListAccountDeploymentPage)
