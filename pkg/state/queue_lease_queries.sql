@@ -22,7 +22,9 @@ SELECT count(*)::bigint FROM invocations i
 WHERE i.app_id=sqlc.arg(app_id)::uuid AND i.source='queue' AND i.environment_id IS NULL
     AND i.state='dispatching' AND i.lease_expires_at>clock_timestamp()
     AND (i.queue_binding_id=sqlc.arg(binding_id)::uuid
-        OR (i.queue_binding_id IS NULL AND i.queue_name=sqlc.arg(queue_name)::text));
+        OR (i.queue_binding_id IS NULL AND coalesce(
+            agent_legacy_lease_binding(i.id,i.attempts,i.replay_generation)=sqlc.arg(binding_id)::uuid,
+            i.queue_name=sqlc.arg(queue_name)::text)));
 
 -- name: QueueLeaseCandidates :many
 -- Keep the hosted predicate explicit in each branch. Even a generic plan
@@ -41,6 +43,18 @@ WITH due AS NOT MATERIALIZED (
     SELECT w.* FROM due w WHERE w.queue_binding_id=sqlc.arg(binding_id)::uuid
       AND NOT EXISTS (SELECT 1 FROM agent_work_dependencies d
           WHERE d.message_id=w.id AND cardinality(d.remaining_ids)>0)
+      -- Skip saturated groups before LIMIT so a page of different keys
+      -- in one group cannot hide unrelated work. Mirror lockFairnessClaimTx
+      -- across both sources. The locked check still decides admission.
+      AND (coalesce(w.work_fairness_limit,0)=0 OR
+          (SELECT count(*) FROM invocations f
+           WHERE f.app_id=w.app_id AND f.work_policy_name=w.work_policy_name
+             AND f.work_fairness_digest=w.work_fairness_digest AND f.state='dispatching'
+             AND f.lease_expires_at>statement_timestamp()) +
+          (SELECT count(*) FROM trigger_records tr JOIN triggers t ON t.id=tr.trigger_id
+           WHERE t.app_id=w.app_id AND tr.work_policy_name=w.work_policy_name
+             AND tr.work_fairness_digest=w.work_fairness_digest AND tr.state='claimed'
+             AND tr.claim_expires_at>statement_timestamp()) < w.work_fairness_limit)
       -- Only the lane head can be claimed, even when an older row is
       -- oversized or delayed. Recheck under the lane lock (ADR-20261112193306).
       AND (w.work_policy_name IS NULL OR NOT EXISTS (
@@ -179,11 +193,19 @@ WHERE invocation_id=sqlc.arg(invocation_id)::uuid AND attempt=sqlc.arg(attempt):
 -- ADR-20261214193800. Validate the live production endpoint and callback
 -- cutoff for both synchronous calls and resumed waiters.
 -- name: AgentQueueRoute :one
-SELECT r.app_id,r.org_id,b.id AS binding_id,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy
+-- An accepted enqueue replays against its original binding even if the
+-- request name has since been reused. The full request hash is checked
+-- before returning the receipt. New calls and waiters still use the name.
+SELECT r.app_id,r.org_id,b.id AS binding_id,b.queue_name,b.max_concurrency,b.retry_policy,a.retry_policy AS app_retry_policy,
+       (prior.id IS NOT NULL)::boolean AS enqueue_replay
 FROM agent_lock_routes r JOIN apps a ON a.id=r.app_id
+ LEFT JOIN agent_queue_calls prior ON prior.endpoint_id=r.endpoint_id AND prior.thread_id=sqlc.arg(thread_id)
+   AND prior.tool_call_id=sqlc.narg(enqueue_call_id)::text AND prior.operation='enqueue' AND prior.receipt IS NOT NULL
+   AND prior.account_id=r.account_id AND prior.app_id=r.app_id
  JOIN queue_bindings b ON b.app_id=r.app_id AND b.account_id=r.account_id
 WHERE r.account_id=sqlc.arg(account_id) AND r.endpoint_id=sqlc.arg(endpoint_id)
- AND b.queue_name=sqlc.arg(queue_name) AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
+ AND (b.id=prior.binding_id OR (prior.id IS NULL AND b.queue_name=sqlc.arg(queue_name)))
+ AND b.deployment_scope='' AND b.mode='pull' AND b.enabled AND b.retired_at IS NULL
  AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations c WHERE c.endpoint_id=r.endpoint_id
    AND c.thread_id=sqlc.arg(thread_id) AND c.revoked_at>=sqlc.arg(issued_at)::timestamptz)
 ORDER BY b.created_at,b.id LIMIT 1;
@@ -209,6 +231,12 @@ SELECT count(*)::int AS calls,count(*) FILTER (WHERE next_attempt_at IS NOT NULL
 INSERT INTO agent_queue_calls(account_id,app_id,org_id,endpoint_id,thread_id,tool_call_id,binding_id,queue_name,
  operation,issued_at,request_hash,routing,wait_until)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *;
+
+-- name: DeleteEmptyAgentPoolClaim :execrows
+-- Remove only the provisional receipt. The poll may also have exhausted
+-- earlier messages or expired a work lane. Those changes must commit.
+DELETE FROM agent_queue_calls WHERE id=$1 AND operation='claim_work'
+ AND receipt IS NULL AND lease_fingerprint IS NULL AND wait_until IS NULL;
 
 -- name: SaveAgentQueueResult :exec
 UPDATE agent_queue_calls SET receipt=$2,lease_fingerprint=$3,next_attempt_at=$4 WHERE id=$1;
@@ -239,7 +267,9 @@ SELECT count(*) FILTER (WHERE i.state='pending')::bigint AS pending,
 FROM production_invocation_work i
 WHERE i.app_id=sqlc.arg(app_id)::uuid AND i.account_id=sqlc.arg(account_id)::uuid AND i.source='queue'
  AND i.state IN ('pending','dispatching','dead_letter')
- AND (i.queue_binding_id=sqlc.arg(binding_id)::uuid OR (i.queue_binding_id IS NULL AND i.queue_name=sqlc.arg(queue_name)::text));
+ AND (i.queue_binding_id=sqlc.arg(binding_id)::uuid OR (i.queue_binding_id IS NULL AND coalesce(
+     CASE WHEN i.state='dispatching' THEN agent_legacy_lease_binding(i.id,i.attempts,i.replay_generation) END
+       =sqlc.arg(binding_id)::uuid, i.queue_name=sqlc.arg(queue_name)::text)));
 
 -- name: SweepAgentQueueCalls :exec
 WITH swept AS (DELETE FROM agent_result_calls WHERE id IN (

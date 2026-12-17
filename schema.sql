@@ -825,6 +825,20 @@ $$;
 
 
 --
+-- Name: agent_legacy_lease_binding(uuid, integer, bigint); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.agent_legacy_lease_binding(message uuid, attempt_no integer, generation bigint) RETURNS uuid
+    LANGUAGE sql STABLE STRICT
+    AS $$
+    SELECT c.binding_id FROM invocation_queue_lease_receipts l
+    JOIN agent_queue_calls c ON c.lease_fingerprint=sha256(convert_to(l.token_hash,'UTF8'))
+    WHERE l.invocation_id=message AND l.attempt=attempt_no AND l.replay_generation=generation
+      AND c.operation='claim_work'
+$$;
+
+
+--
 -- Name: agent_queue_payload_fits(jsonb); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -98007,6 +98021,13 @@ CREATE INDEX agent_queue_calls_binding_idx ON public.agent_queue_calls USING btr
 --
 
 CREATE INDEX agent_queue_calls_cleanup_idx ON public.agent_queue_calls USING btree (created_at);
+
+
+--
+-- Name: agent_queue_calls_lease_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_queue_calls_lease_idx ON public.agent_queue_calls USING btree (lease_fingerprint) WHERE (lease_fingerprint IS NOT NULL);
 
 
 --
