@@ -14,7 +14,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-const checkedRollbackCheckTimeout = 15 * time.Second
+const (
+	checkedRollbackCheckTimeout      = 15 * time.Second
+	rollbackProgressiveScopeMismatch = "rollback_progressive_scope_mismatch"
+)
 
 func checkedRollbackSweepTimeout() time.Duration {
 	// Leave time for both the longest prepared round and its progress or
@@ -221,6 +224,9 @@ func (s *server) checkedRollbackCheck(ctx context.Context, operation api.Rollbac
 	if stage != nil && errors.Is(err, state.ErrRollbackStageCutoverExpired) {
 		return "failed", stage.TimeoutCode(), nil, nil
 	}
+	if errors.Is(err, state.ErrProgressiveRollbackScopeMismatch) {
+		return "failed", rollbackProgressiveScopeMismatch, nil, nil
+	}
 	if errors.Is(err, state.ErrProgressiveRollbackGatewaysUnavailable) {
 		return "failed", api.CodeRollbackProgressiveGatewaysUnavailable, []api.BindingCheckFinding{{
 			Code: api.CodeRollbackProgressiveGatewaysUnavailable, DeploymentID: target.ID,
@@ -313,18 +319,22 @@ func (s *server) notifyCheckedRollback(ctx context.Context, r api.RollbackOperat
 	}
 }
 
-type checkedRollbackProbes struct {
+type checkedRollbackPool struct {
 	ctx      context.Context
+	timeout  time.Duration
 	mu       sync.Mutex
 	inFlight map[string]bool
 	workers  sync.WaitGroup
 }
 
-func (p *checkedRollbackProbes) start(operation api.RollbackOperation, check func(context.Context, api.RollbackOperation)) {
+func (p *checkedRollbackPool) start(operation api.RollbackOperation, check func(context.Context, api.RollbackOperation)) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ctx.Err() != nil || p.inFlight[operation.ID] || len(p.inFlight) >= promotionCheckBatch {
-		return
+		return false
+	}
+	if p.inFlight == nil {
+		p.inFlight = make(map[string]bool)
 	}
 	p.inFlight[operation.ID] = true
 	p.workers.Go(func() {
@@ -333,19 +343,37 @@ func (p *checkedRollbackProbes) start(operation api.RollbackOperation, check fun
 			delete(p.inFlight, operation.ID)
 			p.mu.Unlock()
 		}()
-		work, cancel := context.WithTimeout(p.ctx, checkedRollbackSweepTimeout())
+		work, cancel := context.WithTimeout(p.ctx, p.timeout)
 		defer cancel()
 		check(work, operation)
 	})
+	return true
+}
+
+type checkedRollbackWorkers struct {
+	probes, restorations checkedRollbackPool
+	nextRestoration      int
+}
+
+func newCheckedRollbackWorkers(ctx context.Context) *checkedRollbackWorkers {
+	return &checkedRollbackWorkers{
+		probes:       checkedRollbackPool{ctx: ctx, timeout: checkedRollbackSweepTimeout()},
+		restorations: checkedRollbackPool{ctx: ctx, timeout: 2 * checkedRollbackCheckTimeout},
+	}
+}
+
+func (w *checkedRollbackWorkers) wait() {
+	w.probes.workers.Wait()
+	w.restorations.workers.Wait()
 }
 
 func (s *server) checkedRollbackSweep(ctx context.Context) error {
-	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
-	defer probes.workers.Wait()
-	return s.sweepCheckedRollbacks(ctx, &probes)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	return s.sweepCheckedRollbacks(ctx, workers)
 }
 
-func (s *server) sweepCheckedRollbacks(ctx context.Context, probes *checkedRollbackProbes) error {
+func (s *server) sweepCheckedRollbacks(ctx context.Context, workers *checkedRollbackWorkers) error {
 	store, ok := s.store.(state.CheckedRollbackStore)
 	if !ok {
 		return nil
@@ -384,21 +412,38 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, probes *checkedRollb
 			s.log.Warn("persist checked rollback progress", "request_id", operation.ID, "err", err)
 		}
 	}
-	// Keep prepared probes running across sweeps so a passed check can
-	// advance while another app still has a probe in flight.
+	// Probe rounds and urgent withdrawals have independent capacity. Schedule
+	// both before synchronous checks, which may wait on unrelated app locks.
+	now := time.Now()
+	var restorations, inline []api.RollbackOperation
 	for _, operation := range operations {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		now := time.Now()
-		if h := operation.PreCutoverHealth; h != nil && (operation.Status == "ready" || operation.Status == "blocked") && !operation.CutoverExpired(now) {
-			stage := operation.ActiveRollbackStage()
-			if stage == nil && h.Status == "pending" || stage != nil && operation.Status == "ready" && !rollbackStageExpired(stage, now) {
-				probes.start(operation, check)
-				continue
-			}
+		stage := operation.ActiveRollbackStage()
+		h := operation.PreCutoverHealth
+		if stage != nil && (operation.Status == "blocked" || operation.CutoverExpired(now) || rollbackStageExpired(stage, now)) {
+			restorations = append(restorations, operation)
+		} else if h != nil && (operation.Status == "ready" || operation.Status == "blocked") &&
+			!operation.CutoverExpired(now) && (stage != nil || h.Status == "pending") {
+			workers.probes.start(operation, check)
+		} else {
+			inline = append(inline, operation)
 		}
-		// An expired or blocked split needs restoration even when all probe slots are occupied.
+	}
+	// Resume after the last dispatched restore when capacity frees up. A
+	// timed-out restore may leave its database ordering untouched.
+	first := workers.nextRestoration
+	for offset := range restorations {
+		index := (first + offset) % len(restorations)
+		if workers.restorations.start(restorations[index], check) {
+			workers.nextRestoration = index + 1
+		}
+	}
+	for _, operation := range inline {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		check(ctx, operation)
 	}
 	return ctx.Err()
@@ -406,11 +451,11 @@ func (s *server) sweepCheckedRollbacks(ctx context.Context, probes *checkedRollb
 func (s *server) runCheckedRollbackWorker(ctx context.Context) {
 	ticker := time.NewTicker(time.Duration(api.ServiceBindingCheckIntervalSeconds) * time.Second)
 	defer ticker.Stop()
-	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
-	defer probes.workers.Wait()
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
 	for {
 		bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if err := s.sweepCheckedRollbacks(bounded, &probes); err != nil && ctx.Err() == nil {
+		if err := s.sweepCheckedRollbacks(bounded, workers); err != nil && ctx.Err() == nil {
 			s.log.Warn("checked rollback sweep", "err", err)
 		}
 		cancel()

@@ -34,7 +34,7 @@ func TestCheckedRollbackSweepReservesTimeForProbeAndWrite(t *testing.T) {
 
 func TestCheckedRollbackProbesLeaveOtherOperationsRunnable(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	probes := checkedRollbackProbes{ctx: ctx, inFlight: make(map[string]bool)}
+	probes := checkedRollbackPool{ctx: ctx, timeout: checkedRollbackSweepTimeout()}
 	defer probes.workers.Wait()
 	defer cancel()
 	slowStarted := make(chan struct{})
@@ -166,13 +166,13 @@ func TestCodeRollbackHealthPrepared(t *testing.T) {
 				}
 				assertPromotionWeights(t, e, target, current, 100)
 				work, cancel := context.WithTimeout(ctx, 5*time.Second)
-				pool := checkedRollbackProbes{ctx: work, inFlight: make(map[string]bool)}
-				defer pool.workers.Wait()
+				workers := newCheckedRollbackWorkers(work)
+				defer workers.wait()
 				defer cancel()
-				pool.start(api.RollbackOperation{ID: "other app"}, func(ctx context.Context, _ api.RollbackOperation) {
+				workers.probes.start(api.RollbackOperation{ID: "other app"}, func(ctx context.Context, _ api.RollbackOperation) {
 					<-ctx.Done()
 				})
-				if err := e.s.sweepCheckedRollbacks(work, &pool); err != nil || work.Err() != nil {
+				if err := e.s.sweepCheckedRollbacks(work, workers); err != nil || work.Err() != nil {
 					t.Fatalf("passed operation waited on an unrelated probe: %v (%v)", err, work.Err())
 				}
 				got := read()

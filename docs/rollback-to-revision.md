@@ -337,6 +337,8 @@ gregale rollback my-api --to v41 --expected-current v44 --progressive --no-wait
 
 The two commands show alternative selectors. Each submits a single
 checked code rollback. The server runs every stage even if the CLI exits.
+The target and the serving deployment must have the same deployment scope
+to share traffic during a progressive rollback.
 
 | Target traffic | What Gregale checks |
 | --- | --- |

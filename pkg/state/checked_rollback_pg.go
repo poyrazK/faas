@@ -222,6 +222,9 @@ func (s *PgStore) createCheckedRollbackTx(ctx context.Context, tx pgx.Tx, acct, 
 	if err := rollbackCurrentMatches(ctx, tx, r); err != nil {
 		return r, err
 	}
+	if err := checkProgressiveRollbackScope(ctx, tx, r, d.Scope); err != nil {
+		return r, err
+	}
 	if source := rollbackVerificationFrom(ctx); source.attempt != "" {
 		if err := bindRollbackVerification(ctx, tx, &r, source); err != nil {
 			return r, err
@@ -412,6 +415,9 @@ func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return r, err
 	}
 	if r.Progressive {
+		if err = checkProgressiveRollbackScope(ctx, tx, r, d.Scope); err != nil {
+			return r, err
+		}
 		if err = checkProgressiveRollbackGateways(ctx, tx); err != nil {
 			return r, err
 		}
@@ -602,13 +608,8 @@ func (s *PgStore) commitCheckedRollback(ctx context.Context, snapshot api.Rollba
 		return r, err
 	}
 
-	// A lock wait, service handoff or artifact check may have used up the
-	// remaining budget. Roll back every staged write, including notifications.
-	if err := checkRollbackPublicationDeadline(r, stage); err != nil {
-		return snapshot, err
-	}
-	if err = tx.Commit(ctx); err != nil {
-		return r, fmt.Errorf("commit checked rollback: %w", err)
+	if err = commitRollbackPublication(ctx, tx, r, stage); err != nil {
+		return snapshot, fmt.Errorf("commit checked rollback: %w", err)
 	}
 	return r, nil
 }

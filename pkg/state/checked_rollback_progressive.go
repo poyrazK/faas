@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,25 @@ import (
 // against the locked split. A store without staged routing must reject intent.
 type ProgressiveRollbackStore interface {
 	CommitRollbackStage(context.Context, api.RollbackOperation, []api.DatabaseSwitchProbe) (api.RollbackOperation, error)
+}
+
+var ErrProgressiveRollbackScopeMismatch = errors.New("state: progressive rollback requires one routing scope")
+
+func checkProgressiveRollbackScope(ctx context.Context, tx pgx.Tx, r api.RollbackOperation, targetScope string) error {
+	if !r.Progressive {
+		return nil
+	}
+	var currentScope string
+	if err := tx.QueryRow(ctx, `SELECT scope FROM deployments WHERE id=$1 AND app_id=$2`,
+		r.CurrentDeploymentID, r.AppID).Scan(&currentScope); err != nil {
+		return mapErr(err)
+	}
+	// The gateway uses named production weights exclusively while a named
+	// release is serving. It cannot acknowledge a split across the two scopes.
+	if normalizedDeploymentScope(currentScope) != normalizedDeploymentScope(targetScope) {
+		return ErrProgressiveRollbackScopeMismatch
+	}
+	return nil
 }
 
 type deferStageRestoreKey struct{}
@@ -81,6 +101,32 @@ func checkRollbackPublicationDeadline(r api.RollbackOperation, previous *api.Rol
 	return nil
 }
 
+// Run deferred deployment triggers and their lock waits while publication
+// can still be withdrawn. Bound both this work and the final commit by the
+// earliest applicable deadline.
+func commitRollbackPublication(ctx context.Context, tx pgx.Tx, r api.RollbackOperation, previous *api.RollbackStage) error {
+	if r.CutoverDeadline == nil && previous == nil {
+		return tx.Commit(ctx)
+	}
+	if err := checkRollbackPublicationDeadline(r, previous); err != nil {
+		return err
+	}
+	deadline := r.CutoverDeadline
+	if previous != nil && (deadline == nil || previous.Traffic.Deadline.Before(*deadline)) {
+		deadline = previous.Traffic.Deadline
+	}
+	publish, cancel := context.WithDeadline(ctx, *deadline)
+	defer cancel()
+	_, err := tx.Exec(publish, "SET CONSTRAINTS ALL IMMEDIATE")
+	if deadlineErr := checkRollbackPublicationDeadline(r, previous); deadlineErr != nil {
+		return deadlineErr
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit(publish)
+}
+
 // Adjust both weights, the stage marker and the receipt in one transaction.
 // No deployment is retired, no undo is armed and no final audit is emitted here.
 func startRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation, percent int) error {
@@ -118,10 +164,7 @@ func startRollbackStage(ctx context.Context, tx pgx.Tx, r *api.RollbackOperation
 	if err := saveCheckedRollback(ctx, tx, *r); err != nil {
 		return err
 	}
-	if err := checkRollbackPublicationDeadline(*r, previous); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return commitRollbackPublication(ctx, tx, *r, previous)
 }
 
 // A partial failure is a withdrawal of this exact split. The predecessor

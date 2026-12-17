@@ -164,6 +164,10 @@ func (s *server) persistCheckedRollback(ctx context.Context, acct state.Account,
 		if errors.Is(err, state.ErrAppRollbackUndoChanged) {
 			return operation, target, rollbackUndoConflict("The original rollback, production traffic or protected artifacts changed. Review the undo again.")
 		}
+		if errors.Is(err, state.ErrProgressiveRollbackScopeMismatch) {
+			return operation, target, api.NewProblem(http.StatusConflict, rollbackProgressiveScopeMismatch,
+				"Progressive rollback requires one routing scope", "The target and the serving deployment must use the same deployment scope to share traffic.")
+		}
 		if errors.Is(err, state.ErrRollbackMonitorChanged) {
 			if req.Progressive {
 				return operation, target, api.NewProblem(http.StatusConflict, "rollback_monitor_required", "Progressive rollback requires route budgets", "Enable a production route monitor with both 5xx and p95 latency budgets.")

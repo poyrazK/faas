@@ -43,7 +43,7 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 		}
 		epochs[node] = epoch
 	}
-	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline",
+	for _, scenario := range []string{"pass", "latency", "5xx", "cancel", "timeout", "gateway_timeout", "health", "monitor", "drift", "blocked", "expire", "defer", "cancel50", "cancel_pending", "publish50_after_deadline", "publish100_after_deadline", "mixed_scope", "scope_changed_before_split",
 		"guard_pass", "guard_latency", "guard_5xx", "guard_sparse", "guard_spike", "guard_latency_undo", "guard_latency_undo_slow",
 		"guard_latency_undo_recovered", "guard_latency_undo_monitor", "guard_latency_undo_expired", "guard_latency_undo_gateway_restart", "guard_latency_undo_reack_during_probes",
 		"guard_long_pass", "guard_long_latency", "guard_long_short_breach", "guard_long_spike"} {
@@ -94,6 +94,28 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			}
 			cfg.Routes[0].Max5xxRateBPS = &budget
 			set()
+			if scenario == "mixed_scope" {
+				exec("UPDATE deployments SET scope='production' WHERE id=$1", current.ID)
+				before, err := s.DeploymentByID(ctx, target.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := create(); !errors.Is(err, state.ErrProgressiveRollbackScopeMismatch) {
+					t.Fatalf("mixed-scope progressive rollback was admitted: %v", err)
+				}
+				if _, err := s.CheckedRollbackForTarget(ctx, target.ID); !errors.Is(err, state.ErrNotFound) {
+					t.Fatalf("rejected rollback left a pending operation: %v", err)
+				}
+				d, err := s.DeploymentByID(ctx, target.ID)
+				if err != nil || d.Status != before.Status || d.TrafficPercent != before.TrafficPercent {
+					t.Fatalf("rejected rollback prepared its target: %+v %v", d, err)
+				}
+				// Ordinary checked rollback can still replace the serving scope in one cutover.
+				if _, err := s.CreateCheckedRollback(ctx, a.ID, app.ID, target.ID, current.ID, "ordinary"); err != nil {
+					t.Fatalf("mixed-scope ordinary rollback: %v", err)
+				}
+				return
+			}
 			op, err := create()
 			if err != nil || !op.CheckedRequest().Progressive || !op.CheckedRequest().VerifyLatency || !op.CheckedRequest().VerifyBeforeCutover ||
 				op.CheckedRequest().GuardRegressions != guarded || op.CheckedRequest().UndoOnLatencyFailure != latencyUndo {
@@ -166,6 +188,17 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 				reportGateway(t, epoch)
 			}
 			ready := read()
+			if scenario == "scope_changed_before_split" {
+				exec("UPDATE deployments SET scope='production' WHERE id=$1", current.ID)
+				if _, err := s.CommitCheckedRollback(ctx, ready); !errors.Is(err, state.ErrProgressiveRollbackScopeMismatch) {
+					t.Fatalf("prepared rollback published a mixed-scope split: %v", err)
+				}
+				weights(0)
+				if got := read(); got.ActiveRollbackStage() != nil {
+					t.Fatalf("prepared rollback recorded a mixed-scope split: %+v", got)
+				}
+				return
+			}
 			if scenario == "pass" {
 				// An old binary can refresh reported_at, but it cannot report
 				// support for the new boot after replacing a capable gateway.
@@ -612,25 +645,34 @@ func TestCheckedRollbackProgressive(t *testing.T) {
 			}
 			rejectLatePublication := func(from, to int) {
 				t.Helper()
-				exec(`CREATE FUNCTION test_delay_rollback_publication() RETURNS trigger LANGUAGE plpgsql AS $$
-				BEGIN
-					IF NEW.id::text = TG_ARGV[0] AND NEW.traffic_percent = TG_ARGV[1]::integer THEN
-						PERFORM pg_sleep_until(
-							(SELECT (receipt#>>'{stages,-1,traffic,deadline}')::timestamptz
-							FROM deployment_rollback_operations WHERE id = TG_ARGV[2]::uuid) + interval '10 milliseconds'
-						);
-					END IF;
-					RETURN NEW;
-				END;
-				$$;`)
-				exec(fmt.Sprintf(`CREATE TRIGGER test_delay_rollback_publication BEFORE UPDATE OF traffic_percent ON deployments
-					FOR EACH ROW EXECUTE FUNCTION test_delay_rollback_publication('%s','%d','%s')`, target.ID, to, op.ID))
-				defer exec("DROP TRIGGER test_delay_rollback_publication ON deployments; DROP FUNCTION test_delay_rollback_publication()")
-
+				// The production deployment_rollout_stage_traffic constraint
+				// trigger takes this lock when deferred work runs at commit.
+				hold, err := pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = hold.Rollback(context.WithoutCancel(ctx)) }()
+				lock := "gregale.rollout-stage:" + app.ID + ":production"
+				if _, err := hold.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", lock); err != nil {
+					t.Fatal(err)
+				}
+				deadline := time.Now().Add(3 * time.Second)
 				snapshot := read()
-				snapshot.ActiveRollbackStage().Traffic.Deadline = new(time.Now().Add(3 * time.Second))
+				snapshot.ActiveRollbackStage().Traffic.Deadline = &deadline
 				exec("UPDATE deployment_rollback_operations SET receipt=$2 WHERE id=$1", op.ID, snapshot)
-				if _, err := s.CommitRollbackStage(ctx, read(), probes()); !errors.Is(err, state.ErrRollbackStageCutoverExpired) {
+				snapshot = read()
+				round := probes()
+
+				released := make(chan error, 1)
+				go func() {
+					time.Sleep(time.Until(deadline.Add(100 * time.Millisecond)))
+					released <- hold.Rollback(context.WithoutCancel(ctx))
+				}()
+				_, err = s.CommitRollbackStage(ctx, snapshot, round)
+				if releaseErr := <-released; releaseErr != nil {
+					t.Fatal(releaseErr)
+				}
+				if !errors.Is(err, state.ErrRollbackStageCutoverExpired) {
 					t.Fatalf("publication from %d%% to %d%% after the stage deadline: %v", from, to, err)
 				}
 				weights(from)

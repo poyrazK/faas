@@ -18,14 +18,18 @@ type stagedRollbackStore struct {
 	got             []api.DatabaseSwitchProbe
 	pending         []api.RollbackOperation
 	restored        api.RollbackOperation
+	restore         func(context.Context, api.RollbackOperation) error
 }
 
 func (s *stagedRollbackStore) ListPendingCheckedRollbacks(context.Context) ([]api.RollbackOperation, error) {
 	return s.pending, nil
 }
 
-func (s *stagedRollbackStore) UpdateCheckedRollback(_ context.Context, op api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
+func (s *stagedRollbackStore) UpdateCheckedRollback(ctx context.Context, op api.RollbackOperation, status, code string, blockers []api.BindingCheckFinding) error {
 	op.Status, op.Code, op.Blockers = status, code, blockers
+	if s.restore != nil {
+		return s.restore(ctx, op)
+	}
 	s.restored = op
 	return nil
 }
@@ -112,11 +116,11 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	}
 
 	work, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	pool := checkedRollbackProbes{ctx: work, inFlight: make(map[string]bool)}
-	defer pool.workers.Wait()
+	workers := newCheckedRollbackWorkers(work)
+	defer workers.wait()
 	defer cancel()
 	for i := range promotionCheckBatch {
-		pool.start(api.RollbackOperation{ID: strconv.Itoa(i)}, func(ctx context.Context, _ api.RollbackOperation) {
+		workers.probes.start(api.RollbackOperation{ID: strconv.Itoa(i)}, func(ctx context.Context, _ api.RollbackOperation) {
 			<-ctx.Done()
 		})
 	}
@@ -130,11 +134,71 @@ func TestCheckedRollbackProgressiveWorker(t *testing.T) {
 	} {
 		op.Status, op.Code, op.Stages[0].Traffic.Deadline = tc.status, tc.code, &tc.deadline
 		store.pending, store.restored = []api.RollbackOperation{op}, api.RollbackOperation{}
-		if err := e.s.sweepCheckedRollbacks(work, &pool); err != nil || work.Err() != nil {
+		if err := e.s.sweepCheckedRollbacks(work, workers); err != nil || work.Err() != nil {
 			t.Fatalf("restoration waited on a probe slot: %v (%v)", err, work.Err())
 		}
+		workers.restorations.workers.Wait()
 		if store.restored.ID != op.ID || store.restored.Status != "failed" || store.restored.Code != tc.code {
 			t.Fatalf("%s split did not reach restoration: %+v", tc.status, store.restored)
 		}
+	}
+}
+
+func TestCheckedRollbackRestorationsMakeIndependentProgress(t *testing.T) {
+	e, app, deploy := codeRollbackHealthFixture(t, []string{"/ready"})
+	current := deploy()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	workers := newCheckedRollbackWorkers(ctx)
+	defer workers.wait()
+	defer cancel()
+
+	peer, err := e.store.CreateApp(ctx, state.App{AccountID: e.acct.ID, Slug: "restore-peer", Type: state.AppTypeApp,
+		Visibility: api.AppVisibilityPublic, RAMMB: 128, MaxConcurrency: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerCurrent, err := e.store.CreateDeployment(ctx, state.Deployment{AppID: peer.ID, Kind: state.DeploymentKindImage,
+		Scope: api.DefaultEnvScope, Status: state.DeployPending, ImageDigest: appTaskTestDigest, TrafficPercent: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending := func(id, appID, predecessor string) api.RollbackOperation {
+		return api.RollbackOperation{ID: id, AppID: appID, CurrentDeploymentID: predecessor,
+			Status: "blocked", Code: "rollback_stage_health_failed", Progressive: true,
+			Stages: []api.RollbackStage{{TrafficPercent: 10}}}
+	}
+	slow := pending("slow", app.ID, current.ID)
+	fast := pending("fast", peer.ID, peerCurrent.ID)
+	slowStarted := make(chan struct{})
+	fastDone := make(chan api.RollbackOperation, 1)
+	store := &stagedRollbackStore{
+		appRollbackTrafficStore: &appRollbackTrafficStore{MemStore: e.store},
+		pending:                 []api.RollbackOperation{slow, fast},
+		restore: func(work context.Context, op api.RollbackOperation) error {
+			if op.ID == slow.ID {
+				close(slowStarted)
+				<-work.Done()
+				return work.Err()
+			}
+			fastDone <- op
+			return nil
+		},
+	}
+	e.s.store = store
+	if err := e.s.sweepCheckedRollbacks(ctx, workers); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-slowStarted:
+	case <-ctx.Done():
+		t.Fatal("slow restoration did not start")
+	}
+	select {
+	case restored := <-fastDone:
+		if restored.ID != fast.ID || restored.Status != "failed" {
+			t.Fatalf("unexpected restoration: %+v", restored)
+		}
+	case <-ctx.Done():
+		t.Fatal("slow restoration blocked the other app")
 	}
 }
