@@ -175,11 +175,100 @@ type BrowserStore interface {
 // returns its session with existing set.
 func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
 	call agentstore.SandboxTaskCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
-	url := open.URL
 	store, ok := h.Store.(BrowserStore)
 	if !ok || h.Store == nil {
 		return sb, false, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
 	}
+	return h.admitBrowserSession(ctx, acct, open, func(a agentstore.SandboxAdmission, first agentstore.SandboxActionArgs) (agentstore.Sandbox, bool, error) {
+		return store.CreateBrowserSession(ctx, a, first, call)
+	})
+}
+
+// RunSessionStore admits the sessions agent runs drive through the
+// capability gateway and records their actions; *agentstore.Store
+// implements it.
+type RunSessionStore interface {
+	CreateRunActionSession(ctx context.Context, a agentstore.SandboxAdmission, kind string, args agentstore.SandboxActionArgs,
+		call agentstore.RunToolCall, maxSessions int) (agentstore.Sandbox, bool, error)
+	CreateRunSandboxAction(ctx context.Context, run agentstore.RunCaller, sessionID, kind string, args agentstore.SandboxActionArgs,
+		callID string, maxActions int) (agentstore.SandboxAction, bool, error)
+}
+
+// AdmitRunBrowserSession admits a gregale_browser session for an agent
+// run's open through the capability gateway (ADR-20261027090016 amendment
+// 4): the same session under the same switches, plan limits and
+// concurrency, linked to the run and its call. A run holds at most its
+// plan's AgentRunToolSessionsMax open. A run that is no longer running
+// under the call's lease admits nothing and answers like an unknown route.
+func (h *Handler) AdmitRunBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
+	call agentstore.RunToolCall) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	store, ok := h.Store.(RunSessionStore)
+	if !ok || h.Store == nil {
+		return sb, false, api.ErrCapacity("browser sessions are unavailable on this control-plane host")
+	}
+	limit := api.AgentRunToolSessionsMax[acct.Plan.PlanIndex()]
+	return h.admitBrowserSession(ctx, acct, open, func(a agentstore.SandboxAdmission, first agentstore.SandboxActionArgs) (agentstore.Sandbox, bool, error) {
+		sb, existing, err := store.CreateRunActionSession(ctx, a, "navigate", first, call, limit)
+		if p := runSessionRefusal(acct, limit, err); p != nil {
+			return sb, false, p
+		}
+		return sb, existing, err
+	})
+}
+
+// runSessionRefusal is the answer to an open the store refused for the
+// run's own state: a run that is no longer running under the call's lease
+// answers like an unknown route, and one at its plan's
+// AgentRunToolSessionsMax gets the limit. It is nil for any other error.
+func runSessionRefusal(acct state.Account, limit int, err error) *api.Problem {
+	switch {
+	case errors.Is(err, agentstore.ErrRunNotRunning):
+		return api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "")
+	case errors.Is(err, agentstore.ErrRunToolSessionsFull):
+		return api.ErrAgentLimit(acct.Plan, "AgentRunToolSessionsMax", limit, limit+1)
+	}
+	return nil
+}
+
+// runSessionOpenProblem is runSessionRefusal, or the store's failure.
+func (h *Handler) runSessionOpenProblem(acct state.Account, limit int, op string, err error) *api.Problem {
+	if p := runSessionRefusal(acct, limit, err); p != nil {
+		return p
+	}
+	return h.problem(acct, op, err)
+}
+
+// RunSessionAction records an agent run's action on a session it opened,
+// with the caps of a browser session: SandboxBrowserActionsMax or the
+// session's own, with the capture, PDF and extract budgets. A session the
+// run did not open is refused as one it has not.
+func (h *Handler) RunSessionAction(ctx context.Context, acct state.Account, call agentstore.RunToolCall, sessionID, kind string,
+	args agentstore.SandboxActionArgs) (seq int, existing bool, prob *api.Problem) {
+	store, ok := h.Store.(RunSessionStore)
+	if !ok || h.Store == nil {
+		return 0, false, api.ErrCapacity("sandbox sessions are unavailable on this control-plane host")
+	}
+	limit := api.SandboxBrowserActionsMax[acct.Plan.PlanIndex()]
+	if api.IsSandboxBrowserCaptureKind(kind) {
+		limit = api.SandboxBrowserCaptureReadsMax[acct.Plan.PlanIndex()]
+	}
+	action, existing, err := store.CreateRunSandboxAction(ctx, call.Run, sessionID, kind, args, call.CallID, limit)
+	switch {
+	case err == nil:
+		return action.Seq, existing, nil
+	case errors.Is(err, agentstore.ErrNotFound):
+		return 0, false, api.ErrValidation("the run has no session " + strconv.Quote(sessionID) + "; open one")
+	case errors.Is(err, agentstore.ErrSandboxNotLive):
+		return 0, false, api.ErrValidation("the session ended; open a new one")
+	}
+	return 0, false, h.createActionProblem(acct, limit, err)
+}
+
+// admitBrowserSession admits a browser session that opens on open's url,
+// and has create insert it with its first action.
+func (h *Handler) admitBrowserSession(ctx context.Context, acct state.Account, open agentstore.BrowserOpen,
+	create func(agentstore.SandboxAdmission, agentstore.SandboxActionArgs) (agentstore.Sandbox, bool, error)) (sb agentstore.Sandbox, existing bool, prob *api.Problem) {
+	url := open.URL
 	if !api.ValidSandboxBrowseURL(url) {
 		return sb, false, api.ErrValidation("url must be an http or https URL of a public host on port 80 or 443, without credentials, at most 2048 bytes")
 	}
@@ -203,7 +292,7 @@ func (h *Handler) AdmitBrowserSession(ctx context.Context, acct state.Account, o
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
-	sb, existing, err := store.CreateBrowserSession(ctx, a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars}, call)
+	sb, existing, err := create(a, agentstore.SandboxActionArgs{URL: url, MaxChars: open.MaxChars})
 	if err != nil {
 		return sb, false, h.problem(acct, "sandbox.browser.create", err)
 	}

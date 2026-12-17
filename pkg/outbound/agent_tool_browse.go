@@ -154,20 +154,4 @@ func newAgentToolCallID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// fitAgentToolResult is a result's JSON, shortened step by step until it
-// is at most limit bytes or nothing is left to drop.
-func fitAgentToolResult[R interface{ JSON() string }](result R, shorter func(R) (R, bool), limit int) string {
-	for {
-		text := result.JSON()
-		if len(text) <= limit {
-			return text
-		}
-		next, ok := shorter(result)
-		if !ok {
-			return text
-		}
-		result = next
-	}
-}
-
 var _ CatalogCapabilityTool = (*AgentToolBrowse)(nil)

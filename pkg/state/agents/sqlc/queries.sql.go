@@ -954,7 +954,8 @@ func (q *Queries) CloseQueuedSandboxSessionsByKey(ctx context.Context, db DBTX, 
 const closeQueuedSandboxSessionsOfEndedRuns = `-- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
 UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
   outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
-  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
+        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
  WHERE c.sandbox_id=sb.id AND sb.state='queued' AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
 `
 
@@ -1234,6 +1235,20 @@ SELECT count(*)::bigint FROM sandbox_session_volume_attachments a JOIN sandbox_s
 func (q *Queries) CountLiveSandboxNamedVolumeAttachments(ctx context.Context, db DBTX, volumeID string) (int64, error) {
 	row := db.QueryRow(ctx, countLiveSandboxNamedVolumeAttachments, volumeID)
 	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countOpenRunSandboxSessions = `-- name: CountOpenRunSandboxSessions :one
+SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
+ WHERE l.run_id=$1::text::uuid AND sb.closed_at IS NULL
+`
+
+// The sessions a run holds open through the gateway's tools, against
+// AgentRunToolSessionsMax. The caller holds the account's admission lock.
+func (q *Queries) CountOpenRunSandboxSessions(ctx context.Context, db DBTX, runID string) (int32, error) {
+	row := db.QueryRow(ctx, countOpenRunSandboxSessions, runID)
+	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
 }
@@ -3199,6 +3214,76 @@ func (q *Queries) GetAgentVersion(ctx context.Context, db DBTX, arg GetAgentVers
 	return i, err
 }
 
+const getRunSandboxAction = `-- name: GetRunSandboxAction :one
+SELECT a.id::text AS id, a.kind, a.state, a.exit_code, a.output, sb.state AS session_state,
+  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record
+ FROM agent_run_sandbox_sessions l JOIN sandbox_actions a ON a.session_id=l.sandbox_id
+  JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
+ WHERE l.sandbox_id=$1::text::uuid AND l.run_id=$2::text::uuid
+ AND l.account_id=$3::text::uuid AND a.seq=$4::integer
+`
+
+type GetRunSandboxActionParams struct {
+	SandboxID string
+	RunID     string
+	AccountID string
+	Seq       int32
+}
+
+type GetRunSandboxActionRow struct {
+	ID           string
+	Kind         string
+	State        string
+	ExitCode     pgtype.Int4
+	Output       []byte
+	SessionState string
+	OutcomeCode  string
+	Record       bool
+}
+
+// One action of a session a run opened, read by that run only.
+func (q *Queries) GetRunSandboxAction(ctx context.Context, db DBTX, arg GetRunSandboxActionParams) (GetRunSandboxActionRow, error) {
+	row := db.QueryRow(ctx, getRunSandboxAction,
+		arg.SandboxID,
+		arg.RunID,
+		arg.AccountID,
+		arg.Seq,
+	)
+	var i GetRunSandboxActionRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.State,
+		&i.ExitCode,
+		&i.Output,
+		&i.SessionState,
+		&i.OutcomeCode,
+		&i.Record,
+	)
+	return i, err
+}
+
+const getRunSandboxSession = `-- name: GetRunSandboxSession :one
+SELECT tool FROM agent_run_sandbox_sessions
+ WHERE sandbox_id=$1::text::uuid AND run_id=$2::text::uuid
+ AND account_id=$3::text::uuid
+`
+
+type GetRunSandboxSessionParams struct {
+	SandboxID string
+	RunID     string
+	AccountID string
+}
+
+// The tool that opened a run's session. The link is the proof of whose the
+// session is: a session another run opened, or no run did, has no row.
+func (q *Queries) GetRunSandboxSession(ctx context.Context, db DBTX, arg GetRunSandboxSessionParams) (string, error) {
+	row := db.QueryRow(ctx, getRunSandboxSession, arg.SandboxID, arg.RunID, arg.AccountID)
+	var tool string
+	err := row.Scan(&tool)
+	return tool, err
+}
+
 const getRunSandboxTaskResult = `-- name: GetRunSandboxTaskResult :one
 SELECT sb.state, coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.outcome_message, '')::text AS outcome_message,
   coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url, sb.task_exit_code, sb.task_output
@@ -4606,6 +4691,41 @@ func (q *Queries) InsertAgentVersion(ctx context.Context, db DBTX, arg InsertAge
 		&i.CapabilityPolicy,
 	)
 	return i, err
+}
+
+const insertRunSandboxSession = `-- name: InsertRunSandboxSession :execrows
+INSERT INTO agent_run_sandbox_sessions (sandbox_id, account_id, run_id, call_id, tool)
+SELECT $1::text::uuid, r.account_id, r.id, $2::text, $3::text
+  FROM agent_runs r
+ WHERE r.id=$4::text::uuid AND r.account_id=$5::text::uuid
+ AND r.lease_token=$6::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL
+`
+
+type InsertRunSandboxSessionParams struct {
+	SandboxID  string
+	CallID     string
+	Tool       string
+	RunID      string
+	AccountID  string
+	LeaseToken string
+}
+
+// Links a session to the run that opened it while the run is still running
+// under the caller's lease; no row means the run ended since it was checked.
+func (q *Queries) InsertRunSandboxSession(ctx context.Context, db DBTX, arg InsertRunSandboxSessionParams) (int64, error) {
+	result, err := db.Exec(ctx, insertRunSandboxSession,
+		arg.SandboxID,
+		arg.CallID,
+		arg.Tool,
+		arg.RunID,
+		arg.AccountID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const insertRunSandboxTaskCall = `-- name: InsertRunSandboxTaskCall :execrows
@@ -10723,7 +10843,8 @@ func (q *Queries) RequestSandboxSessionsCloseByKey(ctx context.Context, db DBTX,
 const requestSandboxSessionsCloseOfEndedRuns = `-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
 UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
   close_reason_message='the agent run that opened this session ended', updated_at=now()
-  FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+  FROM (SELECT sandbox_id, run_id FROM agent_run_sandbox_task_calls
+        UNION ALL SELECT sandbox_id, run_id FROM agent_run_sandbox_sessions) c JOIN agent_runs r ON r.id=c.run_id
  WHERE c.sandbox_id=sb.id AND sb.close_requested_at IS NULL
  AND sb.state IN ('starting','ready','frozen')
  AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)
@@ -11172,6 +11293,26 @@ func (q *Queries) RunCapabilityPolicy(ctx context.Context, db DBTX, arg RunCapab
 	return capability_policy, err
 }
 
+const runSandboxSessionByCall = `-- name: RunSandboxSessionByCall :one
+SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_sessions
+ WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND call_id=$3::text
+`
+
+type RunSandboxSessionByCallParams struct {
+	RunID     string
+	AccountID string
+	CallID    string
+}
+
+// The session a run's opening call admitted, if it admitted one
+// (ADR-20261027090016 amendment 4, rollout step 5).
+func (q *Queries) RunSandboxSessionByCall(ctx context.Context, db DBTX, arg RunSandboxSessionByCallParams) (string, error) {
+	row := db.QueryRow(ctx, runSandboxSessionByCall, arg.RunID, arg.AccountID, arg.CallID)
+	var sandbox_id string
+	err := row.Scan(&sandbox_id)
+	return sandbox_id, err
+}
+
 const runSandboxTaskCallByCall = `-- name: RunSandboxTaskCallByCall :one
 SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_task_calls
  WHERE run_id=$1::text::uuid AND account_id=$2::text::uuid AND call_id=$3::text
@@ -11273,7 +11414,10 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
     ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
   -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
   -- of its first action, which says the tool that opened it.
-  sb.browser, a.kind AS first_kind
+  sb.browser, a.kind AS first_kind,
+  -- ADR-20261027090016 amendment 4: an agent run opened the session through
+  -- the capability gateway, so only that run acts on it.
+  EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l WHERE l.sandbox_id = sb.id)::boolean AS run_opened
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = $2::text::uuid AND sb.account_id = $3::text::uuid
 `
@@ -11303,6 +11447,7 @@ type SandboxActionThreadRow struct {
 	LastShotSeq       int32
 	Browser           bool
 	FirstKind         string
+	RunOpened         bool
 }
 
 // ADR-20261117065818 §3: the thread a gregale_browser session answers (its
@@ -11331,6 +11476,7 @@ func (q *Queries) SandboxActionThread(ctx context.Context, db DBTX, arg SandboxA
 		&i.LastShotSeq,
 		&i.Browser,
 		&i.FirstKind,
+		&i.RunOpened,
 	)
 	return i, err
 }

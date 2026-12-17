@@ -25,7 +25,7 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 		}
 		return out
 	}
-	if got := enabled(nil); len(got) != 2 || got["web_fetch"] || got["gregale_browse"] {
+	if got := enabled(nil); len(got) != 3 || got["web_fetch"] || got["gregale_browse"] || got["gregale_browser"] {
 		t.Fatalf("with no switch set: %v", got)
 	}
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_WEB_FETCH": "1"}); !got["web_fetch"] || got["gregale_browse"] {
@@ -33,6 +33,12 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 	}
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSE": " 1 "}); got["web_fetch"] || !got["gregale_browse"] {
 		t.Fatalf("with gregale_browse on: %v", got)
+	}
+	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSE": " 1 "}); got["gregale_browser"] {
+		t.Fatalf("gregale_browse's switch turned gregale_browser on: %v", got)
+	}
+	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSER": "1"}); got["web_fetch"] || got["gregale_browse"] || !got["gregale_browser"] {
+		t.Fatalf("with gregale_browser on: %v", got)
 	}
 	if got := enabled(map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSE": "true"}); got["gregale_browse"] {
 		t.Fatalf("a value other than 1 switched gregale_browse on: %v", got)
@@ -44,6 +50,11 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 	if err == nil {
 		t.Fatalf("plain http to another host was accepted: %v", tools)
 	}
+	if tools, err = capabilityTools(func(k string) string {
+		return map[string]string{"FAAS_OUTBOUND_AGENT_TOOL_BROWSER": "1", "FAAS_OUTBOUND_APID_URL": "http://10.0.0.5:8081"}[k]
+	}, nil, log); err == nil {
+		t.Fatalf("gregale_browser accepted plain http to another host: %v", tools)
+	}
 	// Off, the address is not read: a bad one cannot stop the daemon.
 	if _, err := capabilityTools(func(k string) string {
 		return map[string]string{"FAAS_OUTBOUND_APID_URL": "http://10.0.0.5:8081"}[k]
@@ -51,4 +62,5 @@ func TestCapabilityToolsReadTheirSwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	var _ outbound.CatalogCapabilityTool = &outbound.AgentToolBrowse{}
+	var _ outbound.CatalogCapabilityTool = &outbound.AgentToolBrowser{}
 }

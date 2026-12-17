@@ -630,6 +630,16 @@ type AgentRunOutput struct {
 	CreatedAt    pgtype.Timestamptz
 }
 
+// ADR-20261027090016 amendment 4 links written by apid: the agent run that opened a sandbox session through the capability gateway, and the call that opened it.
+type AgentRunSandboxSession struct {
+	SandboxID pgtype.UUID
+	AccountID pgtype.UUID
+	RunID     pgtype.UUID
+	CallID    string
+	Tool      string
+	CreatedAt pgtype.Timestamptz
+}
+
 // ADR-20261027090016 amendment 4 links written by apid: the agent run and gateway tool call a sandbox task answers.
 type AgentRunSandboxTaskCall struct {
 	SandboxID pgtype.UUID

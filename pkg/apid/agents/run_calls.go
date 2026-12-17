@@ -33,6 +33,9 @@ import (
 // implements it.
 type RunCallStore interface {
 	RunCapabilityPolicy(ctx context.Context, run agentstore.RunCaller) (*api.AgentCapabilityPolicy, bool, error)
+	// RunSandboxSessionTool is the tool that opened a run's session;
+	// ErrNotFound for a session the run did not open.
+	RunSandboxSessionTool(ctx context.Context, accountID, runID, sandboxID string) (string, error)
 }
 
 // RunBrowseAdmitter admits a gregale_browse task for an agent run's call;
@@ -42,7 +45,7 @@ type RunBrowseAdmitter func(ctx context.Context, acct state.Account, url string,
 
 // runCallTools are the catalog tools the route admits for a run. Each is of
 // class call: a run cannot hold a gateway call open for a wait or a spawn.
-var runCallTools = []string{agenttools.NameBrowse}
+var runCallTools = []string{agenttools.NameBrowse, agenttools.NameBrowser}
 
 // RunCall handles POST /v1/agent-tools/run-calls.
 func (h *Handler) RunCall(w http.ResponseWriter, r *http.Request) {
@@ -94,6 +97,11 @@ func (h *Handler) admitRunCall(ctx context.Context, acct state.Account, policy *
 			api.AgentRunToolCallIDMaxBytes))
 	}
 	call := agentstore.RunToolCall{Run: run, CallID: req.CallID, Tool: tool.Name}
+	// Each tool of runCallTools has its case here.
+	switch tool.Name {
+	case agenttools.NameBrowser:
+		return h.admitRunBrowser(ctx, acct, req.Arguments, call)
+	}
 	return h.admitRunBrowse(ctx, acct, req.Arguments, call)
 }
 

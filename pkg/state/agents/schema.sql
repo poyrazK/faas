@@ -543,6 +543,14 @@ CREATE TABLE agent_run_sandbox_task_calls (
  tool text NOT NULL,
  created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE agent_run_sandbox_sessions (
+ sandbox_id uuid PRIMARY KEY,
+ account_id uuid NOT NULL,
+ run_id uuid NOT NULL,
+ call_id text NOT NULL,
+ tool text NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 CREATE TABLE sandbox_actions (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  session_id uuid NOT NULL,

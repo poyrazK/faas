@@ -29,6 +29,16 @@ type fakeRunCalls struct {
 	policy *api.AgentCapabilityPolicy
 	err    error
 	asked  []agentstore.RunCaller
+	// sessions are the sessions the run opened, with the tool of each.
+	sessions map[string]string
+}
+
+func (f *fakeRunCalls) RunSandboxSessionTool(_ context.Context, accountID, runID, sandboxID string) (string, error) {
+	tool, ok := f.sessions[sandboxID]
+	if !ok || accountID != runCallAccount || runID != runCallRun {
+		return "", agentstore.ErrNotFound
+	}
+	return tool, nil
 }
 
 func (f *fakeRunCalls) RunCapabilityPolicy(_ context.Context, run agentstore.RunCaller) (*api.AgentCapabilityPolicy, bool, error) {
@@ -183,6 +193,10 @@ func TestRunCallRefusals(t *testing.T) {
 	}{
 		{"a wait tool", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "gregale_sleep" }, http.StatusBadRequest, api.CodeValidation},
 		{"a spawn tool", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "gregale_run" }, http.StatusBadRequest, api.CodeValidation},
+		{"a tool the policy lists, when the call names another", policy(api.AgentCapabilityTool{Name: "gregale_browse", Mode: api.AgentCapabilityAllow}),
+			func(r *api.AgentRunToolCallRequest) {
+				r.Tool, r.Arguments = "gregale_browser", json.RawMessage(`{"action":"open","url":"https://example.com/"}`)
+			}, http.StatusForbidden, api.CodeAgentToolDenied},
 		{"an unknown tool", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "web_fetch" }, http.StatusBadRequest, api.CodeValidation},
 		{"a call tool the route does not admit yet", nil, func(r *api.AgentRunToolCallRequest) { r.Tool = "gregale_desktop" },
 			http.StatusBadRequest, api.CodeValidation},

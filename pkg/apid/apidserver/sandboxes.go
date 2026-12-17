@@ -219,6 +219,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		// ADR-20261027090016 amendment 4: an agent run's gregale_browse
 		// through the capability gateway admits the same task.
 		s.agentAPI.RunBrowse = h.AdmitRunBrowse
+		// Rollout step 5: a run's gregale_browser sessions and actions.
+		s.agentAPI.RunBrowserOpen, s.agentAPI.RunSessionAct = h.AdmitRunBrowserSession, h.RunSessionAction
 		// ADR-20261117065818 §3: gregale_browser opens its sessions the
 		// same way.
 		s.agentAPI.BrowserOpen = h.AdmitBrowserSession

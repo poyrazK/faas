@@ -24583,6 +24583,18 @@
     "kind": "operational"
   },
   {
+    "table": "agent_run_sandbox_sessions",
+    "columns": [
+      "account_id",
+      "call_id",
+      "created_at",
+      "run_id",
+      "sandbox_id",
+      "tool"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_actions",
     "columns": [
       "account_id",

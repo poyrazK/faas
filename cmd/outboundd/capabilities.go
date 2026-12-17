@@ -29,6 +29,9 @@ const apidLoopbackDefault = "http://127.0.0.1:8081"
 // FAAS_OUTBOUND_AGENT_TOOL_BROWSE=1 lists gregale_browse (amendment 4,
 // rollout step 4). apid admits each call as a browser sandbox task at
 // FAAS_OUTBOUND_APID_URL, and the page loads from the task's own egress.
+//
+// FAAS_OUTBOUND_AGENT_TOOL_BROWSER=1 lists gregale_browser (rollout step
+// 5): apid admits a session the run owns, and each action on it.
 func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.Logger) ([]outbound.CapabilityTool, error) {
 	on := func(name string) bool { return strings.TrimSpace(getenv(name)) == "1" }
 	webFetch := &outbound.WebFetch{On: on("FAAS_OUTBOUND_AGENT_WEB_FETCH")}
@@ -36,7 +39,8 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 		log.Info("capability gateway: web_fetch is on")
 	}
 	browse := &outbound.AgentToolBrowse{On: on("FAAS_OUTBOUND_AGENT_TOOL_BROWSE")}
-	if browse.On {
+	browser := &outbound.AgentToolBrowser{On: on("FAAS_OUTBOUND_AGENT_TOOL_BROWSER")}
+	if browse.On || browser.On {
 		base := strings.TrimSpace(getenv("FAAS_OUTBOUND_APID_URL"))
 		if base == "" {
 			base = apidLoopbackDefault
@@ -47,13 +51,15 @@ func capabilityTools(getenv func(string) string, pool *pgxpool.Pool, log *slog.L
 		}
 		sessions := runSandboxTasks{store: agentstore.New(pool)}
 		browse.Apid, browse.Tasks = apid, sessions
-		log.Info("capability gateway: catalog tools are on", "gregale_browse", browse.On, "apid", base)
+		browser.Apid, browser.Actions = apid, sessions
+		log.Info("capability gateway: catalog tools are on", "gregale_browse", browse.On, "gregale_browser", browser.On,
+			"apid", base)
 	}
-	return []outbound.CapabilityTool{webFetch, browse}, nil
+	return []outbound.CapabilityTool{webFetch, browse, browser}, nil
 }
 
-// runSandboxTasks adapts the agents store's task sessions to the gateway's
-// catalog tools.
+// runSandboxTasks adapts the agents store's task sessions, and the sessions
+// a run opened, to the gateway's catalog tools.
 type runSandboxTasks struct{ store *agentstore.Store }
 
 func (r runSandboxTasks) RunSandboxTask(ctx context.Context, run outbound.AgentRunIdentity, sandboxID string) (agenttools.BrowseTaskEnd, bool, error) {
@@ -66,4 +72,16 @@ func (r runSandboxTasks) RunSandboxTask(ctx context.Context, run outbound.AgentR
 	}
 	return agenttools.BrowseTaskEnd{SandboxID: sandboxID, URL: task.URL, ExitCode: task.ExitCode, Output: task.Output,
 		OutcomeCode: task.OutcomeCode, OutcomeMessage: task.OutcomeMessage}, task.Ended(), nil
+}
+
+func (r runSandboxTasks) RunSandboxAction(ctx context.Context, run outbound.AgentRunIdentity, sandboxID string, seq int) (agenttools.ActionEnd, bool, error) {
+	end, done, err := r.store.RunSandboxAction(ctx, run.AccountID, run.RunID, sandboxID, seq)
+	if errors.Is(err, agentstore.ErrNotFound) {
+		return agenttools.ActionEnd{}, false, fmt.Errorf("the run has no action %d on session %s", seq, sandboxID)
+	}
+	if err != nil {
+		return agenttools.ActionEnd{}, false, err
+	}
+	return agenttools.ActionEnd{SessionID: sandboxID, Kind: end.Kind, Seq: seq, ExitCode: end.ExitCode, Output: end.Output,
+		OutcomeCode: end.OutcomeCode}, done, nil
 }

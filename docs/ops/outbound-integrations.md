@@ -2206,3 +2206,48 @@ SELECT c.call_id, c.tool, c.created_at, sb.state, sb.outcome_code, sb.task_exit_
   FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id = c.sandbox_id
  WHERE c.run_id = '<run>' ORDER BY c.created_at;
 ```
+
+### `gregale_browser`
+
+The catalog's interactive browser on the gateway (ADR-20261027090016
+amendment 4, rollout step 5). A run opens a browser session, acts on it one
+action per call, and reads the page's snapshot as each call's answer.
+
+- **How it runs.** `open` asks apid (`POST /v1/agent-tools/run-calls`) to
+  admit a browser session linked to the run and the call, with its first
+  action, the navigation. Every other action names a `session_id`; apid
+  records it as the session's next action only when this run opened that
+  session. `close` ends the session and answers at once. outboundd reads
+  the action's row until it ends: first after an eighth of
+  `AgentCapabilityResultPollMillis`, then doubling up to it.
+- **Whose session.** The link row in `agent_run_sandbox_sessions` is the
+  proof. A `session_id` of another run, of another tool, or of no session
+  gets the same refusal. The HTTP API answers `409` to an action on a
+  session a run opened.
+- **What a run cannot ask for.** `screenshot`, `full_page`, `pdf` and
+  `record`, and the `pdf` action: each is read with an account credential,
+  and the VM holds none. The tool's schema on the gateway leaves them out,
+  and apid refuses them from a run. The `extract`, form and page actions are
+  not offered on the gateway yet.
+- **Bounds.** A run holds at most the plan's `AgentRunToolSessionsMax`
+  sessions open (0 / 1 / 2 / 4); each also counts against
+  `AgentRunConcurrentPerAccount`. A session takes the plan's
+  `SandboxBrowserActionsMax` actions and closes when idle
+  (`SandboxBrowserIdleCloseSec`) or at `SandboxMaxLifetimeSec`. One call
+  takes at most `SandboxTaskTimeoutSec`; a call that runs out says so, and
+  the action may still finish. The result holds at most
+  `AgentCapabilityResultMaxBytes`.
+- **When the run ends.** The same sweep as for `gregale_browse` closes the
+  run's sessions, with the outcome code `run_ended`.
+- **Switch.** `FAAS_OUTBOUND_AGENT_TOOL_BROWSER=1` on outboundd, with
+  browser sandbox sessions on in apid; the HTTP API's own browser actions
+  switch is not needed. It reads
+  `FAAS_OUTBOUND_APID_URL` as `gregale_browse` does. The two switches are
+  independent.
+
+```sql
+SELECT l.sandbox_id, l.tool, l.call_id, sb.state, sb.outcome_code,
+       (SELECT count(*) FROM sandbox_actions a WHERE a.session_id = l.sandbox_id) AS actions
+  FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id = l.sandbox_id
+ WHERE l.run_id = '<run>' ORDER BY l.created_at;
+```

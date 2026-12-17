@@ -101,6 +101,11 @@ type Handler struct {
 	RunCalls   RunCallStore
 	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
 	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.

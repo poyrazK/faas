@@ -740,6 +740,9 @@ type SandboxThread struct {
 	// MaxActions is the session's own action cap, 0 for the plan's
 	// (ADR-20261203195815 §4).
 	MaxActions int
+	// RunOpened: an agent run opened the session through the capability
+	// gateway, so only that run acts on it (ADR-20261027090016 amendment 4).
+	RunOpened bool
 	// DesktopResolution is a desktop session's screen, WIDTHxHEIGHT, which
 	// gregale_desktop scales its screenshots and points from
 	// (ADR-20261124075005 amendment 17).
@@ -812,7 +815,8 @@ func (s *Store) BrowserSessionThread(ctx context.Context, accountID, id string) 
 		CaptureReads: int(row.CaptureReads), PDFs: int(row.Pdfs), Extracts: int(row.Extracts), Record: row.Record, Desktop: row.Desktop, MaxActions: int(row.MaxActions),
 		DesktopResolution: row.DesktopResolution, LastShot: row.LastShot, LastShotScaleFrom: row.LastShotScaleFrom,
 		KeptShotSeq: int(row.KeptShotSeq), KeptShotScaleFrom: row.KeptShotScaleFrom,
-		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind)}, nil
+		LastShotSeq: int(row.LastShotSeq), Browser: row.Browser, Exec: api.IsSandboxExecActionKind(row.FirstKind),
+		RunOpened: row.RunOpened}, nil
 }
 
 // SandboxActionEnd is an ended action whose result apid has not yet

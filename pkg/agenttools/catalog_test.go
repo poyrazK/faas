@@ -217,8 +217,48 @@ func TestCatalogGatewayDescriptions(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse}) {
+	if !reflect.DeepEqual(offered, []string{agenttools.NameBrowse, agenttools.NameBrowser}) {
 		t.Fatalf("the gateway is offered %v", offered)
+	}
+}
+
+// The gateway's gregale_browser is the catalog's, less what a run cannot
+// read: every argument it takes is the catalog's own, word for word.
+func TestBrowserGatewayIsTheCatalogsLessWhatARunCannotRead(t *testing.T) {
+	full, gateway := agenttools.Browser(false, false), agenttools.BrowserGateway()
+	if gateway.Name != full.Name || gateway.Description != full.GatewayDescription || gateway.Class != full.Class ||
+		gateway.Sensitive != full.Sensitive {
+		t.Fatalf("the gateway's tool is not the catalog's: %+v", gateway)
+	}
+	fullProps, _ := full.InputSchema["properties"].(map[string]any)
+	props, _ := gateway.InputSchema["properties"].(map[string]any)
+	for _, omitted := range agenttools.BrowserGatewayOmits {
+		if _, ok := fullProps[omitted]; !ok {
+			t.Errorf("%q is not an argument of the catalog's tool", omitted)
+		}
+		if _, ok := props[omitted]; ok {
+			t.Errorf("the gateway still takes %q", omitted)
+		}
+	}
+	if len(props) != len(fullProps)-len(agenttools.BrowserGatewayOmits) {
+		t.Fatalf("the gateway takes %d arguments of the catalog's %d", len(props), len(fullProps))
+	}
+	for name, schema := range props {
+		if name != "action" && !reflect.DeepEqual(schema, fullProps[name]) {
+			t.Errorf("the gateway declares %q differently", name)
+		}
+	}
+	want := slices.DeleteFunc(slices.Clone(full.Actions), func(a string) bool { return a == agenttools.BrowserGatewayOmitsAction })
+	if !reflect.DeepEqual(gateway.Actions, want) || len(want) != len(full.Actions)-1 {
+		t.Fatalf("the gateway's actions = %v, want %v", gateway.Actions, want)
+	}
+	if gateway.InputSchema["additionalProperties"] != false {
+		t.Fatal("the gateway's schema takes arguments it does not declare")
+	}
+	// The catalog's own declaration is untouched by the gateway's.
+	if again := agenttools.Browser(false, false); !reflect.DeepEqual(again.InputSchema, full.InputSchema) ||
+		!slices.Contains(again.Actions, agenttools.BrowserGatewayOmitsAction) {
+		t.Fatal("declaring the gateway's tool changed the catalog's")
 	}
 }
 

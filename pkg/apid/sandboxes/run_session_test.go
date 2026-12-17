@@ -1,0 +1,185 @@
+// adr: 20261027090016 amendment 4 — a browser session an agent run opens
+// through the capability gateway is admitted like any gregale_browser
+// session, linked to the run and capped per run; only that run acts on it.
+package sandboxes_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+// runSessions is what the fake store keeps of runs' sessions: the call
+// that opened each, and the error the next admission answers.
+type runSessions struct {
+	byCall      map[agentstore.RunToolCall]string
+	owner       map[string]string
+	maxSessions int
+	// kind and first are the first action of the last session opened.
+	kind  string
+	first agentstore.SandboxActionArgs
+	err   error
+}
+
+func (f *fakeStore) CreateRunActionSession(ctx context.Context, a agentstore.SandboxAdmission, kind string, args agentstore.SandboxActionArgs,
+	call agentstore.RunToolCall, maxSessions int) (agentstore.Sandbox, bool, error) {
+	f.mu.Lock()
+	f.runs.maxSessions = maxSessions
+	if err := f.runs.err; err != nil {
+		f.mu.Unlock()
+		return agentstore.Sandbox{}, false, err
+	}
+	if id, ok := f.runs.byCall[call]; ok {
+		defer f.mu.Unlock()
+		for _, sb := range f.sessions {
+			if sb.ID == id {
+				return sb, true, nil
+			}
+		}
+	}
+	f.openArgs, f.runs.kind, f.runs.first = args, kind, args
+	f.mu.Unlock()
+	sb, err := f.CreateSandbox(ctx, a)
+	if err != nil {
+		return sb, false, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.runs.byCall == nil {
+		f.runs.byCall, f.runs.owner = map[agentstore.RunToolCall]string{}, map[string]string{}
+	}
+	f.runs.byCall[call], f.runs.owner[sb.ID] = sb.ID, call.Run.RunID
+	return sb, false, nil
+}
+
+func (f *fakeStore) CreateRunSandboxAction(ctx context.Context, run agentstore.RunCaller, sessionID, kind string, args agentstore.SandboxActionArgs,
+	callID string, maxActions int) (agentstore.SandboxAction, bool, error) {
+	f.mu.Lock()
+	owner, err := f.runs.owner[sessionID], f.runs.err
+	f.mu.Unlock()
+	if err != nil {
+		return agentstore.SandboxAction{}, false, err
+	}
+	if owner != run.RunID {
+		return agentstore.SandboxAction{}, false, agentstore.ErrNotFound
+	}
+	return f.CreateSandboxAPIAction(ctx, run.AccountID, sessionID, kind, args, "run-call:"+callID, maxActions)
+}
+
+func runCall(runID, callID string) agentstore.RunToolCall {
+	return agentstore.RunToolCall{Run: agentstore.RunCaller{AccountID: account, RunID: runID, LeaseToken: "lease-1", AgentID: "agent-1",
+		AgentVersion: 1}, CallID: callID, Tool: "gregale_browser"}
+}
+
+func TestAdmitRunBrowserSession(t *testing.T) {
+	f := newFixture(t)
+	f.h.PreviewDomain = previewDomain
+	ctx := context.Background()
+	open := agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000}
+	if _, _, p := f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-1")); p == nil || p.Code != api.CodeSandboxUnsupported {
+		t.Fatalf("with the switches off = %+v", p)
+	}
+	f.h.Browser, f.h.WebNetwork = true, true
+	if _, _, p := f.h.AdmitRunBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "http://10.0.0.1/", MaxChars: 4000},
+		runCall("run-1", "call-1")); p == nil || p.Status >= 500 || len(f.store.sessions) != 0 {
+		t.Fatalf("a private host: %+v, %d sessions", p, len(f.store.sessions))
+	}
+
+	sb, existing, p := f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-1"))
+	a, idx := f.store.admitted, api.PlanPro.PlanIndex()
+	if p != nil || existing || f.store.runs.kind != "navigate" || !a.Browser || a.NetworkMode != api.SandboxNetworkWeb || len(a.Ports) != 0 || a.Task != nil ||
+		a.IdleTimeoutSec != api.SandboxBrowserIdleCloseSec[idx] || f.store.openArgs.URL != open.URL || f.store.openArgs.MaxChars != 4000 {
+		t.Fatalf("admitted %+v, %v, %+v, args %+v", a, existing, p, f.store.openArgs)
+	}
+	if f.store.runs.maxSessions != api.AgentRunToolSessionsMax[idx] {
+		t.Fatalf("the run's cap = %d, want the plan's AgentRunToolSessionsMax %d", f.store.runs.maxSessions, api.AgentRunToolSessionsMax[idx])
+	}
+	again, existing, p := f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-1"))
+	if p != nil || !existing || again.ID != sb.ID || len(f.store.sessions) != 1 {
+		t.Fatalf("a retried open: %+v, %v, %+v, %d sessions", again, existing, p, len(f.store.sessions))
+	}
+
+	// The store's refusals: the run's cap is a limit error with its limit
+	// and what was asked; a run that ended answers like an unknown route.
+	f.store.runs.err = agentstore.ErrRunToolSessionsFull
+	_, _, p = f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-2"))
+	limit := api.AgentRunToolSessionsMax[idx]
+	if p == nil || p.Code != api.CodeAgentLimit || !strings.Contains(p.Detail, "AgentRunToolSessionsMax") {
+		t.Fatalf("an open past the run's cap = %+v", p)
+	}
+	if want := api.ErrAgentLimit(api.PlanPro, "AgentRunToolSessionsMax", limit, limit+1); p.Detail != want.Detail || p.Status != want.Status {
+		t.Fatalf("the limit error = %+v, want %+v", p, want)
+	}
+	f.store.runs.err = agentstore.ErrRunNotRunning
+	if _, _, p = f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-3")); p == nil || p.Status != http.StatusNotFound {
+		t.Fatalf("an ended run's open = %+v", p)
+	}
+	f.store.runs.err = errors.New("connection refused")
+	if _, _, p = f.h.AdmitRunBrowserSession(ctx, pro(), open, runCall("run-1", "call-4")); p == nil || p.Status < 500 ||
+		strings.Contains(p.Detail, "connection refused") {
+		t.Fatalf("a store failure = %+v", p)
+	}
+	if len(f.store.sessions) != 1 {
+		t.Fatalf("a refused open created a session: %d", len(f.store.sessions))
+	}
+}
+
+func TestRunSessionAction(t *testing.T) {
+	f := newFixture(t)
+	f.h.PreviewDomain = previewDomain
+	// The HTTP API's browser actions switch is not the run's.
+	f.h.Browser, f.h.WebNetwork = true, true
+	ctx := context.Background()
+	sb, _, p := f.h.AdmitRunBrowserSession(ctx, pro(), agentstore.BrowserOpen{URL: "https://example.com/", MaxChars: 4000},
+		runCall("run-1", "call-1"))
+	if p != nil {
+		t.Fatal(p)
+	}
+	click := agentstore.SandboxActionArgs{Ref: 3, MaxChars: 4000}
+	seq, existing, p := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-2"), sb.ID, "click", click)
+	if p != nil || existing || seq != 1 {
+		t.Fatalf("an action = %d, %v, %+v", seq, existing, p)
+	}
+	if again, existing, p := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-2"), sb.ID, "click", click); p != nil || !existing || again != seq {
+		t.Fatalf("a retried action = %d, %v, %+v", again, existing, p)
+	}
+
+	// Another run, and a session that does not exist, get the same refusal.
+	_, _, other := f.h.RunSessionAction(ctx, pro(), runCall("run-2", "call-3"), sb.ID, "click", click)
+	_, _, missing := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-3"), "sbx-none", "click", click)
+	if other == nil || missing == nil || other.Code != api.CodeValidation || other.Status != missing.Status ||
+		strings.ReplaceAll(other.Detail, sb.ID, "ID") != strings.ReplaceAll(missing.Detail, "sbx-none", "ID") {
+		t.Fatalf("another run's session = %+v; a missing one = %+v", other, missing)
+	}
+	if len(f.store.apiActions) != 1 {
+		t.Fatalf("a refused action was recorded: %d actions", len(f.store.apiActions))
+	}
+
+	// The session's cap is the plan's, and a capture read has its own.
+	f.store.actionErr = agentstore.ErrSandboxActionsFull
+	if _, _, p := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-4"), sb.ID, "snapshot", click); p == nil || p.Code != api.CodeAgentLimit ||
+		!strings.Contains(p.Detail, "SandboxBrowserActionsMax") {
+		t.Fatalf("an action past the cap = %+v", p)
+	}
+	f.store.actionErr = agentstore.ErrSandboxNotLive
+	if _, _, p := f.h.RunSessionAction(ctx, pro(), runCall("run-1", "call-5"), sb.ID, "snapshot", click); p == nil || p.Code != api.CodeValidation ||
+		!strings.Contains(p.Detail, "ended") {
+		t.Fatalf("an action on an ended session = %+v", p)
+	}
+}
+
+// The HTTP API does not act on a session a run opened.
+func TestAPIRefusesActionsOnARunsSession(t *testing.T) {
+	f := actionsFixture(t)
+	f.store.threads["sbx-web"] = agentstore.SandboxThread{RunOpened: true}
+	w, _ := f.act(t, "sbx-web", `{"kind":"snapshot"}`, "key-1")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), api.CodeSandboxAgentBrowser) ||
+		!strings.Contains(w.Body.String(), "agent run") || len(f.store.apiActions) != 0 {
+		t.Fatalf("act = %d %s, %d actions", w.Code, w.Body, len(f.store.apiActions))
+	}
+}

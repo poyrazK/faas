@@ -210,6 +210,12 @@ const (
 // apid admits as a browser sandbox task for the run.
 const AgentCapabilityBrowse = "gregale_browse"
 
+// AgentCapabilityBrowser is the capability gateway's gregale_browser tool
+// (amendment 4, rollout step 5): the catalog's browser, one action per
+// call on a session the run opens. It can send and submit, so the catalog
+// marks it sensitive.
+const AgentCapabilityBrowser = "gregale_browser"
+
 // AgentRunToolCallsPath is apid's route that admits a run's catalog tool
 // call for the capability gateway (ADR-20261027090016 amendment 4). It is
 // host-to-host: the run's lease authenticates it.
@@ -218,7 +224,7 @@ const AgentRunToolCallsPath = "/v1/agent-tools/run-calls"
 // AgentCapabilityTools are the tools the capability gateway has. A policy
 // names only these, so a typo is refused rather than silently matching
 // nothing.
-var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse}
+var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrowse, AgentCapabilityBrowser}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
 // §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
@@ -296,11 +302,15 @@ type AgentRunToolCaller struct {
 }
 
 // AgentRunToolCall is what a run's tool call admitted: the sandbox session
-// whose end is the call's result. Existing is set when a retried call found
-// what its first attempt admitted.
+// whose end is the call's result, or, when ActionSeq is set, the session and
+// its action whose end is. Existing is set when a retried call found what
+// its first attempt admitted. Result, when set, is the call's whole answer:
+// apid answered at once and there is nothing to wait for.
 type AgentRunToolCall struct {
 	SandboxID string `json:"sandbox_id"`
 	Existing  bool   `json:"existing"`
+	ActionSeq int    `json:"action_seq,omitempty"`
+	Result    string `json:"result,omitempty"`
 }
 
 // Agent run approval states and decisions (ADR-20261027090016 amendment 2).

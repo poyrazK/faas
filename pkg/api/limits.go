@@ -13666,6 +13666,12 @@ var (
 	// stateless agent's tool call ID is bounded.
 	AgentRunToolCallIDMaxBytes = 512
 
+	// AgentRunToolSessionsMax is how many sandbox sessions one agent run
+	// may hold open through the capability gateway's tools
+	// (ADR-20261027090016 amendment 4), by plan. Each also counts against
+	// AgentRunConcurrentPerAccount, as any session does.
+	AgentRunToolSessionsMax = [4]int{0, 1, 2, 4}
+
 	// AgentCapabilityResultMaxBytes caps one capability gateway result of
 	// a catalog tool (ADR-20261027090016 amendment 4); it equals
 	// SandboxTaskOutputMaxBytes, the most a task can return. The gateway
