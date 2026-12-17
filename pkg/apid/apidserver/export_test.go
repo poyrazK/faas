@@ -3120,6 +3120,13 @@ var ErrCloneCheckpointUnavailable = errCloneCheckpointUnavailable
 // CloneCoordinatorErrorCode is the stable failure category a clone records.
 var CloneCoordinatorErrorCode = cloneCoordinatorErrorCode
 
+// DirectCloneFailure is the failure code a directly compensable clone ends
+// with, or "" while it may still finish.
+var DirectCloneFailure = directCloneFailure
+
+// CloneDatabaseRefusal wraps a restore refusal as the clone worker does.
+var CloneDatabaseRefusal = cloneDatabaseRefusal
+
 // ManagedPostgresNoticeMailHarness is DigestMailHarness with a notice mail
 // linker, and managed_postgres_notice_email_enabled on when enabled.
 func ManagedPostgresNoticeMailHarness(t *testing.T, store state.Store, linker managedpostgres.NoticeMailLinker, enabled bool) (*server, *recordingMailer) {
