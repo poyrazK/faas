@@ -9,7 +9,7 @@ Gregale sandbox sessions are Firecracker microVMs with a `/workspace`, root insi
 | What you run today | On Gregale | Status |
 |---|---|---|
 | Coding agents: clone, install, edit, test, open a PR | Agent runs, or sandbox sessions | Available at launch |
-| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` | Available at launch |
+| A tool sandbox for a harness running elsewhere (OpenAI Agents SDK) | Sandbox sessions and `@gregale/agents-sandbox` (TypeScript) or `openai-agents-gregale` (Python) | Available at launch |
 | A LangChain Deep Agents (LangGraph) or Mastra agent's sandbox | `langchain-gregale` and `@gregale/deepagents-sandbox` (Deep Agents backends for Python and TypeScript) and `@gregale/mastra-sandbox` (a Mastra workspace sandbox) | Available at launch |
 | Code written against the E2B SDK | E2B-compatible clients: `@gregale/sandbox-e2b` (TypeScript) and `gregale-sandbox-e2b` (Python) | Available at launch |
 | OS package installs at run time (`apk`, `apt`, `sudo`) | Root inside the guest, in `registries` network mode | Available at launch |
@@ -88,6 +88,19 @@ const result = await run(agent, input, { sandbox: { client: new GregaleSandboxCl
 ```
 
 The model call stays in your process. `file`, `dir`, `local_file`, `local_dir` and `git_repo` manifest entries are supported; mounts are not yet.
+
+In Python, use `GregaleSandboxClient` from `openai-agents-gregale` in the run's `SandboxRunConfig`:
+
+```python
+from agents.run import RunConfig
+from agents.sandbox import SandboxRunConfig
+from openai_agents_gregale import GregaleSandboxClient, GregaleSandboxClientOptions
+
+run_config = RunConfig(sandbox=SandboxRunConfig(client=GregaleSandboxClient(), options=GregaleSandboxClientOptions(network="registries")))
+result = await Runner.run(agent, input, run_config=run_config)
+```
+
+It takes the place of `E2BSandboxClient` and `E2BSandboxClientOptions`. Mounts and manifest users are not supported yet.
 
 ## Move a Deep Agents or Mastra agent
 
@@ -338,7 +351,7 @@ event_triggers:
 Each event carries the sandbox ID and the session's labels (from `--label`
 or the SDK's `metadata`), so a receiver can route on them. Keep secrets out of
 labels. Events never carry logs, commands, or messages. See
-[account webhooks](account-release-webhooks.md#sandbox-events) for every type
+[account webhooks](account-webhooks-preview-events.md#sandbox-events) for every type
 and field.
 
 ## Keep API keys out of the sandbox

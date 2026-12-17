@@ -1930,6 +1930,12 @@ test-langchain-gregale: ## langchain-gregale (Deep Agents sandbox backend, ADR-2
 	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
 	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
 
+.PHONY: test-openai-agents-gregale
+test-openai-agents-gregale: ## openai-agents-gregale (OpenAI Agents SDK sandbox client for Python, ADR-20261027090013 §12) unit tests against the pinned openai-agents; needs Python 3.12+ and network for pip
+	@cd sdk/openai-agents-gregale && { [ -x .venv/bin/python ] || python3 -m venv .venv; } && \
+	  .venv/bin/pip install -q --disable-pip-version-check -r requirements-test.txt && \
+	  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src:../sandbox-e2b-python/src .venv/bin/python -m unittest discover -s tests
+
 .PHONY: test-mastra-sandbox
 test-mastra-sandbox: ## @gregale/mastra-sandbox (Mastra workspace sandbox, ADR-20261027090013 §12) unit tests against the pinned @mastra/core; needs Node 22.13+ and npm
 	@cd sdk/sandbox-e2b && npm ci --ignore-scripts --no-audit --no-fund >/dev/null && npm run build >/dev/null

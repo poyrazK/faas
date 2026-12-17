@@ -1375,7 +1375,7 @@ browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
 and `sandbox.recording.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
 `gregale_create_sandbox` to route them. See
-[account webhooks](account-release-webhooks.md#sandbox-events).
+[account webhooks](account-webhooks-preview-events.md#sandbox-events).
 
 ## Build and publish tools
 
@@ -11101,7 +11101,9 @@ ADR-20261118161500.
   server, plan again.
 - API consumers (toolset `operate`): `gregale_get_mcp_seller_stats` (a
   sold MCP server's customers, revenue, tools and customers near their
-  limit; `gregale mcp server stats`), `gregale_list_api_consumers`,
+  limit; `gregale mcp server stats`), `gregale_get_mcp_server_status`
+  (availability, errors and latency from real calls; `gregale mcp server
+  uptime`), `gregale_list_api_consumers`,
   `gregale_get_api_consumer` and `gregale_plan_api_consumer_change` (create,
   revoke, spend cap, plan). Keys are never shown or issued. Revoking, plans
   and spend caps ask a person first.

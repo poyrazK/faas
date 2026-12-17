@@ -38990,7 +38990,7 @@ CREATE TABLE public.alert_presets (
     CONSTRAINT alert_presets_cooldown_chk CHECK (((default_cooldown_minutes >= 5) AND (default_cooldown_minutes <= 1440))),
     CONSTRAINT alert_presets_description_len_chk CHECK (((char_length(description) >= 1) AND (char_length(description) <= 512))),
     CONSTRAINT alert_presets_display_name_len_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 128))),
-    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])))),
+    CONSTRAINT alert_presets_metric_chk CHECK (((metric = ANY (ARRAY['error_rate_pct'::text, 'latency_p95_ms'::text, 'cold_start_pct'::text, 'api_up'::text, 'account_spend_eur'::text, 'deployment_failed'::text, 'cert_expiry_seconds'::text, 'cert_issuance_failed'::text, 'queue_depth'::text, 'new_error_fingerprint'::text, 'daily_cost_cents'::text, 'slo_burn_rate'::text, 'canary_stuck_step'::text, 'safedeploy_audit_emit_failing'::text, 'deployment_audit_gc_failing'::text, 'canary_fleet_in_flight_high'::text, 'pre_auth_target_threshold'::text, 'pre_auth_target_signal_gap_pct'::text, 'workflow_due_age_seconds'::text, 'workflow_failures'::text, 'pre_auth_pressure'::text, 'edge_validation_failures'::text, 'edge_rejections'::text, 'edge_waf_detections'::text])) OR (metric = ANY (ARRAY['mcp_policy_unconverged_gateways'::text, 'mcp_policy_unverified'::text])) OR (metric = ANY (ARRAY['mcp_catalog_drift'::text, 'mcp_catalog_monitor_unavailable'::text])) OR (metric = ANY (ARRAY['mcp_oauth_reauthorization_required'::text, 'mcp_oauth_renewal_failed'::text, 'mcp_oauth_retirement_expiring'::text, 'mcp_oauth_issuance_unknown'::text])) OR (metric = 'mcp_readiness_unhealthy'::text) OR (metric = 'route_insights_detected'::text) OR (metric = ANY (ARRAY['route_monitor_incidents'::text, 'route_health_holds'::text])) OR (metric = 'ai_budget_alerts'::text) OR (metric = ANY (ARRAY['boot_failures'::text, 'job_failures'::text])) OR (metric = 'cron_missed_runs'::text) OR (metric = ANY (ARRAY['cache_memory_used_pct'::text, 'cache_evicted_keys'::text, 'cache_resets'::text])) OR (metric = 'mcp_protocol_error_rate_pct'::text))),
     CONSTRAINT alert_presets_name_len_chk CHECK (((char_length(name) >= 1) AND (char_length(name) <= 64))),
     CONSTRAINT alert_presets_plan_chk CHECK ((minimum_plan = ANY (ARRAY['free'::text, 'hobby'::text, 'pro'::text, 'scale'::text]))),
     CONSTRAINT alert_presets_window_chk CHECK ((window_spec = ANY (ARRAY['5m'::text, '15m'::text, '1h'::text, '6h'::text, '24h'::text, '7d'::text, '15d'::text])))
@@ -39485,6 +39485,44 @@ CREATE TABLE public.api_consumer_credit_purchases (
 
 
 --
+-- Name: api_consumer_email_notices; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_email_notices (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    deployment_id uuid NOT NULL,
+    kind text NOT NULL,
+    tools jsonb DEFAULT '[]'::jsonb NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    claim_until timestamp with time zone,
+    message_id text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    done_at timestamp with time zone,
+    CONSTRAINT api_consumer_email_notices_check CHECK (((status = 'pending'::text) = (done_at IS NULL))),
+    CONSTRAINT api_consumer_email_notices_check1 CHECK (((status = 'sent'::text) = (message_id IS NOT NULL))),
+    CONSTRAINT api_consumer_email_notices_kind_check CHECK ((kind = 'contract_breaking'::text)),
+    CONSTRAINT api_consumer_email_notices_message_id_check CHECK (((message_id IS NULL) OR ((length(message_id) >= 1) AND (length(message_id) <= 128)))),
+    CONSTRAINT api_consumer_email_notices_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'skipped'::text]))),
+    CONSTRAINT api_consumer_email_notices_tools_check CHECK (((jsonb_typeof(tools) = 'array'::text) AND (octet_length((tools)::text) <= 16384)))
+);
+
+
+--
+-- Name: api_consumer_email_optouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_email_optouts (
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
 -- Name: api_consumer_identities; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -39498,6 +39536,7 @@ CREATE TABLE public.api_consumer_identities (
     email text DEFAULT ''::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    email_verified boolean DEFAULT false NOT NULL,
     CONSTRAINT api_consumer_identities_email_chk CHECK ((char_length(email) <= 254)),
     CONSTRAINT api_consumer_identities_issuer_chk CHECK (((char_length(issuer) >= 1) AND (char_length(issuer) <= 2048))),
     CONSTRAINT api_consumer_identities_subject_chk CHECK (((char_length(subject) >= 1) AND (char_length(subject) <= 255)))
@@ -39780,6 +39819,8 @@ CREATE TABLE public.api_consumer_signup_settings (
     oauth_consumers boolean DEFAULT false NOT NULL,
     free_plan_id uuid,
     account_tools boolean DEFAULT false NOT NULL,
+    consumer_email boolean DEFAULT false NOT NULL,
+    consumer_email_since timestamp with time zone,
     CONSTRAINT api_consumer_signup_settings_limit_chk CHECK (((daily_limit >= 1) AND (daily_limit <= 1000))),
     CONSTRAINT api_consumer_signup_settings_name_chk CHECK (((char_length(display_name) >= 1) AND (char_length(display_name) <= 80))),
     CONSTRAINT api_consumer_signup_settings_plans_chk CHECK ((cardinality(plan_ids) <= 20)),
@@ -40447,6 +40488,28 @@ CREATE TABLE public.api_sandbox_webhook_partners (
     outcome_at timestamp with time zone,
     CONSTRAINT api_sandbox_webhook_partners_check CHECK (((outcome_at IS NULL) = (outcome_count IS NULL))),
     CONSTRAINT api_sandbox_webhook_partners_outcome_count_check CHECK (((outcome_count >= 0) AND (outcome_count <= 1000)))
+);
+
+
+--
+-- Name: api_status_hours; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_status_hours (
+    app_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    hour_start timestamp with time zone NOT NULL,
+    calls bigint DEFAULT 0 NOT NULL,
+    app_errors bigint DEFAULT 0 NOT NULL,
+    platform_errors bigint DEFAULT 0 NOT NULL,
+    refusals bigint DEFAULT 0 NOT NULL,
+    latency_hist bigint[] NOT NULL,
+    latency_max_ms integer DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_status_hours_counts_chk CHECK (((calls >= 0) AND (app_errors >= 0) AND (platform_errors >= 0) AND (refusals >= 0) AND (((app_errors + platform_errors) + refusals) <= calls))),
+    CONSTRAINT api_status_hours_hist_chk CHECK (((cardinality(latency_hist) = 45) AND (array_ndims(latency_hist) = 1) AND (0 <= ALL (latency_hist)))),
+    CONSTRAINT api_status_hours_hour_chk CHECK ((isfinite(hour_start) AND (hour_start = date_bin('01:00:00'::interval, hour_start, '2000-01-01 00:00:00+00'::timestamp with time zone)))),
+    CONSTRAINT api_status_hours_latency_max_chk CHECK (((latency_max_ms >= 0) AND (latency_max_ms <= 86400000)))
 );
 
 
@@ -59099,6 +59162,7 @@ CREATE TABLE public.mcp_contract_checks (
     behavior jsonb,
     behavior_failed integer DEFAULT 0 NOT NULL,
     behavior_override_id uuid,
+    notices_queued_at timestamp with time zone,
     CONSTRAINT mcp_contract_checks_baseline_sha256_check CHECK ((baseline_sha256 ~ '^[0-9a-f]{64}$'::text)),
     CONSTRAINT mcp_contract_checks_candidate_check CHECK (((candidate IS NULL) OR ((jsonb_typeof(candidate) = 'object'::text) AND (octet_length((candidate)::text) <= 2097152)))),
     CONSTRAINT mcp_contract_checks_candidate_sha256_check CHECK ((candidate_sha256 ~ '^[0-9a-f]{64}$'::text)),
@@ -59160,6 +59224,7 @@ CREATE TABLE public.mcp_listings (
     tool_scan_reviewed_by text DEFAULT ''::text NOT NULL,
     behavior_checks jsonb,
     behavior_checks_sha256 text DEFAULT ''::text NOT NULL,
+    show_status boolean DEFAULT false NOT NULL,
     CONSTRAINT mcp_listings_endpoint_check CHECK (((endpoint ~~ 'https://%'::text) AND (char_length(endpoint) <= 2048))),
     CONSTRAINT mcp_listings_registry_name_check CHECK (((registry_name = ''::text) OR (registry_name ~ '^[a-zA-Z0-9.-]+/[a-zA-Z0-9._-]+$'::text))),
     CONSTRAINT mcp_listings_summary_check CHECK ((char_length(summary) <= 500)),
@@ -78472,6 +78537,30 @@ ALTER TABLE ONLY public.api_consumer_credit_purchases
 
 
 --
+-- Name: api_consumer_email_notices api_consumer_email_notices_consumer_id_deployment_id_kind_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_consumer_id_deployment_id_kind_key UNIQUE (consumer_id, deployment_id, kind);
+
+
+--
+-- Name: api_consumer_email_notices api_consumer_email_notices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_consumer_email_optouts api_consumer_email_optouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_optouts
+    ADD CONSTRAINT api_consumer_email_optouts_pkey PRIMARY KEY (app_id, consumer_id);
+
+
+--
 -- Name: api_consumer_identities api_consumer_identities_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -78925,6 +79014,14 @@ ALTER TABLE ONLY public.api_sandbox_suites
 
 ALTER TABLE ONLY public.api_sandbox_webhook_partners
     ADD CONSTRAINT api_sandbox_webhook_partners_pkey PRIMARY KEY (run_id);
+
+
+--
+-- Name: api_status_hours api_status_hours_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_pkey PRIMARY KEY (app_id, hour_start);
 
 
 --
@@ -96225,6 +96322,34 @@ CREATE INDEX api_consumer_credit_purchases_pending_live_account ON public.api_co
 
 
 --
+-- Name: api_consumer_email_notices_done_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_done_idx ON public.api_consumer_email_notices USING btree (done_at) WHERE (status <> 'pending'::text);
+
+
+--
+-- Name: api_consumer_email_notices_pending_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_pending_idx ON public.api_consumer_email_notices USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: api_consumer_email_notices_sent_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_notices_sent_idx ON public.api_consumer_email_notices USING btree (app_id, done_at) WHERE (status = 'sent'::text);
+
+
+--
+-- Name: api_consumer_email_optouts_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_email_optouts_consumer_idx ON public.api_consumer_email_optouts USING btree (consumer_id);
+
+
+--
 -- Name: api_consumer_identities_app_created_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -96481,6 +96606,13 @@ CREATE INDEX api_sandbox_webhook_partners_expiry ON public.api_sandbox_webhook_p
 --
 
 CREATE INDEX api_sandbox_webhook_partners_source ON public.api_sandbox_webhook_partners USING btree (source_deployment_id);
+
+
+--
+-- Name: api_status_hours_hour_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_status_hours_hour_idx ON public.api_status_hours USING btree (hour_start);
 
 
 --
@@ -119982,6 +120114,38 @@ ALTER TABLE ONLY public.api_consumer_credit_purchases
 
 
 --
+-- Name: api_consumer_email_notices api_consumer_email_notices_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_email_notices api_consumer_email_notices_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_notices
+    ADD CONSTRAINT api_consumer_email_notices_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_email_optouts api_consumer_email_optouts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_optouts
+    ADD CONSTRAINT api_consumer_email_optouts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_email_optouts api_consumer_email_optouts_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_email_optouts
+    ADD CONSTRAINT api_consumer_email_optouts_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
 -- Name: api_consumer_identities api_consumer_identities_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -120555,6 +120719,22 @@ ALTER TABLE ONLY public.api_sandbox_suites
 
 ALTER TABLE ONLY public.api_sandbox_webhook_partners
     ADD CONSTRAINT api_sandbox_webhook_partners_source_deployment_id_fkey FOREIGN KEY (source_deployment_id) REFERENCES public.deployments(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_status_hours api_status_hours_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_status_hours api_status_hours_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_status_hours
+    ADD CONSTRAINT api_status_hours_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
 
 
 --
