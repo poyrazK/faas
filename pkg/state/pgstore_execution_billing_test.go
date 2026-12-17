@@ -155,4 +155,11 @@ func TestPgStoreExecutionOutputRetention(t *testing.T) {
 	if stdout != "hello\n" || expired {
 		t.Fatalf("fresh run lost its output inside the window: stdout=%q expired=%t", stdout, expired)
 	}
+	// The API reads the expiry through the store row (output_expired_at).
+	if row, err := store.ExecutionByID(ctx, account.ID, old); err != nil || row.OutputExpiredAt == nil {
+		t.Fatalf("old run row: OutputExpiredAt=%v err=%v", row.OutputExpiredAt, err)
+	}
+	if row, err := store.ExecutionByID(ctx, account.ID, fresh); err != nil || row.OutputExpiredAt != nil {
+		t.Fatalf("fresh run row: OutputExpiredAt=%v err=%v", row.OutputExpiredAt, err)
+	}
 }
