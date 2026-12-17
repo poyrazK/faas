@@ -17727,6 +17727,37 @@
     }
   },
   {
+    "table": "product_control_customer_keys",
+    "columns": [
+      "account_id",
+      "app_id",
+      "auth_app_id",
+      "auth_organization_id",
+      "created_at",
+      "creator_actor_id",
+      "creator_role",
+      "expires_at",
+      "features",
+      "id",
+      "last_used_at",
+      "monthly_starts",
+      "monthly_units",
+      "name",
+      "permissions",
+      "prefix",
+      "replaces_key_id",
+      "revoked_at",
+      "revoked_by",
+      "secret_hash",
+      "tenant_id"
+    ],
+    "kind": "customer_data",
+    "capabilities": [],
+    "clone": {
+      "owner": "app"
+    }
+  },
+  {
     "table": "product_control_help_requests",
     "columns": [
       "account_id",
@@ -17875,6 +17906,7 @@
       "admitted_at",
       "app_id",
       "currency",
+      "customer_key_id",
       "feature",
       "included_units",
       "max_units",
@@ -20126,6 +20158,16 @@
       "first_seen",
       "refused",
       "sandbox_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_running_billing_notices",
+    "columns": [
+      "account_id",
+      "live_date",
+      "mail_id",
+      "sent_at"
     ],
     "kind": "operational"
   },

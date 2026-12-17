@@ -1036,7 +1036,7 @@ const (
 	ProductControlMaxFeatures                  = 32
 	ProductControlAccessMaxRoles               = 32
 	ProductControlAccessRoleMaxBytes           = 32
-	ProductControlAccessMaxPermissions         = 6
+	ProductControlAccessMaxPermissions         = 7
 	ProductControlTeamMaxMembers               = 500
 	ProductControlTeamMaxInvitations           = 500
 	ProductControlTeamMaxAuthRoles             = 64
@@ -1175,6 +1175,16 @@ const (
 	// ProductControlMaxRunChargeMillicents bounds one run's charge, its
 	// per-run price and its units together, and so a run credit.
 	ProductControlMaxRunChargeMillicents = ProductControlMaxUnitPriceMillicents + ProductControlMaxUnitsPerStart*ProductControlMaxUsagePriceMillicents
+	// Customer API keys (ADR-20261216185411): live keys per workspace, name
+	// bytes, lifetime in days (default and maximum), the keys a list shows
+	// and how often a key's last use is recorded.
+	ProductControlMaxKeysPerWorkspace    = 20
+	ProductControlKeyNameMaxBytes        = 64
+	ProductControlKeyDefaultDays         = 90
+	ProductControlKeyMaxDays             = 365
+	ProductControlKeyListMax             = 100
+	ProductControlKeyLastUsedEverySecond = 60
+	ProductControlKeyBodyMaxBytes        = 4 << 10
 	// ProductControlMaxUnitNameBytes bounds a usage feature's unit name.
 	ProductControlMaxUnitNameBytes = 32
 	// ProductControlMaxTrialDays bounds a plan's trial and how far an owner
@@ -2433,6 +2443,9 @@ const (
 	// such a trial ends, and again at the final reminder (amendment 1).
 	ProductControlTrialFirstReminder = 3 * 24 * time.Hour
 	ProductControlTrialFinalReminder = 24 * time.Hour
+	// Customer API key expiry reminders (ADR-20261216185411).
+	ProductControlKeyFirstReminder = 7 * 24 * time.Hour
+	ProductControlKeyFinalReminder = 24 * time.Hour
 )
 
 // PlatformTenantPlansMax bounds the tenant plans one account keeps
@@ -13735,6 +13748,15 @@ const (
 	// (owner, 2026-12-16; ADR-20261214155209 amendment 1): at the $0.05/GB-h
 	// overage, break-even is about 0.4. Agent runs share it when they bill.
 	AgentUsedRAMConversion = 1
+	// SandboxRunningBillingNoticeDays is how far ahead of the live date the
+	// sandbox billing notice is mailed at least (ADR-20261214155209
+	// amendment 1 rollout); with fewer days left it is not sent.
+	// SandboxRunningBillingNoticeRecentDays is the look-back that picks the
+	// accounts mailed: those with sandbox use in it.
+	// SandboxRunningBillingNoticeBatch bounds the emails one sweep sends.
+	SandboxRunningBillingNoticeDays       = 14
+	SandboxRunningBillingNoticeRecentDays = 30
+	SandboxRunningBillingNoticeBatch      = 50
 	// AgentRunUsageSampleMillis is how often vmmd samples an agent run VM's
 	// private memory (ADR-20261027090011 Measurement).
 	AgentRunUsageSampleMillis = 1000
