@@ -183,7 +183,7 @@ LEFT JOIN LATERAL (
 WHERE sqlc.arg(policy_id)::text='' OR p.id=NULLIF(sqlc.arg(policy_id)::text,'')::uuid;
 
 -- name: CanReadReplicationIntegrity :one
-SELECT coalesce(has_table_privilege(to_regclass('public.object_replication_integrity_findings'),'SELECT'),false)::boolean;
+SELECT coalesce(has_table_privilege(to_regclass('object_replication_integrity_findings'),'SELECT'),false)::boolean;
 
 -- name: ReplicationMetricIntegrity :many
 SELECT p.id::text AS policy_id,

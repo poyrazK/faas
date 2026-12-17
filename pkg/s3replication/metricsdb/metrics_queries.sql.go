@@ -12,7 +12,7 @@ import (
 )
 
 const canReadReplicationIntegrity = `-- name: CanReadReplicationIntegrity :one
-SELECT coalesce(has_table_privilege(to_regclass('public.object_replication_integrity_findings'),'SELECT'),false)::boolean
+SELECT coalesce(has_table_privilege(to_regclass('object_replication_integrity_findings'),'SELECT'),false)::boolean
 `
 
 func (q *Queries) CanReadReplicationIntegrity(ctx context.Context, db DBTX) (bool, error) {

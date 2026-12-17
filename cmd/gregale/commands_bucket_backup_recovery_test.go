@@ -60,6 +60,8 @@ type backupRecoveryTestClient struct {
 	omitContentType       bool
 	omitCacheControl      bool
 	singlePutBytes        int64
+	maxPartBytes          int64
+	conditionalMultipart  bool
 }
 
 func newBackupRecoveryTestClient(t *testing.T, bucket string) *backupRecoveryTestClient {
@@ -163,8 +165,8 @@ func (c *backupRecoveryTestClient) BaseURL() string { return "https://gregale.ex
 
 func (c *backupRecoveryTestClient) ListObjectBuckets(_ context.Context, _ string) (api.ObjectBucketList, error) {
 	return api.ObjectBucketList{
-		Enabled: true, MaxSinglePutBytes: c.singlePutBytes, MaxUploadBytes: 4096,
-		Items: []api.ObjectBucket{{ID: c.bucket, State: "ready"}},
+		Enabled: true, MaxSinglePutBytes: c.singlePutBytes, MaxUploadBytes: 4096, MaxPartBytes: c.maxPartBytes,
+		Items: []api.ObjectBucket{{ID: c.bucket, State: "ready", ConditionalMultipart: c.conditionalMultipart}},
 	}, nil
 }
 
@@ -708,5 +710,35 @@ func TestBucketBackupRecoverySinglePutConditionalConflict(t *testing.T) {
 				t.Fatalf("unexpected recovery outcome: %+v, %v", report.Results, err)
 			}
 		})
+	}
+}
+
+func TestBucketBackupRecoveryRejectsImpossibleMultipartLayout(t *testing.T) {
+	ctx := t.Context()
+	source, client, plan := newBackupRecoveryFixture(t)
+	client.singlePutBytes, client.maxPartBytes, client.conditionalMultipart = 1, 4, true
+
+	if _, err := planBackupRecovery(ctx, source, client, plan); err == nil || !strings.Contains(err.Error(), "4 byte part limit") {
+		t.Fatalf("expected planning to reject an impossible multipart upload: %v", err)
+	}
+	client.maxPartBytes = 4096 // One final part can be smaller than S3's minimum non-final part size.
+	reviewed, err := planBackupRecovery(ctx, source, client, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A limit may change after review. Apply must reject it before
+	// opening a payload, creating scratch state, or admitting a write.
+	client.maxPartBytes = 4
+	stateParent := t.TempDir()
+	state := filepath.Join(stateParent, "recovery-state")
+	_, err = applyBackupRecovery(ctx, source, client, reviewed, strings.Repeat("a", 64), bucketBackupRecoveryOptions{
+		State: state, Scratch: stateParent, MaxStagingBytes: 1024, Timeout: time.Minute,
+	})
+	if err == nil || !strings.Contains(err.Error(), "4 byte part limit") {
+		t.Fatalf("expected apply to reject an impossible multipart upload: %v", err)
+	}
+	if _, err := os.Stat(state); !errors.Is(err, os.ErrNotExist) || len(client.writes) != 0 {
+		t.Fatalf("apply changed state before validating the layout: writes=%v stat error=%v", client.writes, err)
 	}
 }

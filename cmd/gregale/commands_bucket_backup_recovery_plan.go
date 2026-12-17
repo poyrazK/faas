@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/objectmultipart"
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/s3backup"
 )
@@ -205,6 +206,11 @@ func validateBackupRecoveryUpload(catalog api.ObjectBucketList, bucket api.Objec
 	if entry.SizeBytes > catalog.MaxSinglePutBytes {
 		if !bucket.ConditionalMultipart {
 			return fmt.Errorf("object %q requires conditional multipart support in the replacement bucket", entry.Key)
+		}
+		if catalog.MaxPartBytes > 0 {
+			if _, _, ok := objectmultipart.PlanLayout(entry.SizeBytes, catalog.MaxPartBytes); !ok {
+				return fmt.Errorf("object %q cannot be uploaded as multipart with the replacement bucket's %d byte part limit", entry.Key, catalog.MaxPartBytes)
+			}
 		}
 		return nil
 	}

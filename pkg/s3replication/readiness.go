@@ -15,6 +15,7 @@ import (
 const DefaultReplicaAuditMaxAge = 24 * time.Hour
 const MaxReplicaReadinessKeys = 25
 const replicaOpenChecksumFinding = "open_checksum_finding"
+const replicaIntegrityUnavailable = "integrity_evidence_unavailable"
 
 type ReplicaReadinessRequest struct {
 	PolicyID    string
@@ -120,6 +121,7 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 	}
 	report.DrillState = "passed"
 	remaining := req.MaxBytes
+	verified := make(map[string]string, len(req.Keys))
 	for _, key := range req.Keys {
 		head, found := heads[key]
 		var sample ReplicaReadinessSample
@@ -135,17 +137,23 @@ func (r ReplicaReadinessRunner) Run(ctx context.Context, req ReplicaReadinessReq
 			sample.Outcome = replicaOpenChecksumFinding
 		case report.Integrity == nil:
 			sample = replicaSampleForHead(head.ListReplicationScrubHeadsRow)
-			sample.Outcome = "integrity_evidence_unavailable"
+			sample.Outcome = replicaIntegrityUnavailable
 		default:
 			sample = r.verifyReplicaRead(ctx, target, head.ListReplicationScrubHeadsRow, targetReady, &remaining)
 		}
-		if sample.Outcome != "verified" {
+		if sample.Outcome == "verified" {
+			verified[key] = sample.TargetVersionID
+		} else {
 			report.DrillState = "failed"
 		}
 		report.BytesRead += sample.BytesRead
 		report.Samples = append(report.Samples, sample)
 	}
+	err = r.Store.recheckReadinessChecksumFindings(ctx, &report, verified)
 	report.FinishedAt = time.Now().UTC()
+	if err != nil {
+		return report, err
+	}
 	return report, ctx.Err()
 }
 
@@ -222,20 +230,69 @@ func (s Store) replicaReadinessSnapshot(ctx context.Context, req ReplicaReadines
 		}
 	}
 	if report.Integrity != nil && len(heads) != 0 && report.Integrity.OpenFindings != 0 {
-		blocked, err := q.ListReplicaReadinessOpenChecksums(ctx, tx, workdb.ListReplicaReadinessOpenChecksumsParams{
-			PolicyID: req.PolicyID, ObjectKeys: req.Keys,
-		})
-		if err != nil {
-			return report, Policy{}, nil, fmt.Errorf("read selected replica checksum findings: %w", err)
+		versions := make(map[string]string, len(heads))
+		for key, head := range heads {
+			versions[key] = head.TargetVersionID
 		}
-		for _, key := range blocked {
-			if head, found := heads[key]; found {
-				head.openChecksumFinding = true
-				heads[key] = head
-			}
+		blocked, err := readReplicaChecksumFindings(ctx, tx, req.PolicyID, versions)
+		if err != nil {
+			return report, Policy{}, nil, err
+		}
+		for key := range blocked {
+			head := heads[key]
+			head.openChecksumFinding = true
+			heads[key] = head
 		}
 	}
 	return report, target, heads, tx.Commit(ctx)
+}
+
+// Check again outside the initial snapshot so findings committed during a
+// long read also count. Bind findings to the version the drill actually read.
+func (s Store) recheckReadinessChecksumFindings(ctx context.Context, report *ReplicaReadinessReceipt, verified map[string]string) error {
+	if len(verified) == 0 {
+		return nil
+	}
+	recheck, cancel := context.WithTimeout(ctx, auditPreflightTimeout)
+	defer cancel()
+	blocked, err := readReplicaChecksumFindings(recheck, s.Pool, report.PolicyID, verified)
+	for i := range report.Samples {
+		sample := &report.Samples[i]
+		if sample.Outcome != "verified" {
+			continue
+		}
+		switch {
+		case err != nil:
+			sample.Outcome = replicaIntegrityUnavailable
+		case blocked[sample.Key]:
+			sample.Outcome = replicaOpenChecksumFinding
+		default:
+			continue
+		}
+		report.DrillState = "failed"
+	}
+	return err
+}
+
+func readReplicaChecksumFindings(ctx context.Context, db workdb.DBTX, policyID string, versions map[string]string) (map[string]bool, error) {
+	args := workdb.ListReplicaReadinessChecksumFindingsParams{
+		PolicyID: policyID, ObjectKeys: make([]string, 0, len(versions)), TargetVersionIds: make([]string, 0, len(versions)),
+	}
+	for key, version := range versions {
+		args.ObjectKeys = append(args.ObjectKeys, key)
+		args.TargetVersionIds = append(args.TargetVersionIds, version)
+	}
+	rows, err := workdb.New().ListReplicaReadinessChecksumFindings(ctx, db, args)
+	if err != nil {
+		return nil, fmt.Errorf("read selected replica checksum findings: %w", err)
+	}
+	blocked := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if versions[row.ObjectKey] == row.TargetVersionID {
+			blocked[row.ObjectKey] = true
+		}
+	}
+	return blocked, nil
 }
 
 func (r *ReplicaReadinessReceipt) evaluateCoverage(maxAge time.Duration) {

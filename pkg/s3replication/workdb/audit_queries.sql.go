@@ -586,31 +586,37 @@ func (q *Queries) ListRepairedReplicationIntegrityFindings(ctx context.Context, 
 	return items, nil
 }
 
-const listReplicaReadinessOpenChecksums = `-- name: ListReplicaReadinessOpenChecksums :many
-SELECT DISTINCT object_key
+const listReplicaReadinessChecksumFindings = `-- name: ListReplicaReadinessChecksumFindings :many
+SELECT DISTINCT object_key,target_version_id::text AS target_version_id
 FROM object_replication_integrity_findings
 WHERE policy_id=$1::text::uuid AND object_key=ANY($2::text[])
-  AND state IN ('awaiting_repair','queued','blocked')
+  AND target_version_id IN (SELECT unnest($3::text[])::uuid)
 `
 
-type ListReplicaReadinessOpenChecksumsParams struct {
-	PolicyID   string
-	ObjectKeys []string
+type ListReplicaReadinessChecksumFindingsParams struct {
+	PolicyID         string
+	ObjectKeys       []string
+	TargetVersionIds []string
 }
 
-func (q *Queries) ListReplicaReadinessOpenChecksums(ctx context.Context, db DBTX, arg ListReplicaReadinessOpenChecksumsParams) ([]string, error) {
-	rows, err := db.Query(ctx, listReplicaReadinessOpenChecksums, arg.PolicyID, arg.ObjectKeys)
+type ListReplicaReadinessChecksumFindingsRow struct {
+	ObjectKey       string
+	TargetVersionID string
+}
+
+func (q *Queries) ListReplicaReadinessChecksumFindings(ctx context.Context, db DBTX, arg ListReplicaReadinessChecksumFindingsParams) ([]ListReplicaReadinessChecksumFindingsRow, error) {
+	rows, err := db.Query(ctx, listReplicaReadinessChecksumFindings, arg.PolicyID, arg.ObjectKeys, arg.TargetVersionIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []ListReplicaReadinessChecksumFindingsRow
 	for rows.Next() {
-		var object_key string
-		if err := rows.Scan(&object_key); err != nil {
+		var i ListReplicaReadinessChecksumFindingsRow
+		if err := rows.Scan(&i.ObjectKey, &i.TargetVersionID); err != nil {
 			return nil, err
 		}
-		items = append(items, object_key)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

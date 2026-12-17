@@ -523,11 +523,11 @@ CROSS JOIN LATERAL (
 ) q
 WHERE p.id=sqlc.arg(policy_id)::text::uuid;
 
--- name: ListReplicaReadinessOpenChecksums :many
-SELECT DISTINCT object_key
+-- name: ListReplicaReadinessChecksumFindings :many
+SELECT DISTINCT object_key,target_version_id::text AS target_version_id
 FROM object_replication_integrity_findings
 WHERE policy_id=sqlc.arg(policy_id)::text::uuid AND object_key=ANY(sqlc.arg(object_keys)::text[])
-  AND state IN ('awaiting_repair','queued','blocked');
+  AND target_version_id IN (SELECT unnest(sqlc.arg(target_version_ids)::text[])::uuid);
 
 -- name: ReadCompletedReplicationSourceAudit :one
 SELECT * FROM object_replication_source_audits
