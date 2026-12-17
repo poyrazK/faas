@@ -539,11 +539,14 @@ func TestBucketBackupRecoverySetsMultipartHTTPMetadata(t *testing.T) {
 	object := manifest.Objects[0]
 	scratch := t.TempDir()
 	_, status, err := uploadReviewedBucketObject(t.Context(), readBackupRecoveryPayload(source, plan.BackupID), client, plan.Target, object, catalog,
-		filepath.Join(t.TempDir(), "attempt.json"), bucketBackupRecoveryOptions{Scratch: scratch, MaxStagingBytes: 1024},
+		filepath.Join(t.TempDir(), "attempt.json"), bucketBackupRecoveryOptions{
+			Scratch: scratch, MaxStagingBytes: 1024, run: bucketBackupRecoveryRun{ID: plan.BackupID},
+		},
 		bucketBackupRecoveryCheckpoint{}, "")
 	if err == nil || status != "failed" || client.request.Key != object.Key ||
 		client.request.ContentType != object.ContentType || client.request.CacheControl != object.CacheControl ||
 		client.request.ContentDisposition != object.ContentDisposition || client.request.IfNoneMatch != "*" ||
+		client.request.ResumeFingerprint != reviewedBucketMultipartFingerprint(plan.BackupID, object) ||
 		client.request.ContentEncoding != object.ContentEncoding || client.request.ContentLanguage != object.ContentLanguage ||
 		!maps.Equal(client.request.Metadata, object.UserMetadata) || !maps.Equal(client.request.Tags, object.Tags) {
 		t.Fatalf("unexpected multipart recovery request: %+v (%s, %v)", client.request, status, err)
@@ -605,5 +608,47 @@ func TestBucketBackupRecoveryCompletionBetweenHeadAndReceipt(t *testing.T) {
 	if err != nil || second.Results[0].Status != "verified" {
 		t.Fatalf("a completed, currently visible upload was reported as %q: %s (%v)",
 			second.Results[0].Status, second.Results[0].Detail, err)
+	}
+}
+
+type abortingBackupRecoveryClient struct {
+	*backupRecoveryTestClient
+	upload api.ObjectMultipartUpload
+}
+
+func (c abortingBackupRecoveryClient) GetObjectMultipartUpload(context.Context, string, string, string) (api.ObjectMultipartUpload, error) {
+	return c.upload, nil
+}
+
+func TestBucketBackupRecoveryContinuesAfterAbortingWriteConflict(t *testing.T) {
+	source, fixture, plan := newBackupRecoveryFixture(t)
+	ctx := t.Context()
+	plan, err := planBackupRecovery(ctx, source, fixture, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := plan.Entries[0]
+	state := t.TempDir()
+	digest := strings.Repeat("a", 64)
+	if _, err := startBackupRecoveryCheckpoint(filepath.Join(state, "backup-recovery.json"), digest, false); err != nil {
+		t.Fatal(err)
+	}
+	uploadID := uuid.NewString()
+	path := filepath.Join(state, "recovery-"+bucketBackupDigest([]byte(entry.Key))+".json")
+	if err := writeBucketSyncCheckpoint(path, bucketBackupRecoveryCheckpoint{UploadID: uploadID, Multipart: true}); err != nil {
+		t.Fatal(err)
+	}
+	fixture.objects[entry.Key] = []byte("competing write")
+	client := abortingBackupRecoveryClient{backupRecoveryTestClient: fixture, upload: api.ObjectMultipartUpload{
+		ID: uploadID, Key: entry.Key, SizeBytes: entry.SizeBytes, State: "aborting", CompletionErrorCode: "precondition_failed",
+		IfNoneMatch: "*", ContentType: entry.ContentType, CacheControl: entry.CacheControl, ContentDisposition: entry.ContentDisposition,
+		ContentEncoding: entry.ContentEncoding, ContentLanguage: entry.ContentLanguage, Metadata: entry.UserMetadata, Tags: entry.Tags,
+	}}
+	report, err := applyBackupRecovery(ctx, source, client, plan, digest, bucketBackupRecoveryOptions{
+		State: state, Scratch: t.TempDir(), MaxStagingBytes: 1024, Timeout: time.Minute, Resume: true,
+	})
+	if err != nil || report.Results[0].Status != "conflict" || report.Results[1].Status != "restored" ||
+		fixture.writes[entry.Key] != 0 {
+		t.Fatalf("recorded conflict blocked recovery of later keys: %+v %v", report, err)
 	}
 }

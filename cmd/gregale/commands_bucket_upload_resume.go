@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -44,16 +45,30 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if o.multipartSourceSHA256 != "" && hash != o.multipartSourceSHA256 {
 		return bucketTransferResult{}, errBucketUploadSourceChanged
 	}
+	fingerprint := o.multipartResumeFingerprint
 	u, err := c.CreateObjectMultipartUpload(ctx, o.app, o.bucket, api.CreateObjectMultipartUploadRequest{
 		Key: o.key, SizeBytes: size, ContentType: o.contentType, ChecksumAlgorithm: o.checksumAlgorithm,
 		CacheControl: o.cacheControl, ContentDisposition: o.contentDisposition, Metadata: o.userMetadata, Tags: o.tags,
 		ContentEncoding: o.contentEncoding, ContentLanguage: o.contentLanguage,
-		IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch,
+		IfMatch: o.conditions.IfMatch, IfNoneMatch: o.conditions.IfNoneMatch, ResumeFingerprint: fingerprint,
 	})
+	legacy := false
+	if o.allowLegacyMultipartRecovery && fingerprint != "" && bucketMultipartResumeMismatch(err) {
+		saved, lookupErr := findLegacyInitialBucketUpload(ctx, c, o, size, hash)
+		if lookupErr != nil {
+			return bucketTransferResult{}, lookupErr
+		}
+		if saved.ID != "" {
+			u, err, legacy, fingerprint = saved, nil, true, ""
+		}
+	}
 	if err != nil {
 		return bucketTransferResult{}, err
 	}
 	result := bucketTransferResult{Key: o.key, Path: o.path, Bytes: size, UploadID: u.ID, Status: "pending"}
+	if u.ResumeFingerprint != fingerprint {
+		return result, errors.New("multipart upload fingerprint differs from the requested value")
+	}
 	if err = validateBucketMultipartSession(u, o, size); err != nil {
 		return result, err
 	}
@@ -79,6 +94,9 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	defer func() { _ = lock.Close() }()
 	_, inspectErr := os.Lstat(path)
 	checkpointExists := inspectErr == nil
+	if legacy && !checkpointExists {
+		return result, errors.New("the original multipart checkpoint is no longer available")
+	}
 	if (checkpointExists && o.beforeUpload == nil) || (!checkpointExists && !errors.Is(inspectErr, os.ErrNotExist)) {
 		return result, errors.New("upload checkpoint already exists or cannot be inspected; use --resume")
 	}
@@ -94,7 +112,7 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 		Key: o.key, Size: size, ContentType: u.ContentType, ChecksumAlgorithm: u.ChecksumAlgorithm,
 		CacheControl: u.CacheControl, ContentDisposition: u.ContentDisposition, Metadata: u.Metadata, Tags: u.Tags,
 		ContentEncoding: u.ContentEncoding, ContentLanguage: u.ContentLanguage,
-		IfMatch: u.IfMatch, IfNoneMatch: u.IfNoneMatch,
+		IfMatch: u.IfMatch, IfNoneMatch: u.IfNoneMatch, ResumeFingerprint: u.ResumeFingerprint,
 		SHA256: hash, PartSize: u.PartSizeBytes, Phase: "uploading", Parts: parts,
 	}
 	if checkpointExists {
@@ -121,6 +139,59 @@ func uploadBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	return continueBucketMultipart(ctx, c, o, file, u, path, cp, nil)
 }
 
+func bucketMultipartResumeMismatch(err error) bool {
+	var apiErr *api.APIError
+	return errors.As(err, &apiErr) && apiErr.Problem.Code == "object_multipart_resume_mismatch"
+}
+
+// Old recovery runs can have a pristine local checkpoint without a saved
+// upload ID. Look up that session without creating a new unbound upload.
+func findLegacyInitialBucketUpload(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, size int64, hash string) (api.ObjectMultipartUpload, error) {
+	dir, err := bucketUploadCheckpointDirectory(o.multipartCheckpointDir)
+	if err != nil {
+		return api.ObjectMultipartUpload{}, err
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return api.ObjectMultipartUpload{}, nil
+	}
+	if err != nil {
+		return api.ObjectMultipartUpload{}, err
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return api.ObjectMultipartUpload{}, err
+		}
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join(dir, entry.Name())
+		cp, err := loadBucketUploadCheckpoint(path)
+		if err != nil || cp.APIBase != c.BaseURL() || cp.App != o.app || cp.Bucket != o.bucket ||
+			cp.Key != o.key || cp.Size != size || cp.SHA256 != hash || cp.Phase != "uploading" ||
+			cp.ResumeFingerprint != "" || cp.writeConditions() != o.conditions ||
+			slices.ContainsFunc(cp.Parts, func(part bucketUploadCheckpointPart) bool { return part.Attempted }) {
+			continue
+		}
+		expected, err := bucketUploadCheckpointPathIn(c.BaseURL(), cp.UploadID, o.multipartCheckpointDir)
+		if err != nil || expected != path {
+			continue
+		}
+		u, err := c.GetObjectMultipartUpload(ctx, o.app, o.bucket, cp.UploadID)
+		var apiErr *api.APIError
+		if errors.As(err, &apiErr) && apiErr.Problem.Status == http.StatusNotFound {
+			continue
+		}
+		if err != nil {
+			return api.ObjectMultipartUpload{}, err
+		}
+		if u.ID == cp.UploadID && u.State == "active" && u.ResumeFingerprint == "" && u.ExpiresAt.After(time.Now()) {
+			return u, nil
+		}
+	}
+	return api.ObjectMultipartUpload{}, nil
+}
+
 func sameInitialBucketUploadCheckpoint(saved, expected bucketUploadCheckpoint) bool {
 	return saved.Version == expected.Version && saved.APIBase == expected.APIBase &&
 		saved.App == expected.App && saved.Bucket == expected.Bucket && saved.UploadID == expected.UploadID &&
@@ -130,7 +201,7 @@ func sameInitialBucketUploadCheckpoint(saved, expected bucketUploadCheckpoint) b
 		saved.ContentDisposition == expected.ContentDisposition && saved.ContentEncoding == expected.ContentEncoding &&
 		saved.ContentLanguage == expected.ContentLanguage && maps.Equal(saved.Metadata, expected.Metadata) &&
 		maps.Equal(saved.Tags, expected.Tags) && saved.ChecksumAlgorithm == expected.ChecksumAlgorithm &&
-		saved.writeConditions() == expected.writeConditions()
+		saved.ResumeFingerprint == expected.ResumeFingerprint && saved.writeConditions() == expected.writeConditions()
 }
 
 func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucketTransferOptions, file *os.File, size int64) (bucketTransferResult, error) {
@@ -166,6 +237,9 @@ func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if o.multipartSourceSHA256 != "" && cp.SHA256 != o.multipartSourceSHA256 {
 		return result, errors.New("multipart checkpoint fingerprint differs from the planned source")
 	}
+	if o.multipartResumeFingerprint != "" && cp.ResumeFingerprint != "" && cp.ResumeFingerprint != o.multipartResumeFingerprint {
+		return result, errors.New("multipart checkpoint belongs to a different recovery run")
+	}
 	if o.checksumAlgorithm != "" && o.checksumAlgorithm != cp.ChecksumAlgorithm {
 		return result, errors.New("--checksum differs from the saved multipart upload")
 	}
@@ -194,7 +268,8 @@ func resumeBucketMultipart(ctx context.Context, c bucketTransferClient, o bucket
 	if err != nil {
 		return result, err
 	}
-	if u.ID != cp.UploadID || u.PartSizeBytes != cp.PartSize || int(u.PartCount) != len(cp.Parts) || u.ContentType != cp.ContentType || u.ChecksumAlgorithm != cp.ChecksumAlgorithm ||
+	if u.ID != cp.UploadID || u.PartSizeBytes != cp.PartSize || int(u.PartCount) != len(cp.Parts) || u.ContentType != cp.ContentType ||
+		u.ChecksumAlgorithm != cp.ChecksumAlgorithm || u.ResumeFingerprint != cp.ResumeFingerprint ||
 		u.CacheControl != cp.CacheControl || u.ContentDisposition != cp.ContentDisposition ||
 		u.ContentEncoding != cp.ContentEncoding || u.ContentLanguage != cp.ContentLanguage || !maps.Equal(u.Metadata, cp.Metadata) || !maps.Equal(u.Tags, cp.Tags) {
 		return result, errors.New("multipart session differs from its saved checkpoint")
@@ -457,6 +532,9 @@ func finishBucketMultipart(o bucketTransferOptions, done api.ObjectMultipartUplo
 	}
 	if done.ChecksumAlgorithm != cp.ChecksumAlgorithm {
 		return result, errors.New("multipart completion uses a different checksum algorithm; inspect the upload session")
+	}
+	if done.ResumeFingerprint != cp.ResumeFingerprint {
+		return result, errors.New("multipart completion uses a different resume fingerprint; inspect the upload session")
 	}
 	if bucketMultipartConditions(done) != cp.writeConditions() {
 		return result, errors.New("multipart completion uses a different write condition; inspect the upload session")

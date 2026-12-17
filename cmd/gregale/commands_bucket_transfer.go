@@ -41,6 +41,8 @@ type bucketTransferOptions struct {
 	maxStagedPartBytes                                                 int64
 	multipartSourceSHA256                                              string
 	multipartCheckpointDir                                             string
+	multipartResumeFingerprint                                         string
+	allowLegacyMultipartRecovery                                       bool
 }
 type bucketTransferResult struct {
 	Key       string `json:"key"`

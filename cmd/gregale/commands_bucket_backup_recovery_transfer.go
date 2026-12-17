@@ -120,6 +120,10 @@ func readBackupRecoveryPayload(source bucketBackupReader, backupID string) revie
 	}
 }
 
+func reviewedBucketMultipartFingerprint(runID string, object bucketBackupObject) string {
+	return bucketBackupDigest([]byte("gregale-reviewed-multipart\x00" + runID + "\x00" + object.Key + "\x00" + object.SHA256))
+}
+
 func recoverReviewedBucketObject(ctx context.Context, readPayload reviewedBucketPayload, client bucketBackupRecoveryClient,
 	target bucketBackupRecoveryTarget, object bucketBackupObject, catalog api.ObjectBucketList, path string,
 	options bucketBackupRecoveryOptions,
@@ -148,8 +152,12 @@ func recoverReviewedBucketObject(ctx context.Context, readPayload reviewedBucket
 
 	var resumeID string
 	if checkpoint.UploadID != "" && checkpoint.ETag == "" {
-		status, etag, err := observeBackupRecoveryAttempt(ctx, client, target, object, checkpoint)
+		fingerprint := reviewedBucketMultipartFingerprint(options.run.ID, object)
+		status, etag, err := observeBackupRecoveryAttempt(ctx, client, target, object, checkpoint, fingerprint)
 		if err != nil {
+			if bucketSyncWriteConflict(err) {
+				return "", "conflict", err
+			}
 			return "", "pending", err
 		}
 		switch {
@@ -252,12 +260,14 @@ func uploadReviewedBucketObject(ctx context.Context, readPayload reviewedBucketP
 	}
 	if resumeID != "" || object.Source.SizeBytes > catalog.MaxSinglePutBytes {
 		optionsForUpload.multipartSourceSHA256 = object.SHA256
+		optionsForUpload.multipartResumeFingerprint = reviewedBucketMultipartFingerprint(options.run.ID, object)
+		optionsForUpload.allowLegacyMultipartRecovery = options.run.LegacyMultipart
 	}
 	writer := bucketBackupRecoveryWriter{bucketTransferClient: client, metadata: object.bucketBackupMetadata}
 	transfer, err := uploadBucketFile(ctx, writer, optionsForUpload, staged, object.Source.SizeBytes)
 	if err != nil {
 		switch {
-		case transfer.Status == "rejected" || bucketSyncWriteConflict(err):
+		case transfer.Status == "rejected" || bucketSyncWriteConflict(err) || bucketMultipartResumeMismatch(err):
 			return "", "conflict", err
 		case checkpoint.UploadID != "":
 			return "", "pending", err
@@ -283,7 +293,7 @@ func uploadReviewedBucketObject(ctx context.Context, readPayload reviewedBucketP
 }
 
 func observeBackupRecoveryAttempt(ctx context.Context, client bucketBackupRecoveryClient, target bucketBackupRecoveryTarget,
-	object bucketBackupObject, checkpoint bucketBackupRecoveryCheckpoint,
+	object bucketBackupObject, checkpoint bucketBackupRecoveryCheckpoint, fingerprint string,
 ) (string, string, error) {
 	if checkpoint.Multipart {
 		upload, err := client.GetObjectMultipartUpload(ctx, target.App, target.Bucket, checkpoint.UploadID)
@@ -292,12 +302,18 @@ func observeBackupRecoveryAttempt(ctx context.Context, client bucketBackupRecove
 		}
 		if upload.ID != checkpoint.UploadID || upload.Key != object.Key || upload.SizeBytes != object.Source.SizeBytes ||
 			upload.IfNoneMatch != "*" || upload.IfMatch != "" ||
+			upload.ResumeFingerprint != "" && upload.ResumeFingerprint != fingerprint ||
 			object.ContentType != "" && upload.ContentType != object.ContentType ||
 			object.StoredHTTPMetadata && (upload.CacheControl != object.CacheControl || upload.ContentDisposition != object.ContentDisposition) ||
 			object.StoredEncodingAndLanguage && (upload.ContentEncoding != object.ContentEncoding || upload.ContentLanguage != object.ContentLanguage) ||
 			object.UserMetadata != nil && !maps.Equal(upload.Metadata, object.UserMetadata) ||
 			object.Tags != nil && !maps.Equal(upload.Tags, object.Tags) {
 			return "", "", errors.New("multipart upload differs from the recovery checkpoint")
+		}
+		if upload.State == "aborting" || upload.State == "aborted" {
+			if rejection := bucketMultipartCompletionRejection(upload.CompletionErrorCode); rejection != nil {
+				return "", "", rejection
+			}
 		}
 		switch upload.State {
 		case "completed":

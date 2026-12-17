@@ -160,14 +160,24 @@ func (r SourceAuditRunner) readPage(ctx context.Context, policy Policy, scan wor
 		}
 		page.candidates = append(page.candidates, item)
 	}
-	err = r.checkSourceAuditHistory(ctx, policy, listing.Items, max(cursor.key, scan.LastReviewedKey), &page)
+	for _, item := range listing.Items {
+		if item.IsLatest && (item.DeleteMarker || item.VersionID == "null") {
+			page.lastReviewedKey = max(page.lastReviewedKey, item.Key)
+		}
+	}
+	err = r.checkSourceAuditHistory(ctx, policy, listing.Items, cursor, scan.LastReviewedKey, &page)
 	return page, err
 }
 
 // A page containing only history for a key does not establish its current
-// state. Check the key before retiring any old gap.
-func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy Policy, items []api.ObjectVersion, after string, page *sourceAuditPage) error {
+// state. Check it, including a continuation key the previous page omitted.
+func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy Policy, items []api.ObjectVersion,
+	cursor sourceVersionCursor, after string, page *sourceAuditPage,
+) error {
 	versions := make(map[string]api.ObjectVersion)
+	if cursor.key > after {
+		versions[cursor.key] = api.ObjectVersion{Key: cursor.key, VersionID: cursor.version}
+	}
 	for _, item := range items {
 		if item.Key <= after {
 			continue
@@ -184,6 +194,11 @@ func (r SourceAuditRunner) checkSourceAuditHistory(ctx context.Context, policy P
 		}
 		probe, stop := context.WithTimeout(ctx, auditProbeTimeout)
 		_, found, err := r.Placement.head(probe, policy.App, policy.SourceBucket, key, "", "")
+		if err == nil && found && !immutableID(version.VersionID) {
+			if current, currentErr := r.Placement.Current(probe, policy.App, policy.SourceBucket, key); currentErr == nil {
+				version.VersionID = current.ID
+			}
+		}
 		stop()
 		if err := ctx.Err(); err != nil {
 			return err

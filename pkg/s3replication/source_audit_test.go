@@ -558,3 +558,65 @@ func TestExpiredSourceAuditPublishesSavedGapAfterListingError(t *testing.T) {
 		t.Fatalf("the fresh window did not retain the last safe cursor: %+v %v", saved, err)
 	}
 }
+
+func TestSourceAuditPreservesGapAtUnobservedContinuationKey(t *testing.T) {
+	pool, account, app, policy := replicationTestFixture(t, pgtest.Open(t))
+	ctx := t.Context()
+	store := Store{Pool: pool}
+	if err := store.Enroll(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	f := newQualificationFixture(t, newFixturePlacement(t, pool, policy, account, app))
+	placement := APIPlacement{Client: f, ScratchDir: t.TempDir()}
+	seed := qualificationRun{QualificationRunner: QualificationRunner{Store: store, Placement: placement}, policy: policy}
+	const key = "docs/gap"
+	gap, err := seed.put(ctx, key, "", strings.NewReader("source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, pool, "DELETE FROM object_replication_work WHERE policy_id=$1 AND source_version_id=$2", policy.ID, gap.ID)
+	audit := SourceAuditRunner{Store: store, Placement: placement}
+	id, err := audit.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := audit.RunPage(ctx, policy.ID, id); err != nil || !done {
+		t.Fatalf("initial audit: done=%v err=%v", done, err)
+	}
+	open, err := store.SourceOpenGaps(ctx, policy.ID, "")
+	if err != nil || len(open.Findings) != 1 {
+		t.Fatalf("initial gap missing: %+v %v", open, err)
+	}
+	queued, err := seed.put(ctx, "docs/a", "", strings.NewReader("queued"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "3772713d-e6e7-4a03-a504-e9695c8ba9f9"
+	const previous = "bf39047f-83c1-4235-8cea-bfac45beea86"
+	audit.Placement.Client = sourceAuditListing{objectClient: f, list: func(ctx context.Context, app, bucket string, req api.ObjectVersionListRequest) (api.ObjectVersionList, error) {
+		if req.Limit != auditPageSize {
+			return f.ListObjectBucketVersions(ctx, app, bucket, req)
+		}
+		if req.KeyMarker == "" {
+			return api.ObjectVersionList{
+				Items:         []api.ObjectVersion{{Key: "docs/a", VersionID: queued.ID, ETag: queued.ETag, SizeBytes: 6, IsLatest: true}},
+				NextKeyMarker: key, NextVersionIDMarker: marker,
+			}, nil
+		}
+		return api.ObjectVersionList{
+			Items: []api.ObjectVersion{{Key: key, VersionID: previous, ETag: `"previous"`, SizeBytes: 8}},
+		}, nil
+	}}
+	id, err = audit.Start(ctx, policy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := audit.RunPage(ctx, policy.ID, id); err != nil || done {
+		t.Fatalf("first continuation page: done=%v err=%v", done, err)
+	}
+	done, err := audit.RunPage(ctx, policy.ID, id)
+	open, queryErr := store.SourceOpenGaps(ctx, policy.ID, "")
+	if queryErr != nil || len(open.Findings) != 1 {
+		t.Fatalf("continuation retired a gap without observing its current key: done=%v err=%v gaps=%+v queryErr=%v", done, err, open, queryErr)
+	}
+}

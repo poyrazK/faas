@@ -158,8 +158,16 @@ func (c *bucketCopyTestClient) CreateObjectMultipartUpload(_ context.Context, _,
 ) (api.ObjectMultipartUpload, error) {
 	c.partMu.Lock()
 	defer c.partMu.Unlock()
-	if bucket != c.bucket || req.IfNoneMatch != "*" || req.IfMatch != "" || c.initiations != 0 {
-		return api.ObjectMultipartUpload{}, errors.New("unexpected or repeated multipart creation")
+	if bucket != c.bucket || req.IfNoneMatch != "*" || req.IfMatch != "" ||
+		req.ResumeFingerprint == "" || !api.ValidObjectMultipartResumeFingerprint(req.ResumeFingerprint) {
+		return api.ObjectMultipartUpload{}, errors.New("unexpected or unbound multipart creation")
+	}
+	if c.session.ID != "" {
+		if c.session.ResumeFingerprint != req.ResumeFingerprint {
+			return api.ObjectMultipartUpload{}, &api.APIError{Problem: *api.NewProblem(
+				http.StatusConflict, "object_multipart_resume_mismatch", "Conflict", "A different copy owns this upload.")}
+		}
+		return c.session, nil
 	}
 	c.initiations++
 	c.session = api.ObjectMultipartUpload{
@@ -168,6 +176,7 @@ func (c *bucketCopyTestClient) CreateObjectMultipartUpload(_ context.Context, _,
 		ContentType: req.ContentType, CacheControl: req.CacheControl, ContentDisposition: req.ContentDisposition,
 		ContentEncoding: req.ContentEncoding, ContentLanguage: req.ContentLanguage,
 		Metadata: req.Metadata, Tags: req.Tags, IfNoneMatch: req.IfNoneMatch, IfMatch: req.IfMatch,
+		ResumeFingerprint: req.ResumeFingerprint,
 	}
 	return c.session, nil
 }
@@ -326,5 +335,46 @@ func TestBucketCopyResumesMultipartAcrossWorkersAndPreservesConflicts(t *testing
 		string(client.objects["docs/e-review-conflict"]) != "occupied at review" ||
 		client.tags["docs/a-multipart"]["stage"] != "reviewed" || client.tags["docs/d-single"]["stage"] != "reviewed" {
 		t.Fatalf("copy lost bytes, metadata, or checkpoint progress: %v", client.partPuts)
+	}
+}
+
+func TestBucketCopyDoesNotReuseAnotherRunsMultipartSession(t *testing.T) {
+	client := newBucketCopyTestClient(t)
+	ctx := t.Context()
+	const key = "docs/a-multipart"
+	for other := range client.sourceBytes {
+		if other != key {
+			delete(client.sourceBytes, other)
+		}
+	}
+	plan, err := planBucketCopy(ctx, client, bucketCopyPlan{
+		Version: 1, Prefix: "docs/",
+		Source: bucketBackupRecoveryTarget{APIBase: client.BaseURL(), App: "source", Bucket: client.sourceID},
+		Target: bucketBackupRecoveryTarget{APIBase: client.BaseURL(), App: "target", Bucket: client.bucket},
+	})
+	if err != nil || len(plan.Entries) != 1 {
+		t.Fatalf("plan setup: %+v %v", plan, err)
+	}
+	digest := strings.Repeat("a", 64)
+	options := bucketBackupRecoveryOptions{State: t.TempDir(), Scratch: t.TempDir(), MaxStagingBytes: 16 << 20, Timeout: time.Minute}
+	first, err := applyBucketCopy(ctx, client, plan, digest, options)
+	if err != nil || first.Results[0].Status != "pending" {
+		t.Fatalf("first copy did not leave an incomplete upload: %+v %v", first, err)
+	}
+
+	// Even the same plan started in another state directory is a different run.
+	other := options
+	other.State = t.TempDir()
+	second, err := applyBucketCopy(ctx, client, plan, digest, other)
+	if err != nil || second.Results[0].Status != "conflict" || client.initiations != 1 ||
+		client.partPuts[1] != 1 || client.partPuts[2] != 0 {
+		t.Fatalf("independent copy reused the active upload: %+v %v; puts %v", second, err, client.partPuts)
+	}
+
+	options.Resume = true
+	resumed, err := applyBucketCopy(ctx, client, plan, digest, options)
+	if err != nil || resumed.Results[0].Status != "copied" || client.initiations != 1 ||
+		client.partPuts[1] != 1 || client.partPuts[2] != 1 {
+		t.Fatalf("original copy did not resume its upload: %+v %v; puts %v", resumed, err, client.partPuts)
 	}
 }

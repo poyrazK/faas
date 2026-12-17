@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -44,6 +45,14 @@ type bucketBackupRecoveryOptions struct {
 	Timeout           time.Duration
 	Resume            bool
 	portableMultipart bool
+	run               bucketBackupRecoveryRun
+}
+
+type bucketBackupRecoveryRun struct {
+	Version         int    `json:"version"`
+	PlanSHA256      string `json:"plan_sha256"`
+	ID              string `json:"run_id"`
+	LegacyMultipart bool   `json:"legacy_multipart,omitempty"`
 }
 
 func bindReviewedBucketApplyFlags(flags *flag.FlagSet, options *bucketBackupRecoveryOptions) (*bool, *string) {
@@ -187,7 +196,8 @@ func applyReviewedBucketObjects(ctx context.Context, readPayload reviewedBucketP
 		return err
 	}
 	defer closeBucketResource(lock)
-	if err := startBackupRecoveryCheckpoint(runPath, digest, options.Resume); err != nil {
+	options.run, err = startBackupRecoveryCheckpoint(runPath, digest, options.Resume)
+	if err != nil {
 		return err
 	}
 	for i, entry := range entries {
@@ -214,22 +224,27 @@ func applyReviewedBucketObjects(ctx context.Context, readPayload reviewedBucketP
 	return nil
 }
 
-func startBackupRecoveryCheckpoint(path, digest string, resume bool) error {
-	run := bucketSyncCheckpoint{Version: bucketSyncCheckpointVersion, PlanSHA256: digest}
-	var saved bucketSyncCheckpoint
+func startBackupRecoveryCheckpoint(path, digest string, resume bool) (bucketBackupRecoveryRun, error) {
+	var saved bucketBackupRecoveryRun
 	err := readBucketSyncCheckpoint(path, &saved)
 	switch {
 	case errors.Is(err, os.ErrNotExist) && !resume:
-		return writeBucketSyncCheckpoint(path, run)
+		run := bucketBackupRecoveryRun{Version: bucketSyncCheckpointVersion, PlanSHA256: digest, ID: uuid.NewString()}
+		return run, writeBucketSyncCheckpoint(path, run)
 	case errors.Is(err, os.ErrNotExist):
-		return errors.New("no recovery checkpoint in the specified state directory")
+		return saved, errors.New("no recovery checkpoint in the specified state directory")
 	case err != nil:
-		return err
-	case saved != run:
-		return errors.New("recovery checkpoint belongs to a different reviewed plan")
+		return saved, err
+	case saved.Version != bucketSyncCheckpointVersion || saved.PlanSHA256 != digest:
+		return saved, errors.New("recovery checkpoint belongs to a different reviewed plan")
 	case !resume:
-		return errors.New("the recovery checkpoint already exists; rerun with --resume")
+		return saved, errors.New("the recovery checkpoint already exists; rerun with --resume")
+	case saved.ID == "":
+		saved.ID, saved.LegacyMultipart = uuid.NewString(), true
+		return saved, writeBucketSyncCheckpoint(path, saved)
+	case !validBucketUploadID(saved.ID):
+		return saved, errors.New("invalid recovery run ID in checkpoint")
 	default:
-		return nil
+		return saved, nil
 	}
 }

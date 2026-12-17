@@ -204,14 +204,28 @@ func TestBucketUploadResumeAfterInterruption(t *testing.T) {
 	}
 }
 
+type legacyReviewedMultipartClient struct {
+	*bucketResumeFixture
+}
+
+func (c legacyReviewedMultipartClient) CreateObjectMultipartUpload(ctx context.Context, app, bucket string, req api.CreateObjectMultipartUploadRequest) (api.ObjectMultipartUpload, error) {
+	if req.ResumeFingerprint != "" {
+		return api.ObjectMultipartUpload{}, &api.APIError{Problem: *api.NewProblem(
+			http.StatusConflict, "object_multipart_resume_mismatch", "Conflict", "An unbound upload already exists.")}
+	}
+	return c.bucketResumeFixture.CreateObjectMultipartUpload(ctx, app, bucket, req)
+}
+
 func TestReviewedMultipartUploadRecoversInitialCheckpoint(t *testing.T) {
 	for _, scenario := range []struct {
 		name      string
 		portable  bool
 		attempted bool
+		legacy    bool
 	}{
 		{name: "backup recovery"},
 		{name: "bucket copy", portable: true},
+		{name: "legacy recovery with a saved inner checkpoint", portable: true, legacy: true},
 		{name: "reject an upload that already attempted a part", attempted: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -256,7 +270,16 @@ func TestReviewedMultipartUploadRecoversInitialCheckpoint(t *testing.T) {
 				savedID = id
 				return nil
 			}
-			result, err := uploadBucketMultipart(t.Context(), client, options, file, size)
+			var uploader bucketTransferClient = client
+			if scenario.legacy {
+				uploader = legacyReviewedMultipartClient{client}
+				options.multipartResumeFingerprint = strings.Repeat("a", 64)
+				if _, err := uploadBucketMultipart(t.Context(), uploader, options, file, size); !bucketMultipartResumeMismatch(err) {
+					t.Fatalf("a new run should not adopt the legacy session: %v", err)
+				}
+				options.allowLegacyMultipartRecovery = true
+			}
+			result, err := uploadBucketMultipart(t.Context(), uploader, options, file, size)
 			if scenario.attempted {
 				if err == nil || savedID != "" || len(client.writes) != 0 {
 					t.Fatalf("retry adopted an attempted checkpoint: %+v, %v", result, err)
