@@ -181,9 +181,18 @@ func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) 
 			_ = os.Remove(tmp)
 		}
 	}()
-	if _, err := copyArtifactContext(ctx, f, r, key); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("storage: put %q: %w", key, err)
+	// vmmd has already frozen the private drive. As in the node cache
+	// (ADR-633), clone it into the unpublished sibling so unchanged blocks
+	// stay shared with the app layer. Streams, partial reads and filesystems
+	// without reflinks still use the sparse copy.
+	cloned := false
+	if isSnapshotDriveKey(key) {
+		_, cloned = cloneSpool(f, r, key)
+	}
+	if !cloned {
+		if _, err := copyArtifactContext(ctx, f, r, key); err != nil {
+			return fmt.Errorf("storage: put %q: %w", key, err)
+		}
 	}
 	if err := f.Sync(); err != nil {
 		_ = os.Remove(tmp)
@@ -196,6 +205,10 @@ func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) 
 	if err := f.Chmod(0o644); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("storage: put %q: chmod tmp: %w", key, err)
+	}
+	// Cloning and fsync can both block without consulting the context.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("storage: put %q: %w", key, err)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
