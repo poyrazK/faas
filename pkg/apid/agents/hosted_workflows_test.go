@@ -144,6 +144,15 @@ func TestAgentHostedWorkflowPgResume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ep, err := s.CreateManagedRealtimeEndpointIfUnderQuota(ctx, state.ManagedRealtimeEndpoint{
+		ID: uuid.NewString(), AccountID: owner, AppID: app.ID, Enabled: true,
+		CallbackURL: "https://app.example/inbox", CallbackAuthTokenSealed: []byte("sealed"), AuthTokenSealed: []byte{},
+		ConnectPath: "/connect", MessagePath: "/message", DisconnectPath: "/disconnect",
+		MaxConnections: 5, MaxMessageBytes: 4096, MaxConnectionAgeSeconds: 3600,
+	}, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, keyHash, err := api.GenerateAPIKey()
 	if err != nil {
 		t.Fatal(err)
@@ -214,6 +223,10 @@ func TestAgentHostedWorkflowPgResume(t *testing.T) {
 		if err := s.DecideAgentApproval(ctx, want.ID, true, owner, ""); err != nil {
 			t.Fatal(err)
 		}
+		want.HostedOrigin = &state.HostedApprovalOrigin{Kind: state.HostedApprovalWorkflowResume, Scope: state.HostedApprovalScope{
+			AccountID: owner, OrgID: org.ID, KeyID: key.ID, AppID: app.ID, EndpointID: ep.ID,
+			ThreadID: "workflow", IssuedAt: f.now.Truncate(time.Microsecond), ExpiresAt: f.now.Add(time.Hour),
+		}}
 		return want
 	}
 	opts := state.WorkflowResumeOptions{RunID: run.ID, AppID: app.ID, AccountID: owner}
@@ -224,6 +237,18 @@ func TestAgentHostedWorkflowPgResume(t *testing.T) {
 	}
 	if got, err := s.AgentApproval(ctx, stale.ID); err != nil || got.Status != api.AgentApprovalApproved {
 		t.Fatal("stale attempt consumed approval", got.Status, err)
+	}
+
+	revoked := approval(review)
+	revoked.HostedOrigin.Scope.ThreadID = "revoked"
+	if _, err := f.store.RevokeCallbacks(ctx, owner, ep.ID, revoked.HostedOrigin.Scope.ThreadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResumeHostedWorkflow(ctx, opts, revoked, review); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("revoked callback resumed the workflow", err)
+	}
+	if got, err := s.AgentApproval(ctx, revoked.ID); err != nil || got.Status != api.AgentApprovalApproved {
+		t.Fatal("revoked callback consumed the approval", got.Status, err)
 	}
 
 	first, second := approval(review), approval(review)

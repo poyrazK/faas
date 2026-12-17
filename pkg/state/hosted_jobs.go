@@ -81,9 +81,10 @@ func hostedJobApprovalBinding(jobID, accountID string, approval AgentApproval) (
 }
 
 // Consume only when the pinned run and its tasks are ready to commit.
-func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID string, want AgentApproval) error {
+func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID, appID string, want AgentApproval) error {
 	binding, ok := hostedJobApprovalBinding(jobID, accountID, want)
-	if !ok {
+	scope, scoped := hostedWriteScope(want, appID, HostedApprovalJobRun)
+	if !ok || !scoped {
 		return ErrInvalidArgument
 	}
 	q := sqlc.New()
@@ -95,5 +96,5 @@ func consumeHostedJobApproval(ctx context.Context, tx pgx.Tx, jobID, accountID s
 	if !validHostedProductionDecision(approved, want, binding, time.Now()) {
 		return ErrNotFound
 	}
-	return consumeHostedProductionDecision(ctx, tx, approved, binding)
+	return consumeHostedProductionDecision(ctx, tx, approved, binding, scope)
 }

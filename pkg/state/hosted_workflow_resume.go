@@ -59,7 +59,8 @@ func hostedWorkflowApprovalBinding(opts WorkflowResumeOptions, approval AgentApp
 // consumed approval on this binding can be used to look up this receipt.
 func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeOptions, want AgentApproval, review string) (*WorkflowResume, error) {
 	binding, ok := hostedWorkflowApprovalBinding(opts, want, review)
-	if !ok {
+	scope, scoped := hostedWriteScope(want, opts.AppID, HostedApprovalWorkflowResume)
+	if !ok || !scoped {
 		return nil, ErrInvalidArgument
 	}
 	tx, err := s.pool.Begin(ctx)
@@ -81,7 +82,7 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 	if err != nil {
 		return nil, err
 	}
-	if err := consumeHostedProductionDecision(ctx, tx, approved, binding); err != nil {
+	if err := consumeHostedProductionDecision(ctx, tx, approved, binding, scope); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -92,7 +93,8 @@ func (s *PgStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeO
 
 func (m *MemStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResumeOptions, want AgentApproval, review string) (*WorkflowResume, error) {
 	binding, ok := hostedWorkflowApprovalBinding(opts, want, review)
-	if !ok {
+	scope, scoped := hostedWriteScope(want, opts.AppID, HostedApprovalWorkflowResume)
+	if !ok || !scoped {
 		return nil, ErrInvalidArgument
 	}
 	m.mu.Lock()
@@ -102,7 +104,7 @@ func (m *MemStore) ResumeHostedWorkflow(ctx context.Context, opts WorkflowResume
 	}
 	now := time.Now()
 	a := m.agentApprovals[want.ID]
-	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) {
+	if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
 		return nil, ErrNotFound
 	}
 	opts.hosted = &hostedWorkflowResumePin{orgID: want.OrgID, reviewID: review}

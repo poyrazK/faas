@@ -941,12 +941,13 @@ func (m *MemStore) JobRunCreate(_ context.Context, jobID, accountID, triggerKind
 	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
 		want := *pin.Approval
 		binding, valid := hostedJobApprovalBinding(jobID, accountID, want)
-		if !valid {
+		scope, scoped := hostedWriteScope(want, pin.AppID, HostedApprovalJobRun)
+		if !valid || !scoped {
 			return JobRun{}, nil, ErrInvalidArgument
 		}
 		a := m.agentApprovals[want.ID]
 		now := time.Now()
-		if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) {
+		if !validHostedProductionDecision(a, want, binding, now) || !m.liveHostedApprovalKeyLocked(a, now) || !scope.liveCallbackLocked(m, now) {
 			return JobRun{}, nil, ErrNotFound
 		}
 		a.Status, a.ConsumedAt = api.AgentApprovalConsumed, now

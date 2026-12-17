@@ -189,6 +189,10 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 		if err := s.DecideAgentApproval(ctx, a.ID, true, callbackAccount, ""); err != nil {
 			t.Fatal(err)
 		}
+		a.HostedOrigin = &state.HostedApprovalOrigin{Kind: state.HostedApprovalJobRun, Scope: state.HostedApprovalScope{
+			AccountID: callbackAccount, OrgID: org.ID, KeyID: key.ID, AppID: eventApp, EndpointID: eventEndpoint,
+			ThreadID: "hosted-job", IssuedAt: f.now.Truncate(time.Microsecond), ExpiresAt: f.now.Add(time.Hour),
+		}}
 		return a
 	}
 	approval := requestApproval()
@@ -236,6 +240,16 @@ func TestAgentHostedJobPgPin(t *testing.T) {
 	checkApproval(api.AgentApprovalConsumed)
 
 	approval = requestApproval()
+	if _, err := f.store.RevokeCallbacks(ctx, callbackAccount, eventEndpoint, approval.HostedOrigin.Scope.ThreadID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(uuid.NewString()); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("revoked callback created a run: %v", err)
+	}
+	checkApproval(api.AgentApprovalApproved)
+
+	approval = requestApproval()
+	approval.HostedOrigin.Scope.ThreadID = "hosted-job-revoked-key"
 	if _, err := s.MarkAPIKeyRevoked(ctx, callbackAccount, key.ID); err != nil {
 		t.Fatal(err)
 	}

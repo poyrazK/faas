@@ -28,15 +28,50 @@ func (args postgresArgs) addition() (string, []byte) {
 	return statement, []byte("BEGIN; SET LOCAL lock_timeout = '1s'; SET LOCAL statement_timeout = '5s'; " + statement + " COMMIT;")
 }
 
+func postgresSchemaFingerprint(rows []schemaRow) string {
+	hash := sha256.New()
+	for _, row := range rows {
+		for _, field := range []string{row.Relation, row.Kind, row.Name, row.Definition} {
+			fmt.Fprintf(hash, "%d:%s", len(field), field)
+		}
+	}
+	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// The reviewed catalog is checked under the DDL lock, in the same transaction
+// as the ALTER. The byte ordering and length encoding match schemaRows and
+// postgresSchemaFingerprint without relying on the database collation.
+func guardedPostgresAddition(table, statement string, rows []schemaRow) []byte {
+	return []byte(fmt.Sprintf(`BEGIN;
+SET LOCAL lock_timeout = '1s';
+SET LOCAL statement_timeout = '5s';
+SET LOCAL search_path = pg_catalog;
+LOCK TABLE ONLY public."%s" IN ACCESS EXCLUSIVE MODE;
+DO $gregale_schema$
+DECLARE fingerprint text;
+BEGIN
+	SELECT encode(sha256(convert_to(coalesce(string_agg(
+		octet_length(convert_to(relation, 'UTF8'))::text || ':' || relation ||
+		octet_length(convert_to(kind, 'UTF8'))::text || ':' || kind ||
+		octet_length(convert_to(name, 'UTF8'))::text || ':' || name ||
+		octet_length(convert_to(definition, 'UTF8'))::text || ':' || definition,
+		'' ORDER BY convert_to(relation, 'UTF8'), convert_to(kind, 'UTF8'),
+			convert_to(name, 'UTF8'), convert_to(definition, 'UTF8')), ''), 'UTF8')), 'hex')
+	INTO fingerprint
+	FROM (%s) AS catalog;
+	IF fingerprint IS DISTINCT FROM '%s' THEN
+		RAISE EXCEPTION 'Reviewed PostgreSQL schema changed' USING ERRCODE = '55000';
+	END IF;
+END
+$gregale_schema$;
+%s
+COMMIT;`, table, api.ManagedPostgresSchemaSQL, postgresSchemaFingerprint(rows), statement))
+}
+
 func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresArgs) (postgresPlan, error) {
 	b, err := a.binding(ctx, app, args.Database, true)
 	if err != nil {
 		return postgresPlan{}, err
-	}
-	statement, script := args.addition()
-	deployment, err := a.Prepare(ctx, app, b, script)
-	if err != nil || deployment == "" {
-		return postgresPlan{}, state.ErrNotFound
 	}
 	rows, truncated, err := a.schemaRows(ctx, b.ID)
 	if err != nil || truncated {
@@ -57,11 +92,19 @@ func (a *PostgresAccess) plan(ctx context.Context, app state.App, args postgresA
 	if !table {
 		return postgresPlan{}, state.ErrNotFound
 	}
+	statement, reviewedScript := args.addition()
+	script := guardedPostgresAddition(args.Table, statement, rows)
+	deployment, err := a.Prepare(ctx, app, b, script)
+	if err != nil || deployment == "" {
+		return postgresPlan{}, state.ErrNotFound
+	}
 	summary := fmt.Sprintf("%s / %s: %s Nullable. Requires an exclusive table lock.", app.Slug, b.Name, statement)
 	if len(summary) > api.MaxAgentReasonChars {
 		return postgresPlan{}, state.ErrInvalidArgument
 	}
-	raw, _ := json.Marshal([]any{"hosted-postgres-column-v1", app.ID, app.Slug, b, deployment, rows, script})
+	// Preserve existing review IDs for the same statement and catalog. The
+	// task admission pins the bytes of the guarded script independently.
+	raw, _ := json.Marshal([]any{"hosted-postgres-column-v1", app.ID, app.Slug, b, deployment, rows, reviewedScript})
 	digest := sha256.Sum256(raw)
 	return postgresPlan{b, deployment, hex.EncodeToString(digest[:]), statement, summary, script}, nil
 }

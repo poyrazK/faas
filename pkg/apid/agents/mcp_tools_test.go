@@ -10,8 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/runtask"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -128,5 +130,78 @@ func TestAgentMCPCatalogAndDelegation(t *testing.T) {
 	inv["id"] = "disabled"
 	if code := f.invokeAs(t, inv, &caller); code != 200 || admissions != 3 || len(f.inbox.messages) != 5 {
 		t.Fatal("disabled task admitted", code, admissions)
+	}
+}
+
+func TestAgentMCPDeferredReplyChecksIssuer(t *testing.T) {
+	f, pg := newAgentQueueFixture(t)
+	ctx := t.Context()
+	access := &fakeCallbackAccess{member: true, revision: 1, status: state.AccountActive}
+	f.h.Inbox, f.h.Access = pg, access
+	caller := f.caller
+	caller.Issuer = func(state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
+		return agents.CallbackIssuer{OrgID: "org", AccountID: "issuer", Revision: access.revision}, nil
+	}
+	task, err := agentmcp.Definition("docs", 1, eventEndpoint, uuid.NewString(), "/mcp", []string{"search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, meta, err := runtask.Normalize(task, api.PlanPro)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.TaskToolEnabled = true
+	f.h.MCPConnections = mcpCatalog{{
+		AccountID: callbackAccount, Name: task.Name, Version: 1, Digest: meta.Digest, Metadata: meta, Status: "active",
+	}}
+	for _, tc := range []struct {
+		operation      string
+		changeRevision bool
+	}{
+		{"gregale_list_mcp_tools", false},
+		{"gregale_call_mcp_tool", true},
+	} {
+		t.Run(tc.operation, func(t *testing.T) {
+			const thread, call = "reader", "remote"
+			token, code := f.issueAs(t, caller, api.CreateAgentCallbackRequest{EndpointID: eventEndpoint, ThreadID: thread})
+			if code != 201 {
+				t.Fatal(code)
+			}
+			runID := uuid.NewString()
+			feed := &taskFeed{
+				row: state.Execution{ID: runID, Status: api.ExecutionStatusSucceeded, Result: json.RawMessage(`{"text":"synthetic MCP output"}`)},
+			}
+			f.h.TaskCallbacks, f.h.TaskExecutions = feed, feed
+			f.h.StartTask = func(_ context.Context, _ state.Account, _ api.InvokeExecutionTaskRequest, _ string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
+				feed.link = state.ExecutionTaskInvocation{AccountID: callbackAccount, ExecutionID: runID, Callback: callback}
+				return feed.row, false, nil
+			}
+			args := map[string]any{"connection": "docs", "version": 1, "name": "search"}
+			if tc.changeRevision {
+				args["arguments"] = map[string]any{}
+			}
+			inv := invocation(token, thread, call+tc.operation, args)
+			inv["operation"] = tc.operation
+			if code := f.invokeAs(t, inv, &caller); code != 200 || feed.link.Callback == nil {
+				t.Fatalf("admit: %d, callback: %v", code, feed.link.Callback)
+			}
+			reserved, err := pg.AgentDeferredReply(ctx, eventEndpoint, thread, feed.link.Callback.ToolCallID)
+			if err != nil || reserved.Operation != tc.operation || reserved.Grant.IssuerOrg != "org" ||
+				reserved.Grant.IssuerAccount != "issuer" || reserved.Grant.IssuerRevision != access.revision {
+				t.Fatalf("reservation lost the original issuer: %+v, %v", reserved.Grant, err)
+			}
+			if tc.changeRevision {
+				access.revision++
+			}
+			if n, err := f.h.DeliverTaskCallbacks(ctx); err != nil || n != 1 || !feed.done {
+				t.Fatalf("complete: %d, %v", n, err)
+			}
+			var delivered bool
+			if err := f.pool.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM managed_realtime_channel_messages WHERE endpoint_id=$1 AND metadata->>'message_id'=$2
+			)`, eventEndpoint, agentinbox.MessageID(agentinbox.ResultPrefix, feed.link.Callback.ToolCallID)).Scan(&delivered); err != nil || delivered == tc.changeRevision {
+				t.Fatalf("delivered = %v after issuer revision changed = %v, error: %v", delivered, tc.changeRevision, err)
+			}
+		})
 	}
 }

@@ -131,12 +131,15 @@ func TestAgentPostgresDiagnostics(t *testing.T) {
 }
 
 func TestAgentPostgresMigrationApproval(t *testing.T) {
-	exercisePostgresApproval(t, nil)
+	exercisePostgresApproval(t, nil, nil)
 }
 
-func exercisePostgresApproval(t *testing.T, apply func([]byte)) {
+func exercisePostgresApproval(t *testing.T, schema func(context.Context, string) (api.ManagedPostgresQueryResponse, error), apply func([]byte)) {
 	t.Helper()
 	c, o, b, call := pgFixture(t)
+	if schema != nil {
+		c.Postgres.Schema = schema
+	}
 	store := o.Store.(*evidenceStore)
 	ctx, owner := t.Context(), callbackAccount
 	org, err := store.CreateOrg(ctx, state.Org{Slug: state.PersonalOrgSlug(owner), Personal: true, PersonalOwnerAccountID: &owner})

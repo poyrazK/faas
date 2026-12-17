@@ -256,6 +256,8 @@ func (h *Handler) hostedWorkflowWrite(ctx context.Context, g CallbackToken, inv 
 	return h.resumeProduction(ctx, g, c, app, want, productionWrite{
 		route: workflowResumeRoute, check: check, progress: progress,
 		executeWithApproval: func(approved state.AgentApproval) (any, error) {
+			approved.HostedOrigin = &state.HostedApprovalOrigin{Kind: state.HostedApprovalWorkflowResume,
+				Scope: hostedApprovalScope(g, app.ID, approved.OrgID, approved.KeyID)}
 			r, resumeErr := c.Workflows.Resume(ctx, app, a.RunID, a.Count, approved, a.ReviewID)
 			if resumeErr == nil && r != nil {
 				return workflowResumeReceipt(want.ID, r), nil

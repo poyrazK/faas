@@ -4,8 +4,11 @@ package agents_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db/pgtest"
@@ -17,16 +20,10 @@ import (
 func TestAgentPostgresCustomerDatabase(t *testing.T) {
 	pool := pgtest.OpenDatabase(t)
 	ctx := t.Context()
-	if _, err := pool.Exec(ctx, "CREATE TABLE public.orders (id integer PRIMARY KEY); INSERT INTO public.orders VALUES (7)"); err != nil {
+	if _, err := pool.Exec(ctx, `CREATE TABLE public.orders (id integer PRIMARY KEY, "région" text); INSERT INTO public.orders VALUES (7)`); err != nil {
 		t.Fatal(err)
 	}
-	exercisePostgresApproval(t, func(script []byte) {
-		if _, err := pool.Exec(ctx, string(script)); err != nil {
-			t.Fatal(err)
-		}
-	})
-	c, _, b, call := pgFixture(t)
-	c.Postgres.Query = func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+	read := func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -39,6 +36,33 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 		}
 		return out, err
 	}
+	schema := func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		return read(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: 100})
+	}
+	exercisePostgresApproval(t, schema, func(script []byte) {
+		conn, err := pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Release()
+		// Simulate DDL after the API has prepared the reviewed task.
+		if _, err := conn.Exec(ctx, "ALTER TABLE public.orders ADD COLUMN changed integer"); err != nil {
+			t.Fatal(err)
+		}
+		_, err = conn.Exec(ctx, string(script))
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "55000" {
+			t.Fatalf("stale reviewed schema reached DDL: %v", err)
+		}
+		if _, err := conn.Exec(ctx, "ROLLBACK; ALTER TABLE public.orders DROP COLUMN changed"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.Exec(ctx, string(script)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	c, _, b, call := pgFixture(t)
+	c.Postgres.Query = read
 	query := func(sql string) string {
 		return call("query_postgres", map[string]any{"database_id": b.ID, "sql": sql})
 	}
@@ -52,9 +76,7 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Rows) != 1 || len(out.Rows[0]) != 2 || *out.Rows[0][0] != "7" || out.Rows[0][1] != nil || out.Columns[1].Type != "text" {
 		t.Fatal(raw)
 	}
-	c.Postgres.Schema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
-		return c.Postgres.Query(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: 100})
-	}
+	c.Postgres.Schema = schema
 	body := call("get_postgres_schema", map[string]any{"database_id": b.ID, "relation": "orders"})
 	if !strings.Contains(body, `"name":"note"`) || !strings.Contains(body, "primary_key") {
 		t.Fatal(body)

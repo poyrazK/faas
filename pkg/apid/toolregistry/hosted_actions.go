@@ -241,6 +241,23 @@ func (h *HostedMCP) audit(ctx context.Context, row mcpdb.AgentMcpAction, event s
 	}
 }
 
+// Anchor PostgreSQL's remaining budget to the local monotonic clock before
+// asking for it. A slow lookup may shorten dispatch but cannot extend it.
+func (h *HostedMCP) dispatchContext(ctx context.Context, account, id uuid.UUID) (context.Context, context.CancelFunc, error) {
+	start := time.Now()
+	remaining, err := h.q.DispatchRemainingNanos(ctx, h.pool, mcpdb.DispatchRemainingNanosParams{
+		AccountID: account, ID: id, DispatchSeconds: hostedMCPDispatchSeconds,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if remaining <= 0 || time.Since(start) >= time.Duration(remaining) {
+		return nil, nil, state.ErrConflict
+	}
+	work, cancel := context.WithDeadline(ctx, start.Add(time.Duration(remaining)))
+	return work, cancel, nil
+}
+
 // The conditional UPDATE commits before any provider interaction. A crash
 // may leave an unknown result. No replica can claim the same action twice.
 func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision string) error {
@@ -263,7 +280,10 @@ func (h *HostedMCP) decide(ctx context.Context, account, id, digest, decision st
 		h.audit(ctx, row, decision)
 		return nil
 	}
-	deadline, cancelDeadline := context.WithDeadline(ctx, row.DecidedAt.Time.Add(hostedMCPDispatchTimeout))
+	deadline, cancelDeadline, err := h.dispatchContext(ctx, row.AccountID, row.ID)
+	if err != nil {
+		return err
+	}
 	defer cancelDeadline()
 	h.audit(deadline, row, decision)
 	work, cancel := context.WithTimeout(deadline, 2*api.ToolOAuthRefreshTimeout)

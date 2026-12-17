@@ -113,6 +113,7 @@ deployment and one ready migration binding for the selected database.
 4. After approval, call the request tool with a new invocation ID, all
    earlier arguments and `approval_id`. Use the same key and thread.
    A changed schema, deployment or binding invalidates the review.
+   The script checks the reviewed catalog again while holding the table lock.
    The approval is consumed before admitting a single schema task.
 
 An `applied` result requires a successful task exit. A `not_sent` result

@@ -40,7 +40,7 @@ func (h *Handler) deferredStore() deferredStore {
 func deferredTool(tool string) bool {
 	switch tool {
 	case toolRun, toolTask, toolPipeline, toolSleep, toolGitHubSubscribe, toolBrowse, toolBrowser, toolDesktop, toolSandbox,
-		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact, importObject:
+		toolSaveArtifact, toolGetArtifact, toolImportDependencyArtifact, importObject, toolListMCPTools, toolCallMCPTool:
 		return true
 	}
 	return false
@@ -195,10 +195,13 @@ func (h *Handler) AuthorizeAgentSleep(ctx context.Context, row state.ManagedReal
 	return call, err
 }
 
-// An artifact transfer is delivered by the sandbox action worker.
+// Run-backed MCP calls and artifact transfers share delivery workers with
+// other RAP tools while keeping their own request identity at admission.
 func matchingDeferredTool(reserved, delivering string) bool {
-	return reserved == delivering || delivering == toolSandbox &&
-		(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact || reserved == importObject)
+	return reserved == delivering ||
+		delivering == toolTask && (reserved == toolListMCPTools || reserved == toolCallMCPTool) ||
+		delivering == toolSandbox &&
+			(reserved == toolSaveArtifact || reserved == toolGetArtifact || reserved == toolImportDependencyArtifact || reserved == importObject)
 }
 
 // The original grant travels with the durable call, independently of the

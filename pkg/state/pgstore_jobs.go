@@ -1048,7 +1048,7 @@ func (s *PgStore) JobRunCreate(ctx context.Context, jobID, accountID, triggerKin
 	}
 
 	if pin := opts.HostedPin; pin != nil && pin.Approval != nil {
-		if err := consumeHostedJobApproval(ctx, tx, jobID, accountID, *pin.Approval); err != nil {
+		if err := consumeHostedJobApproval(ctx, tx, jobID, accountID, pin.AppID, *pin.Approval); err != nil {
 			return JobRun{}, nil, err
 		}
 	}

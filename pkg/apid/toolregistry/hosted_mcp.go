@@ -244,5 +244,10 @@ func (h *HostedMCP) inspect(ctx context.Context, t agentmcp.Thread, ref mcpdb.Bi
 	if dispatch.ToolDigest != tool.Digest || !live(ctx) {
 		return tool, result, state.ErrConflict
 	}
-	return tool, client.Call(ctx, name, dispatch.Arguments), nil
+	callCtx, cancel, err := h.dispatchContext(ctx, ref.AccountID, uuid.MustParse(dispatch.ID))
+	if err != nil {
+		return tool, result, err
+	}
+	defer cancel()
+	return tool, client.Call(callCtx, name, dispatch.Arguments), nil
 }

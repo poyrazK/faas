@@ -23,6 +23,49 @@ type HostedApprovalScope struct {
 	IssuedAt, ExpiresAt                                  time.Time
 }
 
+// LockAgentCallbackThread orders hosted write admission against callback
+// revocation, including the first revocation of a thread with no row yet.
+func LockAgentCallbackThread(ctx context.Context, tx pgx.Tx, endpoint, thread string) error {
+	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(
+		'agent-callback-thread:' || $1::uuid::text || ':' || $2::text, 0))`, endpoint, thread)
+	return err
+}
+
+func (s HostedApprovalScope) lockLiveCallback(ctx context.Context, tx pgx.Tx) error {
+	if err := LockAgentCallbackThread(ctx, tx, s.EndpointID, s.ThreadID); err != nil {
+		return err
+	}
+	// Read the cutoff after taking the thread lock so a revocation that
+	// committed while waiting is visible to this transaction.
+	var endpoint string
+	err := tx.QueryRow(ctx, `WITH endpoint AS MATERIALIZED (
+		SELECT id FROM managed_realtime_endpoints
+		WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled
+		FOR SHARE
+	)
+	SELECT id::text FROM endpoint
+	WHERE $6::timestamptz > clock_timestamp()
+	  AND NOT EXISTS (
+		SELECT 1 FROM agent_callback_revocations
+		WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz
+	  )`, s.EndpointID, s.AccountID, s.AppID, s.ThreadID, s.IssuedAt, s.ExpiresAt).Scan(&endpoint)
+	return mapErr(err)
+}
+
+func (s HostedApprovalScope) liveCallbackLocked(m *MemStore, now time.Time) bool {
+	ep, ok := m.managedRealtimeEndpoints[s.EndpointID]
+	return ok && ep.Enabled && ep.AccountID == s.AccountID && ep.AppID == s.AppID && now.Before(s.ExpiresAt)
+}
+
+func hostedWriteScope(a AgentApproval, appID, kind string) (HostedApprovalScope, bool) {
+	if a.HostedOrigin == nil || a.HostedOrigin.Kind != kind {
+		return HostedApprovalScope{}, false
+	}
+	s := a.HostedOrigin.Scope
+	return s, s.AccountID == a.AccountID && s.OrgID == a.OrgID && s.KeyID == a.KeyID && s.AppID == appID &&
+		validUUID(s.EndpointID) && s.ThreadID != "" && !s.IssuedAt.IsZero() && s.ExpiresAt.After(s.IssuedAt)
+}
+
 func (s HostedApprovalScope) digest() []byte {
 	raw, _ := json.Marshal([]any{"hosted-approval-scope-v1", s.AccountID, s.OrgID, s.KeyID, s.AppID, s.EndpointID, s.ThreadID,
 		s.IssuedAt.UTC(), s.ExpiresAt.UTC()})

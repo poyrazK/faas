@@ -49,6 +49,14 @@ WHERE account_id=$1 AND id=$2 AND request_sha256=$3 AND status='pending'
 AND sqlc.arg(decision)::text IN ('denied','dispatching') AND expires_at>clock_timestamp()
 RETURNING *;
 
+-- name: DispatchRemainingNanos :one
+-- The database supplies the remaining budget so different apid wall clocks
+-- cannot keep dispatching after a terminal transition.
+SELECT floor(extract(epoch FROM
+    (decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) - clock_timestamp())
+) * 1000000000)::bigint AS remaining_nanos
+FROM agent_mcp_actions WHERE account_id=$1 AND id=$2 AND status='dispatching';
+
 -- name: Finish :execrows
 UPDATE agent_mcp_actions SET status=$3,sealed_result=$4 WHERE account_id=$1 AND id=$2 AND status='dispatching'
 AND decided_at + make_interval(secs => sqlc.arg(dispatch_seconds)::integer) > clock_timestamp()

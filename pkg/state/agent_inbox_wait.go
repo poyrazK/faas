@@ -247,6 +247,8 @@ func pendingOperationMatches(tool, op string, publishing bool) bool {
 	case publishing && tool == "gregale_sandbox" && api.IsSandboxExecActionKind(op):
 		// The sandbox worker also delivers both artifact transfers.
 		return true
+	case op == "gregale_task":
+		return tool == op || tool == "gregale_list_mcp_tools" || tool == "gregale_call_mcp_tool"
 	case strings.HasPrefix(op, "gregale_"):
 		return tool == op
 	case op == api.SandboxExecActionArtifactSave:

@@ -35,6 +35,7 @@ type hostedTransport struct {
 	provider      *granttest.GuidedFixture
 	calls         atomic.Int32
 	changed, lost atomic.Bool
+	onList        func()
 }
 
 func (x *hostedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -60,6 +61,9 @@ func (x *hostedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "server/discover":
 		result = map[string]any{"supportedVersions": []string{api.MCPProtocolVersion}, "capabilities": map[string]any{"tools": map[string]any{}}}
 	case "tools/list":
+		if x.onList != nil {
+			x.onList()
+		}
 		result = map[string]any{"tools": []any{map[string]any{"name": "publish", "changed": x.changed.Load(), "inputSchema": map[string]any{"type": "object", "required": []string{"title"}}}}}
 	case "tools/call":
 		x.calls.Add(1)
@@ -382,6 +386,18 @@ func TestHostedMCPActionPostgres(t *testing.T) {
 	}); err != nil || lateNotices != 1 {
 		t.Fatal("expired dispatch notification", lateNotices, err)
 	}
+
+	fenced := propose("terminal-during-discovery")
+	transport.onList = func() {
+		tag, err := pool.Exec(ctx, "UPDATE agent_mcp_actions SET status='unknown' WHERE id=$1 AND status='dispatching'", uuid.MustParse(fenced.ID))
+		if err != nil || tag.RowsAffected() != 1 {
+			t.Fatalf("terminal transition during discovery: %v, %v", tag, err)
+		}
+	}
+	if code := review(fenced)("approve", fenced.Digest); code != 409 || status(fenced.ID).Status != "unknown" || transport.calls.Load() != 2 {
+		t.Fatalf("terminal action reached the provider: %d, calls %d", code, transport.calls.Load())
+	}
+	transport.onList = nil
 
 	revoked := propose("six")
 	if _, err = f.Owner.RevokeToolOAuthConnection(ctx, m.Connection.ID); err != nil {

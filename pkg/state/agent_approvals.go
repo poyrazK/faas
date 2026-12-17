@@ -54,7 +54,7 @@ type AgentApproval struct {
 	// §4, §5). Neither is stored on the request.
 	ReviewURL string
 	AgentName string
-	// HostedOrigin is trusted proposal metadata, supplied by hosted tools.
+	// HostedOrigin is the trusted callback scope for a hosted proposal or dispatch.
 	HostedOrigin *HostedApprovalOrigin `json:"-"`
 }
 
@@ -164,13 +164,16 @@ func validHostedProductionDecision(a, want AgentApproval, binding AgentApprovalB
 }
 
 // Consume the exact decision while holding the live key through commit.
-func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, binding AgentApprovalBinding) error {
+func consumeHostedProductionDecision(ctx context.Context, tx pgx.Tx, approval AgentApproval, binding AgentApprovalBinding, scope HostedApprovalScope) error {
 	q := sqlc.New()
 	keyID := mustPgUUID(binding.KeyID)
 	if _, err := q.LockLiveHostedApprovalKey(ctx, tx, sqlc.LockLiveHostedApprovalKeyParams{
 		KeyID: keyID, AccountID: mustPgUUID(approval.AccountID), OrgID: mustPgUUID(approval.OrgID),
 	}); err != nil {
 		return mapErr(err)
+	}
+	if err := scope.lockLiveCallback(ctx, tx); err != nil {
+		return err
 	}
 	if !time.Now().Before(approval.ExpiresAt) {
 		return ErrNotFound
