@@ -104,7 +104,7 @@ func (m *MemStore) publishProductEventLocked(account, app, typ string, data map[
 		id := newID()
 		m.appWebhookDeliveries[id] = AppWebhookDelivery{
 			ID: id, WebhookID: hook.ID, AppID: hook.AppID, AccountID: hook.AccountID, SourceEventID: eventID,
-			Event: typ, Payload: append([]byte(nil), payload...),
+			Event: AppWebhookEvent(typ), Payload: append([]byte(nil), payload...),
 			Status: AppWebhookDeliveryPending, NextAttemptAt: at, CreatedAt: at, UpdatedAt: at,
 		}
 	}

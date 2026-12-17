@@ -15248,6 +15248,19 @@ type ProductControlBillingDocument struct {
 	CreditTarget     string
 }
 
+type ProductControlCapNotice struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	TenantID      pgtype.UUID
+	Feature       string
+	Kind          string
+	Period        string
+	CustomerKeyID pgtype.UUID
+	LimitValue    int64
+	CreatedAt     pgtype.Timestamptz
+}
+
 type ProductControlCreditNoteExport struct {
 	DocumentID           pgtype.UUID
 	AccountID            pgtype.UUID
