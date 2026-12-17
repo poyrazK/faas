@@ -36,6 +36,34 @@ var ErrProductMaxUnits = fmt.Errorf("%w: max_units is required, from 1 to %d, fo
 // included units used (ADR-20261216100339).
 type productMonthCounts struct {
 	starts, trialStarts, unitsInUse, includedUnitsUsed int64
+	key                                                productKeyMonth
+}
+
+// productKeyMonth is the starting customer API key's caps and its own month
+// of starts and units in use (ADR-20261216185411); id is empty for a session.
+type productKeyMonth struct {
+	id                          string
+	monthlyStarts, monthlyUnits *int64
+	starts, unitsInUse          int64
+}
+
+// productKeyAdmissible refuses a key that is no longer live or no longer
+// the workspace's, so a revoke takes effect between auth and admission.
+func productKeyAdmissible(rec ProductCustomerKeyRecord, op *Operation, now time.Time) error {
+	if rec.AccountID != op.AccountID || rec.AppID != op.AppID || rec.Key.TenantID != op.PlatformTenantID || rec.Key.StateAt(now) != api.ProductCustomerKeyActive {
+		return ErrProductAccess
+	}
+	return nil
+}
+
+func checkProductKeyCaps(k productKeyMonth, usage bool, maxUnits int64) error {
+	if k.monthlyStarts != nil && k.starts >= *k.monthlyStarts {
+		return NewOperationLimitError("product_key_monthly_starts", *k.monthlyStarts, k.starts+1)
+	}
+	if usage && k.monthlyUnits != nil && k.unitsInUse+maxUnits > *k.monthlyUnits {
+		return NewOperationLimitError("product_key_monthly_units", *k.monthlyUnits, k.unitsInUse+maxUnits)
+	}
+	return nil
 }
 
 type ProductFeatureRequest struct {
@@ -159,7 +187,11 @@ func prepareProductReceipt(op *Operation, admission OperationAdmission, catalog 
 	if usage != nil && n.unitsInUse+admission.ProductMaxUnits > grant.MonthlyUnits {
 		return NewOperationLimitError("product_usage_limit", grant.MonthlyUnits, n.unitsInUse+admission.ProductMaxUnits)
 	}
+	if err := checkProductKeyCaps(n.key, usage != nil, admission.ProductMaxUnits); err != nil {
+		return err
+	}
 	op.ProductControl = productReceipt(catalog, customer, admission.ProductFeature, grant, starts, paid, *op, now)
+	op.ProductControl.CustomerKeyID = n.key.id
 	if usage != nil {
 		reserveProductUnits(op.ProductControl, usage, grant, admission.ProductMaxUnits, n.includedUnitsUsed)
 	}
