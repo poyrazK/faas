@@ -205,8 +205,8 @@ func (m *management) incidentSignalsSnapshot(ctx context.Context, args appArgs, 
 		environmentID: out.EnvironmentID, signalWindow: out.WindowEnd}, digest, err
 }
 
-// Only material changes move the impact anchor. A new minute, ranking changes
-// and the transition back to a steady trend must not page subscribers.
+// A critical threshold can be crossed without moving the impact anchor.
+// A new minute, ranking changes and a return to a steady trend stay quiet.
 func (out *incidentSignals) digest() ([32]byte, error) {
 	keys := make([]string, 0, len(out.Findings)+len(out.FollowUp))
 	for _, group := range [][]incidentSignal{out.Findings, out.FollowUp} {
@@ -214,7 +214,7 @@ func (out *incidentSignals) digest() ([32]byte, error) {
 			if signal.Trend == "resolved" {
 				continue // Removing the open incident is itself the change.
 			}
-			key, err := json.Marshal([]any{signal.Kind, signal.Route, signal.DeploymentID, signal.anchor, signal.Trend == "inconclusive"})
+			key, err := json.Marshal([]any{signal.Kind, signal.Route, signal.DeploymentID, signal.Severity, signal.anchor, signal.Trend == "inconclusive"})
 			if err != nil {
 				return [32]byte{}, err
 			}

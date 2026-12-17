@@ -84,6 +84,79 @@ func TestIncidentLifecycleTrends(t *testing.T) {
 	}
 }
 
+func TestIncidentLifecycleCriticalThresholdNotifies(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	for _, tc := range []struct {
+		name     string
+		failures int64
+		p95      int
+	}{
+		{"5xx", 24, 0},
+		{"latency", 0, 399},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := new(management)
+			var previous [32]byte
+			for i, delta := range []int{0, 1, 2, 0} {
+				failures, p95 := tc.failures, tc.p95
+				if p95 != 0 {
+					p95 += delta
+				} else {
+					failures += int64(delta)
+				}
+				s := lifecycleScan(at.Add(time.Duration(i)*time.Minute), failures, p95)
+				digest := recordSignals(t, m, s)
+				f := s.Findings[0]
+				critical := i == 1 || i == 2
+				if (f.Severity == "critical") != critical || (f.NextAction == "capture_now") != critical ||
+					(digest != previous) != (i != 2) {
+					t.Fatalf("step %d changed=%t, finding=%+v", i, digest != previous, f)
+				}
+				previous = digest
+			}
+		})
+	}
+}
+
+func TestIncidentLifecyclePreservesEvidenceAcrossGaps(t *testing.T) {
+	at := time.Now().UTC().Truncate(time.Minute)
+	for _, mode := range []string{"stale", "partial", "concurrent", "sparse"} {
+		t.Run(mode, func(t *testing.T) {
+			m := new(management)
+			first := lifecycleScan(at, 24, 0)
+			gap := lifecycleScan(at, 0, 0)
+			gap.Partial = true
+			switch mode {
+			case "stale":
+				gap.WindowEnd = at.Add(time.Minute)
+				gap.ServingDeploymentIDs = nil
+			case "sparse":
+				gap = lifecycleScan(at, 3, 0)
+				gap.Findings[0].RequestCount = 3
+			}
+			if mode == "concurrent" {
+				pending, err := m.trackIncidentSignals(t.Context(), gap, appArgs{App: gap.App})
+				if err != nil {
+					t.Fatal(err)
+				}
+				recordSignals(t, m, first)
+				m.incidentHistory.commit(pending)
+			} else {
+				recordSignals(t, m, first)
+				recordSignals(t, m, gap)
+			}
+			if !gap.Partial || len(gap.FollowUp) != 0 {
+				t.Fatalf("unexpected evidence during gap: %+v", gap)
+			}
+			next := lifecycleScan(at.Add(2*time.Minute), 34, 0)
+			recordSignals(t, m, next)
+			if f := next.Findings[0]; f.Trend != "worsening" || f.Previous == nil || f.Previous.ServerErrors != 24 {
+				t.Fatalf("lost initial observation: %+v", f)
+			}
+		})
+	}
+}
+
 func TestIncidentLifecycleBoundaries(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Minute)
 	m := new(management)

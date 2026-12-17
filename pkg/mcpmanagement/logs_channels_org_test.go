@@ -16,10 +16,12 @@ import (
 // operation fixture.
 type logsFixture struct {
 	*operationFixture
-	lmu        sync.Mutex
-	logQueries []string
-	tests      int
-	orgReads   []string
+	lmu            sync.Mutex
+	logQueries     []string
+	tests          int
+	orgReads       []string
+	drain          api.AppLogDrainResponse
+	afterAnalytics api.AppLogDrainResponse
 }
 
 func newLogsFixture(t *testing.T, org string) (*management, *logsFixture) {
@@ -46,6 +48,13 @@ func (f *logsFixture) serve(w http.ResponseWriter, r *http.Request) {
 		encode(api.LogEventsResponse{})
 	case path == "/v1/apps/alpha/log-drains":
 		encode([]api.AppLogDrainResponse{{ID: "d-1", AppID: appID, Kind: "http", TargetURL: "https://logs.example.com/ingest?api_key=SECRET", Enabled: true}})
+	case path == "/v1/apps/alpha/log-drains/d-1":
+		encode(f.drain)
+	case path == "/v1/apps/alpha/log-drains/d-1/health":
+		encode(api.AppLogDrainHealthResponse{LogDrainID: "d-1"})
+	case path == "/v1/apps/alpha/log-drains/d-1/analytics":
+		f.drain = f.afterAnalytics
+		encode(api.AppLogDrainAnalyticsResponse{LogDrainID: "d-1", Window: "24h"})
 	case path == "/v1/apps/alpha/log-drains/d-other":
 		encode(api.AppLogDrainResponse{ID: "d-other", AppID: "another-app"})
 	case path == "/v1/notification-channels":
@@ -107,6 +116,42 @@ func TestDestinationsHideCredentials(t *testing.T) {
 	}
 	if _, err := m.getLogDrainHealth(t.Context(), logDrainArgs{App: "alpha", Drain: "d-other"}); err == nil {
 		t.Fatal("another app's drain accepted")
+	}
+}
+
+func TestLogDrainHealthRechecksAfterAnalytics(t *testing.T) {
+	m, f := newLogsFixture(t, "")
+	enabled := true
+	args := logDrainArgs{App: "alpha", Drain: "d-1", ExpectedEnabled: &enabled, ExpectedDestination: "https://logs.example.com"}
+	for _, tc := range []struct {
+		name   string
+		change func(*api.AppLogDrainResponse)
+	}{
+		{"unchanged", nil},
+		{"destination", func(d *api.AppLogDrainResponse) { d.TargetURL = "https://other.example.com/SECRET" }},
+		{"same host", func(d *api.AppLogDrainResponse) { d.TargetURL = "https://logs.example.com/SECRET" }},
+		{"disabled", func(d *api.AppLogDrainResponse) { d.Enabled = false }},
+		{"app", func(d *api.AppLogDrainResponse) { d.AppID = "other" }},
+		{"drain", func(d *api.AppLogDrainResponse) { d.ID = "other" }},
+		{"revision", func(d *api.AppLogDrainResponse) { d.UpdatedAt = "2026-12-17T12:01:00Z" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.lmu.Lock()
+			f.drain = api.AppLogDrainResponse{ID: "d-1", AppID: f.base.app.ID, TargetURL: "https://logs.example.com/ingest", Enabled: true, UpdatedAt: "2026-12-17T12:00:00Z"}
+			f.afterAnalytics = f.drain
+			if tc.change != nil {
+				tc.change(&f.afterAnalytics)
+			}
+			f.lmu.Unlock()
+			out, err := m.getLogDrainHealth(t.Context(), args)
+			if tc.change == nil {
+				if out == nil || err != nil {
+					t.Fatalf("stable drain: %v", err)
+				}
+			} else if e, ok := err.(*inputError); !ok || e.code != "log_drain_changed" || strings.Contains(e.message, "SECRET") || out != nil {
+				t.Fatalf("expected a safe drain change error without metrics, got %v", err)
+			}
+		})
 	}
 }
 

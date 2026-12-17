@@ -257,13 +257,13 @@ func TestMemDeploymentHistoryFilters(t *testing.T) {
 }
 
 func exerciseDeploymentHistoryFilters(t *testing.T, s interface {
-	state.Store
+	historyStore
 	state.DeploymentSnapshotStore
 	state.FilteredDeploymentHistoryStore
 }, setStatus func(string, state.DeploymentStatus)) {
 	t.Helper()
 	ctx := t.Context()
-	_, app := snapshotOwner(t, s)
+	account, app := snapshotOwner(t, s)
 	at := time.Date(2026, 12, 1, 12, 0, 0, 123456000, time.UTC)
 	end := at.Add(2 * time.Microsecond)
 	sha := strings.Repeat("a", 40)
@@ -308,6 +308,23 @@ func exerciseDeploymentHistoryFilters(t *testing.T, s interface {
 	}
 	if rows, err := pinned.ListFilteredAppDeploymentPage(ctx, app, f, key, 1); err != nil || len(rows) != 0 {
 		t.Fatalf("terminal page: %d, %v", len(rows), err)
+	}
+	// Clearing is live even though the insert set is pinned. The next
+	// visible match must fill the page, including at a one-row limit.
+	if err := s.ClearDeployment(ctx, first, "history-test"); err != nil {
+		t.Fatal(err)
+	}
+	before := cursor.Key{CreatedAt: end.Add(time.Microsecond)}
+	for _, reader := range []state.DeploymentHistoryStore{s, h} {
+		check := func(rows []state.Deployment, err error) {
+			t.Helper()
+			if err != nil || len(rows) != 1 || !rows[0].CreatedAt.Equal(mid) {
+				t.Fatalf("expected a visible row at %s after clear, got %d rows, %v", mid, len(rows), err)
+			}
+		}
+		check(reader.ListAccountDeploymentPage(ctx, account, before, 1))
+		check(reader.ListAppDeploymentPage(ctx, app, before, 1))
+		check(reader.(state.FilteredDeploymentHistoryStore).ListFilteredAppDeploymentPage(ctx, app, f, before, 1))
 	}
 	f.Since, f.Until = at.Add(time.Nanosecond), end.Add(-time.Nanosecond)
 	if rows, err := s.ListFilteredAppDeploymentPage(ctx, app, f, cursor.Key{}, 10); err != nil || len(rows) != 3 {

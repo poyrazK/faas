@@ -945,7 +945,8 @@ Start without `before`. When `inserts_pinned` is true, every continuation
 excludes deployments inserted after the first read, including backdated
 rows, rows tied with a page boundary and transactions still in progress
 when the read began. Start a new search to see those deployments. Status,
-deletions and access checks remain live on every page. An empty filtered
+deletions and access checks remain live on every page. Clearing a deployment
+removes it from subsequent pages, including pinned history. An empty filtered
 page can still have a continuation.
 
 On the native API, request `snapshot=start` and return the same `snapshot`
@@ -3388,8 +3389,9 @@ and an actual change time or rollback receipt.
 
 History is in memory on the current bridge grant. It tracks up to 64 scopes,
 compares observations at most 15 minutes apart and resets comparisons on
-a serving release change. After a restart, eviction or a long gap a
-persistent symptom can appear as `new`. No durable event log is created.
+a confirmed serving release change. Stale health and partial rereads keep the
+last confirmed observations within that 15-minute limit. After a restart,
+eviction or a long gap, a persistent symptom can appear as `new`. No durable event log is created.
 
 ### Incident evidence bundles
 
@@ -11975,9 +11977,11 @@ ADR-20261119110000.
   arguments for a unique match. Set `window` to `1h`, `24h`, `7d` or
   `30d` or omit it for 24h. The optional `expected_destination` and
   `expected_enabled` fields stop the check with `log_drain_changed` if
-  the displayed destination or enabled state changed. They cannot detect
-  changes to hidden paths, ports or credentials. Direct reads by app and
-  drain ID still work. Check `analytics.complete` before interpreting
+  the displayed destination or enabled state changed. The bridge also
+  rereads the drain after fetching health and analytics. A changed configuration
+  or update timestamp discards both results. Changes hidden by the API can
+  go undetected. Direct reads by app and drain ID still work. Check
+  `analytics.complete` before interpreting
   `analytics.summary` as a full window of delivery data.
 - Channels (toolset `operate`): `gregale_list_notification_channels` and
   `gregale_test_notification_channel` (one test message, at most once a
@@ -12160,9 +12164,11 @@ no durable event cursor.
 Incident signal subscriptions check for a newly closed telemetry minute on
 each poll. They rescan once per new window and revalidate for each recipient
 before delivery. Changes in affected routes, symptoms, serving releases,
-coverage or [material impact](#track-an-incident-over-time) trigger a URI
-update. Small fluctuations, ranking changes within the same set and advancing
-timestamps stay quiet. A disappearing finding can reflect a change in coverage or ranking.
+coverage, severity or [material impact](#track-an-incident-over-time) trigger
+a URI update. Crossing the critical threshold triggers an update even for a
+one-point change. Small fluctuations within the same severity, ranking
+changes within the same set and advancing timestamps stay quiet. A
+disappearing finding can reflect a change in coverage or ranking.
 Use the captured baseline to check whether the original symptom recovered.
 
 Regression listens require current diagnostic consent at admission, polling and

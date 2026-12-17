@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -19,6 +20,7 @@ import (
 const (
 	incidentHistoryTTL   = 15 * time.Minute
 	incidentScopeLimit   = 64
+	incidentTrackLimit   = 2 * (api.DebugRouteDiscoveryLimit + 2)
 	incidentRecheckLimit = 2
 )
 
@@ -49,6 +51,7 @@ type incidentFrame struct {
 	releases          []string
 	previous, current map[string]incidentTrack
 	followUp          []incidentSignal
+	coverageGap       bool
 }
 
 type incidentHistory struct {
@@ -71,8 +74,25 @@ func (h *incidentHistory) commit(frame *incidentFrame) {
 	if h.frames == nil {
 		h.frames = make(map[incidentScope]*incidentFrame)
 	}
-	if prior := h.frames[frame.scope]; prior != nil && prior.end.After(frame.end) {
-		return
+	if prior := h.frames[frame.scope]; prior != nil {
+		if prior.end.After(frame.end) {
+			return
+		}
+		if frame.coverageGap && prior.end.Equal(frame.end) && slices.Equal(prior.releases, frame.releases) {
+			// A partial reread uses the preceding minute for trends. Merge
+			// under the lock so it cannot undo a concurrent observation or
+			// a confirmed resolution in this minute. Never replay it to the caller.
+			current := maps.Clone(prior.current)
+			for id, track := range frame.current {
+				_, known := current[id]
+				if track.last.WindowEnd.Equal(frame.end) && (known || len(current) < incidentTrackLimit) {
+					current[id] = track
+				}
+			}
+			frame.current = current
+			frame.previous = prior.previous
+			frame.followUp = prior.followUp
+		}
 	}
 	if len(h.frames) >= incidentScopeLimit && h.frames[frame.scope] == nil {
 		var oldest *incidentFrame
@@ -181,9 +201,12 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 			out.Partial = true
 		}
 	}
-	if stale {
+	// An expired or unverifiable health result cannot establish a
+	// release change. Keep the last confirmed frame and its original TTL.
+	if stale || len(f.releases) == 0 {
 		return nil, nil
 	}
+	f.coverageGap = out.Partial
 	if len(f.releases) != 1 {
 		return f, nil
 	}
@@ -210,7 +233,7 @@ func (m *management) trackIncidentSignals(ctx context.Context, out *incidentSign
 	readCtx, cancel := context.WithTimeout(ctx, api.MCPIncidentSectionTimeout)
 	defer cancel()
 	for _, a := range absent {
-		if len(f.current) >= 2*(api.DebugRouteDiscoveryLimit+2) {
+		if len(f.current) >= incidentTrackLimit {
 			break
 		}
 		t := a.track

@@ -222,6 +222,16 @@ func (m *management) getLogDrainHealth(ctx context.Context, a logDrainArgs) (any
 	if analytics.LogDrainID != a.Drain || analytics.Window != window {
 		return nil, invalid("invalid_response", "delivery analytics did not match the requested drain and window")
 	}
+	// Health and analytics are separate reads keyed only by drain ID.
+	// Compare the full native configuration, including updated_at, before
+	// returning either measurement under the original displayed destination.
+	current, err := m.client.GetAppLogDrain(ctx, a.App, a.Drain)
+	if err != nil {
+		return nil, err
+	}
+	if current != drain {
+		return nil, invalid("log_drain_changed", "the drain changed while reading delivery metrics. List log drains again before checking delivery")
+	}
 	return redactURLsIn(map[string]any{"drain": drainView(drain), "health": health, "analytics": analytics})
 }
 

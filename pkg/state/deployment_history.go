@@ -107,7 +107,7 @@ func (h memDeploymentHistory) ListAccountDeploymentPage(_ context.Context, accou
 func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int, include func(Deployment) bool) []Deployment {
 	var all []Deployment
 	for _, d := range h.store.deployments {
-		if d.historySequence > h.through || !include(d) {
+		if d.DeletedAt != nil || d.historySequence > h.through || !include(d) {
 			continue
 		}
 		if !before.CreatedAt.IsZero() && (d.CreatedAt.After(before.CreatedAt) || (d.CreatedAt.Equal(before.CreatedAt) && d.ID >= before.ID)) {
@@ -192,6 +192,9 @@ func (h pgDeploymentHistory) ListAccountDeploymentPage(ctx context.Context, acco
 }
 
 func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any) ([]Deployment, error) {
+	// Clearing a deployment takes effect even on a pinned walk. Keep the
+	// audit row in storage but exclude it before applying the page limit.
+	query += " and d.deleted_at is null"
 	args := []any{owner, limit}
 	switch {
 	case before.ID != "":

@@ -114,7 +114,7 @@ async def test_shared_node_python_pagination(case, factory, mode):
             200,
             json={
                 "items": [row(id) for id in page["ids"]],
-                **({"next_before": page["next_before"]} if "next_before" in page else {}),
+                **{k: page[k] for k in ("next_before", "next_cursor") if k in page},
             },
         )
 

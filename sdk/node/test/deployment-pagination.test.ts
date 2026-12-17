@@ -66,6 +66,53 @@ const cases = [
 ];
 
 for (const [surface, factory] of [['public', createClient], ['preview', createPreviewClient]] as const) {
+  test(surface + ' app history checks every advanced filter on every page', async () => {
+    const match = { id: 'ok', status: 'failed', scope: 'production', commit_sha: 'a'.repeat(40) };
+    const invalid = (error: unknown) => error instanceof PaginationError && error.code === 'invalid_page';
+    for (const filter of [{ status: 'failed' }, { environment: 'production' },
+      { since: '2026-01-01T00:00:00Z' }, { until: '2026-12-31T00:00:00Z' }] as const) {
+      const client = factory('https://pagination.test', { fetch: async () => Response.json({ items: [] }) });
+      await assert.rejects(client.deployments.iterateAppDeploymentPages({ slug: 'api', ...filter }).next(), invalid);
+    }
+    for (const body of [
+      { items: [{ status: 'live', scope: 'staging' }] },
+      { items: [], filters_applied: false },
+      { items: [{ ...match, commit_sha: 'b'.repeat(40) }], filters_applied: true },
+      { items: [{ ...match, scope: 'staging' }], filters_applied: true },
+      { items: [{ ...match, status: 'live' }], filters_applied: true },
+    ]) {
+      let calls = 0;
+      const client = factory('https://pagination.test', { fetch: async () => Response.json(++calls === 1
+        ? { items: [match], filters_applied: true, next_cursor: 'd1.first' } : body) });
+      const items = client.deployments.iterateAppDeployments({
+        slug: 'api', status: 'failed', environment: 'production', commitSha: match.commit_sha,
+      });
+      assert.deepEqual((await items.next()).value, match);
+      await assert.rejects(items.next(), invalid);
+    }
+  });
+
+  test(surface + ' legacy commit search skips unrelated rows without spending the match budget', async () => {
+    const commitSha = 'a'.repeat(40);
+    const calls: URLSearchParams[] = [];
+    const client = factory('https://pagination.test', { fetch: async url => {
+      calls.push(new URL(String(url)).searchParams);
+      return Response.json(calls.length === 1
+        ? { items: [{ id: 'other', commit_sha: 'b'.repeat(40) }], next_before: cursor }
+        : { items: [{ id: 'match', commit_sha: commitSha }] });
+    } });
+    const items = await collect(client.deployments.iterateAppDeployments({ slug: 'api', commitSha }, { maxItems: 1 }));
+    assert.deepEqual(items.map(item => item.id), ['match']);
+    assert.deepEqual(calls.map(p => [p.get('commit_sha'), p.get('before')]), [[commitSha, null], [commitSha, cursor]]);
+  });
+
+  test(surface + ' pinned first page requires a keyset for any continuation', async () => {
+    const client = factory('https://pagination.test', { fetch: async () =>
+      Response.json({ items: [], snapshot: 'ds1.pin', next_before: '2026-01-01T00:00:00Z' }) });
+    await assert.rejects(client.deployments.iterateDeploymentPages({ snapshot: 'start' }).next(),
+      error => error instanceof PaginationError && error.code === 'invalid_page');
+  });
+
   for (const route of cases) {
     test(`${surface} ${route.name} item traversal is lazy and round-trips cursors and filters`, async () => {
       const urls: URL[] = [];
