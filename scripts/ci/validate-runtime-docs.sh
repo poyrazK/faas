@@ -8,18 +8,20 @@
 
 set -euo pipefail
 
-# The documents that carry the operator contract. node24 and python313 are
-# published customer pages, so their operator sections live in docs/ops
+# The documents that carry the operator contract. Every runtime page is a
+# published customer page, so its operator section lives in docs/ops
 # (ADR-20261028200304); the customer pages are still held to the deny-list.
 runtime_docs=(
   docs/ops/runtime-node24-operator-notes.md
   docs/ops/runtime-python313-operator-notes.md
-  docs/runtimes/go124.md
-  docs/runtimes/binary.md
+  docs/ops/runtime-go124-operator-notes.md
+  docs/ops/runtime-binary-operator-notes.md
 )
 customer_runtime_docs=(
   docs/runtimes/node24.md
   docs/runtimes/python313.md
+  docs/runtimes/go124.md
+  docs/runtimes/binary.md
 )
 
 for doc in "${customer_runtime_docs[@]}"; do
@@ -59,7 +61,7 @@ for doc in "${runtime_docs[@]}"; do
   done
 done
 
-if ! grep -Fq 'FAAS_DEPLOY_BASE_REF_GO124_ALPINE' docs/runtimes/go124.md; then
+if ! grep -Fq 'FAAS_DEPLOY_BASE_REF_GO124_ALPINE' docs/ops/runtime-go124-operator-notes.md; then
   echo "::error::go124 runtime docs omit the alpine digest-pinned deployment ref"
   exit 1
 fi
