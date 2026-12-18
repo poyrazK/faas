@@ -13,7 +13,7 @@ export type ObjectDeletionRequest = {
    */
   version_id?: string;
   /**
-   * For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require an empty key. Omit version_id when using this precondition.
+   * For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require that the key has no current version (no history or a latest delete marker). Omit version_id when using this precondition.
    */
   expected_current_version_id?: string;
 };

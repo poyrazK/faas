@@ -271,10 +271,21 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 // the deletion settles. The expected public version resolves only on this key.
 func (s DeletionService) verifyExpectedDeletionHead(ctx context.Context, b state.ObjectBucket, j state.ObjectDeletion, entries []ListedObjectVersion) error {
 	if j.ExpectedCurrentVersionID == api.ObjectDeletionExpectAbsent {
-		if len(entries) == 0 {
-			return nil
+		// Absent means no current version: noncurrent history and a latest
+		// delete marker leave the key without one.
+		latest := 0
+		for _, entry := range entries {
+			if !entry.IsLatest {
+				continue
+			}
+			if latest++; latest > 1 {
+				return ErrUnavailable
+			}
+			if !entry.DeleteMarker {
+				return ErrConflict
+			}
 		}
-		return ErrConflict
+		return nil
 	}
 	refs, ok := s.Store.(state.ObjectVersionReferenceStore)
 	if !ok {

@@ -7,7 +7,8 @@ import (
 	"time"
 )
 
-// ObjectDeletionExpectAbsent requires an exact key without a current version.
+// ObjectDeletionExpectAbsent requires an exact key without a current version:
+// it has no history, or its latest entry is a delete marker.
 const ObjectDeletionExpectAbsent = "absent"
 
 // ObjectDeletionRequest identifies one mutation. Reuse ID for retries of the

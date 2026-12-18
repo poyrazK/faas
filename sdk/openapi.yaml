@@ -41812,7 +41812,7 @@ components:
         id: {type: string, format: uuid}
         key: {type: string, minLength: 1, maxLength: 1024}
         version_id: {type: string, pattern: '^(null|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion.}
-        expected_current_version_id: {type: string, pattern: '^(absent|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require an empty key. Omit version_id when using this precondition.}
+        expected_current_version_id: {type: string, pattern: '^(absent|[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$', description: For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to require that the key has no current version (no history or a latest delete marker). Omit version_id when using this precondition.}
     ObjectDeletion:
       type: object
       description: Durable deletion receipt; uncertain attempts retain their bucket fence.

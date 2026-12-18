@@ -460,7 +460,9 @@ func (s *Service) ExecuteObjectMultipartOperation(ctx context.Context, store sta
 					break
 				}
 				if guard != nil {
-					err = objectstorage.ErrUnsupported
+					// Repair guards need result-verified completion. Reject the
+					// completion terminally instead of retrying until TTL.
+					err = errRepairNeedsResultCompletion
 					break
 				}
 			}

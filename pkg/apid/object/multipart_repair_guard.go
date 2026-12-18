@@ -3,12 +3,18 @@ package object
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/state"
 )
+
+// errRepairNeedsResultCompletion rejects a guarded replication repair on a
+// backend that cannot report the committed version. It maps to the terminal
+// precondition_failed completion code so the repair stops waiting.
+var errRepairNeedsResultCompletion = fmt.Errorf("%w: %w", objectstorage.ErrUnsupported, objectstorage.ErrPreconditionFailed)
 
 func (s *Service) dispatchMultipartResult(ctx context.Context, uploads state.ObjectMultipartUploadStore,
 	store state.ObjectMultipartCompletionStore, bucket state.ObjectBucket, u state.ObjectMultipartUpload, provider objectstorage.Provider,

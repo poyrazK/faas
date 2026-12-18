@@ -22,7 +22,8 @@ class ObjectDeletionRequest:
     """Omit for ordinary deletion; use null or an owned public version UUID for permanent deletion."""
     expected_current_version_id: str | Unset = UNSET
     """For marker creation on an enabled S3 bucket. Require this exact current public version or use absent to
-    require an empty key. Omit version_id when using this precondition."""
+    require that the key has no current version (no history or a latest delete marker). Omit version_id when using
+    this precondition."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

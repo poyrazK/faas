@@ -254,20 +254,26 @@ func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
 		scope                              api.ObjectSyncHeadTagScope
 		requests                           int
 		want                               map[string]string
-		unverified, unsupported            bool
+		unverified, unsupported, replaced  bool
 	}{
 		{name: "versioned source", headVersion: native, responseVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, want: map[string]string{"Team": ""}},
 		{name: "mutable source", headVersion: "null", scope: api.ObjectSyncHeadVersionedTags, requests: 1},
-		{name: "unversioned replacement", scope: api.ObjectSyncHeadCurrentTags, requests: 2, want: map[string]string{}},
+		{name: "unversioned replacement", scope: api.ObjectSyncHeadCurrentTags, requests: 3, want: map[string]string{}},
+		{name: "unversioned overwritten during tag read", scope: api.ObjectSyncHeadCurrentTags, requests: 3, replaced: true, unverified: true},
 		{name: "unsupported provider tags", headVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, unsupported: true},
 		{name: "mismatched returned version", headVersion: native, responseVersion: "other", scope: api.ObjectSyncHeadVersionedTags, requests: 2, unverified: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			heads := 0
 			provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodHead:
+					heads++
 					w.Header().Set("Content-Length", "7")
 					w.Header().Set("ETag", "\"etag\"")
+					if tc.replaced && heads > 1 {
+						w.Header().Set("ETag", "\"replacement\"")
+					}
 					if tc.headVersion != "" {
 						w.Header().Set("X-Amz-Version-Id", tc.headVersion)
 					}

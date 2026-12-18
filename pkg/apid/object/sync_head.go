@@ -160,6 +160,14 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 			case err != nil || out.Tags == nil || out.ProviderVersionID != version ||
 				objectstorage.ValidateObjectMetadata(objectstorage.ObjectMetadata{Tags: out.Tags}) != nil:
 				return result
+			case version == "" || version == "null":
+				// A mutable current object can be replaced between the HEAD and
+				// the tag lookup. Bind its tags to the observed revision by
+				// confirming the same revision is still current afterwards.
+				if !s.syncHeadStillCurrent(ctx, bucket, provider, target.Key, record, etags[0], response.ContentLength, version) {
+					return result
+				}
+				result.Tags = out.Tags
 			default:
 				result.Tags = out.Tags
 			}
@@ -169,6 +177,23 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 	result.HTTPMetadata = syncHeadHTTPMetadata(response.Header)
 	result.UserMetadata = syncHeadUserMetadata(response.Header)
 	return result
+}
+
+func (s *Service) syncHeadStillCurrent(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, key string,
+	record func(context.Context) error, etag string, size int64, version string,
+) bool {
+	response, err := sendSyncHead(ctx, bucket, provider, key, "", record)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = response.Body.Close() }()
+	etags := response.Header.Values("ETag")
+	if response.StatusCode != http.StatusOK || response.ContentLength != size || len(etags) != 1 || etags[0] != etag ||
+		len(response.Header.Values("X-Amz-Version-Id")) > 1 {
+		return false
+	}
+	again, err := objectstorage.ProviderReadVersionHeader(provider, response)
+	return err == nil && again == version
 }
 
 func syncHeadHTTPMetadata(headers http.Header) *api.ObjectHTTPMetadata {

@@ -129,3 +129,12 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 		})
 	}
 }
+
+func TestRepairWithoutResultCompletionRejectsTerminally(t *testing.T) {
+	if code := objectstorage.MultipartCompletionFailureCode(errRepairNeedsResultCompletion); code != "precondition_failed" {
+		t.Fatalf("guarded repair on a plain backend must reject terminally, got code %q", code)
+	}
+	if !errors.Is(errRepairNeedsResultCompletion, objectstorage.ErrUnsupported) {
+		t.Fatal("rejection lost its unsupported cause")
+	}
+}
