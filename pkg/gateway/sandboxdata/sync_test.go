@@ -7,6 +7,7 @@ package sandboxdata_test
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -123,7 +124,7 @@ func TestFileManifestRefusals(t *testing.T) {
 func TestFileManifestCutShortHasNoEndLine(t *testing.T) {
 	f := newFixture(t)
 	defer func() {
-		if r := recover(); r != http.ErrAbortHandler {
+		if r := recover(); !isAbort(r) {
 			t.Fatalf("recovered %v, want the handler aborted", r)
 		}
 	}()
@@ -182,7 +183,7 @@ func TestFileFetchStreamsFiles(t *testing.T) {
 		t.Fatalf("old image: %d %s", rec.Code, rec.Body)
 	}
 	defer func() {
-		if r := recover(); r != http.ErrAbortHandler {
+		if r := recover(); !isAbort(r) {
 			t.Fatalf("recovered %v, want the handler aborted", r)
 		}
 	}()
@@ -219,4 +220,10 @@ func TestChunkRoutes(t *testing.T) {
 	if req := f.vmmd.requests()[len(f.vmmd.requests())-1]; rec.Code != http.StatusOK || !req.Chunked {
 		t.Fatalf("chunked fetch = %d, request %+v", rec.Code, req)
 	}
+}
+
+// isAbort reports whether a recovered value is http.ErrAbortHandler.
+func isAbort(r any) bool {
+	err, ok := r.(error)
+	return ok && errors.Is(err, http.ErrAbortHandler)
 }

@@ -156,7 +156,7 @@ func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptio
 				continue
 			}
 			localDue, remoteDue = false, false
-			if code, _ := w.sync(ctx); code != 0 && ctx.Err() == nil && w.ended() {
+			if code, _ := w.sync(ctx); code != 0 && ctx.Err() == nil && w.ended(ctx) {
 				return code
 			}
 		}
@@ -188,8 +188,8 @@ func (w *sandboxSyncWatch) sync(ctx context.Context) (code int, reached bool) {
 }
 
 // ended reports whether the session is gone, so watching cannot go on.
-func (w *sandboxSyncWatch) ended() bool {
-	s, err := w.client.GetSandbox(context.Background(), w.opts.ID)
+func (w *sandboxSyncWatch) ended(ctx context.Context) bool {
+	s, err := w.client.GetSandbox(ctx, w.opts.ID)
 	if err != nil {
 		return apiErrorCode(err) == api.CodeSandboxNotFound
 	}

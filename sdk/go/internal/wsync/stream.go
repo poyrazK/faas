@@ -174,7 +174,7 @@ func (s *StreamReader) Next() (StreamOp, io.Reader, error) {
 			return StreamOp{}, nil, io.EOF
 		}
 		if err != nil {
-			return StreamOp{}, nil, fmt.Errorf("%w: %v", ErrBadStream, err)
+			return StreamOp{}, nil, fmt.Errorf("%w: %w", ErrBadStream, err)
 		}
 		if hdr.Typeflag == tar.TypeXGlobalHeader {
 			continue
@@ -190,7 +190,7 @@ func (s *StreamReader) Next() (StreamOp, io.Reader, error) {
 			}
 			list, err := io.ReadAll(io.LimitReader(s.tr, hdr.Size))
 			if err != nil {
-				return StreamOp{}, nil, fmt.Errorf("%w: %v", ErrBadStream, err)
+				return StreamOp{}, nil, fmt.Errorf("%w: %w", ErrBadStream, err)
 			}
 			if op.Chunks, err = decodeChunkList(list, size); err != nil {
 				return StreamOp{}, nil, err
