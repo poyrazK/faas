@@ -221,10 +221,9 @@ it. Then turn the switch on and converge the control plane: schedd gets
 agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
 `FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
 (`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
-amendment 27). Typed credentials are brokered credentials: apid refuses every
-`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
-on the agent-run nodes (ADR-20261208174206). Turn
-`faas_agent_desktop_type_secret` on only after that.
+amendment 27). Typed credentials are brokered credentials, so
+`FAAS_AGENT_DESKTOP_TYPE_SECRET` renders on only with `faas_sandbox_credentials`
+(section 8).
 
 Verify on the released account:
 
@@ -244,9 +243,11 @@ Verify on the released account:
   `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
   goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
   guest, `gregale-desktop help-status` prints the help state.
-- With brokered and typed credentials on: a typed credential (`use: "type"`,
-  bound to a site) on create, then `type_secret` into a field on that site,
-  types the value; the action result and the trace never carry it.
+- With credentials on (section 8): create a desktop session with
+  `{"preset":"desktop","credentials":[{"use":"type","name":"login","hosts":["<site>"],"value":"<test value>"}]}`,
+  open a page on that site with a focused field, and send `type_secret` with
+  the name `login`: the field gets the value, and the action result never
+  carries it.
 
 Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
 (or `faas_sandbox_desktop` false for all three) and converge the control
@@ -292,6 +293,37 @@ Verify on the released account, which needs an Anthropic integration:
 
 Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
 converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
+## 8. Brokered credentials
+
+`faas_sandbox_credentials` in `group_vars/control_plane/sandbox_sessions.yml`
+renders apid's `FAAS_SANDBOX_CREDENTIALS` (ADR-20261208174206). Inline values
+only: secret-group values also need `faas_sandbox_group_credentials_enabled`,
+which gives apid its secretd leaf. Before the switch:
+
+- every agent-run node runs `faas-agentproxyd` (`systemctl is-active
+  faas-agentproxyd`) on a release with brokering (#8625, rc.409 and later);
+- apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
+  identities, as for sealed app secrets.
+
+Verify on the released account, with a private HTTPS echo you control (one of
+the account's apps that returns its request headers):
+
+- Create a web session with
+  `{"network":{"mode":"web"},"credentials":[{"env":"ECHO_TOKEN","hosts":["<echo host>"],"value":"<test value>"}]}`.
+  `printenv ECHO_TOKEN` in the guest shows a `gregale_ph_` placeholder, never
+  the value.
+- `curl -H "Authorization: Bearer $ECHO_TOKEN" https://<echo host>/` succeeds
+  and the echo shows the real value; the same request to another host carries
+  the placeholder unchanged.
+- A request to the echo's address with a different `Host` header is answered
+  421.
+- agentproxyd's log line for the connection says `brokered: true` and never
+  carries the value or the placeholder.
+
+Off: `faas_sandbox_credentials: false` and converge; apid refuses
+`credentials` again (`sandbox_unsupported`). Running sessions keep theirs until
+they end.
 
 ## Off switch
 
