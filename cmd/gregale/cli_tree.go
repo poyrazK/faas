@@ -495,6 +495,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
 	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
+	// ADR-20261218233807: agent context packages.
+	{"agent context", "agent-contexts"},
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},

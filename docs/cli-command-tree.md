@@ -69,6 +69,7 @@ touch them. The tables below map each earlier name.
 
 | Earlier | Now |
 |---|---|
+| `gregale agent-contexts` | `gregale agent context` |
 | `gregale agents` | `gregale agent` |
 | `gregale alerts` | `gregale alert` |
 | `gregale analytics` | `gregale metric requests` |

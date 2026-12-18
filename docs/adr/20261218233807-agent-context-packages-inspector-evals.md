@@ -295,6 +295,26 @@ Each slice sits behind `agent_contexts` and the `agent-contexts` capability:
 
 Slices 1 and 2 serve both first customers: own-loop builders through HTTP, MCP and the gateway, and hosted agents through the capability gateway.
 
+## Amendment 1 (2026-12-19): slice 1 as built
+
+Slice 1 (packages and pull) is on `feat/agent-context-packages-adr`. It differs from §1, §2 and §10 in these ways:
+
+- **File bytes live in Postgres, not object storage.** `agent_context_blobs` is keyed by account and SHA-256, so a file shared by versions or packages is stored once. A version's files are rows in `agent_context_version_files`. Pruning and deletes remove bytes no version uses. A per-plan cap bounds the bytes an account stores: `AgentContextStoredBytesMax`, Hobby 64 MiB, Pro 512 MiB and Scale 2 GiB. Pushing past it answers `403 agent_context_quota_exceeded`. Object storage arrives with the `/context` drive (slice 6), which needs images built from the files anyway.
+- **Scopes reuse the existing surfaces.** Reads take the read surface and writes the deploy-write surface, as managed prompts do. A separate `agent-contexts:read` scope can follow when agent keys need one.
+- **Packages are account-owned for now.** Organization-owned packages (`/v1/orgs/{slug}/agent-contexts`) and dependency resolution across the organization come in a follow-up.
+- **Secret scan.** Only provider-matched (high-severity) findings refuse a push. Entropy-only findings are kept and returned as `warnings`, because knowledge files often hold hashes and IDs.
+- **Routes.** These routes are under `/v1/agent-contexts`:
+  - `GET`, `GET /{name}` and `DELETE /{name}`;
+  - `POST /{name}/versions` (a tar or tar.gz body, with `?live=` and `?note=`);
+  - `GET /{name}/versions` and `GET /{name}/versions/{version|live}`;
+  - `PUT /{name}/live`, `POST /{name}/rollback` and `GET /{name}/diff`;
+  - `POST /{name}/versions/{v}/resolve`, `GET …/index`, `GET …/files/{path}` and `POST …/search`.
+
+  `/v1/agent-context-resolutions/{id}` serves a recorded resolution, with the same `index`, `files` and `search`.
+- **CLI.** `gregale agent context push|list|get|diff|resolve|render|read|search|promote|rollback|delete`. `list <name>` lists a package's versions. `render` prints INDEX.md.
+- **MCP.** `gregale_context_index`, `gregale_context_read` and `gregale_context_search` are in the opt-in `sandbox` toolset, gated on `agent-contexts`.
+- **Capability.** `agent-contexts` is internal, with parent `agents`. Its flag `agent_contexts` is generated and default off.
+
 ## Resolved questions
 
 Owner, 2026-12-18:

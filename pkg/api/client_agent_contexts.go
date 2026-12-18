@@ -1,0 +1,139 @@
+package api
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// Agent context packages (ADR-20261218233807 §1–§2).
+
+const agentContextsPath = "/v1/agent-contexts"
+
+func agentContextPath(name string, rest ...string) string {
+	p := agentContextsPath + "/" + url.PathEscape(name)
+	for _, r := range rest {
+		p += "/" + r
+	}
+	return p
+}
+
+// AgentContextVersionRef spells a version for a path: 0 is live.
+func AgentContextVersionRef(version int) string {
+	if version <= 0 {
+		return "live"
+	}
+	return strconv.Itoa(version)
+}
+
+func escapeFilePath(p string) string {
+	parts := strings.Split(p, "/")
+	for i, s := range parts {
+		parts[i] = url.PathEscape(s)
+	}
+	return strings.Join(parts, "/")
+}
+
+// PushAgentContext uploads a tar archive (gzip-compressed or not) as the
+// next version of a package.
+func (c *Client) PushAgentContext(ctx context.Context, name string, archive io.Reader, size int64, note string, live bool) (AgentContextPushResult, error) {
+	var out AgentContextPushResult
+	q := url.Values{}
+	if note != "" {
+		q.Set("note", note)
+	}
+	if live {
+		q.Set("live", "true")
+	}
+	u := c.baseURL + agentContextPath(name, "versions")
+	if len(q) > 0 {
+		u += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, archive)
+	if err != nil {
+		return out, err
+	}
+	req.ContentLength = size
+	req.Header.Set("Content-Type", "application/gzip")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	err = c.doReq(c.uploadHTTP(), req, &out)
+	return out, err
+}
+
+// ListAgentContexts lists the account's packages.
+func (c *Client) ListAgentContexts(ctx context.Context) (AgentContextList, error) {
+	var out AgentContextList
+	return out, c.do(ctx, http.MethodGet, agentContextsPath, nil, &out)
+}
+
+// GetAgentContext returns one package.
+func (c *Client) GetAgentContext(ctx context.Context, name string) (AgentContextPackage, error) {
+	var out AgentContextPackage
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name), nil, &out)
+}
+
+// DeleteAgentContext deletes a package and its versions.
+func (c *Client) DeleteAgentContext(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodDelete, agentContextPath(name), nil, nil)
+}
+
+// ListAgentContextVersions lists a package's versions, newest first.
+func (c *Client) ListAgentContextVersions(ctx context.Context, name string) (AgentContextVersionList, error) {
+	var out AgentContextVersionList
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "versions"), nil, &out)
+}
+
+// GetAgentContextVersion returns one version with its files; 0 is live.
+func (c *Client) GetAgentContextVersion(ctx context.Context, name string, version int) (AgentContextVersion, error) {
+	var out AgentContextVersion
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "versions", AgentContextVersionRef(version)), nil, &out)
+}
+
+// SetAgentContextLive makes a version live.
+func (c *Client) SetAgentContextLive(ctx context.Context, name string, version int) (AgentContextPackage, error) {
+	var out AgentContextPackage
+	return out, c.do(ctx, http.MethodPut, agentContextPath(name, "live"), AgentContextLiveRequest{Version: version}, &out)
+}
+
+// RollBackAgentContext puts the previous live version back.
+func (c *Client) RollBackAgentContext(ctx context.Context, name string) (AgentContextPackage, error) {
+	var out AgentContextPackage
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "rollback"), nil, &out)
+}
+
+// DiffAgentContext compares version from with version to (0 is live).
+func (c *Client) DiffAgentContext(ctx context.Context, name string, from, to int) (AgentContextDiff, error) {
+	var out AgentContextDiff
+	p := agentContextPath(name, "diff") + "?from=" + AgentContextVersionRef(from) + "&to=" + AgentContextVersionRef(to)
+	return out, c.do(ctx, http.MethodGet, p, nil, &out)
+}
+
+// ResolveAgentContext resolves a version (0 is live) with its dependencies.
+func (c *Client) ResolveAgentContext(ctx context.Context, name string, version int) (AgentContextResolution, error) {
+	var out AgentContextResolution
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "versions", AgentContextVersionRef(version), "resolve"), nil, &out)
+}
+
+// GetAgentContextIndex returns a resolution's index and INDEX.md.
+func (c *Client) GetAgentContextIndex(ctx context.Context, name string, version int) (AgentContextIndex, error) {
+	var out AgentContextIndex
+	return out, c.do(ctx, http.MethodGet, agentContextPath(name, "versions", AgentContextVersionRef(version), "index"), nil, &out)
+}
+
+// ReadAgentContextFile returns one file of a version's resolution.
+func (c *Client) ReadAgentContextFile(ctx context.Context, name string, version int, path string) ([]byte, error) {
+	var out []byte
+	err := c.doBytes(ctx, http.MethodGet, agentContextPath(name, "versions", AgentContextVersionRef(version), "files", escapeFilePath(path)), nil, &out)
+	return out, err
+}
+
+// SearchAgentContext runs a keyword search over a version's resolution.
+func (c *Client) SearchAgentContext(ctx context.Context, name string, version int, req AgentContextSearchRequest) (AgentContextSearchResult, error) {
+	var out AgentContextSearchResult
+	return out, c.do(ctx, http.MethodPost, agentContextPath(name, "versions", AgentContextVersionRef(version), "search"), req, &out)
+}

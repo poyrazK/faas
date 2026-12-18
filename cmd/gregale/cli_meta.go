@@ -6027,6 +6027,43 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261218233807 §1–§2.
+		Name:    "agent-contexts",
+		DocSlug: "agent-contexts",
+		Short:   "Version what your agents read as context packages, and read what they would see",
+		Subcommands: []cliSub{
+			{Name: "push", Short: "Push a directory as the package's next version", Positionals: []string{"<dir>"}, Flags: []cliFlag{
+				{Name: "name", Short: "the package name (default: name in context.yaml, else the directory name)", Value: "NAME"},
+				{Name: "note", Short: "a note stored with the version", Value: "TEXT"},
+				{Name: "live", Short: "make the new version live (the first version always is)", Bool: true},
+			}, Examples: []string{"gregale agent context push ./context --note 'Dialog rule'"}},
+			{Name: subList, Short: "List packages, or one package's versions", Positionals: []string{"[<name>]"}},
+			{Name: subGet, Short: "Show a version and its files", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "version", Short: "version number, or live (default)", Value: "N"},
+			}},
+			{Name: "diff", Short: "Compare two versions by file", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "from", Short: "the older version", Value: "N", Req: true},
+				{Name: "to", Short: "the newer version, or live (default)", Value: "N"},
+			}, Examples: []string{"gregale agent context diff frontend --from 3"}},
+			{Name: "resolve", Short: "Pin a version and its dependencies to exact versions", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "version", Short: "version number, or live (default)", Value: "N"},
+			}},
+			{Name: "render", Short: "Print the INDEX.md an agent reads first", Positionals: []string{"<name>"}, Flags: []cliFlag{
+				{Name: "version", Short: "version number, or live (default)", Value: "N"},
+			}},
+			{Name: "read", Short: "Print one file of a version's resolution", Positionals: []string{"<name>", "<path>"}, Flags: []cliFlag{
+				{Name: "version", Short: "version number, or live (default)", Value: "N"},
+			}, Examples: []string{"gregale agent context read frontend instructions/ui.md"}},
+			{Name: "search", Short: "Keyword search over a version's resolution", Positionals: []string{"<name>", "<words...>"}, Flags: []cliFlag{
+				{Name: "version", Short: "version number, or live (default)", Value: "N"},
+				{Name: "limit", Short: "most hits to show", Value: "N"},
+			}, Examples: []string{"gregale agent context search frontend mobile navigation"}},
+			{Name: "promote", Short: "Make a version live", Positionals: []string{"<name>", "<version>"}},
+			{Name: "rollback", Short: "Put the previous live version back", Positionals: []string{"<name>"}},
+			{Name: subRm, Short: "Delete a package and all its versions", Positionals: []string{"<name>"}},
+		},
+	},
+	{
 		// ADR-20261209094558 §1.
 		Name:    "sandbox-checkpoints",
 		DocSlug: "sandbox-checkpoints",

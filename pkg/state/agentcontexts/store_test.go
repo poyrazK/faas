@@ -219,10 +219,10 @@ func TestResolveAndRead(t *testing.T) {
 	}
 	mustPush(acct, bundle(t, "base", map[string]string{"instructions/base.md": "# Base\nWrite tests.\n", "knowledge/go.md": "go"}))
 	mustPush(acct, bundle(t, "frontend", map[string]string{
-		"context.yaml":              "requires: [base@live]\noverrides: [knowledge/go.md]\nbudget_tokens: 100\n",
-		"instructions/frontend.md":  "Use the Dialog component for modals.\n",
-		"knowledge/go.md":           "frontend go notes",
-		"knowledge/navigation.md":   "Mobile navigation uses a drawer.\n",
+		"context.yaml":             "requires: [base@live]\noverrides: [knowledge/go.md]\nbudget_tokens: 100\n",
+		"instructions/frontend.md": "Use the Dialog component for modals.\n",
+		"knowledge/go.md":          "frontend go notes",
+		"knowledge/navigation.md":  "Mobile navigation uses a drawer.\n",
 	}))
 
 	res, err := s.Resolve(ctx, acct, "frontend", 0)

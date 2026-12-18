@@ -631,6 +631,24 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/pipelines/{id}":                     true, // internal app/workload Agent continuation receipt
 	"GET /v1/agent-tools/runs/{id}":                          true,
 	"GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}":  true,
+	// ADR-20261218233807: agent context packages, internal capability agent-contexts.
+	"GET /v1/agent-contexts":                                           true,
+	"GET /v1/agent-contexts/{name}":                                    true,
+	"DELETE /v1/agent-contexts/{name}":                                 true,
+	"POST /v1/agent-contexts/{name}/versions":                          true,
+	"GET /v1/agent-contexts/{name}/versions":                           true,
+	"GET /v1/agent-contexts/{name}/versions/{version}":                 true,
+	"PUT /v1/agent-contexts/{name}/live":                               true,
+	"POST /v1/agent-contexts/{name}/rollback":                          true,
+	"GET /v1/agent-contexts/{name}/diff":                               true,
+	"POST /v1/agent-contexts/{name}/versions/{version}/resolve":        true,
+	"GET /v1/agent-contexts/{name}/versions/{version}/index":           true,
+	"GET /v1/agent-contexts/{name}/versions/{version}/files/{path...}": true,
+	"POST /v1/agent-contexts/{name}/versions/{version}/search":         true,
+	"GET /v1/agent-context-resolutions/{id}":                           true,
+	"GET /v1/agent-context-resolutions/{id}/index":                     true,
+	"GET /v1/agent-context-resolutions/{id}/files/{path...}":           true,
+	"POST /v1/agent-context-resolutions/{id}/search":                   true,
 
 	"POST /v1/apps/{slug}/operation-schedules/{id}/cancel":                   true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested
 	"POST /v1/platform-tenant-self/customer-operation-schedules":             true, // ADR-20261018161833 Operation schedules; gated by FAAS_OPERATION_SCHEDULES_ACCOUNTS until prod-tested

@@ -53,6 +53,8 @@ var cliTreeVerbs = []string{
 	"deny",
 	// `mcp client group submit` sends the planned calls in a recoverable Task group.
 	"submit",
+	// `agent context search` runs a keyword search over a context package (ADR-20261218233807).
+	"search",
 }
 
 // A path may end with a noun it lists or shows (`app instances`).
