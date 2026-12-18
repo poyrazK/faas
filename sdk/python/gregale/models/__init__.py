@@ -1682,6 +1682,7 @@ from .list_account_workflow_readiness_follow_ups_impact_priority import (
 from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflowReadinessFollowUpsSort
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
+from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_audit_events_response import ListAuditEventsResponse
 from .list_audit_log_response import ListAuditLogResponse
@@ -6148,6 +6149,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsSort",
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
+    "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAuditEventsResponse",
     "ListAuditLogResponse",

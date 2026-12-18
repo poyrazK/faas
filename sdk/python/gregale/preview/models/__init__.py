@@ -1723,6 +1723,8 @@ from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCo
 from .debug_route_recovery_example import DebugRouteRecoveryExample
 from .debug_route_rollout_comparison import DebugRouteRolloutComparison
 from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_runtime_event import DebugRouteRuntimeEvent
+from .debug_route_runtime_event_kind import DebugRouteRuntimeEventKind
 from .debug_route_selector import DebugRouteSelector
 from .debug_route_startup_group import DebugRouteStartupGroup
 from .debug_route_successful_sample import DebugRouteSuccessfulSample
@@ -3398,6 +3400,7 @@ from .list_account_workflow_readiness_queue_requirement import ListAccountWorkfl
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
 from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
+from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
 from .list_audit_events_response import ListAuditEventsResponse
@@ -10721,6 +10724,8 @@ __all__ = (
     "DebugRouteRecoveryExample",
     "DebugRouteRolloutComparison",
     "DebugRouteRolloutWindow",
+    "DebugRouteRuntimeEvent",
+    "DebugRouteRuntimeEventKind",
     "DebugRouteSelector",
     "DebugRouteStartupGroup",
     "DebugRouteSuccessfulSample",
@@ -12338,6 +12343,7 @@ __all__ = (
     "ListAdminStatusEventsKind",
     "ListAgentInputsResponse200",
     "ListAppDebugRequestsMethod",
+    "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAppRouteReleaseReviewsScope",
     "ListAuditEventsResponse",

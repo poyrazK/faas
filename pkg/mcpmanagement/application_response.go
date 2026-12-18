@@ -11,12 +11,12 @@ import (
 )
 
 type applicationResponseArgs struct {
-	App          string  `json:"app" jsonschema:"Gregale app slug"`
-	DeploymentID string  `json:"deployment_id" jsonschema:"Exact accepted deployment UUID; not a revision or alias"`
-	Path         string  `json:"path,omitempty" jsonschema:"App-relative GET path; defaults to /"`
-	ExpectJSON   *string `json:"expect_json,omitempty" jsonschema:"Optional whole JSON value as text, at most 4096 bytes; must match to verify"`
-	Project      string  `json:"project,omitempty" jsonschema:"Project slug required with a named environment"`
-	Environment  string  `json:"environment,omitempty" jsonschema:"Registered named environment; omit for default"`
+	App          string  `json:"app"`
+	DeploymentID string  `json:"deployment_id"`
+	Path         string  `json:"path,omitempty" jsonschema:"Relative path (default /)"`
+	ExpectJSON   *string `json:"expect_json,omitempty" jsonschema:"Whole JSON as text, max 4096 bytes"`
+	Project      string  `json:"project,omitempty"`
+	Environment  string  `json:"environment,omitempty" jsonschema:"Requires project"`
 }
 
 type applicationResponseResult struct {
@@ -30,7 +30,7 @@ type applicationResponseResult struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, "gregale_verify_application_response", "Run one owner-approved GET against an exact live deployment, including private apps. Requires deploy access and may wake the app. Returns HTTP status and up to 4 KB of untrusted text. A 2xx and optional complete JSON match verify the route.", false, m.verifyApplicationResponse)
+		registerTool(s, m, "gregale_verify_application_response", "GET a deployment UUID by app slug. Needs deploy access. May wake apps, run code and incur costs. Checks 2xx and expect_json. Public access unverified. Up to 4 KiB untrusted.", false, m.verifyApplicationResponse)
 	}
 }
 
