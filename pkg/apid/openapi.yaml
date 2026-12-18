@@ -7871,6 +7871,49 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/outbound/integrations/{integration}/ai-usage/customers:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the integration whose per-customer AI usage is being read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [outbound]
+      operationId: getOutboundIntegrationAICustomerUsage
+      summary: Read one UTC day of AI gateway usage by customer.
+      description: >-
+        Requires MFA and read scope. Customers are the platform tenants apps name with the
+        X-Gregale-AI-Customer header; rows are kept for 90 days and listed by cost, then tokens.
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: UTC day of the customer rows as YYYY-MM-DD, at most 90 days ago; defaults to today.
+          schema: { type: string, format: date }
+        - name: customer
+          in: query
+          required: false
+          description: Read only this customer, named by platform tenant UUID or ref:EXTERNAL_REF.
+          schema: { type: string, maxLength: 260 }
+        - name: limit
+          in: query
+          required: false
+          description: Customer rows to return, 1 to 1000; defaults to 1000.
+          schema: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        '200':
+          description: Per-customer AI usage for the selected day.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerUsageResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/outbound/integrations/{integration}/ai-usage/users/export:
     parameters:
       - name: integration
@@ -8153,6 +8196,89 @@ paths:
               schema: { $ref: '#/components/schemas/OutboundAITagUsageExportRow' }
             text/csv:
               schema: { type: string }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/outbound/integrations/{integration}/ai-customer-limits:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limits are read.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [outbound]
+      operationId: listOutboundAICustomerLimits
+      summary: List an AI integration's per-customer daily limits.
+      description: >-
+        Requires MFA and read scope. Returns the customers with limits of their own, at most 1000, and the integration's
+        per-customer defaults they replace.
+      responses:
+        '200':
+          description: The integration's per-customer limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimits' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}:
+    parameters:
+      - name: integration
+        in: path
+        required: true
+        description: UUID of the managed AI integration whose customer limit changes.
+        schema: { type: string, format: uuid }
+      - name: customer
+        in: path
+        required: true
+        description: The customer, by platform tenant UUID or ref:EXTERNAL_REF.
+        schema: { type: string, maxLength: 260 }
+    put:
+      tags: [outbound]
+      operationId: setOutboundAICustomerLimit
+      summary: Set one customer's own daily AI limits.
+      description: >-
+        Requires MFA and deploy-write scope and AI handling on the integration. A call that names the customer with
+        X-Gregale-AI-Customer is refused with 429 outbound_ai_customer_limit, carrying limit, observed and docs_url, once
+        the customer's settled UTC-day use reaches a limit, before the provider. An integration gives at most 1000
+        customers limits of their own; one more answers 409 outbound_ai_customer_limits_full.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutOutboundAICustomerLimitRequest' }
+      responses:
+        '200':
+          description: The customer's limits as stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
+        '403': { $ref: '#/components/responses/AIGatewayUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The integration already gives 1000 customers limits of their own.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [outbound]
+      operationId: deleteOutboundAICustomerLimit
+      summary: Remove one customer's own daily AI limits.
+      description: Requires MFA and deploy-write scope. The integration's per-customer limits apply to the customer again.
+      responses:
+        '204': { description: The customer's limits were removed. }
         '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402': { $ref: '#/components/responses/AIGatewayPlanGated' }
@@ -11389,8 +11515,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -18569,6 +18698,33 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/analytics/organic:
+    post:
+      x-internal: true
+      tags: [account]
+      operationId: recordOrganicConversion
+      summary: Count one browser-reported search conversion for the Gregale site.
+      description: "First-party website telemetry. Use the production site origin and omit credentials. Only fixed labels are accepted, with a maximum request size of 256 bytes."
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [stage, engine, landing]
+              properties:
+                stage: { type: string, enum: [organic_landing, organic_product_click, organic_signup, organic_first_deploy] }
+                engine: { type: string, enum: [google, other, chatgpt, claude, perplexity, gemini, copilot] }
+                landing: { type: string, enum: [home, docker_hosting, railway_alternatives, railway_migration, railway_comparison, postgres_pricing, postgres_docs, mcp_comparison, mcp_hosting, websocket_comparison, realtime_hosting, scale_to_zero, cloud_run_timeout, go_deadline, compatibility, pricing, templates, articles, docs, features, solutions, research, vs, tools, free_backend, discord_hosting, integration_claude_code, integration_chatgpt] }
+      responses:
+        '204': { description: Counted in aggregate. }
+        '400': { description: Invalid event. }
+        '403': { description: Unexpected origin. }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { description: Metrics unavailable. }
 
   /v1/account:
     get:
@@ -27315,6 +27471,84 @@ paths:
         '422': { $ref: '#/components/responses/ValidationFailed' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/apps/{slug}/mcp-status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPServerStatus
+      summary: Availability, error rate and latency of a sold MCP server from its consumers' real calls.
+      description: |
+        Sums the app's consumer calls over the last `days` UTC days, today to
+        date included, and per day. Refusals the gateway authored (auth,
+        limits, spend caps) are left out of `counted`. Availability is
+        100 × (1 − platform_errors / counted); error_percent also counts the
+        5xx the server returned. Latency covers calls the server answered.
+        enough_calls is false below 20 counted calls per day. No synthetic
+        probes: an idle server reports no calls. Needs the MCP server status
+        release.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: UTC days to read, 1 to 90 (default 7).
+          schema: { type: integer, minimum: 1, maximum: 90, default: 7 }
+      responses:
+        '200':
+          description: The server's status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPServerStatusResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationFailed' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/apps/{slug}/consumer-email:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [consumers]
+      operationId: getMCPConsumerEmail
+      summary: Whether Gregale emails the app's consumers about breaking tool changes.
+      description: |
+        Consumer email is off by default. When on,
+        Gregale mails consumers only at addresses their OAuth issuer marked
+        verified, at most one email a day each, with an unsubscribe link.
+        404 when the app has no sign-up settings.
+      responses:
+        '200':
+          description: The setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [consumers]
+      operationId: putMCPConsumerEmail
+      summary: Turn consumer email on or off.
+      description: |
+        Turning it on needs the MCP server status release; turning it off
+        never does. 404 when the app has no sign-up settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PutMCPConsumerEmailRequest' }
+      responses:
+        '200':
+          description: The saved consumer email setting.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MCPConsumerEmailResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
   /v1/apps/{slug}/mcp-listing:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -27846,6 +28080,155 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/first-git-previews/plan:
+    post:
+      tags: [previews]
+      operationId: planFirstGitPreview
+      summary: Review a private first preview from a GitHub repository or pull request URL.
+      description: Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitPreviewPlanRequest' }
+      responses:
+        '200':
+          description: Reviewed first Git preview source and configuration requirements.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/first-git-previews/apply:
+    post:
+      tags: [previews]
+      operationId: applyFirstGitPreview
+      summary: Apply the reviewed preview, production stage, or first activation.
+      description: Requires account-wide deploy access and a current signed review for this account. When a preview key is missing, secret request access lets the caller obtain a signed-in owner entry link. Apply the same operation again after the owner sets the test value. Set stage_production to stage a verified repository preview's commit in the default production scope with zero traffic. Set activate_production with the signed activation_review to publish the exact staged production release after approval. Retries recover the exact accepted deployment or activation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
+      responses:
+        '200':
+          description: Configuration is required or the review has changed, or the production activation receipt is available. Missing keys include the signed-in owner entry link.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreview' }
+        '202':
+          description: The exact deployment was accepted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeploymentResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/first-git-previews/status:
+    post:
+      tags: [previews]
+      operationId: getFirstGitPreviewStatus
+      summary: Review configuration or recover the accepted first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Reports missing keys in the requested scope before acceptance and the retained deployment identity afterward. Set activate_production to review or read the activation receipt without probing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
+      responses:
+        '200':
+          description: Resumable first Git preview operation and its accepted deployment, when available.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/first-git-previews/verify:
+    post:
+      tags: [previews]
+      operationId: verifyFirstGitPreview
+      summary: Verify the response of the exact first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Runs the reviewed GET against the accepted deployment once it is ready. With stage_production, the result contains the saved production response metadata. With activate_production, returns the activation review or checks the public response against the exact activated deployment. The application request may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
+      responses:
+        '200':
+          description: Exact preview or production response evidence from the approved check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/first-git-previews/production-tracking:
+    post:
+      tags: [previews]
+      operationId: firstGitProductionTracking
+      summary: Review or follow the production branch after verified first activation.
+      description: Requires account-wide deploy and GitHub management access. Request with the original operation ID to review the repository and branch tip. Submit the review token after explicit approval to enable future production pushes. Supply a commit SHA to see the deployment initiated by that push and check its exact response on the canonical production hostname.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitTrackingRequest' }
+      responses:
+        '200':
+          description: The production tracking review, durable binding receipt, or push and public response evidence.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitProductionTracking' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/first-git-previews/enable-previews:
+    post:
+      tags: [previews]
+      operationId: enableFirstGitPreviewAutomation
+      summary: Enable automatic private previews after verifying the reviewed release.
+      description: Requires account-wide deploy access and explicit approval. Records the verified exact release and enables private builds on subsequent pushes to this pull request. With repository_scope, approves future same-repository pull requests targeting the reviewed base branch. The application check may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FirstGitPreviewOperation' }
+      responses:
+        '200':
+          description: Saved approval for future private GitHub pull request previews.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreview' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
   /v1/preview/{slug}:
     parameters:
@@ -30997,8 +31380,10 @@ paths:
         and runtime and security settings, and in the background routes the
         path to it with an edge rule once it is live and, for a memory split,
         sizes the app down. A split that fails before traffic moves deletes
-        the route's app and ends rolled_back. Apps in a project, previews,
-        apps with managed or service bindings, apps with app-wide (@app)
+        the route's app and ends rolled_back. The route's app gets its own
+        Postgres and bucket bindings like the app's; a binding still being
+        set up or rotated refuses the split until it is ready. Apps in a
+        project, previews, apps with app-wide (@app)
         edge rules, apps with a static egress IP, and apps with a route,
         rewrite, redirect, respond, async or throttle rule whose path may
         overlap the route are refused with route_split_unsupported. The
@@ -38845,6 +39230,85 @@ paths:
           description: 'one of: no_rollback_target | rollback_target_already_live | rollback_target_snapshot_expired | rollback_deployment_changed | rollback_operation_required | rollback_attempt_accepted | rollback_attempt_conflict'
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/rollbacks/targets:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listAppRollbackTargets
+      summary: List recent and protected production rollback targets.
+      description: Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
+      parameters:
+        - name: before_revision
+          in: query
+          description: List candidates older than this revision. Use the cursor parameter for a stable continuation.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+        - name: cursor
+          in: query
+          description: Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+          schema:
+            type: string
+            maxLength: 48
+      responses:
+        '200':
+          description: Current release, previous revisions, health and protection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackTargets' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The deployment or its artifacts are unavailable or have changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: The rollback target request failed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/rollbacks/protect:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [deployments]
+      operationId: protectAppRollback
+      summary: Retain a production deployment and its signed cold-boot layers.
+      description: Extends a manual hold without shortening an existing one or changing traffic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppRollbackProtectionRequest' }
+      responses:
+        '200':
+          description: Protected release and retained layer bytes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackProtection' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The selected target or its retained artifacts changed before protection could be saved.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: Rollback artifact protection could not be updated.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/apps/{slug}/rollbacks/preflight:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -38968,13 +39432,148 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
-  /v1/apps/{slug}/rollbacks/{operation}/verify:
+  /v1/apps/{slug}/rollbacks/{operation}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: The checked rollback operation UUID.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: cancelCheckedRollback
+      summary: Cancel a pending checked app rollback, including a partial traffic split.
+      description: Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the original receipt. After cutover, use undo if eligible.
+      responses:
+        '200':
+          description: Terminal receipt with status failed and code rollback_cancelled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Routing already started or the operation cannot be cancelled.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/undo/preview:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - name: operation
         in: path
         required: true
         description: The completed checked rollback operation UUID.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [deployments]
+      operationId: previewAppRollbackUndo
+      summary: Preview the reverse of a checked app rollback.
+      description: Read the exact deployment pair, artifact size, deadline and current blockers. A preview never reserves the undo or changes traffic.
+      responses:
+        '200':
+          description: Inspect ready and any blocker before requesting an undo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackUndoPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The reviewed routing audit, deployment pair or undo eligibility changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to reverse.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: undoAppRollback
+      summary: Undo a committed checked app rollback.
+      description: Requires deploy access. Accepts one reverse operation while the original rollback still serves all production traffic and the displaced release remains protected. Leaves databases unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppRollbackUndoRequest' }
+      responses:
+        '202':
+          description: Undo accepted. Poll the returned operation ID for routing and any requested health checks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/recheck:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback whose failed health run will be retried.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: recheckRollbackHealth
+      summary: Retry failed production health checks for a code rollback.
+      description: Requires deploy access. Reuses the original verification policy and GET paths. The restored deployment must still serve all production traffic. This operation never changes routing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RollbackHealthRecheckRequest' }
+      responses:
+        '202':
+          description: Verification scheduled. Poll the rollback operation for the new attempt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The latest attempt, serving deployment or verification paths changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: Verification could not be scheduled.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/rollbacks/{operation}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to verify against the recorded regression.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -39259,6 +39858,32 @@ paths:
       responses:
         '202':
           description: Cancellation recorded; the worker unwinds the switch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DatabaseSwitch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/database-switches/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: UUID of the failed database rollback to verify.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: verifyDatabaseSwitch
+      summary: Recheck production health after a database rollback.
+      description: "Requires deploy:write. Starts or returns the active recheck of a failed verification. Preserves the original switch result, database bindings and traffic."
+      responses:
+        '202':
+          description: The pending check and original switch receipt.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DatabaseSwitch' }
@@ -40085,48 +40710,76 @@ paths:
         in: path
         required: true
         schema: { type: string, pattern: '^[a-f0-9]{40}$' }
+      - name: branch
+        in: query
+        description: Pushed branch name. Defaults to the app's production branch.
+        schema: { type: string, maxLength: 255 }
+      - name: run_id
+        in: query
+        description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
+        schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+      - name: run_attempt
+        in: query
+        description: Exact attempt of the selected GitHub Actions run.
+        schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+      - name: deploy_run_id
+        in: query
+        description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
+        schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
+      - name: deploy_run_attempt
+        in: query
+        description: Exact attempt of the selected downstream deploy run.
+        schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
     get:
       tags: [github]
       operationId: getGitHubPushRelease
+      parameters:
+        - name: deployment_id
+          in: query
+          description: Exact deployment from a previous snapshot or an ambiguous match.
+          schema: { type: string, format: uuid }
       summary: Read the exact production release triggered by a GitHub push.
       description: |
         Follow a branch push through its exact deployment and build. A
         successful HTTP check is the platform's recorded response for that
-        deployment. For a direct push handled by the default Gregale GitHub
+        deployment. When one deployment owns 100% of production traffic, the
+        result identifies it separately. For a direct push handled by the default Gregale GitHub
         Actions workflow, read the workflow attempt and any release it produced.
         With a configured CI gate, read the upstream CI attempt and its downstream
         deploy workflow. Repeat with the branch, deployment ID and exact CI and
         deploy attempts when available. This is a read-only operation.
       security:
         - bearerAuth: [apps:read]
-      parameters:
-        - name: branch
-          in: query
-          description: Pushed branch name. Defaults to the app's production branch.
-          schema: { type: string, maxLength: 255 }
-        - name: deployment_id
-          in: query
-          description: Exact deployment from a previous snapshot or an ambiguous match.
-          schema: { type: string, format: uuid }
-        - name: run_id
-          in: query
-          description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
-          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
-        - name: run_attempt
-          in: query
-          description: Exact attempt of the selected GitHub Actions run.
-          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
-        - name: deploy_run_id
-          in: query
-          description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
-          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
-        - name: deploy_run_attempt
-          in: query
-          description: Exact attempt of the selected downstream deploy run.
-          schema: { type: string, pattern: '^[1-9][0-9]{0,18}$' }
       responses:
         '200':
           description: GitHub push and its exact production release when available.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GitHubPushRelease' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      tags: [github]
+      operationId: verifyGitHubPushRelease
+      summary: Verify the production response from the exact release triggered by a GitHub push.
+      description: |
+        Read the same push and verify the pinned deployment at the canonical public
+        production URL. The check may wake the app. Pending traffic and responses
+        without exact gateway attribution do not count as proof.
+      security:
+        - bearerAuth: [apps:read]
+      parameters:
+        - name: deployment_id
+          in: query
+          required: true
+          description: Exact deployment ID from a previous push read.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Exact push status and its production response verification result.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/GitHubPushRelease' }
@@ -40552,6 +41205,11 @@ paths:
           required: false
           schema: { type: boolean, default: false }
           description: "When true, include the newest 100 retained lifecycle rows; PARKED rows expire after 30 days by default."
+        - name: resources
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+          description: Include recent workload resource samples on active instances when available.
       responses:
         '200':
           description: Current instances, or the bounded retained history when `history=true`.
@@ -52319,6 +52977,42 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Project slug whose environment keeps the purged history.
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9-]{0,62}$' }
+      - name: environment
+        in: path
+        required: true
+        description: Environment whose shared secret's history is purged.
+        schema: { type: string, pattern: '^[a-z0-9](?:[a-z0-9-]{0,31}[a-z0-9])?$' }
+      - $ref: '#/components/parameters/SecretKey'
+    delete:
+      tags: [projects]
+      operationId: purgeProjectEnvironmentSecretHistory
+      summary: Destroy a shared project secret's retained earlier values.
+      description: |
+        Deletes every retained earlier value of a secret shared by a project
+        environment and keeps its current value, so a leaked value can be
+        destroyed after a rotation without removing the key the
+        environment's services still read. A key already removed still has
+        its retained values purged. Services are not restarted and no
+        configuration changes. A key with no earlier values purges nothing.
+      responses:
+        '200':
+          description: How many earlier values of the shared secret were destroyed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretHistoryPurgeResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate:
     parameters:
@@ -70580,6 +71274,68 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/agent-tools/inputs:
+    get:
+      tags: [keys]
+      operationId: listAgentInputs
+      summary: List pending hosted agent questions for the signed-in account.
+      description: Requires the agents capability and app access. Use a dashboard session or a non-agent account key with deploy write scope.
+      responses:
+        '200':
+          description: Questions in earliest deadline order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentHumanInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/agent-tools/inputs/{id}/answer:
+    post:
+      tags: [keys]
+      operationId: answerAgentInput
+      summary: Answer one open hosted agent question.
+      description: Requires the same account and app access as listing. A reply supplies data only. It never approves an action.
+      parameters:
+        - name: id
+          description: The input_id returned by listAgentInputs for the pending question.
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              additionalProperties: false
+              properties:
+                answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+      responses:
+        '200':
+          description: The answered question.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentHumanInput' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
   /v1/agent-approvals:
     get:
       tags: [keys]
@@ -70813,6 +71569,78 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AgentBudgetResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/self/limits:
+    get:
+      tags: [keys]
+      operationId: agentConnectionSelfLimits
+      summary: Read the calling agent's own limits.
+      description: |
+        The runaway guardrails that apply to the calling agent key: open
+        sandboxes, open sandboxes per keyless CI run, writes a minute, the
+        failure breaker and any pause. Only an agent key can call it.
+      responses:
+        '200':
+          description: The calling agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-connections/{id}/limits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: API key id of the connected agent whose limits to read or set.
+        schema: { type: string }
+    get:
+      tags: [keys]
+      operationId: agentConnectionLimits
+      summary: Read a connected agent's limits.
+      description: |
+        The runaway guardrails that apply to one of the account's agents:
+        the values in force, the plan's defaults and ceilings, the agent's
+        own settings and any pause. Past a limit, the agent's request answers
+        429. An agent key may read only its own.
+      responses:
+        '200':
+          description: The agent's limits.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [keys]
+      operationId: setAgentConnectionLimits
+      summary: Set a connected agent's limits or resume it.
+      description: |
+        Changes the agent's limits within the plan's ceilings. A field left
+        out keeps its setting; null returns it to the plan's default; default
+        returns every limit to the defaults; resume ends a pause the failure
+        breaker started. Needs an admin credential; an agent cannot change its
+        own limits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentConnectionLimitsRequest' }
+      responses:
+        '200':
+          description: The agent's limits after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentConnectionLimitsResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -87951,8 +88779,11 @@ paths:
         SHA-256 and size; the script itself travels over the session.
         Refused with postgres_database_bound once any app is bound to the
         database, with postgres_database_not_ready unless the database is
-        ready, and with postgres_database_task_active while another task of
-        it is in progress. Write mode also requires a verified email. The audit log records the script's SHA-256
+        ready, with postgres_database_task_active while another task of
+        it is in progress, and with postgres_database_task_unsupported (501)
+        when the database's backend cannot issue the task's login. Each task
+        issues that login again with a new password, turned off when the task
+        ends. Write mode also requires a verified email. The audit log records the script's SHA-256
         and size, never its text. Cache-Control no-store: the attach token
         is shown once.
       requestBody:
@@ -109771,7 +110602,7 @@ components:
         rule_id: { type: string, description: "The flag's weighted rule." }
         control: { type: string, description: The baseline variant. }
         metric_event: { type: string, pattern: '^[a-z][a-z0-9_.-]{0,63}$', description: "The metric event; required for conversion and mean metrics, refused for funnel and retention." }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap)." }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost], description: "conversion (default) compares the share of exposed customers that sent the event; mean compares the mean event value per exposed customer; funnel and retention compare the share that completed the funnel or came back, and need product analytics; ratio compares the metric event's value sum over the denominator event's; percentile compares a percentile of per-customer values (fixed-horizon bootstrap); ai_cost compares the mean AI gateway cost per exposed customer in millicents, lower is better, takes no metric_event and is in preview." }
         funnel: { $ref: '#/components/schemas/FlagExperimentFunnel' }
         retention: { $ref: '#/components/schemas/FlagExperimentRetention' }
         cuped: { type: boolean, description: "Adjust results for each customer's 14 days before the start (CUPED); default true." }
@@ -109830,12 +110661,13 @@ components:
         disabled: { type: boolean, description: Turn the guardrail off. }
         max_increase: { type: number, exclusiveMinimum: 0, maximum: 1, description: Absolute increase over control that breaches the guardrail. }
     FlagExperimentGuardrailsRequest:
-      description: "Changes the default guardrails; both are on unless turned off."
+      description: "Changes the default guardrails; server error rate and p95 latency are on unless turned off, AI cost is off unless set."
       type: object
       additionalProperties: false
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailRequest', description: "Turns the AI cost guardrail on (preview): max_increase is the largest relative increase of the mean AI cost per customer, 0.05 to 10 (0.2 = 20%)." }
     FlagExperimentGuardrailSetting:
       description: One guardrail as configured.
       type: object
@@ -109850,6 +110682,7 @@ components:
       properties:
         server_error_rate: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
         p95_latency: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting' }
+        ai_cost: { $ref: '#/components/schemas/FlagExperimentGuardrailSetting', description: "Present only when the AI cost guardrail is on; max_increase is relative." }
     FlagExperimentShipRequest:
       description: The variant to ship.
       type: object
@@ -109874,7 +110707,7 @@ components:
         rule_id: { type: string }
         control: { type: string }
         metric_event: { type: string }
-        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile] }
+        metric_kind: { type: string, enum: [conversion, mean, funnel, retention, ratio, percentile, ai_cost] }
         unit: { type: string, enum: [customer, subject] }
         allocation: { type: string, enum: [fixed, bandit] }
         layer: { type: string }
@@ -109963,6 +110796,38 @@ components:
         fixed_horizon: { type: boolean, description: "Percentile results: bootstrap p-values without a sequential guarantee; read them once, at the planned end." }
         bandit: { $ref: '#/components/schemas/FlagExperimentBandit' }
         segments: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSegment' }, description: "Results split by ?segment=COHORT: its members, then everyone else." }
+        spend: { type: array, items: { $ref: '#/components/schemas/FlagExperimentSpend' }, description: "Each variant's AI gateway use and issue events per exposed customer since first exposure, control first; customer-unit experiments only." }
+        spend_through: { type: string, format: date-time, description: "How far spend is counted, about five minutes behind live traffic." }
+    FlagExperimentSpend:
+      description: "One variant's AI gateway use and issue events, per exposed customer; descriptive, with no significance test."
+      type: object
+      required: [variant, exposed, ai, issues]
+      properties:
+        variant: { type: string }
+        exposed: { type: integer, format: int64 }
+        ai: { $ref: '#/components/schemas/FlagExperimentAISpend' }
+        issues: { $ref: '#/components/schemas/FlagExperimentIssuesSpend' }
+    FlagExperimentAISpend:
+      description: "AI gateway use by the variant's customers after first exposure, from the project's apps; cost in USD millicents."
+      type: object
+      required: [customers_with_ai, requests, tokens, cost_millicents, mean_cost_millicents]
+      properties:
+        customers_with_ai: { type: integer, format: int64 }
+        requests: { type: integer, format: int64 }
+        tokens: { type: integer, format: int64 }
+        cost_millicents: { type: integer, format: int64 }
+        mean_cost_millicents: { type: integer, format: int64, description: Cost per exposed customer, rounded half up. }
+        change_vs_control: { type: number, description: "Relative change of the mean against control (0.42 = 42% more); absent on control and while control's mean is 0." }
+    FlagExperimentIssuesSpend:
+      description: "Issue events of the variant's customers after first exposure, from the environment's deployments."
+      type: object
+      required: [customers_with_issues, events, issue_days, events_per_customer]
+      properties:
+        customers_with_issues: { type: integer, format: int64 }
+        events: { type: integer, format: int64 }
+        issue_days: { type: integer, format: int64, description: Each issue counted once per customer and UTC day. }
+        events_per_customer: { type: number }
+        change_vs_control: { type: number }
     FlagExperimentBandit:
       description: "A bandit's posterior per arm and when it last re-weighted the rule."
       type: object
@@ -110948,6 +111813,22 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: UTC-day cost limit for each end user named by X-Gregale-AI-User.
+        ai_customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            UTC-day input plus output token limit for each customer named by X-Gregale-AI-Customer, unless the customer has
+            its own. Absent when unlimited.
+        ai_customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            UTC-day cost limit for each customer named by X-Gregale-AI-Customer, unless the customer has its own. Absent when
+            unlimited.
         ai_online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -111078,6 +111959,29 @@ components:
           minimum: 1
           maximum: 1000000000000
           description: Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider.
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 100000000000
+          description: >-
+            Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          minimum: 1
+          maximum: 1000000000000
+          description: >-
+            Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces it.
+            Requires ai_provider.
+        customer_limits_set:
+          type: boolean
+          default: false
+          description: >-
+            Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one is
+            cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them
+            does not clear them.
         online_evaluation:
           allOf:
             - $ref: '#/components/schemas/OutboundAIOnlineEvaluation'
@@ -111442,6 +112346,69 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/OutboundAIUserUsageItem' }
+    OutboundAICustomerUsageItem:
+      type: object
+      description: >-
+        One customer's UTC-day AI usage on an integration; tokens is input plus output. external_ref and
+        name are empty for a customer deleted since.
+      required: [platform_tenant_id, external_ref, name, requests, error_requests, input_tokens, output_tokens,
+        cached_input_tokens, cache_write_tokens, tokens, cost_millicents]
+      properties:
+        platform_tenant_id: { type: string, format: uuid }
+        external_ref: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 128 }
+        requests: { type: integer, format: int64, minimum: 0 }
+        error_requests: { type: integer, format: int64, minimum: 0 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
+        cached_input_tokens: { type: integer, format: int64, minimum: 0, description: Part of input_tokens read from the provider's prompt cache. }
+        cache_write_tokens: { type: integer, format: int64, minimum: 0, description: Part of input_tokens written to the provider's prompt cache. }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        cost_millicents: { type: integer, format: int64, minimum: 0 }
+    OutboundAICustomerUsageResponse:
+      type: object
+      description: One UTC day of per-customer AI usage, most expensive first.
+      required: [usage_date, tracked_customers, items]
+      properties:
+        usage_date: { type: string, format: date }
+        tracked_customers: { type: integer, format: int64, minimum: 0, description: Customers with AI usage on the day. }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OutboundAICustomerUsageItem' }
+    OutboundAICustomerLimit:
+      type: object
+      description: One customer's own UTC-day AI limits on an integration; a null limit keeps the integration's for that kind.
+      required: [platform_tenant_id, external_ref, name, daily_token_limit, daily_cost_limit_millicents, updated_at]
+      properties:
+        platform_tenant_id: { type: string, format: uuid }
+        external_ref: { type: string, maxLength: 256 }
+        name: { type: string, maxLength: 256 }
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
+        updated_at: { type: string, format: date-time }
+    OutboundAICustomerLimits:
+      type: object
+      description: An integration's per-customer AI limits by customer name, with the defaults they replace.
+      required: [customer_daily_token_limit, customer_daily_cost_limit_millicents, limits]
+      properties:
+        customer_daily_token_limit:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's token limit for customers without their own; null when unlimited.
+        customer_daily_cost_limit_millicents:
+          type: [integer, 'null']
+          format: int64
+          description: The integration's cost limit for customers without their own; null when unlimited.
+        limits:
+          type: array
+          maxItems: 1000
+          items: { $ref: '#/components/schemas/OutboundAICustomerLimit' }
+    PutOutboundAICustomerLimitRequest:
+      type: object
+      description: One customer's own UTC-day AI limits; at least one is required, and a null one keeps the integration's.
+      properties:
+        daily_token_limit: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 100000000000 }
+        daily_cost_limit_millicents: { type: [integer, 'null'], format: int64, minimum: 1, maximum: 1000000000000 }
     OutboundAITagUsageItem:
       type: object
       description: >-
@@ -117583,6 +118550,10 @@ components:
       properties:
         id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         email: { type: string, format: email }
+        created_at:
+          type: string
+          format: date-time
+          description: "Account creation time in UTC. Omitted when unavailable."
         email_verified: { type: boolean }
         display_name: { type: string, maxLength: 80, description: "Optional display name; absent when unset." }
         email_verification_grace_ends_at:
@@ -123171,6 +124142,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Fixed charge per tenant per UTC month while this card is in force when the tenant's month starts. Statements for periods it prices must cover one calendar month." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "Minimum usage charge per tenant per UTC month for this card's unit; statements top up the difference." }
         prorate_monthly_fees: { type: boolean, default: false, description: "Scale the base fee and minimum in the tenant's first month to the share of it left after the tenant was created." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, example: 2000, description: "Bill the tenant's AI gateway use while this card is in force, at provider cost × (10000 + markup) / 10000 per statement line, rounded half up; 0 bills at cost. Only a USD request card carries it, and it cannot be backdated. Omitted, AI use is not billed." }
 
     PlatformTenantRateCardResponse:
       description: Immutable, versioned customer price shared across every app attributed to one platform tenant.
@@ -123184,6 +124156,7 @@ components:
         base_fee_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's fixed monthly charge per tenant." }
         minimum_millicents_per_month: { type: integer, format: int64, minimum: 0, description: "The card's minimum monthly usage charge per tenant." }
         prorate_monthly_fees: { type: boolean, description: "Whether the first month's fees are prorated." }
+        ai_markup_basis_points: { type: integer, format: int64, minimum: 0, maximum: 100000, description: "AI gateway markup this card bills; absent, AI use is not billed while it is in force." }
         price_millicents_per_unit: { type: integer, format: int64, minimum: 0 }
         included_units_per_month: { type: integer, format: int64, minimum: 0, description: "Free units per tenant per UTC calendar month." }
         tiers:
@@ -123469,7 +124442,23 @@ components:
         buckets:
           type: array
           items: { $ref: '#/components/schemas/PlatformTenantUsageBucketResponse' }
+        ai_tokens: { type: integer, format: int64, minimum: 0, description: "AI gateway input plus output tokens the tenant used in the window; no cost." }
+        ai:
+          type: array
+          description: "AI gateway use per integration and calling app, tokens only."
+          items: { $ref: '#/components/schemas/PlatformTenantAIUsageResponse' }
         as_of: { type: string, format: date-time }
+
+    PlatformTenantAIUsageResponse:
+      description: A tenant's AI gateway use through one integration from one app in the window. app_id is absent for a caller outside Gregale.
+      type: object
+      required: [integration_id, requests, input_tokens, output_tokens]
+      properties:
+        integration_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        requests: { type: integer, format: int64, minimum: 0 }
+        input_tokens: { type: integer, format: int64, minimum: 0 }
+        output_tokens: { type: integer, format: int64, minimum: 0 }
 
     PlatformTenantActivityItem:
       description: One observed telemetry row and the app it belongs to. Request details contain no HTTP body or headers.
@@ -123508,14 +124497,15 @@ components:
           items: { $ref: '#/components/schemas/PlatformTenantActivityItem' }
 
     PlatformTenantStatementLineResponse:
-      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is.
+      description: Compact immutable invoice line grouped by app, tenant-attributed consumer, surface, or JWT rule, and effective price source. window_start is the earliest included UTC minute; window_end is the exclusive end after the latest included minute and may span gaps. Exact minute coverage remains internal for additive revisions. Exactly one of consumer_id, surface_id, or jwt_authorization_rule_id is present. Each line is billable_units × price_millicents_per_unit; free allowance units and each ladder step have their own line. In an adjustment that re-prices a month for a tenant allowance or tiers, a line is the difference from finalized revisions and can be negative, while the revision total never is. An AI line instead carries ai_integration_id; its billable_units are AI gateway tokens and its amount is their provider cost with the tenant card's markup, at price 0.
       type: object
-      required: [app_id, window_start, window_end, billable_units, amount_millicents]
+      required: [window_start, window_end, billable_units, amount_millicents]
       properties:
-        app_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid, description: "Absent only on an AI line for a caller outside Gregale." }
         consumer_id: { type: string, format: uuid }
         surface_id: { type: string, format: uuid }
         jwt_authorization_rule_id: { type: string, format: uuid }
+        ai_integration_id: { type: string, format: uuid, description: "The AI gateway integration of an AI line; never beside consumer_id, surface_id or jwt_authorization_rule_id." }
         window_start: { type: string, format: date-time }
         window_end: { type: string, format: date-time, description: Exclusive end after the latest included UTC minute; gaps inside the interval may have no usage. }
         billable_units: { type: integer, format: int64, description: "Units on this line; negative only in a re-priced month adjustment." }
@@ -125336,6 +126326,130 @@ components:
         parent_app: { type: string, description: Optional expected parent app slug. }
         deployment_id: { type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409. }
 
+    FirstGitPreviewPlanRequest:
+      type: object
+      description: Provide exactly one GitHub source selector.
+      properties:
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri, description: Preview the default branch of a connected repository.}
+        source_root: {type: string}
+        check_path: {type: string}
+    FirstGitTrackingRequest:
+      description: Selectors and approval for enabling or following production pushes from the first connected repository.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        review_token: {type: string}
+        commit_sha: {type: string}
+        deployment_id: {type: string, format: uuid}
+    FirstGitProductionTracking:
+      description: The saved production tracking review, repository binding, or exact push and response evidence.
+      type: object
+      required: [status, app, repository, branch, head_sha, serving_commit_sha, activation_deployment_id, production_url]
+      properties:
+        status: {type: string, enum: [review_required, tracking]}
+        app: {type: string}
+        repository: {type: string, description: GitHub repository in owner/name form.}
+        branch: {type: string}
+        head_sha: {type: string}
+        serving_commit_sha: {type: string, description: Commit that was serving when tracking was reviewed.}
+        activation_deployment_id: {type: string, format: uuid}
+        production_url: {type: string, format: uri}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        binding_id: {type: string}
+        enabled_at: {type: string, format: date-time}
+        release: { $ref: '#/components/schemas/GitHubPushRelease' }
+        public_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
+    FirstGitPreviewOperation:
+      description: An exact Git preview operation that a developer or assistant can resume.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
+        activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
+        activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
+    FirstGitPreviewSecretEntry:
+      description: A signed-in owner handoff for a missing private preview configuration key.
+      type: object
+      required: [key, scope, entry_url, expires_at]
+      properties:
+        key: {type: string}
+        scope: {type: string, enum: [pr-preview, default]}
+        entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitPreview:
+      description: The current first Git preview state, with its exact deployment and recorded response evidence.
+      type: object
+      required: [status, commit_sha, source_root, framework, start_command, check_path, app, preview_app, visibility, verified]
+      properties:
+        operation_id: {type: string}
+        status: {type: string}
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri}
+        production: { $ref: '#/components/schemas/FirstGitProductionStage' }
+        activation: { $ref: '#/components/schemas/FirstGitProductionActivation' }
+        quota: { $ref: '#/components/schemas/FirstGitPreviewQuota' }
+        commit_sha: {type: string}
+        current_head_sha: {type: string}
+        head_status: {type: string}
+        source_root: {type: string}
+        base_branch: {type: string}
+        preview_app_limit: {type: integer}
+        framework: {type: string}
+        start_command: {type: string}
+        check_path: {type: string}
+        app: {type: string}
+        preview_app: {type: string}
+        visibility: {type: string, enum: [internal, public]}
+        preview_url: {type: string, format: uri}
+        review_url: {type: string, format: uri}
+        missing_keys:
+          type: array
+          items: {type: string}
+        secret_entry:
+          $ref: '#/components/schemas/FirstGitPreviewSecretEntry'
+        review_expires_at: {type: string, format: date-time}
+        deployment_id: {type: string}
+        deployment_status: {type: string}
+        verification:
+          $ref: '#/components/schemas/DeploymentResponseCheckResult'
+        proof: { $ref: '#/components/schemas/PreviewVerificationResponse' }
+        verified: {type: boolean}
+        automatic_previews: {type: boolean}
+        repository_previews: {type: boolean}
+    FirstGitProductionStage:
+      description: The production candidate built from the verified first Git preview.
+      type: object
+      required: [preview_deployment_id, scope, traffic_percent]
+      properties:
+        preview_deployment_id: {type: string, format: uuid}
+        scope: {type: string, enum: [default]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 0}
+    FirstGitProductionActivation:
+      description: The review or retained receipt for activating the first public release.
+      type: object
+      required: [production_url, traffic_percent]
+      properties:
+        production_url: {type: string, format: uri}
+        visibility: {type: string, enum: [internal, public]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 100}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        accepted_at: {type: string, format: date-time}
+        proof: { $ref: '#/components/schemas/PromotionServingVerification' }
+    FirstGitPreviewQuota:
+      description: The account capacity available to start a first Git preview.
+      type: object
+      required: [app_slots_available, developer_slots_available, needs_app_slot, needs_developer_slot]
+      properties:
+        app_slots_available: {type: integer, minimum: 0}
+        developer_slots_available: {type: integer, minimum: 0}
+        needs_app_slot: {type: boolean}
+        needs_developer_slot: {type: boolean}
     PreviewVerificationResponse:
       description: "The response check recorded against a specific preview deployment and commit."
       type: object
@@ -128196,6 +129310,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "Resource limits guest-init sets on the app process before it runs, from the app's Compose service ulimits, sorted by name."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         stop_grace_period:
           type: [string, "null"]
           description: "OCI StopGracePeriod as a Go duration string (e.g. \"30s\"). Per-plan cap (Hobby 30s, Pro 60s, Scale 120s) enforced by Validate."
@@ -129460,6 +130576,34 @@ components:
         preview_response_contract_sha256:
           type: string
           description: Digest of the verification contract selected for a PR preview.
+        first_git_production_preview_id:
+          type: string
+          format: uuid
+          description: Private repository preview that supplied this staged production build.
+        first_git_production_proof:
+          $ref: '#/components/schemas/PreviewVerificationResponse'
+        first_git_production_resume_until:
+          type: string
+          format: date-time
+          description: Deadline for resuming an accepted first production stage whose build has not queued.
+        first_git_production_tracking:
+          $ref: '#/components/schemas/FirstGitProductionTracking'
+        first_git_production_activation:
+          type: object
+          description: Saved state of the exact first release activation and its public response check.
+          required: [account_id, app_id, app_slug, deployment_id, commit_sha, path, url, status, accepted_at, next_check_at]
+          properties:
+            account_id: { type: string, format: uuid }
+            app_id: { type: string, format: uuid }
+            app_slug: { type: string }
+            deployment_id: { type: string, format: uuid }
+            commit_sha: { type: string }
+            path: { type: string }
+            url: { type: string, format: uri }
+            status: { type: string, enum: [pending, verified, withdrawn, superseded] }
+            accepted_at: { type: string, format: date-time }
+            next_check_at: { type: string, format: date-time }
+            proof: { $ref: '#/components/schemas/PromotionServingVerification' }
         rebuild:
           type: object
           description: Exact deployment and cache mode selected when this rebuild was accepted.
@@ -130439,11 +131583,378 @@ components:
         status: { type: string, enum: [pending, breached, healthy, insufficient, unavailable, unsupported, stale, expired] }
         code: { type: string }
 
+    RollbackPreCutoverHealth:
+      type: object
+      description: Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh evidence for every saved path.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed or failed.
+        started_at:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        probes:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/DatabaseSwitchProbe'
+    AppRollbackUndoPreview:
+      type: object
+      description: The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback.
+      required: [operation_id, app_id, current_deployment_id, target_deployment_id, ready]
+      properties:
+        operation_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        audit_id: { type: string }
+        current_deployment_id: { type: string, format: uuid }
+        target_deployment_id: { type: string, format: uuid }
+        current_revision: { type: integer }
+        target_revision: { type: integer }
+        undo_until: { type: string, format: date-time }
+        undo_operation_id: { type: string, format: uuid }
+        layer_bytes: { type: integer, format: int64 }
+        ready: { type: boolean }
+        blocker_code: { type: string }
+        blocker: { type: string }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingCheckFinding' }
+    AppRollbackUndoRequest:
+      type: object
+      description: The reviewed routing audit ID and cutover options for reversing a checked rollback.
+      additionalProperties: false
+      required: [expected_audit_id]
+      properties:
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the cutover period unlimited.
+        expected_audit_id:
+          type: string
+          minLength: 1
+          description: Routing audit ID of the original checked rollback from the preview.
+        verify: { type: boolean }
+        verify_before_cutover:
+          type: boolean
+          description: Probe the prepared revision before moving traffic. Requires verify.
+    RollbackHealthRecheckRequest:
+      type: object
+      description: The failed verification run to retry with its original health policy.
+      required: [expected_run_id]
+      properties:
+        expected_run_id:
+          type: string
+          format: uuid
+          description: ID of the latest failed verification run on this rollback.
+    RollbackRouting:
+      type: object
+      description: Gateway acknowledgement of one routing generation.
+      required: [generation, status, expected_gateways, acknowledged_gateways]
+      properties:
+        generation:
+          type: integer
+          format: int64
+        status:
+          type: string
+          description: One of awaiting_gateways, applied, expired or superseded.
+        expected_gateways:
+          type: integer
+        acknowledged_gateways:
+          type: integer
+        applied_at:
+          type: string
+          format: date-time
+          description: When all expected gateways confirmed the split.
+    RollbackStageComparison:
+      type: object
+      description: Diagnostic comparison of the target and predecessor during a confirmed partial split.
+      required: [route_generation, observe_after, status]
+      properties:
+        route_generation:
+          type: integer
+          format: int64
+        observe_after:
+          type: string
+          format: date-time
+          description: Gateway confirmation that starts the observation period.
+        status:
+          type: string
+          description: Observed or insufficient_evidence. This status is independent of the routing decision.
+        reason:
+          type: string
+        routes:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RollbackRouteComparison'
+    RollbackRouteComparison:
+      type: object
+      description: Paired observations for an exact monitored HTTP method and route.
+      required: [method, path, windows]
+      properties:
+        method:
+          type: string
+        path:
+          type: string
+        windows:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/RollbackComparisonWindow'
+    RollbackComparisonWindow:
+      type: object
+      description: One settled minute shared by both deployments.
+      required: [start, end, target, predecessor, error_status, latency_status]
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        target:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        predecessor:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        error_status:
+          type: string
+          description: Observed when both sides have enough requests to compare 5xx rates.
+        latency_status:
+          type: string
+          description: Observed when both sides have enough eligible latency samples to compare p95.
+    RollbackComparisonMetrics:
+      type: object
+      description: Request and latency metrics for one deployment in the window.
+      required: [requests, server_errors, latency_requests]
+      properties:
+        requests:
+          type: integer
+          format: int64
+        server_errors:
+          type: integer
+          format: int64
+        latency_requests:
+          type: integer
+          format: int64
+        http_5xx_rate_pct:
+          type: number
+          format: double
+          description: Percentage in the range 0 to 100. Absent if fewer than 20 requests were observed.
+        p95_latency_ms:
+          type: number
+          format: double
+          description: Estimated p95 in milliseconds. Absent if fewer than 100 eligible latency samples or the percentile is unavailable.
+    RollbackRegressionGuard:
+      type: object
+      description: Relative comparison decision for an acknowledged partial rollback split.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of checking, passed or failed.
+        reason:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        metric:
+          type: string
+          description: The affected signal, either 5xx or p95, when available.
+        route_generation:
+          type: integer
+          format: int64
+          description: The routing generation whose gateways acknowledged the split.
+        observe_after:
+          type: string
+          format: date-time
+          description: The gateway acknowledgement time that anchors both comparison windows.
+        window_start:
+          type: string
+          format: date-time
+          description: Inclusive start of the extended comparison windows, when used.
+        window_end:
+          type: string
+          format: date-time
+          description: Exclusive end of the extended comparison windows, when used.
+    RollbackStage:
+      type: object
+      description: One partial traffic split in a progressive rollback. The 100% result is recorded on the operation.
+      required: [traffic_percent, started_at, successes, traffic]
+      properties:
+        traffic_percent:
+          type: integer
+          description: Percentage assigned to the target during this stage, either 10 or 50.
+        started_at:
+          type: string
+          format: date-time
+        healthy_since:
+          type: string
+          format: date-time
+        last_healthy_at:
+          type: string
+          format: date-time
+        successes:
+          type: integer
+          description: Consecutive healthy probe rounds on the exact target at this split.
+        traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        comparison:
+          $ref: '#/components/schemas/RollbackStageComparison'
+        regression_guard:
+          $ref: '#/components/schemas/RollbackRegressionGuard'
+        restored_at:
+          type: string
+          format: date-time
+          description: When the gateways confirmed that the predecessor returned to 100%.
+    RollbackLiveTraffic:
+      type: object
+      description: Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a breached route or the route closest to its p95 budget on success.
+      required: [status, monitor_revision]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed, failed, skipped or stopped. A withdrawn stage may be stopped before enough traffic arrives.
+        verify_latency:
+          type: boolean
+          description: Require p95 verification in addition to any configured 5xx budgets.
+        monitor_revision:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        route_generation:
+          type: integer
+          format: int64
+        deadline:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        observe_after:
+          type: string
+          format: date-time
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+        method:
+          type: string
+        path:
+          type: string
+        max_5xx_rate_bps:
+          type: integer
+          format: int64
+        requests:
+          type: array
+          items:
+            type: integer
+            format: int64
+        server_errors:
+          type: array
+          items:
+            type: integer
+            format: int64
+        max_p95_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 86400000
+        p95_latency_ms:
+          type: array
+          description: Estimated p95 in milliseconds for each window, oldest first.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: number
+            format: double
+            minimum: 0
+        latency_requests:
+          type: array
+          description: Eligible request counts corresponding to the two p95 values.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: integer
+            format: int64
+            minimum: 100
     RollbackOperation:
       type: object
       description: Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete, with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for another operation.
       required: [id, app_id, scope, target_deployment_id, current_deployment_id, status, service, created_at, updated_at]
       properties:
+        progressive:
+          type: boolean
+          description: The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets.
+        guard_regressions:
+          type: boolean
+          description: Both partial splits require healthy comparisons against the predecessor.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions when nonzero.
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        restoration:
+          $ref: '#/components/schemas/RollbackRouting'
+        stages:
+          type: array
+          maxItems: 2
+          description: Partial traffic splits in order. The operation stays ready until full cutover.
+          items:
+            $ref: '#/components/schemas/RollbackStage'
+        live_traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the same route again.
+        undo_on_latency_failure:
+          type: boolean
+          description: Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same p95 breach and the predecessor met that route budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: With verify, allow one protected undo after the first production verification fails with a confirmed 5xx from the target revision. Disabled by default.
+        auto_undo_status:
+          type: string
+          description: A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the separate undo result.
+        auto_undo_code:
+          type: string
+          description: Reason automatic undo is pending, skipped or blocked.
+        auto_undo_next_check_at:
+          type: string
+          format: date-time
+          description: Earliest time of the next p95 confirmation check while automatic undo is pending.
+        auto_undo_deadline:
+          type: string
+          format: date-time
+          description: Fixed deadline for p95 confirmation and the protected automatic undo cutover.
+        cutover_deadline:
+          type: string
+          format: date-time
+          description: Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code rollback_cutover_expired.
+        stopped_at:
+          type: string
+          format: date-time
+          description: When cancellation or deadline expiry stopped this operation before cutover.
+        cancelled_by:
+          type: string
+          format: uuid
+          description: Account that cancelled this rollback.
+        undo_of: { type: string, format: uuid }
+        undo_operation_id: { type: string, format: uuid }
+        undo_until: { type: string, format: date-time }
         id: { type: string, format: uuid }
         app_id: { type: string, format: uuid }
         scope: { type: string }
@@ -130465,6 +131976,15 @@ components:
         promotion_attempt_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Failed promotion that supplied the original production GET. }
         comparison_id: { type: string, format: uuid, description: Comparison repair whose failed production GET is being verified on the restored predecessor. }
         restore_last_passing: { type: boolean, description: The target was selected from a confirmed production regression boundary. }
+        pre_cutover_health:
+          $ref: '#/components/schemas/RollbackPreCutoverHealth'
+        verification:
+          $ref: '#/components/schemas/DatabaseSwitchVerification'
+        verification_paths:
+          type: array
+          maxItems: 3
+          items: { type: string, maxLength: 240 }
+          description: Production GET paths captured at admission. Routing can be complete while verification is still checking.
         verification_path: { type: string, description: App-relative GET checked against the restored release. }
         serving_verification: { $ref: '#/components/schemas/PromotionServingVerification' }
         trigger:
@@ -130500,10 +132020,109 @@ components:
           minimum: 0
           description: Milliseconds from cutover to the first observed fresh hit, sampled during the first minute.
 
+    AppRollbackProtectionRequest:
+      type: object
+      description: The deployment to protect and how long to retain its rollback artifacts.
+      required: [target_deployment_id, ttl_seconds]
+      properties:
+        target_deployment_id: { type: string, description: Deployment UUID or vN revision. }
+        ttl_seconds: { type: integer, minimum: 1, maximum: 604800 }
+    AppRollbackProtection:
+      type: object
+      description: The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size.
+      required: [deployment_id, manual_until, layer_bytes]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        manual_until: { type: string, format: date-time }
+        automatic_until: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time }
+        layer_bytes: { type: integer, format: int64 }
+    AppRollbackTarget:
+      type: object
+      description: A candidate revision with its latest known production health, retention, readiness, and blockers.
+      required: [deployment_id, revision, health, ready, layer_bytes]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        manual_until: { type: string, format: date-time }
+        automatic_until: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time }
+        layer_bytes: { type: integer, format: int64 }
+        revision: { type: integer }
+        health:
+          type: string
+          description: Historical production health, one of healthy, failed, stale or unknown.
+        observed_at: { type: string, format: date-time }
+        source: { type: string }
+        ready: { type: boolean }
+        blocker_code: { type: string }
+        blocker: { type: string }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingCheckFinding' }
+    AppRollbackTargets:
+      type: object
+      description: The currently serving revision and the checked rollback targets available for the app.
+      required: [app_id, current_deployment_id, current_revision, targets]
+      properties:
+        app_id: { type: string, format: uuid }
+        current_deployment_id: { type: string, format: uuid }
+        current_revision: { type: integer }
+        last_healthy_deployment_id: { type: string, format: uuid }
+        next_before_revision:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target.
+        next_cursor:
+          type: string
+          description: Continuation token for the next page of rollback targets. Omitted when the list is exhausted.
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/AppRollbackTarget' }
     RollbackRequest:
       description: "Body for POST /v1/apps/{slug}/rollback. All fields optional. Without a body the handler falls back to rolling back to the most-recent superseded deployment (pre-#976 behaviour). With `target_deployment_id` set, the handler validates that the named deployment belongs to this app and is superseded or live with zero traffic."
       type: object
       properties:
+        progressive:
+          type: boolean
+          description: For an exact checked request-mode code rollback, shift traffic through 10%, 50% and 100%. Enables prepared and production probes, 5xx and p95 verification. Requires both route budgets. A partial failure withdraws the split if still owned. Post-cutover undo requires separate consent.
+        guard_regressions:
+          type: boolean
+          description: Require healthy comparisons against the predecessor during both partial splits. Requires progressive. A sustained relative 5xx or p95 regression or a stage that times out withdraws the split.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires progressive and guard_regressions.
+        verify_live_traffic:
+          type: boolean
+          description: With verify, require two settled windows within configured production route budgets after gateway acknowledgement. By default only 5xx budgets apply.
+        verify_latency:
+          type: boolean
+          description: With verify and verify_live_traffic, also check configured p95 budgets. Requires at least one latency budget and 100 eligible requests per window.
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same route.
+        undo_on_latency_failure:
+          type: boolean
+          description: Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the predecessor was within budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target revision. Requires verify and defaults to false.
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Includes partial stages through 100% for progressive routing. Omit to leave the cutover period unlimited.
+        verify_before_cutover:
+          type: boolean
+          description: Require attributed 2xx responses from the prepared revision at zero traffic before switching. Requires verify.
+        verify:
+          type: boolean
+          description: Verify the exact checked code rollback after routing using the recorded public HTTP paths. Requires a target and expected current deployment. Incompatible with database restore or a promotion selector.
+        last_healthy:
+          type: boolean
+          description: Require the exact current and target UUIDs to still match the most recent verified production rollback pair. Cannot acknowledge release commands or restore databases.
         target_deployment_id:
           type: string
           format: uuid
@@ -130535,10 +132154,15 @@ components:
           description: One-line reason for an exact checked rollback. Cannot be combined with alert_rule_id.
         acknowledge_releases:
           type: boolean
-          description: "Roll back although release commands ran after the target last served. Rollback does not undo them. Without it such a rollback is refused with rollback_crosses_release, which lists them. Automated rollbacks never set it."
+          description: "Confirm the release commands. A code-only rollback leaves their database changes in place."
         restore_databases:
           type: boolean
           description: "Also restore the managed PostgreSQL database the crossed release commands migrated to just before the earliest of them, and switch the app to that copy. Requires acknowledge_releases and the postgres:manage scope; cannot be combined with expected_current_deployment_id. The response carries database_switch; the code rollback happens inside it while the app is fenced."
+        health_policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Require the reviewed restore plan with restore_databases and acknowledge_releases. A change returns 409.
 
     RollbackCrossedRelease:
       description: "A release command included in rollback impact. Code-only rollback leaves its database changes in place. A managed database restore can roll back past it."
@@ -140396,6 +142020,7 @@ components:
         state: { type: string }
         host_ip: { type: [string, "null"] }
         ram_mb: { type: integer, example: 256 }
+        resources: { $ref: '#/components/schemas/AppInstanceResources' }
         resident:
           type: boolean
           description: "True when this instance currently holds host memory. Historical parked, stopped, and failed rows report false."
@@ -140433,6 +142058,16 @@ components:
           enum: [startup_fail, readiness_fail, liveness_fail, crash_loop, oom, clean_exit, error_exit, null]
           description: "Reason for the most recent terminal transition. null when still running."
           example: null
+
+    AppInstanceResources:
+      description: Recent app cgroup resource usage. Omitted on instances without a fresh sample.
+      type: object
+      required: [sampled_at, memory_mb]
+      properties:
+        sampled_at: { type: string, format: date-time }
+        memory_mb: { type: integer, minimum: 0, description: App cgroup or estimated guest memory use in MiB. }
+        memory_limit_mb: { type: integer, minimum: 1, description: Memory limit in MiB for the same scope as memory_mb. }
+        cpu_peak_cores: { type: number, minimum: 0, description: Recent peak app cgroup CPU usage in cores. }
 
     MCPInstanceHealthProbeResponse:
       description: Bounded /healthz response from one exact replica with identity stamped by the platform.
@@ -144011,6 +145646,12 @@ components:
         group:
           type: string
           description: Secret group of a group key; absent for an app key.
+        project:
+          type: string
+          description: Project of a shared project environment secret; absent otherwise.
+        environment:
+          type: string
+          description: Project environment of a shared project environment secret; absent otherwise.
         purged:
           type: integer
           format: int64
@@ -144020,7 +145661,8 @@ components:
           description: |
             The app's project environment when it also shares the key. Its
             earlier values are retained apart and this purge does not reach
-            them; absent otherwise.
+            them (purge them with purgeProjectEnvironmentSecretHistory);
+            absent otherwise.
     SecretGroupValueUndoResponse:
       description: A group key after an undo, and the retained version it restored.
       type: object
@@ -145689,13 +147331,16 @@ components:
         environment: { type: string }
         kind:
           type: string
-          enum: [deploy]
-          description: deploy is a release staged with no traffic that starts once approved.
+          enum: [deploy, rollback, config, scaling, routing]
+          description: deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that applies when the requester repeats it once approved, while the release it replaces still serves; config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer repeats them once approved.
         state: { type: string, enum: [pending, approved, rejected, superseded, expired] }
         app: { type: string }
         deployment:
           type: string
           description: The staged release a held deploy starts.
+        rollback_to:
+          type: string
+          description: The earlier release a held rollback restores.
         summary:
           type: object
           additionalProperties: true
@@ -147937,6 +149582,75 @@ components:
           type: string
           format: byte
           description: "The file's bytes, base64-encoded (at most 64 KiB)."
+        environment:
+          type: string
+          maxLength: 128
+          description: "For a config declared with environment: or external:, the variable or app secret whose value guest-init writes at target before the app starts; content is then empty."
+    ContainerOptions:
+      type: object
+      description: "A Compose service's sysctls, cap_add, cap_drop, shm_size and tmpfs, applied by its guest to the app process."
+      properties:
+        sysctls:
+          type: array
+          maxItems: 32
+          items:
+            $ref: '#/components/schemas/Sysctl'
+          description: "Kernel parameters set before the app starts, sorted by name."
+        cap_add:
+          type: array
+          items:
+            type: string
+          description: "Capabilities granted to a non-root app user, without CAP_, sorted."
+        cap_drop:
+          type: array
+          items:
+            type: string
+          description: "Capabilities removed from the app's bounding set, without CAP_, or just ALL."
+        shm_size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size of /dev/shm; omitted keeps the kernel default."
+        tmpfs:
+          type: array
+          maxItems: 8
+          items:
+            $ref: '#/components/schemas/TmpfsMount'
+          description: "RAM-backed directories mounted before the app starts, sorted by target."
+    Sysctl:
+      type: object
+      description: "One kernel parameter in dotted form."
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          description: "The parameter, such as net.core.somaxconn."
+        value:
+          type: string
+          maxLength: 256
+          description: "The value written under /proc/sys."
+    TmpfsMount:
+      type: object
+      description: "A Compose tmpfs mount."
+      required: [target]
+      properties:
+        target:
+          type: string
+          maxLength: 1024
+          description: "Absolute directory the tmpfs is mounted at."
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: "Size in bytes, at most half the guest's RAM; omitted is the kernel default."
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: "Permission bits; omitted means 01777."
+        noexec:
+          type: boolean
+          description: "Mount without execute permission."
     HostEntry:
       type: object
       description: "A Compose extra_hosts entry: the name resolves to the address in the guest's /etc/hosts."
@@ -148100,6 +149814,8 @@ components:
           items:
             $ref: '#/components/schemas/Ulimit'
           description: "The service's Compose ulimits, set on its app process."
+        container_options:
+          $ref: '#/components/schemas/ContainerOptions'
         resources:
           $ref: '#/components/schemas/ComposeResources'
         command:
@@ -149375,6 +151091,7 @@ components:
             - route_monitor_incidents
             - route_health_holds
             - ai_budget_alerts
+            - negative_margin_customers
             - oom_kills
             - boot_failures
             - job_failures
@@ -149500,7 +151217,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -149612,7 +151329,7 @@ components:
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: { type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline] }
         threshold: { type: number, format: double }
         window_spec: { type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d'] }
@@ -152783,6 +154500,52 @@ components:
         unlimited: { type: boolean, description: "No budget of its own; the organization's ceiling still applies." }
         default: { type: boolean, description: "Return to the plan's default budget." }
 
+    AgentLimitValue:
+      description: One of an agent connection's limits.
+      type: object
+      required: [value, default, max]
+      properties:
+        value: { type: integer, description: "The limit in force." }
+        default: { type: integer, description: "The plan's default." }
+        max: { type: integer, description: "The most a person may set on this plan." }
+        own: { type: integer, description: "The connection's own setting; absent when it uses the default." }
+
+    AgentConnectionPauseView:
+      description: A pause the failure breaker started. It names the last failed write, never its body.
+      type: object
+      required: [paused_at, paused_until, failures, last_method, last_path, last_status]
+      properties:
+        paused_at: { type: string, format: date-time }
+        paused_until: { type: string, format: date-time }
+        failures: { type: integer, description: "Failed writes in a row that started the pause." }
+        last_method: { type: string }
+        last_path: { type: string }
+        last_status: { type: integer }
+
+    AgentConnectionLimitsResponse:
+      description: "An agent connection's limits: open sandboxes, writes a minute, the failure breaker and any pause."
+      type: object
+      required: [key_id, sandboxes, run_sandboxes, writes_per_minute, failure_threshold, pause_seconds]
+      properties:
+        key_id: { type: string }
+        sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        run_sandboxes: { $ref: '#/components/schemas/AgentLimitValue' }
+        writes_per_minute: { $ref: '#/components/schemas/AgentLimitValue' }
+        failure_threshold: { type: integer, description: "Failed writes in a row that pause the connection's writes." }
+        pause_seconds: { type: integer, description: "How long such a pause lasts." }
+        pause: { $ref: '#/components/schemas/AgentConnectionPauseView' }
+
+    AgentConnectionLimitsRequest:
+      description: "Changes an agent connection's limits: a field left out keeps its setting, null returns it to the plan's default."
+      type: object
+      additionalProperties: false
+      properties:
+        sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions the agent may hold." }
+        run_sandboxes: { type: [integer, "null"], minimum: 0, description: "Open sandbox sessions one keyless CI run may hold; at most sandboxes." }
+        writes_per_minute: { type: [integer, "null"], minimum: 1, description: "Writes (POST, PUT, PATCH, DELETE) a minute." }
+        default: { type: boolean, description: "Return every limit to the plan's default; send no limit with it." }
+        resume: { type: boolean, description: "End a pause the failure breaker started." }
+
     OrgAgentPolicyRequest:
       description: Whether agents may act in the organization, and the capabilities they may get.
       type: object
@@ -152910,6 +154673,51 @@ components:
         run_id: { type: integer, format: int64, description: "The GitHub Actions run ID." }
         run_attempt: { type: integer, format: int64, description: "The run's attempt, from 1." }
         url: { type: string, format: uri, description: "The run attempt on GitHub." }
+    AgentHumanAnswer:
+      description: A nonblank reply, an exact choice, or a map of field names to string answers. Maximum 1120 bytes after RAP escaping. Do not submit secrets.
+      oneOf:
+        - { type: string, minLength: 1 }
+        - type: object
+          minProperties: 1
+          maxProperties: 8
+          additionalProperties: { type: string, minLength: 1 }
+
+    AgentHumanInput:
+      description: A question from a hosted agent, its deadline and state, and the reply if answered.
+      type: object
+      required: [input_id, app, thread_id, state, created_at, expires_at, question, untrusted]
+      properties:
+        input_id: { type: string, format: uuid }
+        app: { type: string }
+        thread_id: { type: string }
+        state: { type: string, enum: [pending, answered, cancelled, expired] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        question: { type: string }
+        untrusted: { type: boolean }
+        answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+        choices:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items: { type: string }
+        fields:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            required: [name, label, type]
+            properties:
+              name: { type: string }
+              label: { type: string }
+              type: { type: string, enum: [text, choice] }
+              required: { type: boolean }
+              choices:
+                type: array
+                items: { type: string }
+
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object
@@ -154022,6 +155830,56 @@ components:
         verification_id: { type: string, format: uuid, description: UUID of the current write pause and stable switch ID. }
         source_writes_paused: { type: boolean, description: The operator confirms source writers are paused and drained. Must be true. }
         scope: { type: string, default: default }
+    DatabaseSwitchHealthPolicy:
+      type: object
+      description: Health criteria fixed at the start of a coordinated rollback. Omit the policy to use the defaults.
+      required: [timeout_seconds, stabilize_seconds, consecutive_successes]
+      properties:
+        timeout_seconds: {type: integer, minimum: 30, maximum: 600, description: "Total verification window in seconds. Defaults to 120."}
+        stabilize_seconds: {type: integer, minimum: 5, maximum: 300, description: "Minimum elapsed time between the first and last passing rounds. Defaults to 30."}
+        consecutive_successes: {type: integer, minimum: 2, maximum: 12, description: "Minimum number of consecutive successful rounds. Defaults to 3."}
+    DatabaseSwitchProbe:
+      type: object
+      description: One HTTP probe and its deployment attribution during production verification.
+      required: [path, status, duration_ms, checked_at]
+      properties:
+        path: {type: string}
+        status: {type: string, description: "Gateway observation. One of verified, failed, unavailable or superseded."}
+        http_status: {type: integer}
+        observed_deployment_id: {type: string, format: uuid}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        checked_at: {type: string, format: date-time}
+    DatabaseSwitchVerificationRun:
+      type: object
+      description: A production verification attempt with its outcome, observation window, and latest probe results.
+      required: [id, status, started_at, rounds, successes]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, description: "One of checking, passed, failed or skipped."}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        stable_since: {type: string, format: date-time}
+        rounds: {type: integer, minimum: 0}
+        successes: {type: integer, minimum: 0, description: "Current streak of successful rounds."}
+        code: {type: string}
+        probes:
+          type: array
+          maxItems: 3
+          description: Observations from the latest round.
+          items: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+        last_failure: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+    DatabaseSwitchVerification:
+      type: object
+      description: The captured verification policy, current attempt, and bounded history of prior attempts.
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        current: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
+        history:
+          type: array
+          maxItems: 5
+          description: Original failed verification and up to four prior rechecks, oldest first.
+          items: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
     DatabaseSwitch:
       description: "A rollback that restores the app's managed PostgreSQL database with the code. The database is restored to restore_point as a new database, and the app moves to it and to the target release while it is fenced."
       type: object
@@ -154032,8 +155890,10 @@ components:
         scope: { type: string, description: "The deployment scope the rollback restores." }
         phase:
           type: string
-          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, aborting, completed, failed, cancelled]
-          description: "From fencing until completed the app does not serve. aborting unwinds everything done before the bindings switched."
+          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, checking_health, aborting, completed, health_failed, failed, cancelled]
+          description: "The app resumes before checking_health. A terminal health_failed result means the database switch committed and serving health could not be confirmed."
+        health_status: { type: string, description: "Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent for older switches and switches that keep the release." }
+        verification: {$ref: '#/components/schemas/DatabaseSwitchVerification'}
         from_deployment_id: { type: string, format: uuid, description: "The release serving when the switch was requested; the switch aborts if another one serves before it switches." }
         from_revision: { type: integer, minimum: 0 }
         target_deployment_id: { type: string, format: uuid, description: "The rollback target." }
@@ -154149,6 +156009,18 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/RollbackCrossedRelease' }
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Pass this hash as restore_plan_hash when confirming this restore.
+        reused_database_id: { type: string, format: uuid, description: Ready permanent copy to reuse instead of creating a database. }
+        restore_readiness: { $ref: '#/components/schemas/ManagedPostgresRestoreReadiness' }
+        databases_used: { type: integer, format: int64, minimum: 0, description: Databases counted against the plan when checking a new copy. }
+        database_limit: { type: integer, minimum: 1, description: Permanent database limit when checking a new copy. }
+        capacity_mode: { type: string, description: "Approval reserves a plan slot (plan), admits one extra copy (replacement) or pins an existing copy (reuse)." }
+        source_grace_seconds: { type: integer, format: int64, minimum: 1, maximum: 2592000, description: "Plan-limit grace for the original database after replacement." }
+        latest_drill_status: { type: string, description: Latest recorded drill outcome for this source. }
+        last_successful_drill_at: { type: string, format: date-time, description: Last successful drill check for this source. }
     DatabaseSwitchList:
       description: "A page of an app's database switches, newest first."
       type: object
@@ -154642,6 +156514,9 @@ components:
           description: Exact native deployments when the commit and branch have multiple matches.
           items: { type: string, format: uuid }
         http_check: { $ref: '#/components/schemas/GitHubPushReleaseCheck' }
+        current_production: { $ref: '#/components/schemas/GitHubPushProduction' }
+        production_check_available: { type: boolean, description: Whether the selected release can be verified on the canonical public URL. }
+        production_proof: { $ref: '#/components/schemas/PromotionServingVerification' }
         actions_run: { $ref: '#/components/schemas/GitHubPushActionsRun' }
         ci_run: { $ref: '#/components/schemas/GitHubPushActionsRun' }
     GitHubPushActionsRun:
@@ -154675,6 +156550,13 @@ components:
         conclusion: { type: string }
         failed_step: { type: string, description: The first failed or timed-out step if GitHub reported one. }
         url: { type: string, description: GitHub link for this exact job. }
+    GitHubPushProduction:
+      description: The exact deployment assigned 100 percent of production traffic.
+      type: object
+      required: [deployment_id]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        commit_sha: { type: string }
     GitHubPushReleaseCheck:
       description: "A recorded HTTP check for the deployment associated with a push."
       type: object
@@ -154718,11 +156600,11 @@ components:
         app: { type: string }
         app_id: { type: string, format: uuid }
         preview_app: { type: string }
-        pr_number: { type: integer, minimum: 1 }
+        pr_number: { type: integer, minimum: 0, description: Zero for a repository preview without a pull request. }
         deployment_id: { type: string, format: uuid }
         status: { type: string }
     ReleasePreview:
-      description: "One exact PR preview deployment with its readiness and retained evidence."
+      description: "One exact repository or PR preview deployment with its readiness and retained evidence."
       type: object
       required: [parent_app, parent_app_id, preview_app, preview_app_id, pr_number, deployment_id, commit_sha, status]
       properties:
@@ -154730,7 +156612,7 @@ components:
         parent_app_id: { type: string, format: uuid }
         preview_app: { type: string }
         preview_app_id: { type: string, format: uuid }
-        pr_number: { type: integer, minimum: 1 }
+        pr_number: { type: integer, minimum: 0, description: GitHub pull request number with zero reserved for repository-level previews. }
         deployment_id: { type: string, format: uuid }
         commit_sha: { type: string }
         pr_head_sha:
@@ -155621,6 +157503,11 @@ components:
       properties:
         app_id: { type: string, pattern: '^[a-f0-9]{32}$', example: "0123456789abcdef0123456789abcdef" }
         app_slug: { type: string, description: "The app's slug, kept for an app deleted since; absent when the app row is gone." }
+        kind:
+          type: string
+          enum: [sandbox]
+          description: "sandbox when the row is a sandbox session's running time and app_id is the session's id; absent for apps."
+          x-since: "2026-12"
         mb_seconds: { type: integer, format: int64 }
         requests: { type: integer, format: int64 }
         included_gb_hours: { type: integer, format: int64 }
@@ -158114,6 +160001,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string, description: "MCP registry name, such as io.github.<user>/<server>; enables server.json." }
         show_usage: { type: boolean, description: "Show the open customer count on the page." }
+        show_status: { type: boolean, description: "Show availability, errors and latency from real calls on the page (needs the server status release to turn on)." }
         contract:
           type: object
           additionalProperties: true
@@ -158140,6 +160028,7 @@ components:
           items: { $ref: '#/components/schemas/MCPListingTool' }
         registry_name: { type: string }
         show_usage: { type: boolean }
+        show_status: { type: boolean }
         version: { type: integer, description: "Bumped on every publish." }
         published_at: { type: string, format: date-time }
         page_url: { type: string, description: "The public listing page." }
@@ -158226,6 +160115,47 @@ components:
           description: "Tool contract changes shipped since the listing was published, newest first."
           items: { $ref: '#/components/schemas/MCPContractChangelogEntry' }
         tool_scan: { $ref: '#/components/schemas/MCPToolScanBadge' }
+        status: { $ref: '#/components/schemas/MCPListingStatus' }
+    MCPListingStatus:
+      description: "The server's record from customers' real calls, when the seller shows it: percentages and latency only, never call counts."
+      type: object
+      required: [window, days]
+      properties:
+        window: { $ref: '#/components/schemas/MCPListingStatusSpan' }
+        days:
+          type: array
+          maxItems: 90
+          description: "The last 90 UTC days, oldest first."
+          items: { $ref: '#/components/schemas/MCPListingStatusDay' }
+        incident: { $ref: '#/components/schemas/MCPListingIncident' }
+    MCPListingStatusSpan:
+      description: "The last 30 UTC days. Percentages are left out when enough_calls is false (under 20 calls a day)."
+      type: object
+      required: [days, enough_calls]
+      properties:
+        days: { type: integer }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+        maintenance_hours: { type: integer, description: "hours in a readiness maintenance window, left out of availability" }
+    MCPListingStatusDay:
+      description: "One UTC day of the status strip."
+      type: object
+      required: [date, enough_calls]
+      properties:
+        date: { type: string, format: date }
+        enough_calls: { type: boolean }
+        availability_percent: { type: number, format: double }
+        maintenance_hours: { type: integer, description: "this day's hours of scheduled maintenance, not counted against availability" }
+    MCPListingIncident:
+      description: "An open readiness incident: its scope and when it started, never its rule or values."
+      type: object
+      required: [started_at]
+      properties:
+        scope: { type: string }
+        started_at: { type: string, format: date-time }
     MCPContractChange:
       description: "One difference between a candidate's MCP catalog and the promised contract."
       type: object
@@ -158423,6 +160353,50 @@ components:
       properties:
         open: { type: integer, format: int64 }
         closed: { type: integer, format: int64 }
+    MCPConsumerEmailResponse:
+      description: "Whether Gregale emails a sold MCP server's consumers (breaking tool changes, invites)."
+      type: object
+      required: [app, enabled]
+      properties:
+        app: { type: string }
+        enabled: { type: boolean }
+    PutMCPConsumerEmailRequest:
+      description: "Turn consumer email on or off for one MCP server."
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    MCPServerStatusResponse:
+      description: "A sold MCP server's status from its consumers' real calls over UTC days."
+      type: object
+      required: [app, generated_at, days, window, by_day]
+      properties:
+        app: { type: string }
+        generated_at: { type: string, format: date-time }
+        days: { type: integer }
+        window: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+        by_day:
+          type: array
+          items: { $ref: '#/components/schemas/MCPServerStatusWindow' }
+    MCPServerStatusWindow:
+      description: "Calls, errors, availability and latency over one span of time."
+      type: object
+      required: [start, end, calls, counted, app_errors, platform_errors, refusals, enough_calls, availability_percent, error_percent, p50_ms, p95_ms, latency_max_ms]
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        calls: { type: integer, format: int64 }
+        counted: { type: integer, format: int64, description: "calls minus refusals" }
+        app_errors: { type: integer, format: int64, description: "5xx the server returned" }
+        platform_errors: { type: integer, format: int64, description: "calls that failed before the server began to answer" }
+        refusals: { type: integer, format: int64, description: "calls the gateway refused (auth, limits, spend caps)" }
+        enough_calls: { type: boolean }
+        maintenance_hours: { type: integer, description: "hours overlapping a readiness maintenance window; their calls are left out of availability only" }
+        availability_percent: { type: number, format: double }
+        error_percent: { type: number, format: double }
+        p50_ms: { type: integer }
+        p95_ms: { type: integer }
+        latency_max_ms: { type: integer }
     MCPToolInsightsResponse:
       description: "Per-tool MCP usage and estimated compute for one app over the trailing window."
       type: object
@@ -159272,6 +161246,17 @@ components:
       x-since: "2026-09"
       x-issue: "execution-usage-ledger"
 
+    SandboxUsageSummaryResponse:
+      description: "One UTC calendar month of sandbox session running time."
+      type: object
+      required: [billing_mode, sessions, gb_hours, shadow_gb_hours]
+      properties:
+        billing_mode: { type: string, enum: [off, shadow, live], description: "The platform's sandbox billing mode now." }
+        sessions: { type: integer, format: int64, minimum: 0, description: "Sessions with billed running time this month." }
+        gb_hours: { type: number, minimum: 0, description: "Billed sandbox running time. Already part of used_gb_hours and draws on the same allowance." }
+        shadow_gb_hours: { type: number, minimum: 0, description: "Running time measured while billing was in shadow mode: what would have been billed. Not billed and not part of used_gb_hours." }
+      x-since: "2026-12"
+
     UsageSummaryResponse:
       description: "Account-level monthly roll-up: included GB-hours, used, overage math, remaining balance, informational usage dimensions, and a trailing 30-day daily trend. The GB-hours fields drive the overage math; the other dimensions are informational."
       type: object
@@ -159331,6 +161316,11 @@ components:
           description: 'Terminal disposable execution usage for this UTC calendar month. Omitted when the backing store does not expose the execution usage read seam.'
           x-since: "2026-09"
           x-issue: "execution-usage-ledger"
+        sandboxes:
+          allOf:
+            - $ref: '#/components/schemas/SandboxUsageSummaryResponse'
+          description: 'Sandbox session running time this UTC calendar month. Omitted while there is none.'
+          x-since: "2026-12"
         daily:
           type: array
           description: 'Trailing 30 UTC calendar days, oldest first, grouped across the account. Empty when no daily rollup rows exist.'
@@ -160904,6 +162894,10 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: [string, "null"], format: date-time }
         finished_at: { type: [string, "null"], format: date-time }
+        output_expired_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window. Status, failure and usage remain.
 
     ExecutionWorkflowStatusCounts:
       description: Number of runs in each lifecycle state.
@@ -162488,6 +164482,31 @@ components:
             Empty on the success path — `status` carries the
             closed-set signal there.
 
+    SandboxJobRevisionSummary:
+      type: object
+      description: Retained execution counts and measurements for a single sandbox job revision.
+      required: [definition, ram_mb, timeout_seconds, docker, jobs, cancelled, successes, retried_jobs, timed_jobs, compute_jobs]
+      properties:
+        definition:
+          type: object
+          required: [name, revision]
+          properties:
+            name: { type: string }
+            revision: { type: integer, minimum: 1 }
+        ram_mb: { type: integer }
+        timeout_seconds: { type: integer }
+        docker: { type: boolean }
+        jobs: { type: integer }
+        cancelled: { type: integer }
+        successes: { type: integer }
+        retried_jobs: { type: integer }
+        timed_jobs: { type: integer }
+        compute_jobs: { type: integer }
+        success_rate: { type: number }
+        retry_rate: { type: number }
+        median_command_ms: { type: number }
+        mean_compute_mb_seconds: { type: number }
+
     Problem:
       type: object
       required: [title, status, code]
@@ -162522,6 +164541,49 @@ components:
       properties:
         configuration_preflight: { $ref: '#/components/schemas/SourceConfigurationPreflight' }
         promotion_backup_gate: { $ref: '#/components/schemas/ProjectPromotionBackupGate' }
+        sandbox_job_definition_gate:
+          type: object
+          description: Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+          required: [current, baseline, mode, comparison_mode, min_runs, window, comparable_pairs, outcome, reason, checks]
+          properties:
+            current: { $ref: '#/components/schemas/SandboxJobRevisionSummary' }
+            baseline: { $ref: '#/components/schemas/SandboxJobRevisionSummary' }
+            mode: { type: string, enum: [fail] }
+            comparison_mode: { type: string, enum: [strict, matched] }
+            matching:
+              type: object
+              description: In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+              required: [pairs]
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [current_job_id, baseline_job_id]
+                    properties:
+                      current_job_id: { type: string }
+                      baseline_job_id: { type: string }
+                unmatched_current: { type: array, items: { type: string } }
+                excluded_baseline: { type: array, items: { type: string } }
+                cancelled_current: { type: array, items: { type: string } }
+                cancelled_baseline: { type: array, items: { type: string } }
+            min_runs: { type: integer }
+            window: { type: integer }
+            comparable_pairs: { type: integer }
+            outcome: { type: string, enum: [failed, not_evaluated] }
+            reason: { type: string }
+            checks:
+              type: array
+              items:
+                type: object
+                required: [metric, unit, limit, outcome, reason]
+                properties:
+                  metric: { type: string }
+                  unit: { type: string, enum: [percent, percentage_points] }
+                  limit: { type: integer }
+                  observed: { type: number }
+                  outcome: { type: string, enum: [passed, exceeded, not_evaluated] }
+                  reason: { type: string }
         promotion_schema_check: { $ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation' }
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'
@@ -162547,17 +164609,26 @@ components:
         crossed_releases:
           type: array
           items: { $ref: '#/components/schemas/RollbackCrossedRelease' }
-          description: "rollback_crosses_release: release commands the rollback would not undo."
+          description: "Release commands crossed by a code rollback or undone by a database restore."
         restore_points:
           type: array
           items: { $ref: '#/components/schemas/ReleaseRestorePoint' }
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Review hash for a database restore awaiting confirmation.
         freezes:
           type: array
           items: { $ref: '#/components/schemas/ReleaseFreeze' }
           description: "release_frozen: the freezes refusing the release."
         release_approval:
           $ref: '#/components/schemas/ReleaseApprovalStatus'
+        environment_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+        environment_change_path:
+          type: string
+          description: With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
         type: { type: string, format: uri-reference, example: "https://gregale.dev/docs/errors/validation_failed"}
         title: { type: string , example: "Validation failed"}
         status: { type: integer , example: 422}
@@ -164933,6 +167004,21 @@ components:
         error_why: { type: string }
         error_fix: { type: string }
         relevant_logs: { type: array, items: { type: string } }
+      additionalProperties: true
+
+    AgentConnectionPausedWebhookPayload:
+      type: object
+      description: "Delivered with agent.connection.paused: an agent connection's failure breaker paused its writes, at most once per connection an hour. It never carries a request or response body."
+      required: [key_id, agent_name, failures, last_method, last_path, last_status, paused_until]
+      properties:
+        key_id: { type: string, format: uuid, description: The paused agent key. }
+        org_id: { type: string, format: uuid, description: "The paused key's organization, if it acts in one." }
+        agent_name: { type: string, description: The connection's label. }
+        failures: { type: integer, description: Failed writes in a row that paused it. }
+        last_method: { type: string, description: HTTP method of the last failed write. }
+        last_path: { type: string, description: Path of the last failed write. }
+        last_status: { type: integer, description: Status the last failed write answered. }
+        paused_until: { type: string, format: date-time, description: When its writes resume by themselves. }
       additionalProperties: true
 
     AgentApprovalWebhookPayload:
@@ -167800,7 +169886,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none], default: default }
         delivery_format: { type: string, enum: [json, cloudevents], default: json }
         enabled: { type: boolean, default: true }
@@ -167998,7 +170084,7 @@ components:
           minItems: 1
           maxItems: 24
           uniqueItems: true
-          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
+          items: { type: string, enum: ["deployment.live", "deployment.failed", "rollout.completed", "rollout.aborted", "environment.gitops.changed", "agent.approval.requested", "agent.approval.approved", "agent.approval.denied", "agent.connection.paused", "execution.finished", "execution.budget.threshold", "execution.pipeline.finished", "sandbox.ready", "sandbox.paused", "sandbox.resumed", "sandbox.ended", "sandbox.job.finished", "sandbox.action.finished", "sandbox.recording.finished", "sandbox.pipeline.finished", "sandbox.pipeline.superseded", "sandbox.stage.retry_scheduled", "sandbox.pipeline.budget_exceeded"] }
         retry_policy: { type: string, enum: [default, aggressive, none] }
         delivery_format: { type: string, enum: [json, cloudevents] }
         enabled: { type: boolean }
@@ -170735,8 +172821,8 @@ components:
       properties:
         cause_index: { type: integer, minimum: 0, maximum: 7, description: "Zero-based selected cause index; absent when grouping uses the outer exception." }
         grouping_version: { type: integer }
-        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1] }
-        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status] }
+        strategy: { type: string, enum: [legacy, failure-site-v1, cause-chain-v1, http-status-v1, runtime-v1] }
+        basis: { type: string, enum: [override, application-frames, failure-site, fallback, http-status, runtime-kind] }
         source_kind: { type: string }
         exception_type: { type: string }
         frames: { type: array, items: { $ref: '#/components/schemas/IssueGroupingFrame' } }
@@ -170763,6 +172849,28 @@ components:
             debug_request_id: { type: string, format: uuid }
             attribution: { type: string }
             grouping_explanation: { $ref: '#/components/schemas/IssueGroupingExplanation' }
+            runtime_logs: { $ref: '#/components/schemas/IssueRuntimeLogs' }
+
+    IssueRuntimeLogs:
+      description: "A runtime failure occurrence's last log lines: pending until the instance's log archive is read, attached with up to 20 redacted lines from the five minutes before the failure (oldest first), or none when nothing was archived within 15 minutes. Present only in issue detail; never sent in webhooks, Slack, email or tracker tickets."
+      type: object
+      readOnly: true
+      required: [status, lines]
+      properties:
+        status: { type: string, enum: [pending, attached, none] }
+        lines:
+          type: array
+          maxItems: 20
+          items: { $ref: '#/components/schemas/IssueRuntimeLogLine' }
+
+    IssueRuntimeLogLine:
+      description: "One archived log line the instance wrote before a runtime failure."
+      type: object
+      required: [at, stream, line]
+      properties:
+        at: { type: string, format: date-time }
+        stream: { type: string, enum: [stdout, stderr] }
+        line: { type: string, maxLength: 1024, description: "Redacted and capped at 1 KiB, like an exception message." }
 
     IssueRelease:
       description: "Immutable deployment metadata and aggregate observations for one issue."
@@ -180721,7 +182829,7 @@ components:
           schema:
             $ref: '#/components/schemas/Problem'
     CreatePostgresDatabaseTaskProblem:
-      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, or the rate limit.
+      description: Missing sign-in, scope or MFA, a database the caller cannot reach, an invalid request, database tasks not enabled, a backend that cannot issue the task's login (postgres_database_task_unsupported, 501), managed PostgreSQL unavailable, or the rate limit.
       content:
         application/problem+json:
           schema:

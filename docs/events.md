@@ -101,6 +101,10 @@ and its upgrade requirements are recorded in
 
 ## Platform events
 
+For a hosted agent, [subscribe a conversation thread](agent-event-subscriptions.md#subscribe-to-platform-events)
+to selected production events. Gregale delivers matches directly to the
+agent inbox. The thread has its own receipt history and needs no HTTP handler.
+
 Gregale publishes events about your own resources to your event bus, from
 `gregale.*` sources, so a subscription or a stored workflow can react to them
 without a webhook receiver
@@ -124,7 +128,8 @@ without a webhook receiver
 | `gregale.email` | `email.delivered`, `email.bounced`, `email.complained`, `email.deferred`, `email.expired`, `email.suppressed` | A recipient of a message sent with [Gregale email](email.md) is accepted by the receiving server, bounces, complains, is deferred for a retry, expires undelivered or is skipped as suppressed | `message_id`, `recipient_id`, `domain`; `code` (a machine code such as `dsn_5.1.1` or `smtp_450`) when there is one |
 | `gregale.sandboxes` | `sandbox.ready`, `sandbox.paused`, `sandbox.resumed`, `sandbox.ended` | A sandbox first becomes ready (a fork too), pauses, resumes, or closes, expires or fails. The idle freeze between calls publishes nothing | `sandbox_id`, `labels`; `kind`, `preset`, `forked_from`, or `state` and `outcome_code` when it ends |
 | `gregale.sandboxes` | `sandbox.job.finished`, `sandbox.action.finished`, `sandbox.recording.finished` | A sandbox job succeeds, fails or is cancelled; an action finishes; a browser recording finishes | `sandbox_id`, `labels`; `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`; `action_id`, `kind`, `exit_code`; or `recording_id` |
-| `gregale.sandboxes` | `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`, `sandbox.pipeline.budget_exceeded`, `sandbox.stage.retry_scheduled` | A pipeline ends, is superseded, exceeds budget or schedules a retry | `app_id`, `workflow_name`, `run_id`, `generation` and [outcome or retry metadata](account-release-webhooks.md#sandbox-events) |
+| `gregale.sandboxes` | `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`, `sandbox.pipeline.budget_exceeded`, `sandbox.stage.retry_scheduled` | A pipeline ends, is superseded, exceeds budget or schedules a retry | `app_id`, `workflow_name`, `run_id`, `generation` and [outcome or retry metadata](account-webhooks-preview-events.md#sandbox-events) |
+| `gregale.ai` | `ai.customer_limit_threshold`, `ai.customer_limit_reached` | A customer's AI gateway use first reaches 80% of a daily limit, or its first call of the UTC day is refused by one. Each at most once per integration, customer, day and limit | `integration_id`, `tenant_id`, `usage_date`, `limit` (`tokens` or `cost`); `percent` on the threshold |
 | `gregale.storage` | `object.created`, `object.removed` | See [object storage events](object-storage.md#events-and-notifications) | |
 
 `environment` is `production` for production deployments and issues,
@@ -143,8 +148,9 @@ event_triggers:
 
 Platform events follow three rules:
 
-- **Kept only when received.** An event is stored only when a subscription or
-  workflow receives it at the moment it is published. A subscription created
+- **Kept only when received.** The bus stores an event only when a subscription or
+  workflow receives it at the moment it is published. A matching agent thread
+  stores its own receipt independently of bus retention. A subscription created
   later cannot replay or backfill platform events nobody received.
 - **Not counted.** Platform events do not count toward your plan's retained
   event limits or publish rate.

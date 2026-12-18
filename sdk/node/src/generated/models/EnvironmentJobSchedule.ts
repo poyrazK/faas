@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EnvironmentJobInputPrefix } from './EnvironmentJobInputPrefix.js';
 import type { FailureRules } from './FailureRules.js';
 import type { SchedulePolicy } from './SchedulePolicy.js';
 /**
@@ -18,5 +19,6 @@ export type EnvironmentJobSchedule = {
   timezone?: string;
   schedule_policy?: SchedulePolicy;
   failure_rules?: FailureRules;
+  input_prefix?: EnvironmentJobInputPrefix;
 };
 

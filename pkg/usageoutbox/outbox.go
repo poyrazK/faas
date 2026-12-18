@@ -50,10 +50,20 @@ type Event struct {
 	// ComputeMS and ResponseBytes measure a billable consumer request for
 	// rate cards that price compute time or response size (ADR-1308).
 	ComputeMS int64 `json:"compute_ms,omitempty"`
+	// UnbilledComputeMS is the execution time of a tenant-attributed request
+	// with no billable units, for Customer 360's cost share only
+	// (ADR-20261209093623 amendment 1).
+	UnbilledComputeMS int64 `json:"unbilled_compute_ms,omitempty"`
 	// MeterUnits are the units the app reported for a billable consumer
 	// request, by meter (ADR-1318).
 	MeterUnits    map[string]int64 `json:"meter_units,omitempty"`
 	ResponseBytes int64            `json:"response_bytes,omitempty"`
+	// StatusOutcome is how the call ended for the app's status (one of the
+	// api.APICallOutcome* values), and LatencyMS the latency of a call the
+	// guest answered (ADR-20261209184217 §1). Empty and zero in events
+	// journaled by older gateways.
+	StatusOutcome string `json:"status_outcome,omitempty"`
+	LatencyMS     int    `json:"latency_ms,omitempty"`
 	// SubjectHash is hex SHA-256 of a verified JWT sub that attributed the
 	// request to PlatformTenantID; never the sub itself (ADR-20261209093623).
 	SubjectHash string `json:"subject_hash,omitempty"`

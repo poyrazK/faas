@@ -38,8 +38,11 @@ type APIConsumerIdentity struct {
 	Issuer     string
 	Subject    string
 	Email      string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// EmailVerified is true when the issuer vouched for Email
+	// (email_verified). Only verified addresses get consumer email.
+	EmailVerified bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // APIConsumerEnrollment is one OAuth caller to enroll. A new consumer joins
@@ -51,6 +54,7 @@ type APIConsumerEnrollment struct {
 	Issuer        string
 	Subject       string
 	Email         string
+	EmailVerified bool
 	EffectiveFrom time.Time
 	DayStart      time.Time
 }
@@ -103,6 +107,18 @@ func apiConsumerIdentityEmail(email string) string {
 	return email
 }
 
+// apiConsumerIdentityEmailUpdate reports the email an identity should
+// hold after a sign-in that presented email and verified, and whether it
+// changed. Only a verified address replaces the stored one, so an older
+// gateway that never sends the flag leaves a verified address alone.
+func apiConsumerIdentityEmailUpdate(id APIConsumerIdentity, email string, verified bool) (string, bool) {
+	email = apiConsumerIdentityEmail(email)
+	if !verified || email == "" || (id.Email == email && id.EmailVerified) {
+		return id.Email, false
+	}
+	return email, true
+}
+
 // apiConsumerIdentityRef is the external ref of an enrolled consumer: a
 // fixed-length digest of issuer and subject, so any subject fits.
 func apiConsumerIdentityRef(issuer, subject string) string {
@@ -142,6 +158,10 @@ func (m *MemStore) EnrollAPIConsumerIdentity(_ context.Context, in APIConsumerEn
 			c, ok := m.apiConsumers[id.ConsumerID]
 			if !ok {
 				return APIConsumerIdentity{}, APIConsumer{}, false, ErrNotFound
+			}
+			if email, changed := apiConsumerIdentityEmailUpdate(id, in.Email, in.EmailVerified); changed {
+				id.Email, id.EmailVerified, id.UpdatedAt = email, true, time.Now().UTC()
+				m.apiConsumerIdentities[id.ID] = id
 			}
 			return id, c, false, nil
 		}
@@ -190,7 +210,7 @@ func (m *MemStore) EnrollAPIConsumerIdentity(_ context.Context, in APIConsumerEn
 		m.apiConsumerIdentities = map[string]APIConsumerIdentity{}
 	}
 	id := APIConsumerIdentity{ID: uuid.NewString(), AccountID: in.AccountID, AppID: in.AppID, ConsumerID: c.ID, Issuer: in.Issuer,
-		Subject: in.Subject, Email: in.Email, CreatedAt: now, UpdatedAt: now}
+		Subject: in.Subject, Email: in.Email, EmailVerified: in.EmailVerified && in.Email != "", CreatedAt: now, UpdatedAt: now}
 	m.apiConsumerIdentities[id.ID] = id
 	return id, c, created, nil
 }

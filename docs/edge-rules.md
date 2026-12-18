@@ -96,7 +96,7 @@ of your apps to another over the internal service network goes straight to the
 target and skips the target's edge rules, `jwt`, `ip`, `waf`, `challenge` and
 `throttle` included. Which apps may make such calls is set by the service
 policy and `x-gregale-allow-callers` (see
-[Internal services](internal-services.md#internal-services)); check credentials in the
+[Internal services](internal-services.md)); check credentials in the
 app itself when a caller must prove more than which app it is.
 
 Work the platform delivers on your account's behalf also skips edge rules:
@@ -356,7 +356,8 @@ header values expands to a request value: `host`, `path`, `method`, `query`,
 `client_ip`, `country`, `asn`, `request_id`, `header:<name>`,
 `query:<name>` or `cookie:<name>` (`$$` is a literal `$`). A templated
 target must start with `/` or `http(s)://`, and only `${host}` may appear
-before the path.
+before the path. To roll back a redirect that sent traffic to the wrong place,
+see [undo a bad redirect without redeploying](https://gregale.dev/articles/undo-bad-redirect-without-redeploying).
 
 ### headers
 
@@ -474,6 +475,10 @@ before this check keep working until you edit them.
 `require_exp` defaults to true: a token without an `exp` claim is rejected,
 because it never expires. Set `require_exp: false` to accept such tokens.
 Rules saved before this default keep their saved value.
+
+To see a token's `iss`, `aud`, `alg` and `kid` before writing a rule, paste
+it into the [JWT decoder](https://gregale.dev/tools/jwt-decoder), which runs in your browser and
+writes the `gregale edge rule create` command for it.
 
 `mcp` turns the rule into an MCP resource-server policy, and
 `platform_tenant_external_ref_claim` maps a claim to a

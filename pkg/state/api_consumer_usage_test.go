@@ -184,3 +184,35 @@ func TestAPIDiscoveryRejectsNULRoute(t *testing.T) {
 		t.Fatal("NUL-containing route accepted")
 	}
 }
+
+// ADR-20261209093623 amendment 1: unbilled execution time belongs only to
+// a tenant's unbilled requests and is bounded like compute_ms.
+func TestValidateUnbilledComputeMS(t *testing.T) {
+	now := time.Now().UTC()
+	base := state.APIConsumerUsageEvent{
+		EventID: uuid.NewString(), AccountID: uuid.NewString(), AppID: uuid.NewString(),
+		ConsumerKey: uuid.NewString(), PlatformTenantID: uuid.NewString(), WindowStart: now.Truncate(time.Minute),
+		RequestCount: 1, UnbilledComputeMS: 300,
+	}
+	for _, tc := range []struct {
+		name  string
+		edit  func(*state.APIConsumerUsageEvent)
+		valid bool
+	}{
+		{"unbilled tenant request", func(*state.APIConsumerUsageEvent) {}, true},
+		{"billed request", func(e *state.APIConsumerUsageEvent) { e.BillableUnits = 1 }, false},
+		{"no tenant", func(e *state.APIConsumerUsageEvent) { e.PlatformTenantID = "" }, false},
+		{"negative", func(e *state.APIConsumerUsageEvent) { e.UnbilledComputeMS = -1 }, false},
+		{"over the per-request bound", func(e *state.APIConsumerUsageEvent) {
+			e.UnbilledComputeMS = state.MaxUsageComputeMSPerRequest + 1
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := base
+			tc.edit(&e)
+			if err := state.ValidateAPIConsumerUsageEvent(e); (err == nil) != tc.valid {
+				t.Fatalf("ValidateAPIConsumerUsageEvent = %v, want valid %t", err, tc.valid)
+			}
+		})
+	}
+}

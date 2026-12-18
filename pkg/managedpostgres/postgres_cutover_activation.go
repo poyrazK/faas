@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
@@ -41,7 +42,7 @@ func (s *PostgresStore) ActivateCutover(ctx context.Context, a CutoverActivation
 	if err != nil {
 		return ActivatedCutover{}, err
 	}
-	if err := checkActivationDatabases(ctx, tx, q, c); err != nil {
+	if err := checkActivationDatabases(ctx, tx, q, c, a.Now); err != nil {
 		return ActivatedCutover{}, err
 	}
 	sources, err := lockActivationSourceBindings(ctx, tx, q, c)
@@ -104,7 +105,7 @@ func lockCutoverForActivation(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, a
 	return c, nil
 }
 
-func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover) error {
+func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover, now time.Time) error {
 	rows, err := q.LockManagedPostgresCutoverDatabases(ctx, tx, []string{c.Source.ID, c.Target.ID})
 	if err != nil {
 		return mapPostgresError(err)
@@ -126,7 +127,7 @@ func checkActivationDatabases(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c
 			return activationBlocked(ActivationDatabasesChanged)
 		}
 	}
-	return nil
+	return activateRecovery(ctx, tx, c, rows, now)
 }
 
 // Check that the live switch owns all source bindings and has exclusive
@@ -219,6 +220,18 @@ func checkActivationRelease(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c C
 	if len(rows) != 1 || rows[0].ID != liveID || rows[0].TrafficPercent != 100 {
 		return activationBlocked(ActivationReleaseChanged)
 	}
+	var changed bool
+	err = tx.QueryRow(ctx, `SELECT EXISTS (
+		SELECT FROM release_database_switches sw
+		WHERE sw.app_id=$1 AND sw.cutover_id=$2 AND cardinality(sw.undone_deployment_ids)>0
+		  AND (sw.target_deployment_id<>$3 OR NOT database_switch_owns_release(sw.id))
+	)`, c.AppID, c.ID, liveID).Scan(&changed)
+	if err != nil {
+		return mapPostgresError(err)
+	}
+	if changed {
+		return activationBlocked(ActivationReleaseChanged)
+	}
 	return nil
 }
 
@@ -234,6 +247,11 @@ func activationStep(step string, err error) error {
 func publishActivatedCutover(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, c Cutover, sources []sqlc.ManagedPostgresBinding, now time.Time) (ActivatedCutover, error) {
 	n, err := q.ActivateManagedPostgresCutover(ctx, tx, sqlc.ActivateManagedPostgresCutoverParams{Now: healthTimestamp(now), ID: c.ID, AccountID: c.AccountID})
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.ConstraintName == "guard_reserved_database_switch_activation" ||
+			pgErr.ConstraintName == "guard_database_switch_release_activation") {
+			return ActivatedCutover{}, activationBlocked(ActivationReleaseChanged)
+		}
 		return ActivatedCutover{}, activationStep("activate", err)
 	}
 	if n != 1 {

@@ -887,11 +887,10 @@ type BootCompleted struct {
 // phase="rpc_to_running"). Production-us measured that window at 130-154 ms
 // mean per wake against ~14 ms in September (hunt #9), with no way to tell
 // which step grew. Each field is a span in milliseconds:
-//   - PreCommitMs: startup CPU-boost persistence and cold-fallback snapshot
-//     retirement, right after the RPC.
+//   - PreCommitMs: calculate the boost deadline and handle restore fallbacks.
 //   - StampJoinMs: waiting for the concurrent scale-out stamp.
 //   - LockWaitMs: re-acquiring the per-app lock.
-//   - PublishMs: the RUNNING runtime publication transaction.
+//   - PublishMs: publish RUNNING and any startup CPU deadline together.
 //   - FinalizeMs: characterization, transition event, secret delivery record.
 type PostRPCTimings struct {
 	Set                                                         bool

@@ -198,6 +198,7 @@ func boot() error {
 	}
 	guestStage("pivot")
 	prepareGuestRuntime(slog.Default())
+	configureTenantIPv6(slog.Default())
 	if _, markerErr := fullRootfsMarkerPresent("/"); markerErr != nil {
 		return fmt.Errorf("inspect full-rootfs marker after pivot: %w", markerErr)
 	}
@@ -792,6 +793,17 @@ func runAppWithSecretStartup(m api.AppManifest, secrets, apiEnv map[string]strin
 	// that sets them and execs it, under the same pid.
 	if err := applyAppUlimits(cmd, m.Ulimits); err != nil {
 		return fmt.Errorf("run app: ulimits: %w", err)
+	}
+	// Compose sysctls, shm_size and tmpfs are in place before it starts,
+	// and cap_add/cap_drop shape its capabilities (ADR-20261213183620).
+	if err := prepareContainerOptions(m.ContainerOptions, ramMB, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
+	}
+	if err := applyAppCapabilities(cmd, m.ContainerOptions, credential.Uid); err != nil {
+		return fmt.Errorf("run app: capabilities: %w", err)
+	}
+	if err := writeEnvironmentConfigFiles(m.ConfigFiles, cmd.Env, secrets, slog.Default()); err != nil {
+		return fmt.Errorf("run app: %w", err)
 	}
 	// ADR-051 Phase 4: expose the forked cmd to the supervisor so
 	// runCharacterizationForSup can read the PID via LastAppPID().
@@ -1965,17 +1977,20 @@ func prepareRailpackConfig(m api.BuildManifest) (func() error, error) {
 				map[string]any{"image": m.RuntimeBaseRef},
 				map[string]any{"local": true, "include": []any{"."}},
 			}
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	// imaged starts every function through its runner, never the image's
 	// start command. Without one Railpack printed its "No start command"
 	// advice, with Railway docs and RAILPACK_* variables, into every function
 	// deploy (prod hunt r38). This covers functions with a package manifest
-	// too, which the copy-only branch above does not.
+	// too, which the copy-only branch above does not. Railpack puts the
+	// placeholder in the image config in place of its Go provider's ./out,
+	// so imaged reads it back as /app/out for Go functions
+	// (pkg/imaged goFunctionExecutable).
 	if m.Function {
 		if _, configured := deploy["startCommand"]; !configured {
-			deploy["startCommand"] = "/bin/true"
+			deploy["startCommand"] = api.FunctionBuildStartCommand
 		}
 	}
 	if err := devWatchRailpackConfig(config, m); err != nil {

@@ -138,3 +138,53 @@ func TestView(t *testing.T) {
 		t.Fatalf("expired view = %+v", v)
 	}
 }
+
+// An approved rollback lets someone who does not act directly roll back only
+// while the release it replaces still serves, within the approval window.
+func TestApprovedRollbackApplies(t *testing.T) {
+	now := time.Now()
+	decided := now.Add(-time.Hour)
+	approved := state.EnvironmentChange{Kind: state.EnvironmentChangeRollback, State: state.EnvironmentChangeApproved, DecidedAt: &decided,
+		Summary: envapproval.EncodeRollbackSummary(envapproval.RollbackSummary{Release: "api", FromDeployment: "cur", To: "v1"})}
+	pending := approved
+	pending.State, pending.DecidedAt = state.EnvironmentChangePending, nil
+	deploy := approved
+	deploy.Kind = state.EnvironmentChangeDeploy
+	used := approved
+	used.AppliedAt = &now
+	for _, tc := range []struct {
+		name    string
+		c       state.EnvironmentChange
+		current string
+		ttl     time.Duration
+		want    bool
+	}{
+		{"approved, release it replaces serves", approved, "cur", 72 * time.Hour, true},
+		{"another release serves", approved, "other", 72 * time.Hour, false},
+		{"approval window over", approved, "cur", 30 * time.Minute, false},
+		{"pending", pending, "cur", 72 * time.Hour, false},
+		{"a deploy change", deploy, "cur", 72 * time.Hour, false},
+		{"already used", used, "cur", 72 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := envapproval.ApprovedRollbackApplies(tc.c, tc.current, tc.ttl, now); got != tc.want {
+				t.Fatalf("applies = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRollbackOutcomeMail(t *testing.T) {
+	v := api.EnvironmentChange{Kind: "rollback", App: "api", Environment: "production", Project: "shop", RollbackTo: "dep-1"}
+	subject, body, ok := envapproval.OutcomeMail(v, state.ReleaseApprovalEventEnvironmentChangeApproved, "admin", "")
+	if !ok || !strings.Contains(subject, "Rollback approved") || !strings.Contains(body, "gregale rollback api --to dep-1") ||
+		!strings.Contains(body, "asked for this rollback") {
+		t.Fatalf("approved mail = %q %q", subject, body)
+	}
+	if _, body, _ := envapproval.OutcomeMail(v, state.ReleaseApprovalEventEnvironmentChangeRejected, "admin", "no"); !strings.Contains(body, "current release keeps serving") {
+		t.Fatalf("rejected mail = %q", body)
+	}
+	if n := envapproval.Notice(v, state.ReleaseApprovalEventEnvironmentChangeRequested, "", ""); n.DeploymentID != "dep-1" {
+		t.Fatalf("notice release = %q, want the rollback target", n.DeploymentID)
+	}
+}

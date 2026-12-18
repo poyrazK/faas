@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
@@ -119,7 +120,52 @@ func (s *sourceRefManagedPostgresSink) Delete(_ context.Context, binding managed
 
 func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, string) {
 	t.Helper()
-	provider := sourceRefManagedPostgresProvider{}
+	store, sink, _, databaseID := configureManagedPostgresWithProvider(t, env, sourceRefManagedPostgresProvider{})
+	return store, sink, databaseID
+}
+
+// configureManagedPostgresWithProvider wires managed PostgreSQL with one
+// test backend served by provider and creates a ready database "orders".
+func configureManagedPostgresWithProvider(t *testing.T, env sourceRefTestEnv, provider managedpostgres.Provider) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, *managedpostgres.Service, string) {
+	t.Helper()
+	return configureSourceRefPostgresFixture(t, env, provider, 0)
+}
+
+type switchTestProvider struct {
+	sourceRefManagedPostgresProvider
+}
+
+func (p switchTestProvider) Capabilities() managedpostgres.Capabilities {
+	caps := p.sourceRefManagedPostgresProvider.Capabilities()
+	caps.PointInTimeRestore, caps.RestoreUsageIsolated = true, true
+	caps.MaxRestoreWindowSeconds = 7 * 86400
+	return caps
+}
+
+func (p switchTestProvider) ObserveHistoryRetention(context.Context, string) (managedpostgres.HistoryRetentionObservation, error) {
+	return managedpostgres.HistoryRetentionObservation{Scope: "private", Seconds: p.Capabilities().MaxRestoreWindowSeconds,
+		OldestRecoverableAt: time.Now().Add(-2 * time.Hour)}, nil
+}
+
+func (switchTestProvider) SetHistoryRetention(context.Context, string, int64) error {
+	panic("restore planning must not change retention")
+}
+
+func (p switchTestProvider) Restore(ctx context.Context, req managedpostgres.RestoreRequest) (managedpostgres.ObservedDatabase, error) {
+	observation, err := p.Provision(ctx, managedpostgres.ProvisionRequest{ResourceID: req.ResourceID, Spec: req.Spec})
+	observation.RestoreLineage = &managedpostgres.RestoreLineage{SourceResourceID: req.SourceResourceID, PointInTime: req.PointInTime}
+	return observation, err
+}
+
+func ConfigureSwitchPostgres(t *testing.T, env sourceRefTestEnv) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, string) {
+	t.Helper()
+	p := switchTestProvider{}
+	store, sink, _, databaseID := configureSourceRefPostgresFixture(t, env, p, p.Capabilities().MaxRestoreWindowSeconds)
+	return store, sink, databaseID
+}
+
+func configureSourceRefPostgresFixture(t *testing.T, env sourceRefTestEnv, provider managedpostgres.Provider, window int64) (*managedpostgres.MemoryStore, *sourceRefManagedPostgresSink, *managedpostgres.Service, string) {
+	t.Helper()
 	registry, err := managedpostgres.NewRegistry(managedpostgres.Config{
 		DefaultRegion:          "eu",
 		Defaults:               map[string]string{"eu": "test"},
@@ -138,7 +184,13 @@ func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*man
 		t.Fatalf("managed postgres registry: %v", err)
 	}
 	store := managedpostgres.NewMemoryStore()
+	// The point just before a migration must postdate database creation.
+	age := time.Duration(0)
+	if window > 0 {
+		age = time.Hour
+	}
 	service, err := managedpostgres.NewService(registry, store, managedpostgres.ServiceOptions{
+		Now:                 func() time.Time { return time.Now().UTC().Add(-age) },
 		ProvisioningEnabled: func() bool { return true },
 	})
 	if err != nil {
@@ -148,14 +200,16 @@ func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*man
 		AccountID: env.acctID,
 		Name:      "orders",
 		Spec: managedpostgres.Spec{
-			Region:            "eu",
-			PostgresMajor:     17,
-			Class:             managedpostgres.ClassDevelopment,
-			Availability:      managedpostgres.AvailabilitySingleZone,
-			ScaleToZero:       true,
-			StorageLimitBytes: 1 << 30,
+			RestoreWindowSeconds: window,
+			Region:               "eu",
+			PostgresMajor:        17,
+			Class:                managedpostgres.ClassDevelopment,
+			Availability:         managedpostgres.AvailabilitySingleZone,
+			ScaleToZero:          true,
+			StorageLimitBytes:    1 << 30,
 		},
 	})
+	age = 0
 	if err != nil || database.State != managedpostgres.StateReady {
 		t.Fatalf("managed postgres database = %+v, err=%v; want ready", database, err)
 	}
@@ -167,7 +221,7 @@ func configureSourceRefManagedPostgres(t *testing.T, env sourceRefTestEnv) (*man
 		t.Fatalf("managed postgres binding service: %v", err)
 	}
 	env.srv.WithManagedPostgres(service, nil, bindingService, nil, nil, nil)
-	return store, sink, database.ID
+	return store, sink, service, database.ID
 }
 
 func TestSourceRef_ManagedPostgresBindingIsReadyBeforeDeployment(t *testing.T) {

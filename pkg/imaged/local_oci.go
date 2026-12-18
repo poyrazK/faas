@@ -321,7 +321,7 @@ func (h *Handler) functionBuildArtifactForRef(ctx context.Context, runtime, arch
 		return nil, "", func() {}, err
 	}
 	if runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine || runtime == RuntimeBinary {
-		executable, err := goFunctionExecutable(config)
+		executable, err := goFunctionExecutable(runtime, config)
 		if err != nil {
 			cleanup()
 			return nil, "", func() {}, err

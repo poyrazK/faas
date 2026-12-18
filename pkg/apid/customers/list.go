@@ -25,10 +25,13 @@ type RankInputs struct {
 	AppTraffic        map[string]state.Customer360AppTraffic
 	AppCostMillicents map[string]int64
 	CostCurrency      string
-	Revenue           []state.Customer360TenantRevenue
-	Issues            map[string]state.Customer360IssueCount
-	Sort              string
-	Limit             int
+	// AI is each tenant's AI gateway tokens and USD cost
+	// (ADR-20261212122309).
+	AI      map[string]state.Customer360AITotals
+	Revenue []state.Customer360TenantRevenue
+	Issues  map[string]state.Customer360IssueCount
+	Sort    string
+	Limit   int
 }
 
 // Rank orders the customers by Sort, most first, and keeps Limit of them.
@@ -55,6 +58,16 @@ func Rank(in RankInputs) []api.Customer360ListEntry {
 		e.Errors += u.Errors
 		e.ComputeMS += u.ComputeMS
 		e.CostMillicents += CostShare(in.AppCostMillicents[u.AppID], u.ComputeMS, in.AppTraffic[u.AppID].RequestTimeMS)
+	}
+	for id, totals := range in.AI {
+		e := byTenant[id]
+		if e == nil {
+			continue
+		}
+		e.AITokens, e.AICostMillicents = totals.Tokens, totals.CostMillicents
+		if e.CostCurrency == api.BillingCurrency {
+			e.CostMillicents += totals.CostMillicents
+		}
 	}
 	for _, r := range in.Revenue {
 		e := byTenant[r.TenantID]
@@ -125,19 +138,31 @@ func (s *Service) List(w http.ResponseWriter, r *http.Request, acct state.Accoun
 		api.WriteProblem(w, problem)
 		return
 	}
-	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
-	l := lister{s: s, ctx: r.Context(), acct: acct, in: &in, out: &out, start: start, end: end}
-	if !l.tenants() {
+	out, ok := s.Ranking(r.Context(), acct, start, end, now, in)
+	if !ok {
 		api.WriteProblem(w, api.ErrInternal("could not list customers"))
 		return
 	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// Ranking ranks the account's customers for the period [start, end) as of
+// now. It is false when the customers cannot be listed; a part it could not
+// read is named in Unavailable.
+func (s *Service) Ranking(ctx context.Context, acct state.Account, start, end, now time.Time, in RankInputs) (api.Customer360ListResponse, bool) {
+	out := api.Customer360ListResponse{PeriodStart: start, PeriodEnd: end, AsOf: now, Sort: in.Sort, CostMethod: api.Customer360CostMethod}
+	l := lister{s: s, ctx: ctx, acct: acct, in: &in, out: &out, start: start, end: end}
+	if !l.tenants() {
+		return out, false
+	}
 	l.usage()
+	l.ai()
 	l.revenue()
 	l.issues()
 	out.Customers = Rank(in)
 	out.Unavailable = slices.Compact(slices.Sorted(slices.Values(out.Unavailable)))
-	w.Header().Set("Cache-Control", "private, no-store")
-	httpkit.WriteJSON(w, http.StatusOK, out)
+	return out, true
 }
 
 func rankQuery(q url.Values) (RankInputs, *api.Problem) {
@@ -217,9 +242,27 @@ func (l *lister) usage() {
 		l.missing(PartCost, err)
 		return
 	}
-	if l.in.AppCostMillicents, l.in.CostCurrency, err = l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end); err != nil {
+	costs, err := l.s.Host.AppCosts(l.ctx, l.acct, l.start, l.end)
+	if err != nil {
 		l.missing(PartCost, err)
+		return
 	}
+	l.in.AppCostMillicents, l.in.CostCurrency = costs.Millicents, costs.Currency
+}
+
+// ai reads every tenant's AI gateway spend; a store without AI reads
+// leaves it out.
+func (l *lister) ai() {
+	store, ok := l.s.Host.Store().(state.Customer360AIStore)
+	if !ok {
+		return
+	}
+	totals, err := store.Customer360AccountAIUsage(l.ctx, l.acct.ID, l.start, l.end)
+	if err != nil {
+		l.missing(PartAI, err)
+		return
+	}
+	l.in.AI = totals
 }
 
 func (l *lister) revenue() {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.flag_experiment_latency import FlagExperimentLatency
     from ..models.flag_experiment_recommendation import FlagExperimentRecommendation
     from ..models.flag_experiment_segment import FlagExperimentSegment
+    from ..models.flag_experiment_spend import FlagExperimentSpend
     from ..models.flag_experiment_variant_result import FlagExperimentVariantResult
 
 
@@ -49,6 +51,11 @@ class FlagExperimentResults:
     """A bandit's posterior per arm and when it last re-weighted the rule."""
     segments: list[FlagExperimentSegment] | Unset = UNSET
     """Results split by ?segment=COHORT: its members, then everyone else."""
+    spend: list[FlagExperimentSpend] | Unset = UNSET
+    """Each variant's AI gateway use and issue events per exposed customer since first exposure, control first;
+    customer-unit experiments only."""
+    spend_through: datetime.datetime | Unset = UNSET
+    """How far spend is counted, about five minutes behind live traffic."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +107,17 @@ class FlagExperimentResults:
                 segments_item = segments_item_data.to_dict()
                 segments.append(segments_item)
 
+        spend: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.spend, Unset):
+            spend = []
+            for spend_item_data in self.spend:
+                spend_item = spend_item_data.to_dict()
+                spend.append(spend_item)
+
+        spend_through: str | Unset = UNSET
+        if not isinstance(self.spend_through, Unset):
+            spend_through = self.spend_through.isoformat()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -125,6 +143,10 @@ class FlagExperimentResults:
             field_dict["bandit"] = bandit
         if segments is not UNSET:
             field_dict["segments"] = segments
+        if spend is not UNSET:
+            field_dict["spend"] = spend
+        if spend_through is not UNSET:
+            field_dict["spend_through"] = spend_through
 
         return field_dict
 
@@ -138,6 +160,7 @@ class FlagExperimentResults:
         from ..models.flag_experiment_latency import FlagExperimentLatency
         from ..models.flag_experiment_recommendation import FlagExperimentRecommendation
         from ..models.flag_experiment_segment import FlagExperimentSegment
+        from ..models.flag_experiment_spend import FlagExperimentSpend
         from ..models.flag_experiment_variant_result import FlagExperimentVariantResult
 
         d = dict(src_dict)
@@ -203,6 +226,22 @@ class FlagExperimentResults:
 
                 segments.append(segments_item)
 
+        _spend = d.pop("spend", UNSET)
+        spend: list[FlagExperimentSpend] | Unset = UNSET
+        if _spend is not UNSET:
+            spend = []
+            for spend_item_data in _spend:
+                spend_item = FlagExperimentSpend.from_dict(spend_item_data)
+
+                spend.append(spend_item)
+
+        _spend_through = d.pop("spend_through", UNSET)
+        spend_through: datetime.datetime | Unset
+        if isinstance(_spend_through, Unset):
+            spend_through = UNSET
+        else:
+            spend_through = datetime.datetime.fromisoformat(_spend_through)
+
         flag_experiment_results = cls(
             experiment=experiment,
             control=control,
@@ -217,6 +256,8 @@ class FlagExperimentResults:
             fixed_horizon=fixed_horizon,
             bandit=bandit,
             segments=segments,
+            spend=spend,
+            spend_through=spend_through,
         )
 
         flag_experiment_results.additional_properties = d

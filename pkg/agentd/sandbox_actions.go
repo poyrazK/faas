@@ -198,6 +198,7 @@ func (s *Sandboxes) PumpActionsOnce(ctx context.Context) error {
 		}
 	}
 	s.endExtractions(ctx, extracting)
+	s.pumpDesktopRuns(ctx)
 	if len(idle) == 0 {
 		return nil
 	}
@@ -259,6 +260,20 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 	}
 	s.actions.mu.Unlock()
 	s.actions.touch(s.now())
+	if api.IsArtifactTransfer(a.Kind) {
+		// The queue may have waited past an artifact or grant deadline.
+		access, ok := store.(interface {
+			CanTransferAgentArtifact(context.Context, string) (bool, error)
+		})
+		allowed := false
+		if ok && as.ss.claim.Exec {
+			allowed, err = access.CanTransferAgentArtifact(ctx, a.ID)
+		}
+		if !allowed || err != nil {
+			s.endAction(ctx, as, a.ID, nil, []byte("the artifact transfer is no longer authorized"), agentstore.SandboxActionKept{})
+			return
+		}
+	}
 	maxChars := a.Args.MaxChars
 	if maxChars <= 0 {
 		maxChars = api.SandboxBrowserSnapshotDefaultChars
@@ -270,7 +285,8 @@ func (s *Sandboxes) startAction(ctx context.Context, store SandboxActionStore, a
 		WaitFor: a.Args.WaitFor, WaitMs: a.Args.WaitMS, Paths: a.Args.Paths, Tab: int32(a.Args.Tab),
 		Desktop: desktopActionFrame(a), McpTool: a.Args.Tool, McpArguments: a.Args.Arguments, Capture: captureFrame(a),
 		Dialog: dialogFrame(a), StorageState: storageStateFrame(a), Exec: execFrame(a), FullPage: a.Args.FullPage, Pdf: pdfFrame(a),
-		ExtractSelector: extractSelector(a)}}}
+		ExtractSelector: extractSelector(a), RequestRules: requestRulesFrame(a)}}}
+	browserFormFrame(a, frame.GetAction())
 	if err := as.send(frame); err != nil {
 		s.endAction(ctx, as, a.ID, nil, []byte("the session's VM is gone"), agentstore.SandboxActionKept{})
 	}
@@ -298,7 +314,8 @@ func execFrame(a agentstore.SandboxAction) *scheddpb.SandboxRunExecAction {
 // desktopReadOnlyKinds are the desktop actions that change nothing on the
 // screen; their settle wait defaults to none (ADR-20261124075005 amendment
 // 15), as the guest would wait its whole bound for a change.
-var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree", api.SandboxDesktopActionFindText}
+var desktopReadOnlyKinds = []string{"desktop_screenshot", "desktop_windows", "desktop_tree", api.SandboxDesktopActionFindText,
+	api.SandboxDesktopActionHelpStatus}
 
 // desktopActionFrame is a desktop_ action's fields on the stream, or nil
 // for a browser action. A point is sent when the action has one; the

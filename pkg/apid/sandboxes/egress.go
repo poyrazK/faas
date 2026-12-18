@@ -26,8 +26,9 @@ type EgressPolicyStore interface {
 // validRules checks one list of a policy and returns it in canonical form,
 // sorted and without duplicates. A rule is a domain, a domain with a port,
 // or a public address range with or without a port (ADR-20261211105334
-// §1); deny rules take no port.
-func validRules(field string, rules []string, deny bool) ([]string, *api.Problem) {
+// §1); deny rules take no port. IPv6 ranges need ipv6 (ADR-20261213134629
+// §7).
+func validRules(field string, rules []string, deny, ipv6 bool) ([]string, *api.Problem) {
 	if len(rules) > api.SandboxEgressRulesMax {
 		return nil, api.ErrValidation(fmt.Sprintf("%s holds at most %d rules (SandboxEgressRulesMax); got %d", field,
 			api.SandboxEgressRulesMax, len(rules)))
@@ -43,7 +44,7 @@ func validRules(field string, rules []string, deny bool) ([]string, *api.Problem
 			return nil, api.ErrValidation(fmt.Sprintf("%s rule %q names a port; a deny rule closes its name or range on every port", field, s))
 		}
 		if r.Prefix.IsValid() {
-			if r.Prefix.Addr().Is6() {
+			if r.Prefix.Addr().Is6() && !ipv6 {
 				return nil, api.ErrValidation(fmt.Sprintf("%s rule %q is an IPv6 range; sandbox sessions reach IPv4 only for now", field, s))
 			}
 			if why := api.SandboxEgressRangeRefusal(r.Prefix); why != "" {
@@ -105,11 +106,11 @@ func (h *Handler) applyEgress(ctx context.Context, acct state.Account, a *agents
 		}
 		return nil
 	}
-	allow, prob := validRules("network.allow", allow, false)
+	allow, prob := validRules("network.allow", allow, false, h.EgressIPv6)
 	if prob != nil {
 		return prob
 	}
-	if deny, prob = validRules("network.deny", deny, true); prob != nil {
+	if deny, prob = validRules("network.deny", deny, true, h.EgressIPv6); prob != nil {
 		return prob
 	}
 	account, prob := h.egressPolicy(ctx, acct)
@@ -173,9 +174,9 @@ func (h *Handler) PutEgressPolicy(w http.ResponseWriter, r *http.Request, acct s
 	if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
 		return
 	}
-	allow, prob := validRules("allow", body.Allow, false)
+	allow, prob := validRules("allow", body.Allow, false, h.EgressIPv6)
 	if prob == nil {
-		body.Deny, prob = validRules("deny", body.Deny, true)
+		body.Deny, prob = validRules("deny", body.Deny, true, h.EgressIPv6)
 	}
 	if prob == nil {
 		prob = h.addressRules(acct, allow, body.Deny, false)

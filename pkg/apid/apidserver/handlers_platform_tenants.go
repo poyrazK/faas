@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -17,6 +18,19 @@ func (s *server) platformTenantStore(w http.ResponseWriter, acct state.Account) 
 	if !s.consumerFeatureAllowed(w, acct) {
 		return nil, false
 	}
+	return s.platformTenants(w)
+}
+
+// flagCustomerTenantStore is platformTenantStore for the flag-customer
+// basics, which Free has within its consumer key quota.
+func (s *server) flagCustomerTenantStore(w http.ResponseWriter, acct state.Account) (state.PlatformTenantStore, bool) {
+	if !s.flagCustomerAllowed(w, acct) {
+		return nil, false
+	}
+	return s.platformTenants(w)
+}
+
+func (s *server) platformTenants(w http.ResponseWriter) (state.PlatformTenantStore, bool) {
 	store, ok := s.store.(state.PlatformTenantStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrInternal("platform tenants are unavailable"))
@@ -48,7 +62,7 @@ func (s *server) platformTenantByPath(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (s *server) createPlatformTenant(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -90,7 +104,7 @@ func (s *server) createPlatformTenant(w http.ResponseWriter, r *http.Request, ac
 }
 
 func (s *server) listPlatformTenants(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -141,7 +155,7 @@ func (s *server) listPlatformTenants(w http.ResponseWriter, r *http.Request, acc
 }
 
 func (s *server) getPlatformTenant(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -175,7 +189,7 @@ func (s *server) getPlatformTenant(w http.ResponseWriter, r *http.Request, acct 
 }
 
 func (s *server) setPlatformTenantStatus(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -207,7 +221,7 @@ func (s *server) setPlatformTenantStatus(w http.ResponseWriter, r *http.Request,
 }
 
 func (s *server) linkPlatformTenantConsumer(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	store, ok := s.platformTenantStore(w, acct)
+	store, ok := s.flagCustomerTenantStore(w, acct)
 	if !ok {
 		return
 	}
@@ -311,6 +325,11 @@ func (s *server) getPlatformTenantUsage(w http.ResponseWriter, r *http.Request, 
 	}
 	out := api.PlatformTenantUsageResponse{TenantID: tenant.ID, PeriodStart: since, PeriodEnd: until,
 		Buckets: make([]api.PlatformTenantUsageBucketResponse, 0, len(rows)), AsOf: time.Now().UTC()}
+	if err := s.addPlatformTenantAIUsage(r.Context(), &out, acct.ID); err != nil {
+		s.log.ErrorContext(r.Context(), "list platform tenant AI usage", "tenant_id", tenant.ID, "err", err)
+		api.WriteProblem(w, api.ErrInternal("could not load platform tenant usage"))
+		return
+	}
 	for _, row := range rows {
 		out.RequestCount += row.RequestCount
 		out.ErrorCount += row.ErrorCount
@@ -321,4 +340,24 @@ func (s *server) getPlatformTenantUsage(w http.ResponseWriter, r *http.Request, 
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// addPlatformTenantAIUsage adds the tenant's AI gateway tokens to its usage
+// (ADR-20261212122309 slice 6): tokens only, since cost is the owner's. A
+// store without AI usage leaves them out.
+func (s *server) addPlatformTenantAIUsage(ctx context.Context, out *api.PlatformTenantUsageResponse, accountID string) error {
+	store, ok := s.store.(state.Customer360AIStore)
+	if !ok || !out.PeriodEnd.After(out.PeriodStart) {
+		return nil
+	}
+	rows, err := store.Customer360TenantAIUsage(ctx, accountID, out.TenantID, out.PeriodStart, out.PeriodEnd)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		out.AITokens += row.InputTokens + row.OutputTokens
+		out.AI = append(out.AI, api.PlatformTenantAIUsageResponse{IntegrationID: row.IntegrationID, AppID: row.AppID,
+			Requests: row.Requests, InputTokens: row.InputTokens, OutputTokens: row.OutputTokens})
+	}
+	return nil
 }

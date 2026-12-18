@@ -2,6 +2,8 @@ package apidserver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
 	"github.com/onebox-faas/faas/pkg/apid/mcplisting"
 	"github.com/onebox-faas/faas/pkg/middleware"
+	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -28,6 +31,20 @@ func (h consumerSignupHost) CreatorBills(ctx context.Context, app state.App) boo
 }
 
 func (h consumerSignupHost) Released(accountID string) bool { return h.s.apiMonetizationFor(accountID) }
+
+// ServerStatusReleased decides mcp_server_status for the account and its
+// plan (ADR-20261209184217). A deleted account is not released; any other
+// read error is returned so a caller can retry rather than act on a no.
+func (h consumerSignupHost) ServerStatusReleased(ctx context.Context, accountID string) (bool, error) {
+	acct, err := h.s.store.AccountByID(ctx, accountID)
+	if errors.Is(err, state.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("server status release: account: %w", err)
+	}
+	return h.s.platformFlagFor(platformflags.MCPServerStatus, platformflags.Subject{AccountID: acct.ID, Plan: string(acct.Plan)}), nil
+}
 
 func (h consumerSignupHost) AppRoute(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, bool) {
 	return h.s.consumerApp(w, r, acct)

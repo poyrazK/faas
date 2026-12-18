@@ -211,13 +211,38 @@ func (s *PgStore) AdmitOperation(ctx context.Context, admission OperationAdmissi
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	op, created, err := s.admitOperationTx(ctx, tx, account, definition, tenant, admission, hint)
-	if err != nil || !created {
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		s.recordProductCapNotice(ctx, admission, hint.AppID, err)
+		return op, created, err
+	}
+	if !created {
 		return op, created, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Operation{}, false, fmt.Errorf("state: commit operation admission: %w", err)
 	}
 	return op, true, nil
+}
+
+// recordProductCapNotice records the month's first refusal by a product
+// plan or key cap after the admission rolled back (ADR-20261217075549).
+// It is best effort: the refusal stands whether or not the notice lands.
+func (s *PgStore) recordProductCapNotice(ctx context.Context, admission OperationAdmission, appID string, err error) {
+	n, ok := productCapNoticeFor(admission, appID, err, time.Now())
+	if !ok {
+		return
+	}
+	id, idErr := operationUUID(n.ID)
+	account, accountErr := operationUUID(n.AccountID)
+	app, appErr := operationUUID(n.AppID)
+	tenant, tenantErr := operationUUID(n.TenantID)
+	if errors.Join(idErr, accountErr, appErr, tenantErr) != nil {
+		return
+	}
+	_ = sqlc.New().ProductControlRecordCapNotice(ctx, s.pool, sqlc.ProductControlRecordCapNoticeParams{ID: id, AccountID: account,
+		AppID: app, TenantID: tenant, Feature: n.Feature, Kind: n.Kind, Period: n.Period,
+		CustomerKeyID: pgUUIDOrNull(n.CustomerKeyID), LimitValue: n.Limit})
 }
 
 // admitOperationTx admits or replays one submission inside the caller's

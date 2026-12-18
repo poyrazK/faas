@@ -50,6 +50,15 @@ EXTENDED_ENVIRONMENT_CASES = (
     "five_minute_deadline_and_cancel_release_capacity", "retirement_preserves_admitted_run_then_collects",
     "completion_deliveries_survive_scheduler_restart", "payload_erasure_single_usage_and_no_live_resources",
 )
+RUNTIME_BASE_CASES = (
+    "node22_cold_boot", "node24_cold_boot", "python312_cold_boot", "python313_cold_boot", "payload_erasure_and_single_usage_entry",
+)
+# Scenarios that kill a daemon at a capture checkpoint compiled only into
+# test-tagged vmmd builds (pkg/fcvm/execution_template_checkpoint_metal.go).
+CHECKPOINT_CASES = (
+    "crash_before_boot", "crash_after_pristine_ack", "crash_after_pause", "crash_during_publication", "crash_after_capture",
+    "schedd_crash_during_capture",
+)
 NATIVE_RECOVERY_UNIT_TESTS = (
     "TestExecutionTemplateNativeAuthorityDoesNotWidenOrdinaryCapture",
     "TestExecutionTemplateNativeFlightFencesLaunchAndRequiresRetirement",
@@ -84,7 +93,7 @@ def validate_host(host):
         raise ValueError("host identity is missing")
 
 
-def coverage(path, package, required):
+def coverage(path, package, required, skippable=()):
     ran, passed, package_pass = set(), set(), False
     with Path(path).open() as stream:
         for line in stream:
@@ -92,6 +101,8 @@ def coverage(path, package, required):
             if event.get("Package") != package:
                 raise ValueError("unexpected test package in evidence")
             action, test = event.get("Action"), event.get("Test")
+            if action == "skip" and test in skippable:
+                continue
             if action in ("fail", "skip"):
                 raise ValueError(f"{package}: {action}: {test or 'package'}")
             if action == "run" and test:
@@ -126,12 +137,12 @@ def verdict(host, source_log, oci_log, exits):
     }
 
 
-def warm_oom_verdict(host, root, exits, logfile="warm-oom"):
+def warm_oom_verdict(host, root, exits, logfile="warm-oom", skippable=()):
     validate_host(host)
     if any(exits.get(name) != 0 for name in ("warm_oom", "leakcheck_before", "leakcheck_after")):
         raise ValueError("warm/OOM tests and both leakchecks must exit zero")
     tests = coverage(root / (logfile + ".jsonl"), SOURCE,
-                     ["TestSourceWarmRestoreOOMMetal"] + ["TestSourceWarmRestoreOOMMetal/" + case for case in WARM_OOM_CASES])
+                     ["TestSourceWarmRestoreOOMMetal"] + ["TestSourceWarmRestoreOOMMetal/" + case for case in WARM_OOM_CASES], skippable)
     guest = coverage(root / "warm-oom-guest-checks.jsonl", "github.com/onebox-faas/faas/guest/init",
                      ["TestExecutionPayloadRevokesPristineRestoreFence", "TestResumeWithoutEntropyNacks", "TestServeExecutionOnceHandlesOneRequest"])
     executor = coverage(root / "warm-oom-executor-checks.jsonl", "github.com/onebox-faas/faas/guest/executor",
@@ -146,15 +157,23 @@ def warm_oom_verdict(host, root, exits, logfile="warm-oom"):
                        "fixture scan is not vulnerability evidence", "other runtime/profile cohorts and full native release qualification remain open"]}
 
 
-def template_clone_verdict(host, root, exits):
+def template_clone_verdict(host, root, exits, skippable=()):
     if any(exits.get(name) != 0 for name in ("template_clones", "leakcheck_before", "leakcheck_after")):
         raise ValueError("template/clone tests and both leakchecks must exit zero")
-    result = warm_oom_verdict(host, root, {"warm_oom": exits["template_clones"], "leakcheck_before": exits["leakcheck_before"], "leakcheck_after": exits["leakcheck_after"]}, "template-clones")
+    result = warm_oom_verdict(host, root, {"warm_oom": exits["template_clones"], "leakcheck_before": exits["leakcheck_before"], "leakcheck_after": exits["leakcheck_after"]}, "template-clones", skippable)
     result["tests"] = coverage(root / "template-clones.jsonl", SOURCE,
-                               ["TestSourceTemplateClonesMetal"] + ["TestSourceTemplateClonesMetal/" + case for case in TEMPLATE_CLONE_CASES])
+                               ["TestSourceTemplateClonesMetal"] + ["TestSourceTemplateClonesMetal/" + case for case in TEMPLATE_CLONE_CASES], skippable)
     result["auxiliary_tests"] = {name: coverage(root / (name + ".jsonl"), "github.com/onebox-faas/faas/" + package, tests)
                                  for name, (package, tests) in TEMPLATE_AUXILIARY.items()}
     result.update(schema="gregale.run-template-clones-functional/v1", cohort="template-clones")
+    if "runtime_bases" in exits:
+        # ADR-171 amendment 4: release mode cold boots every offered runtime
+        # on its own release base.
+        if exits["runtime_bases"] != 0:
+            raise ValueError("per-runtime release base cold boots must exit zero")
+        result["release_binaries"] = True
+        result["runtime_base_tests"] = coverage(root / "template-clones.jsonl", SOURCE,
+                                                ["TestSourceRuntimeBasesMetal"] + ["TestSourceRuntimeBasesMetal/" + case for case in RUNTIME_BASE_CASES])
     result["limits"] = ["node24 standard 256 MiB / 64 MiB scratch only", "four simultaneous same-node networkless clones only",
                         "local artifact backend only", "production publisher code uses operator-provided release pins and a dedicated platform account",
                         "fixture scan is not image provenance or vulnerability evidence", "cross-node/CPU-cohort behavior, other profiles, full billing and native release qualification remain open"]
@@ -164,10 +183,26 @@ def template_clone_verdict(host, root, exits):
 def native_recovery_verdict(host, root, exits):
     if any(exits.get(name) != 0 for name in ("native_recovery", "leakcheck_before", "leakcheck_after")):
         raise ValueError("native recovery tests and both leakchecks must exit zero")
+    # ADR-171 amendment 3: with release binaries the matrix runs the signed
+    # vmmd, which compiles out the capture checkpoints; those scenarios run in
+    # a separate pass on a test-tagged vmmd and only there.
+    fault_log = root / "fault-injection.jsonl"
+    release = fault_log.exists()
+    if release and exits.get("fault_injection") != 0:
+        raise ValueError("fault-injection checkpoint pass must exit zero")
+    skippable = frozenset("TestSourceNativeRecoveryMetal/" + case for case in CHECKPOINT_CASES) if release else frozenset()
     mapped = {"template_clones": exits["native_recovery"], "leakcheck_before": exits["leakcheck_before"], "leakcheck_after": exits["leakcheck_after"]}
-    result = template_clone_verdict(host, root, mapped)
+    result = template_clone_verdict(host, root, mapped, skippable)
+    native_cases = [case for case in NATIVE_RECOVERY_CASES if not release or case not in CHECKPOINT_CASES]
     result["tests"] = coverage(root / "template-clones.jsonl", SOURCE,
-                               ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in NATIVE_RECOVERY_CASES])
+                               ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in native_cases], skippable)
+    if release:
+        result["release_binaries"] = True
+        result["fault_injection_tests"] = coverage(fault_log, SOURCE,
+                                                   ["TestSourceNativeRecoveryMetal"] + ["TestSourceNativeRecoveryMetal/" + case for case in NATIVE_RECOVERY_CASES])
+        fault_output = "".join(json.loads(line).get("Output", "") for line in fault_log.read_text().splitlines())
+        if fault_output.count("recovery=native_process_recovery_owner_v3") != 1 or "recovery=journal_adoption_v7" in fault_output:
+            raise ValueError("the fault-injection fixture must attest native recovery with version-3 launch owners")
     result["native_runtime_tests"] = coverage(root / "template-runtime-checks.jsonl", "github.com/onebox-faas/faas/pkg/fcvm", NATIVE_RECOVERY_UNIT_TESTS)
     result["native_scheduler_tests"] = coverage(root / "template-publisher-checks.jsonl", "github.com/onebox-faas/faas/pkg/sched", ("TestVMMClientExecutionRestoreWaitsForReconnectWithoutReplaying", "TestVMMClientDestroyWaitsForReconnectWithoutReplaying", "TestExecutionSessionDestroyRequiresConfirmedRetirement"))
     result["native_device_tests"] = coverage(root / "template-device-checks.jsonl", "github.com/onebox-faas/faas/pkg/jailsetup", ("TestDeviceScopeStrictDecodingAndReceiptIdentity", "TestDeviceScopeKVMOnlyRequiresAbsentTUN"))
@@ -370,6 +405,8 @@ def main():
         elif args.cohort == "native-recovery":
             result = native_recovery_verdict(host, root, exits)
             log_names = ("template-device-checks.jsonl", "template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)
+            if (root / "fault-injection.jsonl").exists():
+                log_names += ("fault-injection.jsonl", "fault-injection-vmmd.sha256")
         elif args.cohort == "template-clones":
             result = template_clone_verdict(host, root, exits)
             log_names = ("template-clones.jsonl", "warm-oom-guest-checks.jsonl", "warm-oom-executor-checks.jsonl") + tuple(name + ".jsonl" for name in TEMPLATE_AUXILIARY)

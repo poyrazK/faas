@@ -35,7 +35,12 @@ type sandboxAPI struct {
 	exposed         []api.ExposeSandboxPortRequest
 	written         map[string]string
 	gone            bool
-	dataAuth        []string
+	// resumes are the resume bodies posted; refuseResume answers a plain
+	// one with sandbox_volume_version_behind (ADR-20261209094558 amendment 1).
+	resumes      []api.ResumeSandboxRequest
+	refuseResume bool
+	dataAuth     []string
+	statsReads   int
 	// execAnswer, when set, answers foreground execs instead of "hello".
 	execAnswer   func(body map[string]any) (int, any)
 	outputAnswer func(*http.Request) sandboxproto.ExecOutput
@@ -75,7 +80,7 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if op != "" {
 		op = "/" + op
 	}
-	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:range" || op == "/files:search" || op == "/files:edit" || op == "/files:list" || op == "/files:remove" || op == "/code"
+	data := op == "/exec" || strings.HasPrefix(op, "/exec/") || op == "/files" || op == "/files:range" || op == "/files:search" || op == "/files:edit" || op == "/files:list" || op == "/files:remove" || op == "/code" || op == "/stats"
 	if data || op == "/stack" || strings.HasPrefix(op, "/stack/") || op == "/events" || op == "/services" || strings.HasPrefix(op, "/services/") || op == "/workspace:baseline" || op == "/workspace:diff" || op == "/workspace:restore" || op == "/workspace:apply" || op == "/workspace:undo" || op == "/workspace:plan" {
 		f.dataAuth = append(f.dataAuth, r.Header.Get("Authorization"))
 		if r.Header.Get("Authorization") != "Bearer "+testSessionToken || f.gone {
@@ -173,6 +178,13 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(api.SandboxCheckout{SandboxID: id, Repository: req.Repository,
 			Ref: req.Ref, CommitSHA: strings.Repeat("a", 40), Workdir: "/workspace/checkout-123/repo"})
 	case op == "/resume":
+		var req api.ResumeSandboxRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		f.resumes = append(f.resumes, req)
+		if f.refuseResume && !req.AcceptOlderVolumeVersions {
+			api.WriteProblem(w, api.ErrSandboxVolumeVersionBehind())
+			return
+		}
 		sb := f.session(id)
 		sb.State = "resuming"
 		_ = json.NewEncoder(w).Encode(sb)
@@ -326,6 +338,18 @@ func (f *sandboxAPI) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_, _ = w.Write([]byte(`{"items":[{"path":"src/main.go","line":1,"offset":0,"preview":"func main() {"}],"entries_scanned":2,"bytes_scanned":80,"truncated":true,"reason":"limit"}`))
+	case op == "/usage" && r.Method == http.MethodGet:
+		_ = json.NewEncoder(w).Encode(api.SandboxUsage{SandboxID: id, RunningSeconds: 60, GBHours: 0.5,
+			Estimate: api.SandboxUsageEstimate{AmountMillicents: 2500, RateMillicentsPerGBHour: 5000, Basis: "overage_rate"}})
+	case op == "/stats" && r.Method == http.MethodGet:
+		f.statsReads++
+		history := make([]api.SandboxStatsSample, 30)
+		for i := range history {
+			history[i] = api.SandboxStatsSample{At: time.Unix(int64(1_800_000_000+5*i), 0).UTC(), CPUPercent: float64(i)}
+		}
+		cur := history[29]
+		_ = json.NewEncoder(w).Encode(api.SandboxStats{SandboxID: id, State: "running", VCPUs: 2, MemoryLimitMB: 1024,
+			IntervalSeconds: 5, Current: &cur, History: history})
 	case op == "/files:list":
 		_ = json.NewEncoder(w).Encode(sandboxproto.FileList{Entries: []sandboxproto.FileInfo{{Path: "/workspace/main.go", Type: "file", Size: 13, Mode: 0o644}}})
 	case op == "/code":
@@ -1071,5 +1095,24 @@ func TestSandboxJobToolsCoverSnapshotAdmission(t *testing.T) {
 		if got, want := managementToolTimeout(name, api.DefaultClientTimeout), api.SandboxJobSnapshotAdmissionTimeout+work; got <= want {
 			t.Errorf("%s uses %s, want more than %s for admission and other work", name, got, want)
 		}
+	}
+}
+
+// TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked: the resume tool
+// answers a refusal for a lost newer volume copy with its code and sends the
+// acceptance only when the argument is set (ADR-20261209094558 amendment 1).
+func TestResumeSandboxAcceptsOlderVolumeVersionsOnlyWhenAsked(t *testing.T) {
+	f := newSandboxAPI()
+	f.refuseResume = true
+	cs, ctx := connectSandboxClient(t, f, Options{AllowWrites: true, Toolsets: []string{ToolsetSandbox}}, nil)
+	out := callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused"}, true)
+	if toolErrorCode(t, out) != api.CodeSandboxVolumeVersionBehind || !strings.Contains(stringField(t, out, "message"), "accept_older_volume_versions") {
+		t.Fatalf("refused resume = %v", out)
+	}
+	callTool(t, ctx, cs, "gregale_resume_sandbox", map[string]any{"sandbox_id": "sbx-paused", "accept_older_volume_versions": true}, false)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.resumes) != 2 || f.resumes[0].AcceptOlderVolumeVersions || !f.resumes[1].AcceptOlderVolumeVersions {
+		t.Fatalf("resume bodies = %+v", f.resumes)
 	}
 }

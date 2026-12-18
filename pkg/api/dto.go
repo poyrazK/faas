@@ -4472,6 +4472,18 @@ var MirrorAlwaysStrippedHeaders = []string{
 // (per-deployment URL): the response carries the same deployment_id so
 // -C can build a hostname off it without a wire-shape change.
 type RollbackRequest struct {
+	VerifyLiveTraffic           bool    `json:"verify_live_traffic,omitempty"`
+	VerifyLatency               bool    `json:"verify_latency,omitempty"`
+	Progressive                 bool    `json:"progressive,omitempty"`
+	GuardRegressions            bool    `json:"guard_regressions,omitempty"`
+	TrafficWindowSeconds        int32   `json:"traffic_window_seconds,omitempty"`
+	UndoOnLiveTrafficFailure    bool    `json:"undo_on_live_traffic_failure,omitempty"`
+	UndoOnLatencyFailure        bool    `json:"undo_on_latency_failure,omitempty"`
+	UndoOnHealthFailure         bool    `json:"undo_on_health_failure,omitempty"`
+	CutoverWithinSeconds        *int32  `json:"cutover_within_seconds,omitempty"`
+	VerifyBeforeCutover         bool    `json:"verify_before_cutover,omitempty"`
+	Verify                      bool    `json:"verify,omitempty"`
+	LastHealthy                 bool    `json:"last_healthy,omitempty"`
 	ExpectedCurrentDeploymentID *string `json:"expected_current_deployment_id,omitempty"`
 	Reason                      string  `json:"reason,omitempty"`
 	// TargetDeploymentID is the UUID of the deployment to promote back
@@ -4493,17 +4505,19 @@ type RollbackRequest struct {
 	// underlying endpoint already requires MFA + ScopesDeployWrite.
 	AlertRuleID *string `json:"alert_rule_id,omitempty"`
 
-	// AcknowledgeReleases lets the rollback proceed although release
-	// commands ran after its target last served (ADR-1448). Without it such a
-	// rollback is refused with rollback_crosses_release. Automated rollbacks
-	// never set it.
+	// AcknowledgeReleases confirms the release commands a code rollback
+	// crosses (ADR-1448) or a database switch would undo.
 	AcknowledgeReleases bool `json:"acknowledge_releases,omitempty"`
 
 	// RestoreDatabases also restores the app's managed PostgreSQL database
-	// to just before the earliest crossed release and switches the app to
+	// to before the earliest affected release and switches the app to
 	// that copy (ADR-20261023181931). It requires AcknowledgeReleases; the
 	// response carries the switch, and the code rollback happens inside it.
 	RestoreDatabases bool `json:"restore_databases,omitempty"`
+	// RestorePlanHash pins an acknowledged database switch to the reviewed
+	// restore. Omit it for a single, explicitly acknowledged request.
+	RestorePlanHash *string                     `json:"restore_plan_hash,omitempty"`
+	HealthPolicy    *DatabaseSwitchHealthPolicy `json:"health_policy,omitempty"`
 	// PromotionAttemptID binds the rollback's post-cutover GET to a retained
 	// production failure for the exact guarded deployment pair.
 	PromotionAttemptID string `json:"promotion_attempt_id,omitempty"`
@@ -4582,6 +4596,7 @@ type AccountResponse struct {
 	AbuseHold     *AccountAbuseHold `json:"abuse_hold,omitempty"`
 	ID            string            `json:"id"`
 	Email         string            `json:"email"`
+	CreatedAt     *time.Time        `json:"created_at,omitempty"`
 	EmailVerified bool              `json:"email_verified"`
 	// DisplayName is the account's optional human name; omitted when unset.
 	DisplayName string `json:"display_name,omitempty"`
@@ -5252,7 +5267,8 @@ type InstanceResponse struct {
 	ParkedAt      string `json:"parked_at,omitempty"`
 	// Resident reports whether the row currently holds host memory. Historical
 	// parked/stopped/failed rows return false when explicitly requested.
-	Resident bool `json:"resident"`
+	Resident  bool                  `json:"resident"`
+	Resources *AppInstanceResources `json:"resources,omitempty"`
 	// WakeID is the per-wake stable identifier minted by schedd at
 	// CreateInstance time (UUIDv7). Distinct from `id` (the row PK):
 	// one row can carry many WakeIDs over its lifetime as the app is
@@ -5344,7 +5360,11 @@ type UsageResponse struct {
 	// AppSlug names the app, including one deleted since (prod hunt r115:
 	// deleted apps printed as bare UUIDs, so their GB-h could not be
 	// reconciled). Empty when the app row is gone.
-	AppSlug   string `json:"app_slug,omitempty"`
+	AppSlug string `json:"app_slug,omitempty"`
+	// Kind is sandbox when the row is a sandbox session's running time
+	// (ADR-20261214155209 amendment 1) and AppID is the session's id;
+	// empty for apps and every other row.
+	Kind      string `json:"kind,omitempty"`
 	MBSeconds int64  `json:"mb_seconds"`
 	Requests  int64  `json:"requests"`
 	// IncludedGBHours is the included quota for the account's plan at the
@@ -5740,6 +5760,23 @@ type ExecutionUsageSummaryResponse struct {
 	Cancelled    int64 `json:"cancelled"`
 }
 
+// UsageKindSandbox is UsageResponse.Kind for a sandbox session's row.
+const UsageKindSandbox = "sandbox"
+
+// SandboxUsageSummaryResponse is one month of sandbox session running time
+// (ADR-20261214155209 amendment 1). GBHours is what was billed: those
+// usage rows are already part of UsedGBHours and draw on the same
+// allowance. ShadowGBHours is what the sweep measured while billing was in
+// shadow mode: it is not billed and not part of UsedGBHours, and shows
+// what would have been. BillingMode is the platform's mode now (off,
+// shadow or live).
+type SandboxUsageSummaryResponse struct {
+	BillingMode   string  `json:"billing_mode"`
+	Sessions      int64   `json:"sessions"`
+	GBHours       float64 `json:"gb_hours"`
+	ShadowGBHours float64 `json:"shadow_gb_hours"`
+}
+
 // UsageSummaryResponse is the roll-up for the current month (or any
 // month passed as a query param). Used by the dashboard usage page so
 // the customer sees the account summary and its trailing daily trend
@@ -5804,6 +5841,9 @@ type UsageSummaryResponse struct {
 	// Executions is omitted only when the backing store does not implement the
 	// execution usage read seam (for example, a legacy test double).
 	Executions *ExecutionUsageSummaryResponse `json:"executions,omitempty"`
+	// Sandboxes is the month's sandbox session running time
+	// (ADR-20261214155209 amendment 1); omitted while there is none.
+	Sandboxes *SandboxUsageSummaryResponse `json:"sandboxes,omitempty"`
 	// Daily is the trailing 30 UTC calendar days of account usage,
 	// grouped by day. It is additive so existing clients can ignore it.
 	Daily []DailyUsagePoint `json:"daily"`
@@ -8132,6 +8172,9 @@ type PlanWorkload struct {
 	ExtraHosts []HostEntry `json:"extra_hosts,omitempty"`
 	// Ulimits are the service's Compose ulimits (ADR-20261208170000).
 	Ulimits []Ulimit `json:"ulimits,omitempty"`
+	// ContainerOptions are the service's Compose sysctls, capabilities,
+	// shm_size and tmpfs (ADR-20261213183620).
+	ContainerOptions *ContainerOptions `json:"container_options,omitempty"`
 	// Resources are the Compose deploy.replicas and resource limits the
 	// service declares (ADR-20261023120000).
 	Resources           *ComposeResources `json:"resources,omitempty"`

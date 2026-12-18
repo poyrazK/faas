@@ -21,6 +21,8 @@ const (
 	DomainEventSource   = "gregale.domains"
 	SandboxEventSource  = "gregale.sandboxes"
 	EmailEventSource    = "gregale.email"
+	// AIEventSource carries AI gateway events (ADR-20261212122309).
+	AIEventSource = "gregale.ai"
 
 	ProductEventCustomerCreated              = "product.customer.created"
 	ProductEventCustomerPlanChanged          = "product.customer.plan_changed"
@@ -32,6 +34,16 @@ const (
 	ProductEventCustomerUnsuspended          = "product.customer.unsuspended"
 	ProductEventCustomerOverdueBlocked       = "product.customer.overdue_blocked"
 	ProductEventCustomerOverdueUnblocked     = "product.customer.overdue_unblocked"
+
+	// Run, key and billing events (ADR-20261217075549), also delivered to
+	// the product app's webhooks that name them.
+	ProductEventRunFinished     = "product.run.finished"
+	ProductEventKeyCreated      = "product.key.created"
+	ProductEventKeyRotated      = "product.key.rotated"
+	ProductEventKeyRevoked      = "product.key.revoked"
+	ProductEventStatementIssued = "product.statement.issued"
+	ProductEventCreditIssued    = "product.credit.issued"
+	ProductEventCapReached      = "product.cap_reached"
 
 	JobEventRunFinished = "job.run_finished"
 	BuildEventSucceeded = "build.succeeded"
@@ -68,6 +80,13 @@ const (
 	EmailEventDeferred   = "email.deferred"
 	EmailEventExpired    = "email.expired"
 	EmailEventSuppressed = "email.suppressed"
+
+	// AI customer limit events (ADR-20261212122309): a customer's UTC day
+	// first crossing OutboundAICustomerThresholdPercent of a limit, and its
+	// first refused call. Each at most once per integration, customer, day
+	// and limit kind.
+	AIEventCustomerLimitThreshold = "ai.customer_limit_threshold"
+	AIEventCustomerLimitReached   = "ai.customer_limit_reached"
 )
 
 // PlatformEventDropsUnreceived reports whether an event of source is kept
@@ -77,7 +96,7 @@ func PlatformEventDropsUnreceived(source string) bool {
 	switch source {
 	case ObjectEventSource, DeploymentEventSource, ProductEventSource, IssueEventSource,
 		JobEventSource, BuildEventSource, AppEventSource, AlertEventSource, BudgetEventSource,
-		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource:
+		PostgresEventSource, DomainEventSource, SandboxEventSource, EmailEventSource, AIEventSource:
 		return true
 	}
 	return false

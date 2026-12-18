@@ -126,7 +126,21 @@ func (m *management) unavailableCapabilities(ctx context.Context) (map[string]bo
 			out[capability.Key] = true
 		}
 	}
+	// A sub-capability is off with its parent; an apid that predates the
+	// sub-capability does not list it at all.
+	for child, parent := range capabilityParent {
+		if out[parent] {
+			out[child] = true
+		}
+	}
 	return out, true
+}
+
+// capabilityParent names the parent of a capability tools are gated on,
+// where the parent gates them too (pkg/productcap's parent field).
+var capabilityParent = map[string]string{
+	"sandbox-checkpoints":   sandboxCapability,
+	"sandbox-named-volumes": sandboxCapability,
 }
 
 // publishCatalog registers the queued tools and, above the cap, lists only
@@ -194,7 +208,7 @@ func pinnedCatalogTools(tools []queuedTool, limit int) map[string]bool {
 	reserved := min(maxFoundTools, max(1, limit/8))
 	budget := max(0, limit-discoverySlots-reserved)
 	priority := []string{
-		openReleaseTool, continueFirstDeployTool, "gregale_context",
+		openReleaseTool, continueFirstDeployTool, planFirstGitPreviewTool, continueFirstGitPreviewTool, firstGitProductionTrackingTool, "gregale_context",
 		previewReviewTool, getDeploymentRebuildTool, getReleaseBuildLogsTool,
 		previewInspectionTool, "gregale_verify_preview", "gregale_verify_application_response",
 		productionPromotionVerifyTool, incidentRepairStatusTool, "gregale_get_deployment",

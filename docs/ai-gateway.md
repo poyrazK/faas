@@ -249,6 +249,59 @@ millicent of the price list per caller and model.
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
+### Spend per customer
+
+If you resell to your own customers, name the customer a call serves with
+`X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
+spend per customer. The Node, Python and Go SDKs fill the header in for you
+when your app handles a signed-in customer's request: use `createGregaleFetch`
+or `withAIGatewayHeaders` (Node), `GregaleReleaseTransport` (Python) or
+`NewGregaleReleaseTransport` (Go) for the AI client's HTTP calls. A header you
+set yourself wins.
+
+```sh
+gregale ai customers <id>
+gregale ai customers <id> --customer ref:acme --date 2026-12-01
+```
+
+Cap what each customer can spend per UTC day, and give a paying customer more
+than a trial one:
+
+```sh
+gregale ai policy <id> --customer-daily-tokens 500000 --customer-daily-cost 5
+gregale ai customer-limits <id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
+gregale ai customer-limits <id> --remove ref:acme
+```
+
+A customer's own limit replaces the integration's for that kind; at most
+1,000 customers per integration have their own. A call for a customer that
+reached a limit is refused before the provider with `429
+outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
+customer's settled use today) and `docs_url`; `Retry-After` points at the next
+UTC midnight. A call too large for what is left answers
+`outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
+While the customer's calls in flight hold the rest of a limit, a call answers
+`429 outbound_ai_customer_limit_held` with a short `Retry-After`: the limit is
+not reached yet, and it frees as those calls settle. Batches count against the
+customer they were created for until they settle, and their usage is the
+customer's. Calls without the header are not limited per customer.
+
+Each limit also publishes [platform events](events.md) on source `gregale.ai`:
+`ai.customer_limit_threshold` when a customer's day first reaches 80% of a
+limit, and `ai.customer_limit_reached` on its first refused call of the day.
+Subscribe a workflow to email the customer or move them to a bigger plan.
+
+The customer overview (`gregale api tenant overview`) shows the month's AI
+spend per integration and app, and adds it to the customer's estimated cost
+and margin (see [Platform tenants](platform-tenants.md)).
+
+Bill the spend on: a USD tenant rate card with `ai_markup_basis_points`
+(`--ai-markup-basis-points 2000` for cost plus 20%) adds an AI line per
+integration and app to that customer's statements, in tokens, at your
+provider cost with the markup. The customer's own usage endpoint shows their
+tokens, never your cost. See
+[Bill AI gateway use to the customer](platform-tenants.md#bill-ai-gateway-use-to-the-customer).
+
 Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
 usage by tag, and cap one tag's daily cost:
 
@@ -331,6 +384,92 @@ result = ai_prompt("support-reply").run({"question": question}, user=user)
 print(result.text, result.version)
 ```
 
+### Managed prompts
+
+A prompt file names the prompt, its messages with `{{variable}}`
+placeholders, default values, the integration and model it calls, and model
+parameters. YAML or JSON both work:
+
+```yaml
+# support-reply.yaml
+name: support-reply
+description: Answers a support question in two sentences.
+messages:
+  - role: system
+    content: You answer support questions for {{product}} in at most two sentences.
+  - role: user
+    content: "{{question}}"
+defaults:
+  product: Acme
+target:
+  integration_id: <integration-id>
+  model: gpt-5-nano
+params:
+  temperature: 0.2
+  max_tokens: 200
+note: first version
+```
+
+Each push stores a new immutable version. A prompt's first version goes live
+at once; later versions wait until you promote them:
+
+```sh
+gregale ai prompts push support-reply.yaml          # v1, live
+gregale ai prompts push support-reply.yaml          # v2; v1 stays live
+gregale ai prompts push support-reply.yaml --live   # push and make it live
+gregale ai prompts diff support-reply 1 2
+gregale ai prompts render support-reply --var question="How do I reset my password?"
+gregale ai prompts promote support-reply 2
+gregale ai prompts rollback support-reply           # back to the previous live version
+gregale ai prompts get support-reply                # live version, call path, version list
+gregale ai prompts list
+gregale ai prompts rm support-reply
+```
+
+`render` prints the messages and parameters a call would send, with the
+defaults and your `--var` values filled in, without calling the model;
+`--version` renders another version. `target` may name a `route_id` instead
+of an integration, so the prompt follows that route's strategy and canaries.
+
+Try a new version on part of the traffic before promoting it:
+
+```sh
+gregale ai prompts canary support-reply 2 --percent 10 --min-calls 50 --window 30
+gregale ai prompts stats support-reply
+gregale ai prompts canary support-reply promote
+gregale ai prompts canary support-reply stop
+```
+
+The canary version serves `--percent` (1 to 50) of the calls that do not pin
+a version. Once it has `--min-calls` calls in the last `--window` minutes,
+Gregale rolls it back on its own when its error rate is more than
+`--max-error-increase` points (default 5) worse than the live version's, or
+its time to first byte more than `--max-latency-increase` percent slower.
+`stats` shows each version's calls, errors, time to first byte, cost and
+feedback for the last day.
+
+To check a version against the live one first, list variable sets to try
+(a JSON array or JSON lines, up to 50) and let a judge model compare the
+answers:
+
+```sh
+gregale ai prompts evaluate support-reply 2 --cases cases.json \
+  --judge <integration-id> --judge-model gpt-5 --canary-percent 10
+```
+
+The evaluation passes when losses and errors are at most `--max-loss-rate`
+percent of the cases (default 20). With `--canary-percent`, a passing
+evaluation starts the canary.
+
+Apps call a prompt with a `POST` to `$GREGALE_OUTBOUND_URL/p/<name>`, which
+is what the SDK helpers above do. The body carries `variables`, optional
+extra `messages`, `stream`, and `version` to pin one version instead of the
+live or canary one.
+
+A version holds 1 to 32 messages and at most 50 variables; its messages,
+defaults and parameters are at most 64 KiB, and a prompt keeps at most 200
+versions.
+
 ### Outside Gregale
 
 To call the gateway from your laptop, CI or a notebook as one of your apps,
@@ -353,6 +492,29 @@ gregale ai evaluate <route-id> --position 2 --judge <id> --judge-model gpt-5 --c
 This replays up to 50 of your latest captured calls (turn on
 `--request-log-content` for the route's first integration) and starts the
 canary only if the new model does not do worse.
+
+### Replay a call on other models
+
+To see how one real call would have gone elsewhere, resend it to up to five
+other integrations or models and compare the results side by side:
+
+```sh
+gregale ai policy <id> --request-log-content on
+gregale ai replay <id> <call-id> --target <other-id> --target <id>:gpt-5-mini
+gregale ai replay show <replay-id>
+```
+
+The call must have been captured, so turn on `--request-log-content` for the
+integration first; captured content and replays are kept for 3 days. The
+call ID is the `X-Gregale-AI-Call` header of the original response. Each target
+is `<integration-id>` or `<integration-id>:<model>`. The replay compares
+status, tokens, cost, latency and output. It waits up to 3 minutes for the
+results (`--timeout`); `--no-wait` prints the replay at once, and `show`
+reads it later.
+
+Replayed calls go through each integration as ordinary calls, so their caps,
+guardrails and content policy apply and their cost counts toward your usage.
+They are recorded under the replay, not under a deployment.
 
 ### By deployment
 
@@ -441,6 +603,10 @@ end user (`X-Gregale-AI-User`) has their own answers;
 | `400 outbound_ai_max_tokens_exceeded` | The request asks for more output tokens than the app's guardrails allow. |
 | `413 outbound_ai_request_too_large` | The body is larger than the gateway can check or sign (4 MiB), for a guarded app or a Bedrock integration. |
 | `400 outbound_ai_user_invalid`, `400 outbound_ai_tags_invalid` | `X-Gregale-AI-User`, `X-Gregale-AI-Session` or `X-Gregale-AI-Tags` is malformed. |
+| `400 outbound_ai_customer_unknown` | `X-Gregale-AI-Customer` does not name one active customer of your account. Use the tenant's UUID or `ref:<external-ref>`. |
+| `429 outbound_ai_customer_limit` | The customer reached its daily AI limit on this integration. `Retry-After` points at the next UTC midnight. |
+| `429 outbound_ai_customer_limit_held` | The customer's calls in flight hold the rest of its daily limit. Retry shortly. |
+| `503 outbound_ai_customer_unavailable` | The gateway could not look the customer up. Retry. |
 | `422 outbound_ai_response_blocked` | A response guardrail blocked the answer. The problem names the detector, never the content. |
 | `422 outbound_ai_response_flagged` | The response moderation check found a blocked category. |
 | `502 outbound_ai_response_unchecked` | A response guardrail could not check the answer. |

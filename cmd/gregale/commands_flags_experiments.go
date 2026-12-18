@@ -36,14 +36,14 @@ func cmdFlagsExperiments(args []string) int {
 	rule := fs.String("rule", "", "create: the flag's weighted rule ID")
 	control := fs.String("control", "", "create: the baseline variant")
 	metric := fs.String("metric", "", "create: the metric event name")
-	kind := fs.String("metric-kind", "", "create: conversion (default), mean (mean event value per customer), funnel, retention, ratio or percentile")
+	kind := fs.String("metric-kind", "", "create: conversion (default), mean (mean event value per customer), funnel, retention, ratio, percentile or ai_cost (mean AI gateway cost per customer, lower is better; no --metric)")
 	unit := fs.String("unit", "", "create: customer (default) or subject (end users of a rule with rollout_unit subject)")
 	layer := fs.String("layer", "", "create: exclusive layer the experiment joins")
 	traffic := fs.String("traffic", "", "create: percent of the layer the experiment holds")
 	allocation := fs.String("allocation", "", "create: fixed (default) or bandit")
 	denominator := fs.String("denominator-event", "", "create: a ratio metric's denominator event")
 	percentile := fs.Int("percentile", 0, "create: a percentile metric's percentile, 50 to 99")
-	segment := fs.String("segment", "", "results: split the results by a cohort's members")
+	segment := fs.String("segment", "", "results: split the results by a cohort's members, or plan:NAME by tenant plan")
 	var steps repeatedFlag
 	fs.Var(&steps, "step", "create: funnel step event (repeatable, 2 to 6)")
 	window := fs.String("window", "", "create: funnel window after first exposure, 1h to 720h")
@@ -54,6 +54,7 @@ func cmdFlagsExperiments(args []string) int {
 	lift := fs.String("mixing-lift", "", "create: mSPRT mixing lift (absolute, default 0.02; standardized for mean, default 0.1)")
 	maxErrors := fs.String("max-error-increase", "", "create: server error rate guardrail tolerance (absolute, default 0.005)")
 	maxSlow := fs.String("max-slow-increase", "", "create: p95 latency guardrail tolerance, as the share of requests slower than control's p95 (default 0.02)")
+	maxAICost := fs.String("max-ai-cost-increase", "", "create: turn on the AI cost guardrail (preview): the largest increase of mean AI cost per customer, e.g. 20% or 0.2")
 	noGuardrails := fs.Bool("no-guardrails", false, "create: turn both guardrails off")
 	start := fs.Bool("start", false, "create: start at once")
 	var notify repeatedFlag
@@ -119,7 +120,15 @@ func cmdFlagsExperiments(args []string) int {
 			}
 			*n.dst = &v
 		}
-		if *noGuardrails || *maxErrors != "" || *maxSlow != "" {
+		if *maxAICost != "" && !*noGuardrails {
+			v, ok := parseFlagsExperimentIncrease(*maxAICost)
+			if !ok {
+				printCommandValidation(os.Stderr, "gregale %s: --max-ai-cost-increase is a percent such as 20%% or a fraction such as 0.2\n", cliTreeSpellPath("flags experiments create"))
+				return 1
+			}
+			guardrails.AICost = &api.FlagExperimentGuardrailRequest{MaxIncrease: &v}
+		}
+		if *noGuardrails || *maxErrors != "" || *maxSlow != "" || guardrails.AICost != nil {
 			req.Guardrails = guardrails
 		}
 		x, err := client.CreateProjectFlagExperiment(ctx, *project, *environment, req)
@@ -242,6 +251,8 @@ func flagsExperimentMetricText(x api.FlagExperiment) string {
 		return fmt.Sprintf("ratio %s per %s", x.MetricEvent, x.DenominatorEvent)
 	case "percentile":
 		return fmt.Sprintf("p%d of %s", x.Percentile, x.MetricEvent)
+	case "ai_cost":
+		return "AI cost per customer in millicents (lower is better)"
 	}
 	return x.MetricKind + " " + x.MetricEvent
 }
@@ -268,7 +279,7 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	if res.SampleRatioMismatch {
 		_, _ = fmt.Fprintf(osStdout, "Sample ratio mismatch (p=%.2g): customers were not allocated as configured; results are not trustworthy.\n", res.SampleRatioPValue)
 	}
-	mean := x.MetricKind == "mean"
+	mean := x.MetricKind == "mean" || x.MetricKind == "ai_cost"
 	rate := func(v float64) string {
 		if mean {
 			return fmt.Sprintf("%.4g", v)
@@ -315,6 +326,7 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	printFlagsExperimentBandit(res)
 	printFlagsExperimentSegments(res)
 	printFlagsExperimentGuardrails(res)
+	printFlagsExperimentSpend(res)
 	r := res.Recommendation
 	if r.Action == "" {
 		return
@@ -325,6 +337,48 @@ func printFlagsExperimentResults(res api.FlagExperimentResults) {
 	}
 }
 
+// printFlagsExperimentSpend prints each variant's AI cost and issue events
+// per exposed customer (ADR-20261215190241 §3). Descriptive only: no test.
+func printFlagsExperimentSpend(res api.FlagExperimentResults) {
+	if len(res.Spend) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintln(osStdout, "\nAI cost and issues per exposed customer (no significance test):")
+	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "VARIANT\tEXPOSED\tAI COST / CUSTOMER\tCHANGE\tAI COST\tTOKENS\tISSUE EVENTS / CUSTOMER\tCHANGE")
+	change := func(c *float64) string {
+		if c == nil {
+			return "-"
+		}
+		return fmt.Sprintf("%+.1f%%", 100**c)
+	}
+	for _, v := range res.Spend {
+		name := v.Variant
+		if name == res.Experiment.Control {
+			name += " (control)"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%d\t%.3f\t%s\n", name, v.Exposed, formatMillicentsUSD(v.AI.MeanCostMillicents),
+			change(v.AI.ChangeVsControl), formatMillicentsUSD(v.AI.CostMillicents), v.AI.Tokens, v.Issues.EventsPerCustomer, change(v.Issues.ChangeVsControl))
+	}
+	_ = tw.Flush()
+	if res.SpendThrough != nil {
+		_, _ = fmt.Fprintf(osStdout, "Counted through %s.\n", res.SpendThrough.UTC().Format("2006-01-02 15:04 MST"))
+	}
+}
+
+// parseFlagsExperimentIncrease reads a relative increase: "20%" or "0.2".
+func parseFlagsExperimentIncrease(s string) (float64, bool) {
+	div := 1.0
+	if strings.HasSuffix(s, "%") {
+		s, div = strings.TrimSuffix(s, "%"), 100
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || !(v > 0) {
+		return 0, false
+	}
+	return v / div, true
+}
+
 func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	if len(res.Guardrails) == 0 && len(res.Latency) == 0 {
 		return
@@ -333,6 +387,10 @@ func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	tw := tabwriter.NewWriter(osStdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(tw, "GUARDRAIL\tVARIANT\tCONTROL\tVARIANT RATE\tDIFFERENCE\tINTERVAL\tTOLERANCE\tSTATUS")
 	for _, g := range res.Guardrails {
+		if g.Name == "ai_cost" {
+			printFlagsExperimentAICostGuardrail(tw, g)
+			continue
+		}
 		for _, v := range g.Variants {
 			d, interval := "-", "-"
 			if v.Difference != nil {
@@ -348,5 +406,19 @@ func printFlagsExperimentGuardrails(res api.FlagExperimentResults) {
 	}
 	for _, l := range res.Latency {
 		_, _ = fmt.Fprintf(osStdout, "p95 latency %s: %d ms over %d requests\n", l.Variant, l.P95MS, l.Requests)
+	}
+}
+
+// printFlagsExperimentAICostGuardrail prints the AI cost guardrail's rows:
+// mean cost per customer in dollars, tolerance as a relative increase.
+func printFlagsExperimentAICostGuardrail(tw *tabwriter.Writer, g api.FlagExperimentGuardrail) {
+	usd := func(m float64) string { return formatMillicentsUSD(int64(m + 0.5)) }
+	for _, v := range g.Variants {
+		d, interval := "-", "-"
+		if v.Difference != nil {
+			d = fmt.Sprintf("%+.0f mc", *v.Difference)
+			interval = fmt.Sprintf("[%+.0f, %+.0f] mc", *v.Low, *v.High)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t+%.0f%%\t%s\n", g.Name, v.Variant, usd(v.ControlRate), usd(v.VariantRate), d, interval, 100*g.Tolerance, v.Status)
 	}
 }

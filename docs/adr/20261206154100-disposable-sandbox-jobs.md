@@ -224,7 +224,7 @@ that sweep. Use the preview again if the inventory has changed.
 The Go client provides `GetSandboxStorageInsights`,
 `PreviewSandboxStorageCleanup`, `PutSandboxCachePolicy` and
 `DeleteSandboxCachePolicy`. Apply migration
-`20261214200500100_sandbox_cache_policies.sql` and upgrade all apid
+`20261218131155130_sandbox_cache_policies.sql` and upgrade all apid
 replicas before enabling custom policies so every restore records its lease.
 
 #### Concurrency groups
@@ -471,7 +471,7 @@ Setting or removing a policy is audited and creates no plan revision.
 
 The Go client provides `GetSandboxJobDefinitionProtection`,
 `PutSandboxJobDefinitionProtection` and `DeleteSandboxJobDefinitionProtection`.
-Apply `20261215210200100_sandbox_job_definition_protection.sql` before
+Apply `20261218131155150_sandbox_job_definition_protection.sql` before
 deploying the API. During rollout the database rejects publication by
 older replicas for protected names. Enable policies once all API replicas
 support protected promotion and rollback.
@@ -648,7 +648,7 @@ policy edits, identical saves and failed attempts create no publication.
 The Go client provides `GetSandboxJobDefinitionHistory` and
 `GetSandboxJobDefinitionHistoryWithOptions`.
 
-Apply `20261215230000100_sandbox_job_definition_publications.sql` before
+Apply `20261218131155160_sandbox_job_definition_publications.sql` before
 updating the API. Revisions published before this feature or by older
 replicas appear as `legacy`. They retain their revision relationships
 but omit unknown publisher, time, policy and gate details. Downgrading
@@ -1827,7 +1827,7 @@ priority. At VM placement, each account contributes its oldest eligible
 session to the claim window. Agentd rechecks the shared limit under the
 existing account lock before starting it.
 
-The [pipeline events](../account-release-webhooks.md#sandbox-events) publish
+The [pipeline events](../account-webhooks-preview-events.md#sandbox-events) publish
 on the existing account bus and webhook path. Retry scheduling and terminal
 events commit in the transaction that records the corresponding transition.
 
@@ -1837,8 +1837,10 @@ Apply the additive `sandbox_job_cache_entries`, `sandbox_job_definitions`,
 `sandbox_job_waiters`, `sandbox_workflow_stages`, `sandbox_pipeline_plans`,
 `sandbox_pipeline_attempts`, `sandbox_pipeline_reuse`, `sandbox_pipeline_dispatch`,
 `sandbox_pipeline_events`, `validate_sandbox_pipeline_events`,
-`sandbox_pipeline_capacity` and `sandbox_pipeline_daily_usage` migrations
-first. Upgrade agentd for session rotation and apid for pipeline capacity
+`sandbox_pipeline_capacity`, `sandbox_pipeline_daily_usage`,
+`sandbox_cache_policies`, `sandbox_job_definition_drafts`,
+`sandbox_job_definition_protection` and `sandbox_job_definition_publications`
+migrations first. Upgrade agentd for session rotation and apid for pipeline capacity
 checks and the new event filters. Upgrade every apid and schedd replica
 before enabling daily policies. Older apid workers do not record or
 enforce daily reservations. If rolling out mid-day, use `warn` until

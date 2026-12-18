@@ -58,6 +58,25 @@ type AppWakeTransitionStore interface {
 	DrainReadyAppWakeTransitions(context.Context, int) (int, error)
 }
 
+// AppWakeCompletion separates the lifecycle change from its optional webhook.
+// A completed wake is audited even when no subscription matched.
+type AppWakeCompletion struct {
+	Completed     bool
+	WebhookQueued bool
+}
+
+// CompleteReadyAppWake keeps the immediate relay for stores that cannot
+// report whether the completion transaction inserted an outbox row.
+func CompleteReadyAppWake(ctx context.Context, store AppWakeTransitionStore, transitionID, instanceID, wakeID string) (AppWakeCompletion, error) {
+	if detailed, ok := store.(interface {
+		CompleteReadyAppWakeTransitionWithResult(context.Context, string, string, string) (AppWakeCompletion, error)
+	}); ok {
+		return detailed.CompleteReadyAppWakeTransitionWithResult(ctx, transitionID, instanceID, wakeID)
+	}
+	completed, err := store.CompleteReadyAppWakeTransition(ctx, transitionID, instanceID, wakeID)
+	return AppWakeCompletion{Completed: completed, WebhookQueued: completed}, err
+}
+
 // AppLifecycleTransitionHealthStore reports pending wake and park transitions
 // without exposing app or account identifiers. It is used by fleet health
 // metrics to detect lifecycle work that has stopped progressing.

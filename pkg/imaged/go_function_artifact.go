@@ -6,13 +6,26 @@ import (
 	"path"
 	"strings"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/oci"
 )
 
-// Use the executable selected by the builder export. Railpack 0.38 emits
-// /app/out, while older exports used /app/server. Never execute the image's
-// shell command on the host; only a single literal executable path is accepted.
-func goFunctionExecutable(config oci.Config) (string, error) {
+// railpackGoBuildOutput is the executable Railpack's Go provider builds:
+// `go build -o out` in /app, started as ./out unless railpack.json names
+// another start command.
+const railpackGoBuildOutput = "/app/out"
+
+// Use the executable selected by the builder export. Railpack emits
+// bash -c ./out (/app/out), while older exports used /app/server. Never
+// execute the image's shell command on the host; only a single literal
+// executable path is accepted.
+//
+// guest-init gives every function build the placeholder start command
+// api.FunctionBuildStartCommand, which Railpack writes into the image config
+// in place of ./out. For go124 and go124-alpine that placeholder stands for
+// Railpack's build output. A binary function's Dockerfile names its own
+// executable, so there the placeholder is refused like any path outside /app.
+func goFunctionExecutable(runtime string, config oci.Config) (string, error) {
 	program := ""
 	if len(config.Entrypoint) == 2 && (config.Entrypoint[0] == "/bin/bash" || config.Entrypoint[0] == "/bin/sh") && config.Entrypoint[1] == "-c" {
 		if len(config.Cmd) != 1 {
@@ -25,6 +38,9 @@ func goFunctionExecutable(config oci.Config) (string, error) {
 		program = config.Cmd[0]
 	} else {
 		return "/app/server", nil // Legacy exports without process metadata.
+	}
+	if program == api.FunctionBuildStartCommand && (runtime == RuntimeGo124 || runtime == RuntimeGo124Alpine) {
+		return railpackGoBuildOutput, nil
 	}
 	if program == "" || strings.IndexFunc(program, func(r rune) bool {
 		switch {

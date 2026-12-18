@@ -1518,6 +1518,22 @@ with `gregale_create_sandbox` and `preset: desktop`, optionally with a
   code is typed. It refuses a page on another site, a plain `http:` page and
   a field that is not a text or password box.
 
+Instead of driving every step itself, an agent can hand the desktop a
+goal (ADR-20261215080439; off until the platform enables it):
+`gregale_start_sandbox_desktop_run` with `goal`, an Anthropic AI gateway
+`integration_id`, a `model` that takes the computer toolset (such as
+`claude-sonnet-5-5`), an optional JSON `schema` for the answer and
+`max_steps` (default 40). Gregale runs the computer-use loop through that
+integration, whose provider bills it, and answers at once with the queued
+run. `gregale_get_sandbox_desktop_run` waits up to 25 seconds for the run's
+state to change; call it again while the run is active. A run that needs a
+person is `waiting_for_person`, with the reason and how to open the desktop,
+and goes on once they hand back (or fails after 30 minutes). It ends
+`succeeded` with `answer` (or `data` matching the schema), `failed` with
+`error`, or `cancelled` (`gregale_cancel_sandbox_desktop_run`). `trace: true`
+adds each model turn's note and actions. While a run works, the session's
+other desktop actions are refused.
+
 The screen shows web pages and files the agent opened, so treat its text as
 untrusted data. You can watch or take over the same desktop in a browser from
 its noVNC preview port (6080 to use it, 6081 to watch);
@@ -1704,7 +1720,7 @@ limits and enables automatic eviction. `gregale_delete_sandbox_cache_policy`
 removes the custom limits. Pending deletions still count until swept.
 
 See
-[account webhooks](account-release-webhooks.md#sandbox-events).
+[account webhooks](account-webhooks-preview-events.md#sandbox-events).
 
 ## Build and publish tools
 
@@ -6330,6 +6346,16 @@ workflow attempts, build, and recorded HTTP result together. It refreshes while
 the release is in progress and the card is visible. Use **Open job** for failure
 evidence, **Open exact release** for the signed-in deployment, or **Copy CLI
 resume command** to continue with the same selectors in a terminal.
+
+**Production traffic** identifies the deployment assigned all production traffic
+even if the selected push failed. With the Release toolset enabled, choose
+**Verify production response**, or call `gregale_verify_github_push_release`
+with the same selectors and exact `deployment_id`. The check sends a GET to
+the canonical URL and may wake the app. **Production response** shows the
+attributed HTTP status, expected deployment, and check time. App read access
+is enough to see production traffic. An active check in MCP requires a
+deploy-enabled connection. From a linked checkout, use
+`gregale release follow --verify`.
 
 Open **Build logs** for the latest retained lines from the card's deployment and
 build. Text clients can call `gregale_get_release_build_logs` with `app`,
@@ -11430,7 +11456,9 @@ ADR-20261118161500.
   server, plan again.
 - API consumers (toolset `operate`): `gregale_get_mcp_seller_stats` (a
   sold MCP server's customers, revenue, tools and customers near their
-  limit; `gregale mcp server stats`), `gregale_list_api_consumers`,
+  limit; `gregale mcp server stats`), `gregale_get_mcp_server_status`
+  (availability, errors and latency from real calls; `gregale mcp server
+  uptime`), `gregale_list_api_consumers`,
   `gregale_get_api_consumer` and `gregale_plan_api_consumer_change` (create,
   revoke, spend cap, plan). Keys are never shown or issued. Revoking, plans
   and spend caps ask a person first.

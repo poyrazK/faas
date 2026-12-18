@@ -2332,6 +2332,7 @@ from instances where id = $1;
 -- request that woke it (ADR-1151).
 UPDATE instances SET netns=sqlc.arg(netns)::text, host_ip=sqlc.arg(host_ip)::inet,
     guest_uid=sqlc.arg(guest_uid)::integer, started_at=clock_timestamp(), state=sqlc.arg(target_state)::text,
+    startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
     last_request_at=CASE WHEN sqlc.arg(expected_state)::text IN ('warm','frozen') THEN clock_timestamp() ELSE last_request_at END
 WHERE id=sqlc.arg(instance_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
     AND deployment_id=sqlc.arg(deployment_id)::uuid AND node_id=sqlc.arg(node_id)::uuid
@@ -2344,7 +2345,7 @@ WHERE id=sqlc.arg(instance_id)::uuid AND app_id=sqlc.arg(app_id)::uuid
 RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
     state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
     coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count;
+    node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until;
 
 -- name: LockAppRuntimeGeneration :one
 -- ADR-1741: an admission insert decided from schedd's owner cache commits
@@ -2410,7 +2411,7 @@ WITH generation_lock AS (
     RETURNING id::text AS id, app_id::text AS app_id, deployment_id::text AS deployment_id,
         state, coalesce(netns,'')::text AS netns, coalesce(guest_uid,0)::integer AS guest_uid,
         coalesce(host(host_ip),'')::text AS host_ip, ram_mb, started_at, last_request_at, parked_at,
-        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count
+        node_id::text AS node_id, wake_id::text AS wake_id, framework_ready_at, tail_count, mode, request_count, startup_cpu_boost_until
 ), transition_event AS (
     INSERT INTO events(actor,kind,subject,data)
     SELECT 'schedd',sqlc.narg(event_kind)::text,thawed.id::uuid,sqlc.narg(event_data)::jsonb FROM thawed
@@ -9085,11 +9086,14 @@ SELECT ((SELECT count(*) FROM managed_postgres_databases d
  WHERE managed_postgres_usage_subject(p.org_id,r.account_id)=sqlc.arg(account_id)::uuid
  AND r.state<>'deleted' AND r.adopted_database_id IS NULL))::bigint AS count;
 
+-- ADR-581 amendment 2026-12-17: a new clone reservation has begun no
+-- provider I/O and records no obligation yet; adopting a restore that may
+-- already exist upstream records one. Callers state which.
 -- name: InsertProjectEnvironmentCloneDatabase :one
 INSERT INTO managed_postgres_databases(id, account_id, name, region, postgres_major, service_class, availability, scale_to_zero,
     storage_limit_bytes, restore_window_seconds, backend_id, backend_fingerprint, restore_source_database_id, restore_source_resource_id,
-    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17) RETURNING *;
+    restore_point_in_time, environment_clone_operation_id, state, desired_generation, observed_generation, clone_resource_role, accounting_required)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'provisioning',1,0,$17,sqlc.arg(accounting_required)::boolean) RETURNING *;
 
 -- name: ReadProjectEnvironmentClonePostgresBindingLedger :one
 SELECT * FROM project_environment_clone_postgres_bindings WHERE operation_id=$1 AND source_binding_id=$2 FOR UPDATE;
@@ -10935,7 +10939,8 @@ UPDATE gateway_traffic_runtime_observations SET reported_at = clock_timestamp(),
     security_revocation = sqlc.arg(security_revocation)::boolean,
     managed_http = sqlc.arg(managed_http)::boolean,
     managed_circuit = sqlc.arg(managed_circuit)::boolean,
-    edge_header_secrets_boot = CASE WHEN sqlc.arg(edge_header_secrets)::boolean THEN boot_id END
+    edge_header_secrets_boot = CASE WHEN sqlc.arg(edge_header_secrets)::boolean THEN boot_id END,
+    progressive_rollback_boot = CASE WHEN sqlc.arg(progressive_rollback)::boolean THEN boot_id END
 WHERE node_name = sqlc.arg(node_name)::text AND generation = sqlc.arg(generation)::bigint AND boot_id = sqlc.arg(boot_id)::uuid;
 
 -- name: RetireGatewayTrafficRuntime :execrows
@@ -15375,13 +15380,14 @@ WHERE token=sqlc.arg(token)::uuid AND receipt IS NULL;
 
 -- name: PublishInstanceApplicationStandardRuntime :execrows
 UPDATE instances SET application_standard_boot_token=sqlc.arg(token)::uuid,netns=sqlc.arg(netns)::text,
+ startup_cpu_boost_until=COALESCE(sqlc.narg(startup_cpu_boost_until)::timestamptz,startup_cpu_boost_until),
  host_ip=sqlc.arg(host_ip)::inet,guest_uid=sqlc.arg(guest_uid)::integer,state=sqlc.arg(next_state)::text,started_at=clock_timestamp()
 WHERE id=sqlc.arg(instance_id)::uuid AND state=sqlc.arg(expected_state)::text;
 
 -- name: GetPublishedApplicationStandardInstance :one
 SELECT id,app_id,deployment_id,state,COALESCE(netns,'')::text AS netns,COALESCE(guest_uid,0)::integer AS guest_uid,
  COALESCE(host(host_ip),'')::text AS host_ip,ram_mb,started_at,last_request_at,parked_at,node_id,wake_id,
- framework_ready_at,tail_count,mode,request_count
+ framework_ready_at,tail_count,mode,request_count, startup_cpu_boost_until
 FROM instances WHERE id=sqlc.arg(instance_id)::uuid;
 
 -- name: LockInstanceApplicationStandardPromotion :one
@@ -32490,6 +32496,7 @@ UPDATE deployments SET deleted_at=sqlc.arg(deleted_at)::timestamptz,deleted_by_p
 WHERE app_id=sqlc.arg(app_id)::uuid AND status IN ('superseded','failed','cancelled')
  AND created_at<sqlc.arg(older_than)::timestamptz AND deleted_at IS NULL
  AND NOT EXISTS(SELECT 1 FROM environment_recovery_retained_deployments p WHERE p.deployment_id=deployments.id)
+ AND NOT EXISTS(SELECT 1 FROM app_rollback_protections p WHERE p.deployment_id=deployments.id AND greatest(p.automatic_until,p.manual_until,p.undo_until)>clock_timestamp())
  AND id NOT IN (SELECT id FROM (SELECT id,row_number() OVER(PARTITION BY app_id ORDER BY created_at DESC,id) rn FROM deployments WHERE app_id=sqlc.arg(app_id)::uuid) recent WHERE rn<=2)
  -- A superseded deployment in its scope's rollback window (the newest
  -- rollback_generations live or superseded deployments, as
@@ -33896,3 +33903,86 @@ SELECT rs.environment_slug::text AS environment FROM project_release_members rm
  JOIN project_release_sets rs ON rs.id = rm.release_id WHERE rm.app_id = sqlc.arg(app_id)
 UNION SELECT d.scope::text FROM deployments d WHERE d.app_id = sqlc.arg(app_id) AND d.scope NOT IN ('', 'production', 'default')
 UNION SELECT i.environment::text FROM app_issues i WHERE i.app_id = sqlc.arg(app_id);
+
+-- name: EnableFirstGitPreviewRepository :execrows
+INSERT INTO first_git_preview_repositories (
+    account_id, installation_id, repository_id, repo_full_name, parent_app_id, base_branch, source_root, check_path
+)
+SELECT sqlc.arg(account_id)::uuid, sqlc.arg(installation_id)::bigint, sqlc.arg(repository_id)::bigint,
+       sqlc.arg(repo_full_name)::text, parent.id, sqlc.arg(base_branch)::text, parent.root_dir,
+       sqlc.arg(check_path)::text
+FROM apps parent
+WHERE parent.id = sqlc.arg(parent_app_id)::uuid AND parent.account_id = sqlc.arg(account_id)
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = sqlc.arg(installation_id)::bigint AND parent.github_install_account_id = sqlc.arg(account_id)::uuid
+     AND parent.github_repo_id = sqlc.arg(repository_id)::bigint
+     AND lower(parent.github_repo_full_name) = lower(sqlc.arg(repo_full_name)::text)))
+ON CONFLICT (account_id, installation_id, repository_id) DO UPDATE
+SET repo_full_name = EXCLUDED.repo_full_name
+WHERE first_git_preview_repositories.parent_app_id = EXCLUDED.parent_app_id
+  AND first_git_preview_repositories.base_branch = EXCLUDED.base_branch
+  AND first_git_preview_repositories.source_root = EXCLUDED.source_root
+  AND first_git_preview_repositories.check_path = EXCLUDED.check_path;
+
+-- name: ListFirstGitPreviewRepositories :many
+SELECT r.* FROM first_git_preview_repositories r
+JOIN apps parent ON parent.id = r.parent_app_id AND parent.account_id = r.account_id
+WHERE (sqlc.arg(installation_id)::bigint = 0 OR r.installation_id = sqlc.arg(installation_id))
+  AND lower(r.repo_full_name) = lower(sqlc.arg(repo_full_name)::text)
+  AND (sqlc.arg(account_id)::text = '' OR r.account_id::text = sqlc.arg(account_id))
+  AND parent.root_dir = r.source_root
+  AND parent.visibility IN ('internal', 'public') AND parent.project_id IS NULL AND parent.status = 'active'
+  AND parent.deleted_at IS NULL
+  AND (parent.github_install_binding_id IS NULL OR
+    (parent.github_install_binding_id LIKE 'first-git-production-%' AND parent.github_preview_enabled IS FALSE
+     AND parent.github_install_id = r.installation_id AND parent.github_install_account_id = r.account_id
+     AND parent.github_repo_id = r.repository_id AND lower(parent.github_repo_full_name) = lower(r.repo_full_name)));
+
+-- name: RecordRepositoryPreviewVerification :execrows
+UPDATE deployments d
+SET stage_state = CASE
+    WHEN stage_state->'preview_verification'->>'verified' = 'true' THEN stage_state
+    ELSE coalesce(stage_state, '{}'::jsonb) || jsonb_build_object('preview_verification', sqlc.arg(proof)::jsonb)
+END
+FROM apps preview
+JOIN apps parent ON parent.id = sqlc.arg(parent_app_id)::uuid
+    AND parent.account_id = preview.account_id AND parent.org_id IS NOT DISTINCT FROM preview.org_id
+    AND parent.slug = preview.preview_of_slug AND parent.preview_of_slug IS NULL AND parent.deleted_at IS NULL
+    AND parent.root_dir IS NOT DISTINCT FROM preview.root_dir
+WHERE preview.id = sqlc.arg(preview_app_id)::uuid AND preview.account_id = sqlc.arg(account_id)::uuid
+  -- The app writer stores 0 for previews created without a pull request.
+  AND preview.slug = sqlc.arg(preview_slug)::text AND coalesce(preview.preview_pr_number, 0) = 0
+  AND preview.visibility = 'internal' AND preview.project_id IS NULL AND preview.preview_pr_state = 'open'
+  AND preview.deleted_at IS NULL AND preview.preview_expires_at > now()
+  AND d.id = sqlc.arg(deployment_id)::uuid AND d.app_id = preview.id AND d.pr_number IS NULL
+  AND d.kind = 'preview' AND d.scope = 'default' AND d.deleted_at IS NULL
+  AND d.status = 'live' AND d.commit_sha = sqlc.arg(commit_sha)::text;
+
+-- name: CompleteAppWakeAndQueueWebhook :one
+-- ADR-343. The caller holds the app, transition and running instance locks.
+-- A wake completes even when no webhook matches. Only a new outbox row
+-- needs an immediate relay after commit.
+WITH completed AS (
+    UPDATE app_wake_transitions AS t
+       SET completed_at = sqlc.arg(completed_at)::timestamptz,
+           instance_id = sqlc.arg(instance_id)::uuid, wake_id = sqlc.arg(wake_id)::uuid
+     WHERE t.id = sqlc.arg(transition_id)::uuid
+       AND t.completed_at IS NULL AND t.superseded_at IS NULL
+    RETURNING t.id, t.app_id
+), queued AS (
+    INSERT INTO app_webhook_event_outbox
+        (account_id, app_id, event, source_id, payload, recipient_webhook_ids)
+    SELECT h.account_id, c.app_id, 'app.woken', c.id, sqlc.arg(payload)::jsonb, array_agg(h.id ORDER BY h.id)
+      FROM completed c
+      JOIN app_webhooks h ON h.app_id = c.app_id AND h.account_id = sqlc.arg(account_id)::uuid
+     WHERE h.scope = 'app' AND h.enabled
+       AND (cardinality(h.event_filter) = 0 OR 'app.woken' = ANY(h.event_filter))
+     GROUP BY h.account_id, c.app_id, c.id
+    ON CONFLICT (event, source_id) DO NOTHING
+    RETURNING id
+)
+SELECT EXISTS (SELECT 1 FROM completed) AS completed,
+       EXISTS (SELECT 1 FROM queued) AS webhook_queued;

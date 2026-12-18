@@ -105,13 +105,19 @@ func (j *aiGatewayJourney) redeployCaller(t *testing.T) {
 // none. It reports why the app could not, without failing the test, so a
 // wake or a rollout can be waited out.
 func (j *aiGatewayJourney) tryAICall(maxTokens int) (map[string]any, string) {
-	path := j.callerBase + "/ai"
+	path := "/ai"
 	if maxTokens > 0 {
 		path += "?max_tokens=" + strconv.Itoa(maxTokens)
 	}
-	r := get(path)
+	return j.tryAICallPath(path)
+}
+
+// tryAICallPath is tryAICall for a path with its own query, such as one
+// naming the customer the call serves.
+func (j *aiGatewayJourney) tryAICallPath(path string) (map[string]any, string) {
+	r := get(j.callerBase + path)
 	if r.status != http.StatusOK {
-		return nil, "GET /ai on " + j.caller + ": " + r.String()
+		return nil, "GET " + path + " on " + j.caller + ": " + r.String()
 	}
 	var doc map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(r.body))

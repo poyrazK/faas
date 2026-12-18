@@ -57,6 +57,9 @@ var cliTreeVerbs = []string{
 
 // A path may end with a noun it lists or shows (`app instances`).
 var cliTreeReadNouns = []string{
+	// `mcp connection limits` and `mcp server uptime` (ADR-20261213183141,
+	// ADR-20261209184217) show an agent's limits and a sold server's uptime.
+	"limits", "uptime",
 	"instances", "requests", "tools", "prompts", "resources", "plan", "invoices", "spend-cap", "budget",
 	"streaming-cap", "wake-timeline", "trace", "runtime", "chaos", "items", "history", "health",
 	"policy", "actions", "activity", "alerts", "artifacts", "attempts", "backlog", "bundle",
@@ -66,7 +69,7 @@ var cliTreeReadNouns = []string{
 	"guardrails", "impact", "inbox", "incidents", "insights", "issues", "keys", "links", "me", "metrics", "network",
 	"occurrences", "outcomes", "overview", "parts", "pending", "policies", "prices", "priority",
 	"profiles", "progress", "provenance", "readiness", "receipt", "records", "releases", "report",
-	"results", "retention", "routes", "runs", "running", "sbom", "stats", "steps", "storage",
+	"results", "retention", "routes", "runs", "running", "sbom", "stats", "uptime", "steps", "storage",
 	"summary", "tables", "tags", "tasks", "executions", "milestones", "timeline", "teams", "tickets", "tokens", "traces", "types", "usage",
 	"users", "views", "signups", "statements", "switches", "recipes", "repos", "resumes", "state",
 	"stages", "regression",
@@ -81,7 +84,7 @@ var cliTreeCompoundWords = []string{
 	"billing-run", "billing-policy", "rate-card", "overdue-hold", "event-recovery", "failure-recovery", "recovery-policy", "recovery-response", "deadline-alert", "notification-retry", "recovery-notification", "release-sets", "compute-policy",
 	"quality-alert", "probe-policy", "release-policy", "object-storage", "copy-source", "attack-mode",
 	"grace-window", "payment-method", "server-key", "egress-overage",
-	"ack-sync", "billing-connection", "content-policy", "tag-limit", "app-limit", "request-policy", "legal-hold",
+	"ack-sync", "billing-connection", "content-policy", "tag-limit", "customer-limit", "app-limit", "request-policy", "legal-hold",
 	"event-hold", "impact-alert", "lifecycle-alert", "ownership-rule", "compound-alert", "source-map",
 	"suspend-timeout", "app-wake", "captcha-channels",
 }
@@ -191,6 +194,9 @@ func TestCliTreeRewrite(t *testing.T) {
 		{"postgres backup refresh-status orders operation", "postgres backup refresh-status orders operation"},
 		{"release canary advance --app api", "canary advance --app api"},
 		{"release contract resolve id", "deploy resolve-contract id"},
+		{"mcp connection limit get --self", "mcp connections limits --self"},
+		{"mcp connection limit set key --sandboxes 3", "mcp connections limits key --sandboxes 3"},
+		{"mcp connection limits key --resume", "mcp connections limits key --resume"},
 		{"cron create --path /sync", "crons add --path /sync"},
 		{"cron get c1", "crons info c1"},
 		{"domain delete api.acme.com", "domains rm api.acme.com"},

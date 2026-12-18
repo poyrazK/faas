@@ -1,4 +1,4 @@
-# Apps
+# Manage apps
 
 An app is a named HTTP API with a current deployment, runtime profile, and
 optional domains, secrets, environment variables, and triggers.

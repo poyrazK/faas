@@ -1,11 +1,13 @@
 # Managed PostgreSQL
 
-Managed PostgreSQL gives an app its own PostgreSQL database. Gregale creates
-the database, delivers its connection URL to your app as a secret, keeps a
-point-in-time restore window, and stops the compute while the database is idle.
+Hobby, Pro and Scale include managed PostgreSQL. The Free plan has no
+managed PostgreSQL database. Hobby costs $10 a month and includes one
+database with 1 GiB of storage. [Compare plan limits](#plans).
 
-Every plan includes managed PostgreSQL. To see what your plan and a region
-support, run:
+Gregale delivers the database URL to your app as a secret, keeps a
+point-in-time restore window and stops compute while the database is idle.
+
+To check availability for your plan and region, run:
 
 ```sh
 gregale postgres capabilities --region eu-central-1
@@ -162,6 +164,8 @@ gregale postgres attach orders my-api --env DATABASE_URL
 > and run your migration tool as a release task pointed at that URL. Serving
 > instances never receive it. The access levels are listed under
 > [Connect from your laptop](#connect-from-your-laptop).
+
+[Try the migration and runtime roles on a disposable app](https://gregale.dev/docs/postgres-migration-role-vs-app-role).
 
 ### Declare the database in gregale.yaml
 

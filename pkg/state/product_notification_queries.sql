@@ -27,6 +27,51 @@ WITH events AS (
  AND h.version>1 AND h.updated_at>sqlc.arg(window_start)::timestamptz
  AND (h.kind='workspace' OR (h.kind='run' AND sqlc.arg(can_view_work)::boolean) OR (h.kind='feature' AND sqlc.arg(can_view_feature)::boolean))
  AND (sqlc.arg(source_filter)::text='' OR (sqlc.arg(source_filter)='help' AND h.id=sqlc.narg(source_id_filter)::uuid))
+ UNION ALL
+ -- A trial that requires a payment method, for members who can manage
+ -- billing: a reminder from 3 days and from 1 day before it ends, then its
+ -- outcome (ADR-20261022180921 amendment 1; notificationTrialSource is the
+ -- memory twin).
+ SELECT 'trial',c.tenant_id,t.kind,''::text,''::text,t.occurred_at,t.source_version
+ FROM product_control_customers c
+ JOIN product_control_revisions v ON v.app_id=c.app_id AND v.revision=c.revision
+ CROSS JOIN LATERAL (
+  SELECT CASE WHEN c.trial_resolved_at IS NOT NULL THEN 'trial_'||c.trial_outcome
+   WHEN sqlc.arg(observed_at)::timestamptz>=c.trial_ends_at-interval '1 day' THEN 'trial_ends_tomorrow'
+   ELSE 'trial_ends_soon' END AS kind,
+  CASE WHEN c.trial_resolved_at IS NOT NULL THEN c.trial_resolved_at
+   WHEN sqlc.arg(observed_at)::timestamptz>=c.trial_ends_at-interval '1 day' THEN greatest(c.trial_ends_at-interval '1 day',c.trial_starts_at)
+   ELSE greatest(c.trial_ends_at-interval '3 days',c.trial_starts_at) END AS occurred_at,
+  CASE WHEN c.trial_resolved_at IS NOT NULL THEN 'trial:'||c.trial_outcome||':'||(extract(epoch FROM c.trial_resolved_at)*1000000)::bigint::text
+   WHEN sqlc.arg(observed_at)::timestamptz>=c.trial_ends_at-interval '1 day' THEN 'trial:1d:'||(extract(epoch FROM c.trial_ends_at)*1000000)::bigint::text
+   ELSE 'trial:3d:'||(extract(epoch FROM c.trial_ends_at)*1000000)::bigint::text END AS source_version
+ ) t
+ WHERE c.account_id=sqlc.arg(account_id) AND c.app_id=sqlc.arg(app_id) AND c.tenant_id=sqlc.arg(tenant_id)
+ AND sqlc.arg(can_manage_billing)::boolean AND c.trial_ends_at IS NOT NULL
+ AND ((c.trial_resolved_at IS NOT NULL AND c.trial_outcome<>'')
+  OR (c.trial_resolved_at IS NULL AND sqlc.arg(observed_at)::timestamptz>=c.trial_ends_at-interval '3 days'
+   AND COALESCE((v.spec->'plans'->c.plan->>'requires_payment_method')::boolean,false)))
+ AND t.occurred_at>sqlc.arg(window_start)::timestamptz
+ AND (sqlc.arg(source_filter)::text='' OR (sqlc.arg(source_filter)='trial' AND c.tenant_id=sqlc.narg(source_id_filter)::uuid))
+ UNION ALL
+ -- A live API key with no replacement, for members who can manage keys:
+ -- from 7 days and from 1 day before it expires (ADR-20261216185411;
+ -- notificationKeySource is the memory twin).
+ SELECT 'key',k.id,t.kind,''::text,''::text,t.occurred_at,t.source_version
+ FROM product_control_customer_keys k
+ CROSS JOIN LATERAL (
+  SELECT CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN 'key_expires_tomorrow' ELSE 'key_expires_soon' END AS kind,
+  CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN greatest(k.expires_at-interval '1 day',k.created_at)
+   ELSE greatest(k.expires_at-interval '7 days',k.created_at) END AS occurred_at,
+  CASE WHEN sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '1 day' THEN 'key:1d:' ELSE 'key:7d:' END
+   ||(extract(epoch FROM k.expires_at)*1000000)::bigint::text AS source_version
+ ) t
+ WHERE k.account_id=sqlc.arg(account_id) AND k.app_id=sqlc.arg(app_id) AND k.tenant_id=sqlc.arg(tenant_id)
+ AND sqlc.arg(can_manage_keys)::boolean AND k.revoked_at IS NULL AND k.expires_at>sqlc.arg(observed_at)::timestamptz
+ AND sqlc.arg(observed_at)::timestamptz>=k.expires_at-interval '7 days'
+ AND NOT EXISTS (SELECT 1 FROM product_control_customer_keys n WHERE n.replaces_key_id=k.id)
+ AND t.occurred_at>sqlc.arg(window_start)::timestamptz
+ AND (sqlc.arg(source_filter)::text='' OR (sqlc.arg(source_filter)='key' AND k.id=sqlc.narg(source_id_filter)::uuid))
 ), states AS (
  SELECT e.*,e.source_kind||'/'||e.source_id::text AS notification_id,
  coalesce(a.is_read AND a.source_version=e.source_version,false) AS is_read,

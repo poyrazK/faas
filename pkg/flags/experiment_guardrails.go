@@ -15,6 +15,9 @@ import (
 const (
 	GuardrailServerErrorRate = "server_error_rate"
 	GuardrailP95Latency      = "p95_latency"
+	// GuardrailAICost compares the mean AI gateway cost per exposed
+	// customer; opt-in (ADR-20261215190241 §5).
+	GuardrailAICost = "ai_cost"
 )
 
 // Guardrail statuses.
@@ -163,6 +166,70 @@ func EvaluateGuardrail(in GuardrailInput) GuardrailResult {
 	return out
 }
 
+// AICostGuardrailInput is the AI cost guardrail's data and settings: Arms
+// carry each variant's winsorized AI cost per exposed customer, Converted
+// counting customers with AI use; Tolerance is the largest relative
+// increase of the mean allowed.
+type AICostGuardrailInput struct {
+	Tolerance    float64
+	Control      string
+	Arms         []Arm
+	Alpha        float64
+	MinUnits     int64
+	MinCustomers int64
+}
+
+// EvaluateAICostGuardrail compares every non-control arm's mean AI cost
+// with control's. A variant breaches when the always-valid lower bound of
+// (variant - control) is above Tolerance times control's mean; the mixing
+// standard deviation is that same amount (ADR-20261215190241 §5). Both arms
+// need MinUnits customers and MinCustomers with AI use, and control's mean
+// must be above 0.
+func EvaluateAICostGuardrail(in AICostGuardrailInput) GuardrailResult {
+	out := GuardrailResult{Name: GuardrailAICost, Tolerance: in.Tolerance, Status: GuardrailOK}
+	var control Arm
+	for _, a := range in.Arms {
+		if a.Variant == in.Control {
+			control = a
+		}
+	}
+	enough := func(a Arm) bool { return a.Exposed >= in.MinUnits && a.Converted >= in.MinCustomers }
+	arms := slices.Clone(in.Arms)
+	slices.SortFunc(arms, func(a, b Arm) int { return compareText(a.Variant, b.Variant) })
+	insufficient := false
+	for _, a := range arms {
+		if a.Variant == in.Control {
+			continue
+		}
+		g := GuardrailVariant{Variant: a.Variant, ControlRate: control.Mean(), VariantRate: a.Mean(),
+			ControlUnits: control.Exposed, VariantUnits: a.Exposed, Status: GuardrailInsufficientData}
+		threshold := in.Tolerance * control.Mean()
+		if control.Exposed >= 2 && a.Exposed >= 2 && threshold > 0 {
+			v := control.Variance()/float64(control.Exposed) + a.Variance()/float64(a.Exposed)
+			if c, err := compareNormal(a.Variant, control.Mean(), a.Mean(), v, threshold, in.Alpha); err == nil {
+				g.Comparison = &c
+				if enough(control) && enough(a) {
+					g.Status = GuardrailOK
+					if c.Low > threshold {
+						g.Status = GuardrailBreached
+					}
+				}
+			}
+		}
+		switch g.Status {
+		case GuardrailBreached:
+			out.Status = GuardrailBreached
+		case GuardrailInsufficientData:
+			insufficient = true
+		}
+		out.Variants = append(out.Variants, g)
+	}
+	if out.Status != GuardrailBreached && (insufficient || len(out.Variants) == 0) {
+		out.Status = GuardrailInsufficientData
+	}
+	return out
+}
+
 // Breach is the first breached variant of the results, in name order.
 func Breach(results []GuardrailResult) (GuardrailResult, GuardrailVariant, bool) {
 	for _, r := range results {
@@ -262,6 +329,14 @@ func Recommend(in RecommendInput) Recommendation {
 	if in.Results.SampleRatioError {
 		return Recommendation{Action: RecommendFixAllocation, Summary: "customers are not split as configured (sample ratio mismatch); results are not trustworthy until the allocation is fixed"}
 	}
+	// gain is a lift in the metric's better direction: a cost going down
+	// is a gain for ai_cost (ADR-20261215190241 §4).
+	gain := func(c *Comparison) float64 {
+		if LowerIsBetter(in.Kind) {
+			return -c.Lift
+		}
+		return c.Lift
+	}
 	var best *VariantResult
 	worse := 0
 	significant := 0
@@ -271,11 +346,11 @@ func Recommend(in RecommendInput) Recommendation {
 			continue
 		}
 		significant++
-		if v.Comparison.Lift < 0 {
+		if gain(v.Comparison) < 0 {
 			worse++
 			continue
 		}
-		if best == nil || v.Comparison.Lift > best.Comparison.Lift {
+		if best == nil || gain(v.Comparison) > gain(best.Comparison) {
 			best = v
 		}
 	}
@@ -300,6 +375,9 @@ func Recommend(in RecommendInput) Recommendation {
 }
 
 func describeLift(kind string, c Comparison) string {
+	if kind == ExperimentMetricAICost {
+		return fmt.Sprintf("%+.4g millicents of AI cost per customer (%+.1f%%), interval [%+.4g, %+.4g]", c.Lift, 100*c.RelativeLift, c.Low, c.High)
+	}
 	if kind == ExperimentMetricMean {
 		return fmt.Sprintf("%+.4g per customer (%+.1f%%), interval [%+.4g, %+.4g]", c.Lift, 100*c.RelativeLift, c.Low, c.High)
 	}
@@ -313,10 +391,17 @@ type GuardrailSetting struct {
 	MaxIncrease float64 `json:"max_increase,omitempty"`
 }
 
-// GuardrailSettings are an experiment's guardrails.
+// GuardrailSettings are an experiment's guardrails. AICost is off unless
+// set: MaxIncrease is then a relative increase of the mean.
 type GuardrailSettings struct {
-	ServerErrorRate GuardrailSetting `json:"server_error_rate"`
-	P95Latency      GuardrailSetting `json:"p95_latency"`
+	ServerErrorRate GuardrailSetting  `json:"server_error_rate"`
+	P95Latency      GuardrailSetting  `json:"p95_latency"`
+	AICost          *GuardrailSetting `json:"ai_cost,omitempty"`
+}
+
+// AICostOn reports whether the AI cost guardrail is on.
+func (g GuardrailSettings) AICostOn() bool {
+	return g.AICost != nil && !g.AICost.Disabled && g.AICost.MaxIncrease > 0
 }
 
 // Stop reasons.

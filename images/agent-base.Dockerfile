@@ -40,12 +40,12 @@ ARG NPM_VERSION=11.21.2
 ARG NPM_SHA256=8ad8563b81e71b90ef405b140bccf3ba9b5e7884ab210bd49ee4e2f4bc6f61f5
 
 # Git LFS 3.8.1 fixes CVE-2026-105802 and CVE-2026-105803. Build that release
-# with patched x/net to also clear GO-2026-6612.
+# with patched x/net to also clear GO-2026-6612, GO-2026-7051 and GO-2026-7052.
 ARG GIT_LFS_VERSION=3.8.1
 ARG GIT_LFS_SHA256=1939307bef808580f7c8954ede7072889d7e76721f5d6fdc4ab110bf907330ab
 ARG GIT_LFS_REVISION=a662a6db
-ARG GIT_LFS_GO_VERSION=go1.26.11
-ARG GIT_LFS_X_NET_VERSION=v0.62.0
+ARG GIT_LFS_GO_VERSION=go1.26.12
+ARG GIT_LFS_X_NET_VERSION=v0.64.0
 
 COPY --chmod=0644 images/agent-base/package.json images/agent-base/package-lock.json /opt/gregale/agents/
 COPY --chmod=0644 pkg/agentpresets/presets.json /usr/share/faas/agent-presets.json

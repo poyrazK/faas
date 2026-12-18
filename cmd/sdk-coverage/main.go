@@ -68,6 +68,7 @@ var monetizationConsoleRoutes = map[string]bool{
 // intentionally absent from OpenAPI also belong in
 // scripts/ci/speccompliance/spec_compliance_test.go::routeExclude.
 var routeExclude = map[string]bool{
+	"POST /v1/analytics/organic":                              true, // first-party website events, no Go client credentials
 	"GET /v1/referrals/checkout":                              true, // private browser checkout hint; mounted in sales.go
 	"GET /v1/sales/templates":                                 true, // private sales message tools; session authentication
 	"POST /v1/sales/templates":                                true,
@@ -160,6 +161,7 @@ var routeExclude = map[string]bool{
 	"GET /v1/apps/{slug}/product/billing/documents":                          true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/handoff":       true,
 	"GET /v1/apps/{slug}/product/billing/documents/{document}/invoice":       true,
+	"GET /v1/apps/{slug}/product/billing/documents/{document}/credit-note":   true,
 	"GET /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"PUT /v1/apps/{slug}/product/billing/overdue-policy":                     true,
 	"DELETE /v1/apps/{slug}/product/billing/overdue-policy":                  true,
@@ -236,6 +238,7 @@ var routeExclude = map[string]bool{
 	"POST /v1/apps/{slug}/product/billing/credits":                           true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/handoff":      true,
 	"POST /v1/apps/{slug}/product/billing/documents/{document}/invoice":      true,
+	"POST /v1/apps/{slug}/product/billing/documents/{document}/credit-note":  true,
 	"POST /v1/apps/{slug}/product/billing/receipts/{operation}/waive":        true,
 	"POST /v1/apps/{slug}/product/billing/statements/finalize":               true,
 	// ADR-1701: internal Product Control pilot; mirror spec compliance exclusions.
@@ -258,6 +261,8 @@ var routeExclude = map[string]bool{
 	"GET /v1/consumer-signup/{slug}/listing/page":                                  true,
 	"GET /v1/consumer-signup/{slug}/listing.js":                                    true,
 	"GET /v1/consumer-signup/{slug}/listing.css":                                   true,
+	"GET /v1/consumer-email/{slug}/unsubscribe":                                    true,
+	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"POST /v1/product-control/customer/{slug}/session/refresh":                     true,
@@ -365,12 +370,17 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
 	"PATCH /v1/sandboxes/{id}":                                  true,
 	"DELETE /v1/sandboxes/{id}":                                 true,
+	"GET /v1/sandboxes/{id}/usage":                              true,
 	"GET /v1/sandbox-snapshots":                                 true,
 	"GET /v1/sandbox-snapshots/{id}":                            true,
 	"DELETE /v1/sandbox-snapshots/{id}":                         true,
@@ -400,6 +410,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/sandboxes/{id}/actions/{seq}":                      true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/screenshot":           true,
 	"GET /v1/sandboxes/{id}/actions/{seq}/pdf":                  true,
+	"POST /v1/sandboxes/{id}/runs":                              true, // ADR-20261215080439, dark behind FAAS_SANDBOX_DESKTOP_RUNS
+	"GET /v1/sandboxes/{id}/runs":                               true,
+	"GET /v1/sandboxes/{id}/runs/{run_id}":                      true,
+	"POST /v1/sandboxes/{id}/runs/{run_id}/cancel":              true,
 	"GET /v1/sandboxes/{id}/egress":                             true,
 	"GET /v1/sandbox-egress-policy":                             true,
 	"PUT /v1/sandbox-egress-policy":                             true,
@@ -781,6 +795,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}":          "GetProductionReplayComparison",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}":                            "GetProductionReplay",
 	"GET /v1/apps/{slug}/github/pushes/{commit_sha}":                                                  "GetGitHubPushReleaseSelection",
+	"POST /v1/apps/{slug}/github/pushes/{commit_sha}":                                                 "VerifyGitHubPushRelease",
 	"GET /v1/apps/{slug}/preview-fix-tracks/{preview}/{id}/{commit}":                                  "GetAppsSlugPreviewFixTracksPreviewIDCommit",
 	"GET /v1/apps/{slug}/release-automation":                                                          "GetReleaseAutomation",
 	"GET /v1/apps/{slug}/replay-comparisons/{comparison}/draft":                                       "GetProductionReplayDraft",
@@ -1034,6 +1049,7 @@ var methodRouteMap = map[string]string{
 	"PUT /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                    "SetProjectEnvironmentSecret",
 	"POST /v1/projects/{slug}/environments/{environment}/secrets/{key}/rotate":                                            "RotateProjectEnvironmentSecret",
 	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}":                                                 "DeleteProjectEnvironmentSecret",
+	"DELETE /v1/projects/{slug}/environments/{environment}/secrets/{key}/versions":                                        "PurgeProjectEnvironmentSecretHistory",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotion-preview":                            "GetOrgProjectEnvironmentPromotionPreview",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/approvals/{approval}":                         "GetOrgProjectEnvironmentApprovalStatus",
 	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/promotions/{promotion}":                       "GetOrgProjectEnvironmentPromotionStatus",
@@ -1783,6 +1799,10 @@ var methodRouteMap = map[string]string{
 	"GET /v1/outbound/integrations/{integration}/ai-tag-limits":                        "GetOutboundAITagLimits",
 	"PUT /v1/outbound/integrations/{integration}/ai-tag-limits":                        "SetOutboundAITagLimits",
 	"GET /v1/outbound/integrations/{integration}/ai-usage/users/export":                "ExportOutboundAIUserUsage",
+	"GET /v1/outbound/integrations/{integration}/ai-usage/customers":                   "GetOutboundAICustomerUsage",
+	"GET /v1/outbound/integrations/{integration}/ai-customer-limits":                   "ListOutboundAICustomerLimits",
+	"PUT /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}":        "SetOutboundAICustomerLimit",
+	"DELETE /v1/outbound/integrations/{integration}/ai-customer-limits/{customer}":     "DeleteOutboundAICustomerLimit",
 	"GET /v1/outbound/ai-price-catalog":                                                "GetOutboundAIPriceCatalog",
 
 	"GET /v1/apps/{slug}/route-requirements/gate":                     "GetCanaryRouteGate",
@@ -1806,6 +1826,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/alert-rollbacks/{fire}":                      "GetAlertRollback",
 	"GET /v1/apps/{slug}/rollbacks/{operation}":                       "GetRollbackOperation",
 	"GET /v1/apps/{slug}/rollbacks/preflight":                         "PreflightCheckedRollback",
+	"GET /v1/apps/{slug}/rollbacks/targets":                           "AppRollbackTargets",
+	"POST /v1/apps/{slug}/rollbacks/protect":                          "ProtectAppRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/cancel":               "CancelCheckedRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/recheck":              "RecheckRollbackHealth",
+	"GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview":          "PreviewAppRollbackUndo",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/undo":                 "UndoAppRollback",
 	"GET /v1/apps/{slug}/operational-summary":                         "GetAppOperationalSummary",
 	// The hyphenated path uses its explicit OpenAPI operationId in the Go SDK.
 	"GET /v1/service-caller-keys": "GetServiceCallerKeys",
@@ -1826,6 +1852,8 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{slug}/invitations/{invitation_id}":                 "RevokeInvitation",
 	"GET /v1/github/repos":                                               "ListGitHubRepositories",
 	"DELETE /v1/keys/{id}":                                               "DeleteKey",
+	"GET /v1/agent-tools/inputs":                                         "ListAgentInputs",
+	"POST /v1/agent-tools/inputs/{id}/answer":                            "AnswerAgentInput",
 	"GET /v1/agent-connections":                                          "ListAgentConnections",
 	"GET /v1/agent-approvals":                                            "ListAgentApprovals",
 	"GET /v1/agent-approvals/{id}":                                       "GetAgentApproval",
@@ -1840,6 +1868,9 @@ var methodRouteMap = map[string]string{
 	"GET /v1/agent-connections/self/budget":                              "AgentConnectionSelfBudget",
 	"GET /v1/agent-connections/{id}/budget":                              "AgentConnectionBudget",
 	"PUT /v1/agent-connections/{id}/budget":                              "SetAgentConnectionBudget",
+	"GET /v1/agent-connections/self/limits":                              "AgentConnectionLimits",
+	"GET /v1/agent-connections/{id}/limits":                              "AgentConnectionLimits",
+	"PUT /v1/agent-connections/{id}/limits":                              "SetAgentConnectionLimits",
 	"PUT /v1/agent-connections/{id}/github-actions":                      "SetAgentConnectionGitHubActions", // literal hyphen; operationId setAgentConnectionGitHubActions
 	"GET /v1/agent-connections/{id}/approvals":                           "AgentConnectionApprovals",
 	"PUT /v1/agent-connections/{id}/approvals":                           "SetAgentConnectionApprovals",
@@ -1912,6 +1943,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/apps/{slug}/database-switches/migration/{id}/cancel":       "CancelMigrationDatabaseSwitch",
 	"GET /v1/apps/{slug}/database-switches/{id}":                         "GetDatabaseSwitch",
 	"POST /v1/apps/{slug}/database-switches/{id}/cancel":                 "CancelDatabaseSwitch",
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":                 "VerifyDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
 	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
 	"DELETE /v1/apps/{slug}/secrets/{key}/versions":                      "PurgeAppSecretHistory",
@@ -2368,6 +2400,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
+	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
+	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",
+	"POST /v1/first-git-previews/verify":                                           "ContinueFirstGitPreview",
+	"POST /v1/first-git-previews/production-tracking":                              "FirstGitProductionTracking",
+	"POST /v1/first-git-previews/enable-previews":                                  "EnableFirstGitPreviewAutomation",
 	"POST /v1/preview/{slug}/verify":                                               "VerifyPreview",
 	"POST /v1/preview/{slug}/request":                                              "RequestPreview",
 	"POST /v1/apps/{slug}/preview-request":                                         "InspectPreview",
@@ -2825,6 +2863,9 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/apps/{slug}/consumer-signup":                                              "DeleteConsumerSignup",
 	"GET /v1/apps/{slug}/consumer-signups":                                                "ListConsumerSignups",
 	"GET /v1/apps/{slug}/mcp-stats":                                                       "GetMCPSellerStats",
+	"GET /v1/apps/{slug}/consumer-email":                                                  "GetMCPConsumerEmail",
+	"PUT /v1/apps/{slug}/consumer-email":                                                  "PutMCPConsumerEmail",
+	"GET /v1/apps/{slug}/mcp-status":                                                      "GetMCPServerStatus",
 	"GET /v1/apps/{slug}/mcp-listing":                                                     "GetMCPListing",
 	"PUT /v1/apps/{slug}/mcp-listing":                                                     "PutMCPListing",
 	"DELETE /v1/apps/{slug}/mcp-listing":                                                  "DeleteMCPListing",

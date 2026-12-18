@@ -1574,6 +1574,10 @@ message SandboxRunStart {
   bool docker = 37;
   // ADR-20261209094558 §2.4: the session's named volumes, in drive order.
   repeated SandboxRunNamedVolume named_volumes = 38;
+  // ADR-20261214102716 §3: the browser's effective request rules from its
+  // first page, as the JSON list of api.SandboxBrowserRequestRule; empty
+  // for none. vmmd validates it and passes it to the guest base64.
+  bytes browser_request_rules = 47;
 }
 
 // SandboxNamedVolume is one named volume a sandbox session attaches
@@ -1668,6 +1672,21 @@ message SandboxRunAction {
   // it matches (ADR-20261210083758 §2); empty reads the whole page. The
   // integration, model and schema never reach the VM.
   string extract_selector = 27;
+  // ADR-20261211201414: selector names the element instead of ref (§1), or
+  // what a selector wait waits for (§5); button and click_count are a
+  // click's (§2); to_ref or to_selector is a drag's target (§3); checked is
+  // the state a check sets (§4). vmmd validates them with
+  // api.ValidateSandboxBrowserForm and passes selectors to the guest base64.
+  string selector = 28;
+  string button = 29;
+  int32 click_count = 30;
+  int32 to_ref = 31;
+  string to_selector = 32;
+  optional bool checked = 33;
+  // ADR-20261214102716 §3: a request_rules action's list and revision, or
+  // a read, as the JSON of api.SandboxBrowserRequestRulesAction; vmmd
+  // validates it with api.ValidateSandboxBrowserRequestRulesAction.
+  bytes request_rules = 34;
 }
 
 // SandboxRunStorageState is a storage state action's workspace file and, for

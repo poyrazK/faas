@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/onebox-faas/faas/pkg/api"
 )
 
 const PlatformTenantRateCardUnitRequest = "request"
@@ -43,6 +45,10 @@ type PlatformTenantRateCardInput struct {
 	BaseFeeMillicentsPerMonth int64
 	MinimumMillicentsPerMonth int64
 	ProrateMonthlyFees        bool
+	// AIMarkupBasisPoints bills AI gateway cost on to the tenant
+	// (ADR-20261212122309): USD request cards only, 0 to
+	// api.PlatformTenantAIMarkupMaxBasisPoints.
+	AIMarkupBasisPoints *int64
 }
 
 func normalizePlatformTenantRateCardInput(in PlatformTenantRateCardInput) (PlatformTenantRateCardInput, error) {
@@ -54,6 +60,14 @@ func normalizePlatformTenantRateCardInput(in PlatformTenantRateCardInput) (Platf
 	}
 	if !ValidAPIConsumerRateCardUnit(in.Unit) || (in.Unit != PlatformTenantRateCardUnitRequest && len(in.RouteWeights) > 0) {
 		return in, fmt.Errorf("%s: %w: unit must be request, compute_second, response_megabyte or app:<meter>, and route weights apply to request cards only", op, ErrInvalidArgument)
+	}
+	if in.AIMarkupBasisPoints != nil {
+		if *in.AIMarkupBasisPoints < 0 || *in.AIMarkupBasisPoints > api.PlatformTenantAIMarkupMaxBasisPoints ||
+			in.Currency != api.BillingCurrency || in.Unit != PlatformTenantRateCardUnitRequest {
+			return in, fmt.Errorf("%s: %w: ai_markup_basis_points must be 0 to %d on a USD request card", op, ErrInvalidArgument, api.PlatformTenantAIMarkupMaxBasisPoints)
+		}
+		markup := *in.AIMarkupBasisPoints
+		in.AIMarkupBasisPoints = &markup
 	}
 	if in.BaseFeeMillicentsPerMonth < 0 || in.MinimumMillicentsPerMonth < 0 {
 		return in, fmt.Errorf("%s: %w: base_fee_millicents_per_month and minimum_millicents_per_month must be non-negative", op, ErrInvalidArgument)

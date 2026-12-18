@@ -17,6 +17,45 @@ Or pick what you want to do:
 To deploy an MCP server of your own for agents to call, see
 [Host an MCP server](mcp-hosting.md).
 
+For a Gregale-hosted stateless agent, see [Wake a hosted agent on an
+event](agent-event-subscriptions.md) to connect production platform events,
+Web Watch or a signed webhook to a conversation thread. To run a check
+at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
+[agent handoffs](agent-handoffs.md) to pass a task to another hosted
+agent and receive the result on the original thread.
+When a task needs a person's decision or more context, [ask a person for
+input](agent-human-input.md) and resume when their reply arrives.
+When several threads need the same staging environment or test fixture,
+[reserve a shared resource](agent-resource-locks.md) and wake the next
+thread automatically on release or expiry.
+To prepare files once and try changes in independent sandboxes,
+[save and reuse a workspace checkpoint](agent-workspace-checkpoints.md).
+To give a second agent a single file, [share an artifact through a
+handoff](agent-artifacts.md).
+To keep a small JSON value between calls, [remember data in a thread,
+app or project](agent-memory.md).
+To divide a backlog among available workers, [share a production work
+queue](agent-work-queues.md). The submitting thread can
+[wait for results and collect a batch](agent-work-queues.md#collect-a-batch-of-results)
+and [exchange files with workers](agent-work-queues.md#share-files-through-a-queue).
+Use [worker pools](agent-worker-pools.md) to start threads for queued jobs
+within a concurrency cap, attempt budget and lifetime.
+To run multiple stages without waking the producer between them,
+[link jobs to their prerequisites](agent-work-queues.md#run-jobs-in-dependency-order).
+Producers can [require structured results and named files](agent-work-queues.md#require-job-outputs)
+before dependent jobs start.
+Workers can [pass named files between jobs](agent-work-queues.md#pass-files-between-dependent-jobs)
+and the submitting thread can see which jobs imported each file.
+Workers can [save a checkpoint and resume on another thread](agent-work-queues.md#resume-a-job-from-a-checkpoint)
+while the producer tracks progress.
+The submitting thread can [inspect and replay failed jobs](agent-work-queues.md#recover-failed-jobs)
+without rerunning successful work.
+
+The [Rust starter's thread trace](../cmd/gregale/templates/agent-infinity-rust/README.md#inspect-tool-calls)
+shows which tools answered, which calls are still waiting, and what needs
+attention after a failed output check. Operators can [verify the hosted
+toolset and inspect dispatch metrics](agent-tool-operations.md).
+
 To set up one agent step by step, see
 [Deploy with Claude Code](claude-code.md), [Deploy with Codex](codex.md),
 [Deploy with Cursor](cursor.md), [Deploy with Antigravity](antigravity.md) or
@@ -36,6 +75,7 @@ for a small internal HTTP app and a CLI deploy, verify, and edit loop.
 - [Approve or deny an agent's request](agent-approval-requests.md)
 - [Limit how much an AI coding agent can spend](agent-budget.md)
 - [Which agent changes count against its budget](agent-budget-pricing.md)
+- [Keep a runaway agent in check](agent-guardrails.md)
 - [See what your coding agents did](agent-activity.md)
 - [Undo changes made by an AI coding agent](agent-undo.md)
 

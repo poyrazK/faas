@@ -141,7 +141,10 @@ func cloneCoordinatorErrorCode(err error) string {
 	case errors.Is(err, state.ErrProjectEnvironmentCloneTargetsDraining):
 		return "clone_targets_draining"
 	case errors.Is(err, errCloneTargetDatabaseFailed):
-		return "target_database_failed"
+		if code := cloneDatabaseRefusalCode(err); code != "" {
+			return code
+		}
+		return state.CloneFailureTargetDatabase
 	case errors.Is(err, state.ErrProjectEnvironmentCloneTargetDatabasesRemaining):
 		return "clone_target_databases_deleting"
 	case errors.Is(err, errCloneTargetBucketsDeleting):
@@ -154,6 +157,10 @@ func cloneCoordinatorErrorCode(err error) string {
 		return state.CloneFailureCronLimit
 	case errors.Is(err, state.ErrObjectUsageStale):
 		return "object_storage_usage_stale"
+	case errors.Is(err, state.ErrProjectEnvironmentCloneBindingAccessUnsupported):
+		return state.CloneBlockerPostgresAccessUnsupported
+	case errors.Is(err, state.ErrProjectEnvironmentCloneBindingCapture):
+		return "binding_capture_refused"
 	case errors.Is(err, state.ErrConflict), errors.Is(err, state.ErrInvalidArgument):
 		return "clone_fence_rejected"
 	default:
@@ -256,6 +263,9 @@ func (s *server) processProjectEnvironmentCloneLease(ctx context.Context, store 
 		}
 		lease, err = s.copyProjectEnvironmentClone(ctx, store, lease)
 		if code := directCloneFailure(lease.Operation, err, time.Now()); err != nil && code != "" {
+			if refusal := cloneDatabaseRefusalCode(err); refusal != "" {
+				s.log.Warn("project environment clone target database refused", "operation", lease.Operation.ID, "reason", refusal)
+			}
 			return failDirectProjectEnvironmentClone(ctx, store, lease, code)
 		}
 		if err != nil || lease.Operation.Status != state.CloneOperationPublishing {
@@ -385,8 +395,7 @@ func (s *server) projectEnvironmentCloneReleaseTTL(ctx context.Context, op state
 		// window. Use the shortest supported window, never an invented limit.
 		ttl = min(ttl, spec.Settings.Manifest.RevisionPinTTLSeconds, app.Manifest.RevisionPinTTLSeconds)
 	}
-	if ttl <= 0 {
-		return 0, state.ErrConflict
-	}
-	return ttl, nil
+	// A workload without revision pins makes the minimum 0: the clone's first
+	// release is published unpinned (ADR-590 amendment 2026-12-14).
+	return max(ttl, 0), nil
 }

@@ -29,11 +29,15 @@ type Inputs struct {
 	AppTraffic map[string]state.Customer360AppTraffic
 	Flags      []api.Customer360Flag
 	// AppCostMillicents is each app's Gregale cost in the period, in
-	// CostCurrency.
-	AppCostMillicents map[string]int64
-	CostCurrency      string
-	Issues            []state.Customer360Issue
-	Deployments       []state.Deployment
+	// CostCurrency, and AppPlanFeeMillicents the plan fee part of it.
+	AppCostMillicents    map[string]int64
+	AppPlanFeeMillicents map[string]int64
+	CostCurrency         string
+	// AI is the customer's AI gateway usage per integration and app
+	// (ADR-20261212122309).
+	AI          []state.Customer360AIUsage
+	Issues      []state.Customer360Issue
+	Deployments []state.Deployment
 	// Activity and SLOEpisodes are slice 1c's timeline sources.
 	Activity        []state.Customer360Activity
 	SLOEpisodes     []state.Customer360SLOEpisode
@@ -54,6 +58,12 @@ func Build(in Inputs) api.Customer360Response {
 		Flags:    nonNil(in.Flags),
 	}
 	out.Usage, out.Cost = usageAndCost(in)
+	out.AI = aiSpend(in)
+	out.Cost.ComputeCostMillicents = out.Cost.CostMillicents
+	out.Cost.AICostMillicents = out.AI.CostMillicents
+	if out.Cost.Currency == out.AI.Currency {
+		out.Cost.CostMillicents += out.AI.CostMillicents
+	}
 	if out.Billing.Currency != "" && out.Billing.Currency == out.Cost.Currency {
 		margin := out.Billing.RevenueMillicents - out.Cost.CostMillicents
 		out.Cost.MarginMillicents = &margin
@@ -135,6 +145,27 @@ func user(in Inputs) *api.Customer360User {
 	return out
 }
 
+// aiSpend sums the customer's AI gateway usage; its cost is USD.
+func aiSpend(in Inputs) api.Customer360AI {
+	out := api.Customer360AI{Currency: api.BillingCurrency, Usage: []api.Customer360AIUsage{}}
+	for _, u := range in.AI {
+		tokens := u.InputTokens + u.OutputTokens
+		out.Usage = append(out.Usage, api.Customer360AIUsage{IntegrationID: u.IntegrationID, IntegrationName: u.IntegrationName,
+			AppID: u.AppID, AppName: in.AppNames[u.AppID], Requests: u.Requests, ErrorRequests: u.ErrorRequests,
+			InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedInputTokens: u.CachedInputTokens,
+			CacheWriteTokens: u.CacheWriteTokens, Tokens: tokens, CostMillicents: u.CostMillicents})
+		out.Requests += u.Requests
+		out.ErrorRequests += u.ErrorRequests
+		out.InputTokens += u.InputTokens
+		out.OutputTokens += u.OutputTokens
+		out.CachedInputTokens += u.CachedInputTokens
+		out.CacheWriteTokens += u.CacheWriteTokens
+		out.Tokens += tokens
+		out.CostMillicents += u.CostMillicents
+	}
+	return out
+}
+
 func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 	usage := api.Customer360Usage{Apps: []api.Customer360AppUsage{}}
 	cost := api.Customer360Cost{Method: api.Customer360CostMethod, Currency: in.CostCurrency}
@@ -156,6 +187,7 @@ func usageAndCost(in Inputs) (api.Customer360Usage, api.Customer360Cost) {
 		usage.ComputeMS += u.ComputeMS
 		usage.ResponseBytes += u.ResponseBytes
 		cost.CostMillicents += share
+		cost.PlanFeeMillicents += CostShare(in.AppPlanFeeMillicents[u.AppID], u.ComputeMS, traffic.RequestTimeMS)
 	}
 	return usage, cost
 }

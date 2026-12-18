@@ -167,3 +167,34 @@ func TestUpdateNetworkAddressRules(t *testing.T) {
 		t.Fatalf("proxied patch = %d %+v", code, p)
 	}
 }
+
+// adr: 20261213134629 §7 — IPv6 ranges need FAAS_SANDBOX_EGRESS_IPV6 and
+// stay inside global unicast space.
+func TestAddressRulesIPv6NeedsItsSwitch(t *testing.T) {
+	f := newFixture(t)
+	f.h.WebNetwork, f.h.EgressPolicy, f.h.EgressAddressRules = true, true, true
+	body := `{"preset":"codex","network":{"mode":"web","allow":["[2a00:1450:4001::/48]:22"],"deny":["2a00:1450:4001:800::/56"]}}`
+	if code, p, _ := createWith(t, f, pro(), body); code != http.StatusBadRequest || p.Code != api.CodeValidation {
+		t.Fatalf("switch off = %d %+v", code, p)
+	}
+	f.h.EgressIPv6 = true
+	if code, p, _ := createWith(t, f, pro(), body); code >= 300 {
+		t.Fatalf("switch on = %d %+v", code, p)
+	}
+	if got := f.store.admitted.EgressAllow; !slices.Equal(got, []string{"[2a00:1450:4001::/48]:22"}) {
+		t.Fatalf("allow %v", got)
+	}
+	for name, rule := range map[string]string{
+		"ula":        `"fd00::/48"`,
+		"link-local": `"fe80::/64"`,
+		"multicast":  `"ff02::/64"`,
+		"nat64":      `"64:ff9b::/96"`,
+		"6to4":       `"2002::/24"`,
+		"too wide":   `"2a00::/12"`,
+	} {
+		body := `{"preset":"codex","network":{"mode":"web","allow":[` + rule + `]}}`
+		if code, p, _ := createWith(t, f, pro(), body); code != http.StatusBadRequest || p.Code != api.CodeValidation {
+			t.Errorf("%s = %d %+v", name, code, p)
+		}
+	}
+}

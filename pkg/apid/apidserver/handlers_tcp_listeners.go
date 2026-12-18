@@ -112,6 +112,10 @@ func (s *server) createAppTCPListener(w http.ResponseWriter, r *http.Request, ac
 	if !ok {
 		return
 	}
+	if app.RouteOfAppID != "" {
+		api.WriteProblem(w, api.ErrRouteSplitRouteApp(app.Slug, "TCP"))
+		return
+	}
 	store, ok := s.tcpListeners()
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("TCP listeners are not available"))

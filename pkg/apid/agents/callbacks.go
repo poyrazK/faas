@@ -17,9 +17,9 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -154,8 +154,11 @@ func (h *Handler) ReceiveCallback(w http.ResponseWriter, r *http.Request) {
 // that the thread is under its rate limit.
 func (h *Handler) admit(ctx context.Context, grant CallbackToken) *api.Problem {
 	endpoint, err := h.Inbox.ManagedRealtimeEndpointByID(ctx, grant.EndpointID)
-	if err != nil || endpoint.AccountID != grant.AccountID {
+	if errors.Is(err, state.ErrNotFound) || err == nil && endpoint.AccountID != grant.AccountID {
 		return errCallbackGone
+	}
+	if err != nil {
+		return api.ErrCapacity("could not check callback endpoint")
 	}
 	if problem := h.admitIssuer(ctx, grant, endpoint); problem != nil {
 		return problem
@@ -219,8 +222,17 @@ func (h *Handler) admitIssuer(ctx context.Context, grant CallbackToken, endpoint
 func (h *Handler) publish(ctx context.Context, grant CallbackToken, post api.AgentCallbackPost) (state.ManagedRealtimeChannelMessage, *api.Problem) {
 	message, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
 		callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+	if errors.Is(err, state.ErrAgentQueueAnswered) {
+		// The queue already checked the request fingerprint and authority.
+		// There need not be a retained message to return on this retry.
+		err = nil
+	}
 	if err != nil {
 		return message, h.callbackPublishProblem(grant, err)
+	}
+	if o := observingTool(ctx); o != nil && post.Kind == api.AgentCallbackKindToolResult && post.MessageID == o.messageID {
+		o.answered = true
+		o.replyBytes = len(post.Data)
 	}
 	return message, nil
 }
@@ -237,14 +249,38 @@ func (h *Handler) callbacksConfigured() bool {
 	return h.Callbacks != nil && h.Inbox != nil && h.Revocations != nil
 }
 
+// A disabled account is a definite refusal. A failed lookup must never
+// cancel a schedule or acknowledge a pending inbox delivery.
+func (h *Handler) checkAgentsEnabled(ctx context.Context, accountID string) (bool, error) {
+	if h.AgentsEnabled == nil {
+		return false, nil
+	}
+	return h.AgentsEnabled(ctx, accountID)
+}
+
+func (h *Handler) requireAgentsEnabled(w http.ResponseWriter, r *http.Request, accountID string) bool {
+	enabled, err := h.checkAgentsEnabled(r.Context(), accountID)
+	if err != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not check agents capability"))
+		return false
+	}
+	if !enabled {
+		http.NotFound(w, r)
+	}
+	return enabled
+}
+
 // grantFor verifies a callback token at the moment it is used: its
 // signature and expiry, the account's agents capability, and that its
-// thread was not revoked after the token was issued. Each failure answers
-// like an unknown route.
+// thread was not revoked after the token was issued. A confirmed refusal
+// answers like an unknown route.
 func (h *Handler) grantFor(w http.ResponseWriter, r *http.Request, token string) (CallbackToken, bool) {
 	grant, err := h.Callbacks.Verify(token, h.now())
-	if err != nil || h.AgentsEnabled == nil || !h.AgentsEnabled(r.Context(), grant.AccountID) {
+	if err != nil {
 		http.NotFound(w, r)
+		return CallbackToken{}, false
+	}
+	if !h.requireAgentsEnabled(w, r, grant.AccountID) {
 		return CallbackToken{}, false
 	}
 	revokedAt, revoked, err := h.Revocations.CallbacksRevokedAt(r.Context(), grant.EndpointID, grant.ThreadID)
@@ -261,7 +297,7 @@ func (h *Handler) grantFor(w http.ResponseWriter, r *http.Request, token string)
 
 // RevokeCallbacks handles POST /v1/agent-callbacks/revocations: every
 // callback URL issued for the thread until now stops working, and the
-// thread's pending sleeps are cancelled (tools.go). A URL issued later
+// thread's sleeps and recurring schedules are cancelled (tools.go). A URL issued later
 // works, so a thread can reopen.
 func (h *Handler) RevokeCallbacks(w http.ResponseWriter, r *http.Request, caller CallbackCaller) {
 	if !h.callbacksConfigured() {
@@ -305,14 +341,8 @@ func checkCallbackPost(grant CallbackToken, post api.AgentCallbackPost) *api.Pro
 	return nil
 }
 
-// callbackIdempotencyKey makes a repeated post of one message land once in
-// the thread; the realtime limit on keys is 128 bytes. Both IDs may carry
-// ':', so the thread's ':' become '~', which no ID carries: the first ':'
-// after the prefix then ends the thread, and thread "a:b" with message "c"
-// never shares a key with thread "a" and message "b:c". A thread without
-// ':' keeps the key it always had, so a retry across the upgrade lands once.
 func callbackIdempotencyKey(threadID, messageID string) string {
-	return "callback:" + strings.ReplaceAll(threadID, ":", "~") + ":" + messageID
+	return agentinbox.Key(threadID, messageID)
 }
 
 // callbackMetadata is the inbox message's metadata: the thread, which the

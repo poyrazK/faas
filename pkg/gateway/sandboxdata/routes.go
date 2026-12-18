@@ -105,6 +105,22 @@ func (h *Handler) execStream(w http.ResponseWriter, r *http.Request, c sandboxto
 // they come, then result (final's view of the guest's result) or error.
 func (h *Handler) streamCall(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request,
 	final func(json.RawMessage) any) {
+	h.streamCallWith(w, r, c, req, final, streamOpts{})
+}
+
+// streamOpts extend streamCall for calls whose guest also sends event frames.
+type streamOpts struct {
+	// events names an event frame's SSE event and its data; nil drops event
+	// frames.
+	events func(body []byte) (name string, v any, err error)
+	// fallback is a request to make instead when the first one fails before
+	// any output, such as an op an older guest does not know; false keeps
+	// the failure.
+	fallback func(*api.Problem) (sandboxproto.Request, bool)
+}
+
+func (h *Handler) streamCallWith(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request,
+	final func(json.RawMessage) any, opts streamOpts) {
 	flusher, _ := w.(http.Flusher)
 	started := false
 	event := func(name string, v any) error {
@@ -126,13 +142,29 @@ func (h *Handler) streamCall(w http.ResponseWriter, r *http.Request, c sandboxto
 		}
 		return nil
 	}
-	raw, prob := h.call(r.Context(), c, req, nil, func(frameType uint32, chunk []byte) error {
-		name := "stdout"
-		if frameType == sandboxproto.FrameStderr {
-			name = "stderr"
+	onFrame := func(frameType uint32, chunk []byte) error {
+		switch frameType {
+		case sandboxproto.FrameEvent:
+			if opts.events == nil {
+				return nil
+			}
+			name, v, err := opts.events(chunk)
+			if err != nil {
+				return err
+			}
+			return event(name, v)
+		case sandboxproto.FrameStderr:
+			return event("stderr", text(chunk))
+		default:
+			return event("stdout", text(chunk))
 		}
-		return event(name, text(chunk))
-	})
+	}
+	raw, prob := h.call(r.Context(), c, req, nil, onFrame)
+	if prob != nil && !started && opts.fallback != nil {
+		if again, ok := opts.fallback(prob); ok {
+			raw, prob = h.call(r.Context(), c, again, nil, onFrame)
+		}
+	}
 	switch {
 	case prob != nil && !started:
 		api.WriteProblem(w, prob)

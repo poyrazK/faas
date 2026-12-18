@@ -221,3 +221,55 @@ func TestNativeResumeHookRefusesIncompleteFrame(t *testing.T) {
 		t.Fatalf("short write accepted: %v", err)
 	}
 }
+
+func TestNativeResumeHookRejectsPrematureReply(t *testing.T) {
+	v := &JailerVMM{chrootBase: shortChrootBase(t, "early"), fcName: "f"}
+	lease := Lease{Instance: "owner"}
+	socket := v.vsockUDSSock(lease.Instance)
+	if err := os.MkdirAll(filepath.Dir(socket), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	_ = listener.SetDeadline(deadline)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	type result struct {
+		proof runtimeResumeHookAcknowledgment
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		proof, err := v.triggerResumeHookObserved(ctx, lease, 123)
+		done <- result{proof, err}
+	}()
+	c, err := listener.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(deadline)
+	reader := bufio.NewReader(c)
+	if cmd, err := reader.ReadString('\n'); err != nil || cmd != fmt.Sprintf("CONNECT %d\n", resumeHookGuestPort) {
+		t.Fatalf("CONNECT = %q, %v", cmd, err)
+	}
+	// One write puts a plausible ACK and capability after Firecracker's line.
+	if _, err := c.Write(append([]byte(resumeConnectLine), 0, resumeCapUserspaceReseed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected close without a resume payload, got %v", err)
+	}
+	select {
+	case got := <-done:
+		if !errors.Is(got.err, errPrematureResumeReply) || got.proof != (runtimeResumeHookAcknowledgment{}) {
+			t.Fatalf("premature reply returned %+v, %v", got.proof, got.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("premature reply did not terminate the handshake")
+	}
+}

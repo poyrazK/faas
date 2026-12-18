@@ -48,19 +48,20 @@ type Handler struct {
 	Store Store
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
-	Files storage.StorageBackend
-	Audit func(ctx context.Context, action, accountID string, fields map[string]any)
-	Log   *slog.Logger
+	Files       storage.StorageBackend
+	Audit       func(ctx context.Context, action, accountID string, fields map[string]any)
+	Log         *slog.Logger
+	ToolMetrics *ToolMetrics
 	// Agent callbacks (ADR-20261030125501 §3, callbacks.go). Callbacks signs
 	// tokens and Inbox publishes them; without both the callback routes
 	// answer capacity_unavailable. CallbackBaseURL is the public API origin
 	// callback URLs start with. AgentsEnabled reports whether the agents
-	// capability is on for an account: a callback for any other account is
-	// refused like an unknown route. Now is time.Now unless set.
+	// capability is on for an account. A lookup error must leave durable
+	// work pending for retry. Now is time.Now unless set.
 	Callbacks       *CallbackSigner
 	Inbox           CallbackInbox
 	CallbackBaseURL string
-	AgentsEnabled   func(ctx context.Context, accountID string) bool
+	AgentsEnabled   func(ctx context.Context, accountID string) (bool, error)
 	Now             func() time.Time
 	// Revocations records closed threads; without it the callback routes
 	// answer capacity_unavailable.
@@ -71,6 +72,8 @@ type Handler struct {
 	// Sleeps holds gregale_sleep's wake-ups (ADR-20261030125501 §4,
 	// tools.go); without it the toolset routes answer capacity_unavailable.
 	Sleeps SleepSchedules
+	// SchedulesEnabled follows the retained realtime worker switch.
+	SchedulesEnabled func() bool
 	// RunCallbacks lists and settles finished gregale_run runs (run_tool.go);
 	// without it no apid delivers them.
 	RunCallbacks           RunCallbackStore
@@ -88,6 +91,9 @@ type Handler struct {
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore
+	// EventSubscriptions persists thread-scoped platform and webhook subscriptions.
+	EventSubscriptions EventSubscriptionStore
+	WorkQueues         WorkQueueStore
 	// Browse admits gregale_browse's browser tasks (browse_tool.go) and
 	// SandboxTasks lists and settles the ended ones; without Browse the
 	// tool answers that browser sandboxes are off.
@@ -102,6 +108,10 @@ type Handler struct {
 	// (ADR-20261210083758), FAAS_SANDBOX_BROWSER_EXTRACT. Unset, the tool
 	// neither lists nor takes it.
 	BrowserExtract bool
+	// BrowserFormActions offers gregale_browser's form and page actions
+	// (ADR-20261211201414 §6), FAAS_SANDBOX_BROWSER_FORM_ACTIONS. Unset, the
+	// tool neither lists nor takes them.
+	BrowserFormActions bool
 	// SandboxActionInterval is how often ended actions are looked for
 	// besides agentd's end notifications; 250 ms when zero.
 	SandboxActionInterval time.Duration

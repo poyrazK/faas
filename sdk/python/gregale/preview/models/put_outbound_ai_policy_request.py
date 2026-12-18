@@ -68,6 +68,16 @@ class PutOutboundAIPolicyRequest:
     """Per-end-user UTC-day token limit for calls that send X-Gregale-AI-User. Requires ai_provider."""
     user_daily_cost_limit_millicents: int | None | Unset = UNSET
     """Per-end-user UTC-day cost limit for calls that send X-Gregale-AI-User. Requires ai_provider."""
+    customer_daily_token_limit: int | None | Unset = UNSET
+    """Per-customer UTC-day token limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces
+    it. Requires ai_provider."""
+    customer_daily_cost_limit_millicents: int | None | Unset = UNSET
+    """Per-customer UTC-day cost limit for calls that send X-Gregale-AI-Customer; a customer's own limit replaces
+    it. Requires ai_provider."""
+    customer_limits_set: bool | Unset = False
+    """Makes customer_daily_token_limit and customer_daily_cost_limit_millicents authoritative, so an omitted one
+    is cleared. When false and neither is sent, the stored customer limits are kept, so a client that predates them
+    does not clear them."""
     online_evaluation: OutboundAIOnlineEvaluation | Unset = UNSET
     """Score sample_percent of answered app calls from 1 to 5 with judge_model through judge_integration_id, one of
     the account's AI integrations, metered under the caller evaluation."""
@@ -126,6 +136,20 @@ class PutOutboundAIPolicyRequest:
         else:
             user_daily_cost_limit_millicents = self.user_daily_cost_limit_millicents
 
+        customer_daily_token_limit: int | None | Unset
+        if isinstance(self.customer_daily_token_limit, Unset):
+            customer_daily_token_limit = UNSET
+        else:
+            customer_daily_token_limit = self.customer_daily_token_limit
+
+        customer_daily_cost_limit_millicents: int | None | Unset
+        if isinstance(self.customer_daily_cost_limit_millicents, Unset):
+            customer_daily_cost_limit_millicents = UNSET
+        else:
+            customer_daily_cost_limit_millicents = self.customer_daily_cost_limit_millicents
+
+        customer_limits_set = self.customer_limits_set
+
         online_evaluation: dict[str, Any] | Unset = UNSET
         if not isinstance(self.online_evaluation, Unset):
             online_evaluation = self.online_evaluation.to_dict()
@@ -166,6 +190,12 @@ class PutOutboundAIPolicyRequest:
             field_dict["user_daily_token_limit"] = user_daily_token_limit
         if user_daily_cost_limit_millicents is not UNSET:
             field_dict["user_daily_cost_limit_millicents"] = user_daily_cost_limit_millicents
+        if customer_daily_token_limit is not UNSET:
+            field_dict["customer_daily_token_limit"] = customer_daily_token_limit
+        if customer_daily_cost_limit_millicents is not UNSET:
+            field_dict["customer_daily_cost_limit_millicents"] = customer_daily_cost_limit_millicents
+        if customer_limits_set is not UNSET:
+            field_dict["customer_limits_set"] = customer_limits_set
         if online_evaluation is not UNSET:
             field_dict["online_evaluation"] = online_evaluation
         if quality_alerts is not UNSET:
@@ -251,6 +281,28 @@ class PutOutboundAIPolicyRequest:
             d.pop("user_daily_cost_limit_millicents", UNSET)
         )
 
+        def _parse_customer_daily_token_limit(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        customer_daily_token_limit = _parse_customer_daily_token_limit(d.pop("customer_daily_token_limit", UNSET))
+
+        def _parse_customer_daily_cost_limit_millicents(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        customer_daily_cost_limit_millicents = _parse_customer_daily_cost_limit_millicents(
+            d.pop("customer_daily_cost_limit_millicents", UNSET)
+        )
+
+        customer_limits_set = d.pop("customer_limits_set", UNSET)
+
         _online_evaluation = d.pop("online_evaluation", UNSET)
         online_evaluation: OutboundAIOnlineEvaluation | Unset
         if isinstance(_online_evaluation, Unset):
@@ -276,6 +328,9 @@ class PutOutboundAIPolicyRequest:
             trace_max_repeated_tool_calls=trace_max_repeated_tool_calls,
             user_daily_token_limit=user_daily_token_limit,
             user_daily_cost_limit_millicents=user_daily_cost_limit_millicents,
+            customer_daily_token_limit=customer_daily_token_limit,
+            customer_daily_cost_limit_millicents=customer_daily_cost_limit_millicents,
+            customer_limits_set=customer_limits_set,
             online_evaluation=online_evaluation,
             quality_alerts=quality_alerts,
         )

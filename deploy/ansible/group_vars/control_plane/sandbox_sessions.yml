@@ -7,9 +7,49 @@ faas_sandbox_persistent: true
 # renders them now and the converge retires the hand files.
 # ADR-20261112121456 §3, §6: sandbox network.mode web.
 faas_sandbox_web_network: true
+# ADR-20261117091026 §3: domain allow/deny policies for web mode; vmmd,
+# schedd and agentd enforce them since well before rc.406 (metal
+# WebEgressPolicy PASS 2026-12-12).
+faas_sandbox_egress_policy: true
+# ADR-20261211105334: port and public IPv4 range rules (metal PASS
+# 2026-12-12); IPv6 ranges stay off (FAAS_SANDBOX_EGRESS_IPV6).
+faas_sandbox_egress_address_rules: true
+# ADR-20261210094342: change a live session's network (metal PASS 2026-12-10).
+faas_sandbox_network_update: true
+# ADR-20261209094558: reusable checkpoints and named volumes. Off until the
+# switch-on runbook (docs/runbooks/SandboxCheckpointsVolumesSwitchOn.md).
+faas_sandbox_checkpoints: false
+faas_sandbox_named_volumes: false
 # ADR-20261116182615 browser sessions (need web mode), with the actions API
 # (ADR-20261128180713 §3), saved profiles and recordings.
 faas_sandbox_browser: true
 faas_sandbox_browser_actions_api: true
 faas_sandbox_browser_profiles: true
 faas_sandbox_browser_recording: true
+# These switches admit actions the compute nodes' vmmd and the agent base
+# image run, and the converge does not check their release: control-plane
+# roles converge before the nodes do. Turn one on only once every compute
+# node runs a release that carries it (its vmmd, and the agent base the
+# release pins).
+# ADR-20261211201414: form and page actions (drag, check, CSS selectors,
+# click buttons and counts, selector and network_idle waits); metal PASS
+# 2026-12-13. Since rc.406 on every node (agent base built from 352b9b23e0).
+faas_sandbox_browser_form_actions: true
+# ADR-20261210083758: the extract action (JSON out of a page through the
+# account's own AI integration); metal PASS 2026-12-11. Since rc.406. Turns
+# on outboundd's extraction worker (98-faas-outboundd-sandbox-extract.conf)
+# and apid's switch together; an action apid admits waits for the worker.
+faas_sandbox_browser_extract: true
+# ADR-20261214102716: browser request rules (block, modify, mock, resource
+# type presets); metal PASS 2026-12-15. First shipped in rc.408, which every
+# compute node runs since 2026-12-16.
+faas_sandbox_browser_request_rules: true
+
+# ADR-20261027090013 step 8: sandbox previews, https://<port>-<sandbox id>.<domain>.
+# Owner 2026-12-15: under the apps domain (gregale.app) for now; Caddy's
+# *.gregale.app site and its Cloudflare origin certificate already serve it,
+# and gatewayd-internal routes only hosts of exactly that form to previews,
+# ahead of app routing. faas_sandbox_preview_domain overrides the domain. Keep
+# this in step with group_vars/compute_nodes/sandbox_previews.yml: apid mints
+# the URLs, every compute node's gatewayd-internal serves them.
+faas_sandbox_previews: true
