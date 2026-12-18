@@ -2887,6 +2887,13 @@ var methodRouteMap = map[string]string{
 	"GET /v1/consumer-credentials/{slug}":                                                 "ConsumerCredentials",
 	"PUT /v1/consumer-credentials/{slug}/{name}":                                          "PutConsumerCredential",
 	"DELETE /v1/consumer-credentials/{slug}/{name}":                                       "DeleteConsumerCredential",
+	"GET /v1/consumer-team/{slug}/members":                                                "ConsumerTeam",
+	"POST /v1/consumer-team/{slug}/members":                                               "InviteConsumerTeamMember",
+	"PATCH /v1/consumer-team/{slug}/members/{member_id}":                                  "UpdateConsumerTeamMember",
+	"DELETE /v1/consumer-team/{slug}/members/{member_id}":                                 "RemoveConsumerTeamMember",
+	"POST /v1/consumer-team/{slug}/transfer":                                              "TransferConsumerTeam",
+	"GET /v1/consumer-team/{slug}/usage":                                                  "ConsumerTeamUsage",
+	"POST /v1/consumer-signup/{slug}/join":                                                "JoinConsumerTeam",
 	"GET /v1/consumer-signup/{slug}/credentials/state":                                    "ConsumerCredentialPageState",
 	"PUT /v1/consumer-signup/{slug}/credentials/{name}":                                   "PutConsumerCredentialFromPage",
 	"DELETE /v1/consumer-signup/{slug}/credentials/{name}":                                "DeleteConsumerCredentialFromPage",
@@ -3333,8 +3340,9 @@ var methodRouteMap = map[string]string{
 	// ADR-361 account abuse hold. The literal hyphen in "abuse-hold" makes
 	// the auto-derived name an illegal Go identifier; the SDK follows the
 	// spec operationIds placeAccountAbuseHold / releaseAccountAbuseHold.
-	"POST /v1/admin/accounts/{id}/abuse-hold":   "PlaceAccountAbuseHold",
-	"DELETE /v1/admin/accounts/{id}/abuse-hold": "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/abuse-hold":             "PlaceAccountAbuseHold",
+	"DELETE /v1/admin/accounts/{id}/abuse-hold":           "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/sandbox-sessions/close": "CloseAccountSandboxSessions",
 	// PR-D / ADR-012 §7 amendment — per-tenant webhook secret
 	// rotation. Auto-derivation produces
 	// "PostAdminGithub-webhook-secrets" (literal hyphen); the SDK

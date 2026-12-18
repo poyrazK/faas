@@ -10745,81 +10745,6 @@ func (s *PgStore) ListDeploymentsForApp(ctx context.Context, appID string, limit
 	return scanDeployments(rows)
 }
 
-// ListDeploymentsForAppBefore returns one cursor page of deployments for an
-// app, newest first. A non-zero before excludes rows at or newer than the
-// cursor; this mirrors ListDeploymentsForAccount and keeps the app-scoped
-// history endpoint on the (app_id, created_at) index. limit <= 0 returns the
-// full remaining tail for parity with ListDeploymentsForApp.
-func (s *PgStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		if limit > 0 {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc limit $2`,
-				appID, limit)
-		} else {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc`, appID)
-		}
-	} else if limit > 0 {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc limit $3`, appID, before, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc`, appID, before)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
-// ListDeploymentsForAccount returns every deployment whose app belongs
-// to the account, ordered DESC by created_at. Cursor pagination: pass
-// the previous response's last created_at as `before` to page
-// backwards. before.IsZero() = first page.
-//
-// LIMIT/OFFSET isn't quite right here (timestamps can collide); we
-// instead use a keyset filter `created_at < $2`. With an index on
-// (account_id, created_at desc) — added in slice 4's migration as a
-// forward-only addition so this stays cheap.
-func (s *PgStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted'
-			 order by d.created_at desc limit $2`,
-			accountID, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted' and d.created_at < $2
-			 order by d.created_at desc limit $3`,
-			accountID, before, limit)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
 // ListDeploymentsForOperator returns the bounded deployment incident view
 // used by provider operators. Filters are pushed into Postgres so a fleet
 // query never materializes the full deployment history in apid. Deleted apps
@@ -34954,7 +34879,7 @@ func (s *PgStore) ListDistinctUpstreamHostHashes(ctx context.Context) ([]DataUps
 func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 	var k ConsumerKey
 	var scopes []string
-	var consumerID *string
+	var consumerID, memberID *string
 	var expiresAt, lastUsedAt, revokedAt *time.Time
 	if err := row.Scan(
 		&k.ID,
@@ -34970,11 +34895,15 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 		&lastUsedAt,
 		&revokedAt,
 		&k.EnvironmentID,
+		&memberID,
 	); err != nil {
 		return ConsumerKey{}, err
 	}
 	if consumerID != nil {
 		k.ConsumerID = *consumerID
+	}
+	if memberID != nil {
+		k.MemberID = *memberID
 	}
 	k.Scopes = scopes
 	k.ExpiresAt = expiresAt
@@ -34986,7 +34915,11 @@ func scanConsumerKeyRow(row pgx.Row) (ConsumerKey, error) {
 // consumerKeySelectCols is the column list every read uses. Keeping
 // the order stable means scanConsumerKeyRow above is the single scan
 // helper, not five copies.
-const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, '')`
+// The last column is the member the key's usage is attributed to
+// (ADR-20261209184216 §3): its own member, or for a member-less key the
+// consumer's owner member when the consumer has a team row.
+const consumerKeySelectCols = `id, account_id, app_id, consumer_id, name, prefix, hashed_secret, scopes, created_at, expires_at, last_used_at, revoked_at, coalesce(environment_id::text, ''),
+	coalesce(consumer_keys.member_id, (select m.id from api_consumer_members m where m.consumer_id = consumer_keys.consumer_id and m.role = 'owner'))::text`
 
 func (s *PgStore) CreateConsumerKey(ctx context.Context, accountID, appID, name, prefix string, hash []byte, scopes []string, expiresAt *time.Time) (ConsumerKey, error) {
 	if accountID == "" || appID == "" {

@@ -2,7 +2,8 @@
 
 - **Status:** accepted (owner decision 2026-12-09). On 2026-12-09 the operator
   set the `ai_prompts` platform flag's default to on (version 2), before this
-  change merged, as was done for `ai_gateway`.
+  change merged, as was done for `ai_gateway`. Amendment 1 (2026-12-18)
+  moves access tokens to beta.
 - **Date:** 2026-12-09
 - **Amends:** ADR-20261208115402 (decision 2: `ai-prompts` stays preview),
   ADR-1431 (how the public token host is turned on), the tier of row 178 in
@@ -70,3 +71,36 @@ host's Cloudflare record. Production has none of them.
 - Closing the token host is a manifest change and a converge. A
   `public_listen_addr` set by hand in `outboundd.toml` stays open until it is
   removed too.
+
+## Amendment 1 (2026-12-18): access tokens join beta
+
+Decision 3 kept `ai-access-tokens` in preview until the token host was on in
+production and a token call from outside Gregale had passed. Both are done:
+
+- The proxied Cloudflare record `ai.gregale.dev` (a CNAME to
+  `api.gregale.dev`) exists since 2026-12-16, and the production manifest sets
+  `ai_gateway.public_host`. The release converged on 2026-12-16: the
+  control plane's outboundd listens on `127.0.0.1:8097` through the drop-in,
+  and Caddy serves the host. A call to `https://ai.gregale.dev` without a
+  token is refused `401 outbound_access_token_invalid`.
+- On 2026-12-18 the operator allowed the `ai_access_tokens` flag for the
+  owner account (version 2), and `TestAIAccessTokens` passed 11 of 11 steps
+  on production, from outside Gregale. A token created for an app called
+  `https://ai.gregale.dev/i/<integration>/v1/chat/completions`; the provider
+  saw the stored key, not the token, and the caller's output ceiling. A call
+  with no token and one with an unknown token were refused `401`. `gregale ai
+  usage` counted the call as the app's. A revoked token was refused within
+  about 30 seconds. The journey's first run found two bugs in the test itself
+  (an unknown token one character short of the format, and usage matched by
+  app name, not app ID), fixed in this change.
+
+**Decision.** `ai-access-tokens` becomes `beta` on Hobby, Pro and Scale. The
+docs drop the preview marker, the `outbound_access_token_*` and
+`outbound_ai_access_token_*` error codes are published, and the
+`TestAIAccessTokens/ai_access_tokens_enabled` known failure is removed. The
+operator sets the `ai_access_tokens` flag's default to on (owner step-up), as
+for `ai_gateway` and `ai_prompts`.
+
+**Rollback.** Revoking the flag's default (or an account `deny` rule) hides
+token routes and refuses token calls; tokens are kept. Closing the host is
+the manifest change and converge described above.

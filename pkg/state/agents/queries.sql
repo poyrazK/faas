@@ -50,6 +50,18 @@ SELECT id::text AS id, ai_provider::text AS ai_provider FROM outbound_integratio
  WHERE account_id=sqlc.arg(account_id)::text::uuid AND id::text=ANY(sqlc.arg(ids)::text[]) AND enabled AND owner_kind='customer'
   AND ai_provider IS NOT NULL;
 
+-- name: AgentSearchIntegration :one
+-- A search grant never accepts an AI integration or exposes sealed data.
+SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
+ i.updated_at AS policy_updated_at, c.updated_at AS credential_updated_at
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ LEFT JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=sqlc.arg(id)::text::uuid AND i.account_id=sqlc.arg(account_id)::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+ AND i.daily_request_limit>0;
+
 -- name: CountLiveAgentRuns :one
 SELECT count(*)::integer FROM agent_runs
  WHERE agent_id=sqlc.arg(agent_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid
@@ -619,6 +631,24 @@ UPDATE sandbox_sessions SET close_requested_at=coalesce(close_requested_at, now(
 UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code)::text,
   outcome_message=sqlc.arg(outcome_message)::text, closed_at=now(), updated_at=now()
  WHERE created_by_key_id=sqlc.arg(key_id)::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: CloseQueuedSandboxSessionsByAccount :many
+-- An operator closes every session of an account (the sandbox beta runbook):
+-- queued sessions have no VM yet, so apid closes them itself.
+UPDATE sandbox_sessions SET state='closed', outcome_code=sqlc.arg(outcome_code)::text,
+  outcome_message=sqlc.arg(outcome_message)::text, closed_at=now(), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id;
+
+-- name: RequestSandboxSessionsCloseByAccount :many
+-- The account's claimed sessions, paused ones included, are agentd's: apid
+-- asks for their close with the operator's reason; a session already asked is
+-- not returned again.
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF(sqlc.arg(outcome_code)::text, ''),
+  close_reason_message=NULLIF(sqlc.arg(outcome_message)::text, ''), updated_at=now()
+ WHERE account_id=sqlc.arg(account_id)::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
 RETURNING id::text AS id, account_id::text AS account_id;
 
 -- name: RequestSandboxSessionsCloseByKey :many

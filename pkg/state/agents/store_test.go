@@ -179,20 +179,20 @@ func open(t *testing.T) *pgxpool.Pool {
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
 		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
-		"20261218131155010_sandbox_job_cache_entries.sql",
-		"20261218131155020_sandbox_job_definitions.sql",
-		"20261218131155030_sandbox_job_waiters.sql",
-		"20261218131155040_sandbox_workflow_stages.sql",
-		"20261218131155050_sandbox_pipeline_plans.sql",
-		"20261218131155060_sandbox_pipeline_attempts.sql",
-		"20261218131155070_sandbox_pipeline_reuse.sql",
-		"20261218131155080_sandbox_pipeline_dispatch.sql",
-		"20261218131155110_sandbox_pipeline_capacity.sql",
-		"20261218131155120_sandbox_pipeline_daily_usage.sql",
-		"20261218131155130_sandbox_cache_policies.sql",
-		"20261218131155140_sandbox_job_definition_drafts.sql",
-		"20261218131155150_sandbox_job_definition_protection.sql",
-		"20261218131155160_sandbox_job_definition_publications.sql"} {
+		"20261218202235010_sandbox_job_cache_entries.sql",
+		"20261218202235020_sandbox_job_definitions.sql",
+		"20261218202235030_sandbox_job_waiters.sql",
+		"20261218202235040_sandbox_workflow_stages.sql",
+		"20261218202235050_sandbox_pipeline_plans.sql",
+		"20261218202235060_sandbox_pipeline_attempts.sql",
+		"20261218202235070_sandbox_pipeline_reuse.sql",
+		"20261218202235080_sandbox_pipeline_dispatch.sql",
+		"20261218202235110_sandbox_pipeline_capacity.sql",
+		"20261218202235120_sandbox_pipeline_daily_usage.sql",
+		"20261218202235130_sandbox_cache_policies.sql",
+		"20261218202235140_sandbox_job_definition_drafts.sql",
+		"20261218202235150_sandbox_job_definition_protection.sql",
+		"20261218202235160_sandbox_job_definition_publications.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

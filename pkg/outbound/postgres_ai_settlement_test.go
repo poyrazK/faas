@@ -76,7 +76,13 @@ func TestPostgresAdmissionReportsTheBreakerAndCooldown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testAdmissionReportsTheBreakerAndCooldown(t, backend, f.spec())
+	spec := f.spec()
+	i, err := f.handler(nil, backend).Resolver.Integration(t.Context(), spec.IntegrationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec.PolicyRevision = i.PolicyRevision
+	testAdmissionReportsTheBreakerAndCooldown(t, backend, spec)
 }
 
 func TestAIGatewayRoundTripBudget(t *testing.T) {
@@ -122,4 +128,49 @@ func TestAIGatewayRoundTripBudget(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPostgresProviderCooldownUsesCommittedPolicy(t *testing.T) {
+	t.Setenv("FAAS_AGENT_WEB_SEARCH", "")
+	f := newAIPreviewFixture(t, okChatCompletion, state.OutboundAIPolicy{})
+	h := f.handler(nil, nil)
+	ctx := t.Context()
+	// Two policy writes can take FOR SHARE on the account concurrently.
+	// The first transaction starts earlier but updates the integration last.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, "SELECT plan FROM accounts WHERE id=$1 FOR SHARE", f.account.ID); err != nil {
+		t.Fatal(err)
+	}
+	limit := int64(50)
+	if err = f.store.SetOutboundDailyRequestLimit(ctx, f.account.ID, f.offer.ID, &limit); err != nil {
+		t.Fatal(err)
+	}
+	call := func() int64 {
+		t.Helper()
+		got := f.call(ctx, h, `{"model":"gpt-4o","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}`)
+		if got.Code != http.StatusOK {
+			t.Fatalf("ordinary outbound request: HTTP %d %s", got.Code, got.Body.String())
+		}
+		i, err := h.Resolver.Integration(ctx, f.offer.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return i.PolicyRevision
+	}
+	stale := call()
+	if _, err = tx.Exec(ctx, "UPDATE outbound_integrations SET daily_request_limit=60, updated_at=now() WHERE account_id=$1 AND id=$2 AND owner_kind='customer'", f.account.ID, f.offer.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current := call()
+	if current >= stale {
+		t.Fatalf("expected commit order to differ from timestamp order: %d >= %d", current, stale)
+	}
+	testSearchStaleCooldown(t, h.Backend.(ProviderCooldownBackend), f.offer.ID, current, stale)
 }

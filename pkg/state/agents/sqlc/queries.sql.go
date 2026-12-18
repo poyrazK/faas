@@ -974,6 +974,47 @@ func (q *Queries) AgentRunQueueStats(ctx context.Context, db DBTX) (AgentRunQueu
 	return i, err
 }
 
+const agentSearchIntegration = `-- name: AgentSearchIntegration :one
+SELECT i.name, i.origin, i.allowed_methods, i.allowed_path_prefixes,
+ i.updated_at AS policy_updated_at, c.updated_at AS credential_updated_at
+ FROM outbound_integrations i
+ JOIN accounts a ON a.id=i.account_id AND a.status NOT IN ('suspended','deleted_pending')
+ LEFT JOIN outbound_integration_credentials c ON c.integration_id=i.id AND c.account_id=i.account_id
+ WHERE i.id=$1::text::uuid AND i.account_id=$2::text::uuid
+ AND i.enabled AND i.owner_kind='customer' AND i.ai_provider IS NULL
+ AND i.provider_auth_mode='managed' AND i.credential_source='customer_sealed'
+ AND i.daily_request_limit>0
+`
+
+type AgentSearchIntegrationParams struct {
+	ID        string
+	AccountID string
+}
+
+type AgentSearchIntegrationRow struct {
+	Name                string
+	Origin              string
+	AllowedMethods      []string
+	AllowedPathPrefixes []string
+	PolicyUpdatedAt     pgtype.Timestamptz
+	CredentialUpdatedAt pgtype.Timestamptz
+}
+
+// A search grant never accepts an AI integration or exposes sealed data.
+func (q *Queries) AgentSearchIntegration(ctx context.Context, db DBTX, arg AgentSearchIntegrationParams) (AgentSearchIntegrationRow, error) {
+	row := db.QueryRow(ctx, agentSearchIntegration, arg.ID, arg.AccountID)
+	var i AgentSearchIntegrationRow
+	err := row.Scan(
+		&i.Name,
+		&i.Origin,
+		&i.AllowedMethods,
+		&i.AllowedPathPrefixes,
+		&i.PolicyUpdatedAt,
+		&i.CredentialUpdatedAt,
+	)
+	return i, err
+}
+
 const agentVersionPrivatePeak = `-- name: AgentVersionPrivatePeak :one
 SELECT count(*)::integer AS runs,
        coalesce(percentile_disc(0.95) WITHIN GROUP (ORDER BY h.peak_private_mb), 0)::bigint AS peak_mb
@@ -2328,6 +2369,46 @@ func (q *Queries) CloseQueuedSandboxSession(ctx context.Context, db DBTX, arg Cl
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const closeQueuedSandboxSessionsByAccount = `-- name: CloseQueuedSandboxSessionsByAccount :many
+UPDATE sandbox_sessions SET state='closed', outcome_code=$1::text,
+  outcome_message=$2::text, closed_at=now(), updated_at=now()
+ WHERE account_id=$3::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type CloseQueuedSandboxSessionsByAccountParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	AccountID      string
+}
+
+type CloseQueuedSandboxSessionsByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// An operator closes every session of an account (the sandbox beta runbook):
+// queued sessions have no VM yet, so apid closes them itself.
+func (q *Queries) CloseQueuedSandboxSessionsByAccount(ctx context.Context, db DBTX, arg CloseQueuedSandboxSessionsByAccountParams) ([]CloseQueuedSandboxSessionsByAccountRow, error) {
+	rows, err := db.Query(ctx, closeQueuedSandboxSessionsByAccount, arg.OutcomeCode, arg.OutcomeMessage, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CloseQueuedSandboxSessionsByAccountRow{}
+	for rows.Next() {
+		var i CloseQueuedSandboxSessionsByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const closeQueuedSandboxSessionsByKey = `-- name: CloseQueuedSandboxSessionsByKey :many
@@ -14436,6 +14517,48 @@ func (q *Queries) RequestSandboxSessionResume(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const requestSandboxSessionsCloseByAccount = `-- name: RequestSandboxSessionsCloseByAccount :many
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
+ WHERE account_id=$3::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type RequestSandboxSessionsCloseByAccountParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	AccountID      string
+}
+
+type RequestSandboxSessionsCloseByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// The account's claimed sessions, paused ones included, are agentd's: apid
+// asks for their close with the operator's reason; a session already asked is
+// not returned again.
+func (q *Queries) RequestSandboxSessionsCloseByAccount(ctx context.Context, db DBTX, arg RequestSandboxSessionsCloseByAccountParams) ([]RequestSandboxSessionsCloseByAccountRow, error) {
+	rows, err := db.Query(ctx, requestSandboxSessionsCloseByAccount, arg.OutcomeCode, arg.OutcomeMessage, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestSandboxSessionsCloseByAccountRow{}
+	for rows.Next() {
+		var i RequestSandboxSessionsCloseByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestSandboxSessionsCloseByKey = `-- name: RequestSandboxSessionsCloseByKey :many
