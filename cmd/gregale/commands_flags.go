@@ -43,7 +43,7 @@ func cmdFlags(args []string) int {
 	file := fs.String("file", "", "JSON update with expected_version and config")
 	key := fs.String("key", "", "flag key")
 	ruleID := fs.String("rule-id", "", "targeting rule ID for outcomes or rollout promotion")
-	customer := fs.String("customer-id", "", "verified platform customer UUID (inspect also takes ref:EXTERNAL_REF)")
+	customer := fs.String("customer-id", "", "verified platform customer UUID or ref:EXTERNAL_REF")
 	subject := fs.String("subject-id", "", "opaque authenticated application subject ID for inspect")
 	fallbackVariant := fs.String("fallback-variant", "", "named-variant fallback for inspect")
 	version := fs.Int64("version", 0, "historical version for inspect or rollback")

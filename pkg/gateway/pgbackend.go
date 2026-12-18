@@ -291,6 +291,9 @@ type PGBackend struct {
 	// flagTenantPlans caches each customer's X-Faas-Flag-Tenant-Plan value
 	// (ADR-20261217171317 §1); nil until WithFlagTenantPlanLoader.
 	flagTenantPlans *FlagCohortCache
+	// flagEdgeCohorts serves gregale.cohort to edge-routed flags, keyed by
+	// app and environment; see WithFlagEdgeCohortLoader.
+	flagEdgeCohorts *FlagCohortCache
 	// consumerCredentials drops the handler's consumer credential cache
 	// for an app ("" for all) on consumer_credentials_changed
 	// (ADR-20261206150000); nil until SetConsumerCredentialInvalidator.

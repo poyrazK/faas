@@ -240,6 +240,10 @@ type Querier interface {
 	// Customers with any event since active_since that sent no matching event
 	// since since_at, in customer order, at most max_rows.
 	AnalyticsCohortDidNot(ctx context.Context, db DBTX, arg AnalyticsCohortDidNotParams) ([]pgtype.UUID, error)
+	// The keys of the cohorts of an app's project environment ("" or "default"
+	// reads production) that contain the customer. Edge-routed flags decide
+	// before a deployment is chosen (ADR 20261119102741 amendment 1).
+	AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForAppEnvironmentCustomerParams) ([]string, error)
 	// The keys of the cohorts of a deployment's project environment (scope ""
 	// or "default" reads production) that contain the customer.
 	AnalyticsCohortsForDeploymentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForDeploymentCustomerParams) ([]string, error)
