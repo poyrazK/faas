@@ -2855,17 +2855,25 @@ export class ManagedPostgresService {
    */
   public static getAppDataApimcp({
     slug,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
     });
   }
@@ -2884,18 +2892,26 @@ export class ManagedPostgresService {
   public static enableAppDataApimcp({
     slug,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPSettingsRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2909,17 +2925,25 @@ export class ManagedPostgresService {
    */
   public static disableAppDataApimcp({
     slug,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
     });
   }
@@ -2933,18 +2957,26 @@ export class ManagedPostgresService {
   public static readAppDataApimcp({
     slug,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/read',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2960,18 +2992,26 @@ export class ManagedPostgresService {
   public static writeAppDataApimcp({
     slug,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/write',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2987,18 +3027,26 @@ export class ManagedPostgresService {
   public static deleteAppDataApimcp({
     slug,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/delete',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3013,17 +3061,25 @@ export class ManagedPostgresService {
    */
   public static listAppDataApimcpAgents({
     slug,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/data-api/mcp/agents',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
     });
   }
@@ -3045,6 +3101,7 @@ export class ManagedPostgresService {
     slug,
     name,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3055,6 +3112,10 @@ export class ManagedPostgresService {
      */
     name: string,
     requestBody: DataAPIMCPAgentScopeRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -3062,6 +3123,9 @@ export class ManagedPostgresService {
       path: {
         'slug': slug,
         'name': name,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3076,6 +3140,7 @@ export class ManagedPostgresService {
   public static deleteAppDataApimcpAgent({
     slug,
     name,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3085,6 +3150,10 @@ export class ManagedPostgresService {
      * The agent's name on this Data API.
      */
     name: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -3092,6 +3161,9 @@ export class ManagedPostgresService {
       path: {
         'slug': slug,
         'name': name,
+      },
+      query: {
+        'environment': environment,
       },
     });
   }
@@ -3105,18 +3177,26 @@ export class ManagedPostgresService {
   public static setAppDataApimcpAgentsMode({
     slug,
     requestBody,
+    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPAgentsModeRequest,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     */
+    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/data-api/mcp/agents-mode',
       path: {
         'slug': slug,
+      },
+      query: {
+        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',

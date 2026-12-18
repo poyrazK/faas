@@ -44,7 +44,7 @@ func cmdDataAPIAgents(args []string) int {
 
 func cmdDataAPIAgentsAdd(args []string) int {
 	fs := newFlagSet("data-api agents add", flag.ContinueOnError)
-	scope := dataAPIAgentsScopeFlag(fs)
+	stage := dataAPIAgentsScopeFlag(fs)
 	connection := fs.String("connection", "", "the agent's connection id, from `gregale mcp connection list`")
 	tables := fs.String("tables", "", "tables and views the agent may use, comma-separated (with neither list: all)")
 	functions := fs.String("functions", "", "functions the agent may call, comma-separated (with --tables alone: none)")
@@ -66,7 +66,7 @@ func cmdDataAPIAgentsAdd(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	scope, err := client.PutDataAPIMCPAgentIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*scope), fs.Arg(1), req)
+	scope, err := client.PutDataAPIMCPAgentIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*stage), fs.Arg(1), req)
 	if err != nil {
 		return printErr("Could not set the agent's scope", err)
 	}
@@ -82,7 +82,7 @@ func cmdDataAPIAgentsAdd(args []string) int {
 
 func cmdDataAPIAgentsList(args []string) int {
 	fs := newFlagSet("data-api agents list", flag.ContinueOnError)
-	scope := dataAPIAgentsScopeFlag(fs)
+	stage := dataAPIAgentsScopeFlag(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 1 || !api.ValidAppSlug(fs.Arg(0)) {
 		PrintUsage(os.Stderr, dataAPIAgentsListUsage, "data-api")
 		return 1
@@ -91,7 +91,7 @@ func cmdDataAPIAgentsList(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	agents, err := client.DataAPIMCPAgentsIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*scope))
+	agents, err := client.DataAPIMCPAgentsIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*stage))
 	if err != nil {
 		return printErr("Could not list agents", err)
 	}
@@ -104,7 +104,7 @@ func cmdDataAPIAgentsList(args []string) int {
 
 func cmdDataAPIAgentsRemove(args []string) int {
 	fs := newFlagSet("data-api agents remove", flag.ContinueOnError)
-	scope := dataAPIAgentsScopeFlag(fs)
+	stage := dataAPIAgentsScopeFlag(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) || !api.ValidDataAPIMCPAgentName(fs.Arg(1)) {
 		PrintUsage(os.Stderr, dataAPIAgentsRemoveUsage, "data-api")
 		return 1
@@ -113,7 +113,7 @@ func cmdDataAPIAgentsRemove(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	if err := client.DeleteDataAPIMCPAgentIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*scope), fs.Arg(1)); err != nil {
+	if err := client.DeleteDataAPIMCPAgentIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*stage), fs.Arg(1)); err != nil {
 		return printErr("Could not remove the agent", err)
 	}
 	if jsonOutput {
@@ -125,7 +125,7 @@ func cmdDataAPIAgentsRemove(args []string) int {
 
 func cmdDataAPIAgentsMode(args []string) int {
 	fs := newFlagSet("data-api agents mode", flag.ContinueOnError)
-	scope := dataAPIAgentsScopeFlag(fs)
+	stage := dataAPIAgentsScopeFlag(fs)
 	if err := parseInterspersed(fs, args); err != nil || fs.NArg() != 2 || !api.ValidAppSlug(fs.Arg(0)) {
 		PrintUsage(os.Stderr, dataAPIAgentsModeUsage, "data-api")
 		return 1
@@ -138,7 +138,7 @@ func cmdDataAPIAgentsMode(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	agents, err := client.SetDataAPIMCPAgentsModeIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*scope), req.Mode)
+	agents, err := client.SetDataAPIMCPAgentsModeIn(context.Background(), fs.Arg(0), dataAPIMCPEnvironment(*stage), req.Mode)
 	if err != nil {
 		return printErr("Could not set the mode", err)
 	}

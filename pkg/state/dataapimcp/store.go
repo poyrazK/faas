@@ -339,7 +339,9 @@ func NewMem() *Mem {
 
 // Environment is Store.Environment; it trusts environmentID to be in the
 // app's project.
-func (m *Mem) Environment(environmentID string) *Mem { return &Mem{memData: m.memData, env: environmentID} }
+func (m *Mem) Environment(environmentID string) *Mem {
+	return &Mem{memData: m.memData, env: environmentID}
+}
 
 func (m *Mem) memKey(accountID, appID string) string { return accountID + "/" + appID + "/" + m.env }
 

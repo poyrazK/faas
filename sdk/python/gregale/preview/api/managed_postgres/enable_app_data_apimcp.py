@@ -8,21 +8,29 @@ from ...client import AuthenticatedClient, Client
 from ...models.data_apimcp_settings_request import DataAPIMCPSettingsRequest
 from ...models.data_apimcp_settings_response import DataAPIMCPSettingsResponse
 from ...models.problem import Problem
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     slug: str,
     *,
     body: DataAPIMCPSettingsRequest,
+    environment: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
+
+    params: dict[str, Any] = {}
+
+    params["environment"] = environment
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
         "url": "/v1/apps/{slug}/data-api/mcp".format(
             slug=quote(str(slug), safe=""),
         ),
+        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -62,6 +70,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPSettingsRequest,
+    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Turn MCP data tools on
 
@@ -73,6 +82,7 @@ def sync_detailed(
 
     Args:
         slug (str):
+        environment (str | Unset):
         body (DataAPIMCPSettingsRequest): Turns MCP data tools on with a Data API server key, an
             optional JWT subject and read-only mode.
 
@@ -87,6 +97,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        environment=environment,
     )
 
     response = client.get_httpx_client().request(
@@ -101,6 +112,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPSettingsRequest,
+    environment: str | Unset = UNSET,
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Turn MCP data tools on
 
@@ -112,6 +124,7 @@ def sync(
 
     Args:
         slug (str):
+        environment (str | Unset):
         body (DataAPIMCPSettingsRequest): Turns MCP data tools on with a Data API server key, an
             optional JWT subject and read-only mode.
 
@@ -127,6 +140,7 @@ def sync(
         slug=slug,
         client=client,
         body=body,
+        environment=environment,
     ).parsed
 
 
@@ -135,6 +149,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPSettingsRequest,
+    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPSettingsResponse | Problem]:
     """Turn MCP data tools on
 
@@ -146,6 +161,7 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
+        environment (str | Unset):
         body (DataAPIMCPSettingsRequest): Turns MCP data tools on with a Data API server key, an
             optional JWT subject and read-only mode.
 
@@ -160,6 +176,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
+        environment=environment,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -172,6 +189,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPSettingsRequest,
+    environment: str | Unset = UNSET,
 ) -> DataAPIMCPSettingsResponse | Problem | None:
     """Turn MCP data tools on
 
@@ -183,6 +201,7 @@ async def asyncio(
 
     Args:
         slug (str):
+        environment (str | Unset):
         body (DataAPIMCPSettingsRequest): Turns MCP data tools on with a Data API server key, an
             optional JWT subject and read-only mode.
 
@@ -199,5 +218,6 @@ async def asyncio(
             slug=slug,
             client=client,
             body=body,
+            environment=environment,
         )
     ).parsed
