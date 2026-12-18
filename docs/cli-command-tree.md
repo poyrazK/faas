@@ -575,6 +575,9 @@ touch them. The tables below map each earlier name.
 | `gregale mcp tasks rehearsal` | `gregale mcp server tasks rehearse` |
 | `gregale mcp tasks release` | `gregale mcp server tasks deploy` |
 | `gregale mcp tasks source-review` | `gregale mcp server tasks audit` |
+| `gregale mcp team cap` | `gregale mcp server team update --cap <CAP>` |
+| `gregale mcp team role` | `gregale mcp server team update --role <ROLE>` |
+| `gregale mcp team transfer` | `gregale mcp server team handoff` |
 | `gregale mcp tools` | `gregale mcp client tools` |
 | `gregale openapi dry-run` | `gregale api spec import --dry-run` |
 | `gregale openapi preview` | `gregale api spec apply --dry-run` |

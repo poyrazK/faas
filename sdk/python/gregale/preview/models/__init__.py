@@ -51,6 +51,8 @@ from .account_risk_link_signal import AccountRiskLinkSignal
 from .account_risk_response import AccountRiskResponse
 from .account_risk_signup import AccountRiskSignup
 from .account_risk_strike import AccountRiskStrike
+from .account_sandbox_close_action import AccountSandboxCloseAction
+from .account_sandbox_close_response import AccountSandboxCloseResponse
 from .account_slo_response import AccountSLOResponse
 from .account_slo_response_wake_queue_sample_status import AccountSLOResponseWakeQueueSampleStatus
 from .account_slo_response_window import AccountSLOResponseWindow
@@ -9111,6 +9113,8 @@ __all__ = (
     "AccountRiskResponse",
     "AccountRiskSignup",
     "AccountRiskStrike",
+    "AccountSandboxCloseAction",
+    "AccountSandboxCloseResponse",
     "AccountSLOResponse",
     "AccountSLOResponseWakeQueueSampleStatus",
     "AccountSLOResponseWindow",
