@@ -58530,6 +58530,9 @@ components:
       type: object
       additionalProperties: false
       properties:
+        agent_session:
+          type: boolean
+          description: Advertise this code workflow in the agent playground.
         run:
           type: string
           description: "Handler name; the entry path is /<run>."
