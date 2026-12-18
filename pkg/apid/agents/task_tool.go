@@ -62,8 +62,9 @@ func (h *Handler) startTask(ctx context.Context, grant CallbackToken, inv rapInv
 		}
 		files = append(files, api.ExecutionFileInput{GrantToken: token})
 	}
-	_, _, err := h.StartTask(ctx, caller.Account, api.InvokeExecutionTaskRequest{Name: args.Name, Version: args.Version, Input: args.Input, InputFiles: files}, runDedupeKey(grant, inv.ID), callback)
+	execution, _, err := h.StartTask(ctx, caller.Account, api.InvokeExecutionTaskRequest{Name: args.Name, Version: args.Version, Input: args.Input, InputFiles: files}, runDedupeKey(grant, inv.ID), callback)
 	if err == nil {
+		noteMissionWork(ctx, execution.ID)
 		return nil
 	}
 	problem := runtasks.Problem(err)

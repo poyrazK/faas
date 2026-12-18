@@ -790,7 +790,7 @@ func (q *Queries) AgentMemoryProject(ctx context.Context, db DBTX, arg AgentMemo
 }
 
 const agentMission = `-- name: AgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1
 `
 
 func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -812,6 +812,7 @@ func (q *Queries) AgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (Ag
 		&i.MaxDepth,
 		&i.MaxThreads,
 		&i.MaxHandoffs,
+		&i.MaxJobs,
 		&i.AllowRevisits,
 		&i.CreatedAt,
 		&i.DeadlineAt,
@@ -850,7 +851,7 @@ func (q *Queries) AgentMissionCounts(ctx context.Context, db DBTX, arg AgentMiss
 }
 
 const agentMissionEvents = `-- name: AgentMissionEvents :many
-SELECT id, mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason FROM agent_mission_events WHERE mission_id = $1 AND id > $2
+SELECT id, mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref FROM agent_mission_events WHERE mission_id = $1 AND id > $2
  ORDER BY id LIMIT $3::integer
 `
 
@@ -880,6 +881,7 @@ func (q *Queries) AgentMissionEvents(ctx context.Context, db DBTX, arg AgentMiss
 			&i.HandoffID,
 			&i.PeerApp,
 			&i.Reason,
+			&i.Ref,
 		); err != nil {
 			return nil, err
 		}
@@ -889,6 +891,48 @@ func (q *Queries) AgentMissionEvents(ctx context.Context, db DBTX, arg AgentMiss
 		return nil, err
 	}
 	return items, nil
+}
+
+const agentMissionJobByRef = `-- name: AgentMissionJobByRef :one
+SELECT w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
+ WHERE w.kind = 'job' AND w.state = 'started' AND w.refs @> ARRAY[$1::text]
+ AND m.account_id = $2
+ LIMIT 1
+`
+
+type AgentMissionJobByRefParams struct {
+	Ref       string
+	AccountID pgtype.UUID
+}
+
+// A claimed job's mission, through the enqueue that created it.
+func (q *Queries) AgentMissionJobByRef(ctx context.Context, db DBTX, arg AgentMissionJobByRefParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, agentMissionJobByRef, arg.Ref, arg.AccountID)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
 }
 
 const agentMissionRootApp = `-- name: AgentMissionRootApp :one
@@ -919,7 +963,7 @@ func (q *Queries) AgentMissionRootApp(ctx context.Context, db DBTX, arg AgentMis
 }
 
 const agentMissionThread = `-- name: AgentMissionThread :one
-SELECT endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, joined_at FROM agent_mission_threads WHERE endpoint_id = $1 AND thread_id = $2
+SELECT endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at FROM agent_mission_threads WHERE endpoint_id = $1 AND thread_id = $2
 `
 
 type AgentMissionThreadParams struct {
@@ -938,6 +982,7 @@ func (q *Queries) AgentMissionThread(ctx context.Context, db DBTX, arg AgentMiss
 		&i.Depth,
 		&i.Lineage,
 		&i.HandoffID,
+		&i.WorkID,
 		&i.JoinedAt,
 	)
 	return i, err
@@ -963,6 +1008,70 @@ func (q *Queries) AgentMissionThreadState(ctx context.Context, db DBTX, arg Agen
 	row := db.QueryRow(ctx, agentMissionThreadState, arg.EndpointID, arg.ThreadID)
 	var i AgentMissionThreadStateRow
 	err := row.Scan(&i.State, &i.DeadlineAt)
+	return i, err
+}
+
+const agentMissionWorkByCall = `-- name: AgentMissionWorkByCall :one
+
+SELECT id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at FROM agent_mission_work WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3
+`
+
+type AgentMissionWorkByCallParams struct {
+	EndpointID pgtype.UUID
+	ThreadID   string
+	CallID     string
+}
+
+// Slice 1b: mission work outside handoffs.
+func (q *Queries) AgentMissionWorkByCall(ctx context.Context, db DBTX, arg AgentMissionWorkByCallParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, agentMissionWorkByCall, arg.EndpointID, arg.ThreadID, arg.CallID)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
+}
+
+const agentMissionWorkCounts = `-- name: AgentMissionWorkCounts :one
+SELECT coalesce(sum(w.units) FILTER (WHERE w.state <> 'released'), 0)::integer AS units,
+ coalesce(sum(w.units) FILTER (WHERE w.state <> 'released' AND w.created_at > $1::timestamptz), 0)::integer AS recent_units
+ FROM agent_mission_work w WHERE w.mission_id = $2
+`
+
+type AgentMissionWorkCountsParams struct {
+	RecentSince pgtype.Timestamptz
+	MissionID   pgtype.UUID
+}
+
+type AgentMissionWorkCountsRow struct {
+	Units       int32
+	RecentUnits int32
+}
+
+func (q *Queries) AgentMissionWorkCounts(ctx context.Context, db DBTX, arg AgentMissionWorkCountsParams) (AgentMissionWorkCountsRow, error) {
+	row := db.QueryRow(ctx, agentMissionWorkCounts, arg.RecentSince, arg.MissionID)
+	var i AgentMissionWorkCountsRow
+	err := row.Scan(&i.Units, &i.RecentUnits)
 	return i, err
 }
 
@@ -1833,6 +1942,65 @@ func (q *Queries) ClaimAgentLockEvents(ctx context.Context, db DBTX, arg ClaimAg
 	return items, nil
 }
 
+const claimAgentMissionCancellations = `-- name: ClaimAgentMissionCancellations :many
+WITH due AS (
+ SELECT w.id FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
+ WHERE m.state <> 'open' AND w.state = 'started' AND w.cancelled_at IS NULL
+ AND (w.cancel_attempt_at IS NULL OR w.cancel_attempt_at <= $1::timestamptz - interval '30 seconds')
+ ORDER BY w.created_at LIMIT $2::integer FOR UPDATE OF w SKIP LOCKED
+)
+UPDATE agent_mission_work w SET cancel_attempt_at = $1::timestamptz FROM due WHERE w.id = due.id
+ RETURNING w.id, w.mission_id, w.kind, w.endpoint_id, w.thread_id, w.call_id, w.app_id, w.app, w.depth, w.lineage, w.units, w.queue, w.refs, w.issued_at, w.issuer_org, w.issuer_account, w.issuer_revision, w.state, w.created_at, w.cancel_attempt_at, w.cancelled_at
+`
+
+type ClaimAgentMissionCancellationsParams struct {
+	AsOf    pgtype.Timestamptz
+	MaxRows int32
+}
+
+// Started work of ended missions, leased for 30 seconds per attempt.
+func (q *Queries) ClaimAgentMissionCancellations(ctx context.Context, db DBTX, arg ClaimAgentMissionCancellationsParams) ([]AgentMissionWork, error) {
+	rows, err := db.Query(ctx, claimAgentMissionCancellations, arg.AsOf, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentMissionWork{}
+	for rows.Next() {
+		var i AgentMissionWork
+		if err := rows.Scan(
+			&i.ID,
+			&i.MissionID,
+			&i.Kind,
+			&i.EndpointID,
+			&i.ThreadID,
+			&i.CallID,
+			&i.AppID,
+			&i.App,
+			&i.Depth,
+			&i.Lineage,
+			&i.Units,
+			&i.Queue,
+			&i.Refs,
+			&i.IssuedAt,
+			&i.IssuerOrg,
+			&i.IssuerAccount,
+			&i.IssuerRevision,
+			&i.State,
+			&i.CreatedAt,
+			&i.CancelAttemptAt,
+			&i.CancelledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAgentPlatformReceipts = `-- name: ClaimAgentPlatformReceipts :many
 WITH due AS (
  SELECT r.subscription_id, r.event_id
@@ -2285,7 +2453,7 @@ func (q *Queries) ClearSandboxVolumePins(ctx context.Context, db DBTX, sessionID
 const closeAgentMission = `-- name: CloseAgentMission :one
 UPDATE agent_missions SET state = $1, finished_at = $2::timestamptz
  WHERE id = $3 AND state = 'open'
- RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at, finished_at
+ RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at
 `
 
 type CloseAgentMissionParams struct {
@@ -2313,6 +2481,7 @@ func (q *Queries) CloseAgentMission(ctx context.Context, db DBTX, arg CloseAgent
 		&i.MaxDepth,
 		&i.MaxThreads,
 		&i.MaxHandoffs,
+		&i.MaxJobs,
 		&i.AllowRevisits,
 		&i.CreatedAt,
 		&i.DeadlineAt,
@@ -6734,9 +6903,9 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 
 const insertAgentMission = `-- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
- root_org, root_account, title, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
-RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at, finished_at
+ root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+RETURNING id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at
 `
 
 type InsertAgentMissionParams struct {
@@ -6753,6 +6922,7 @@ type InsertAgentMissionParams struct {
 	MaxDepth      int32
 	MaxThreads    int32
 	MaxHandoffs   int32
+	MaxJobs       int32
 	AllowRevisits bool
 	CreatedAt     pgtype.Timestamptz
 	DeadlineAt    pgtype.Timestamptz
@@ -6773,6 +6943,7 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 		arg.MaxDepth,
 		arg.MaxThreads,
 		arg.MaxHandoffs,
+		arg.MaxJobs,
 		arg.AllowRevisits,
 		arg.CreatedAt,
 		arg.DeadlineAt,
@@ -6794,6 +6965,7 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 		&i.MaxDepth,
 		&i.MaxThreads,
 		&i.MaxHandoffs,
+		&i.MaxJobs,
 		&i.AllowRevisits,
 		&i.CreatedAt,
 		&i.DeadlineAt,
@@ -6803,9 +6975,9 @@ func (q *Queries) InsertAgentMission(ctx context.Context, db DBTX, arg InsertAge
 }
 
 const insertAgentMissionEvent = `-- name: InsertAgentMissionEvent :exec
-INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason)
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref)
 VALUES ($1, $2, $3, $4, $5, $6,
- $7, $8, $9)
+ $7, $8, $9, $10)
 `
 
 type InsertAgentMissionEventParams struct {
@@ -6818,6 +6990,7 @@ type InsertAgentMissionEventParams struct {
 	HandoffID pgtype.UUID
 	PeerApp   string
 	Reason    string
+	Ref       string
 }
 
 func (q *Queries) InsertAgentMissionEvent(ctx context.Context, db DBTX, arg InsertAgentMissionEventParams) error {
@@ -6831,6 +7004,7 @@ func (q *Queries) InsertAgentMissionEvent(ctx context.Context, db DBTX, arg Inse
 		arg.HandoffID,
 		arg.PeerApp,
 		arg.Reason,
+		arg.Ref,
 	)
 	return err
 }
@@ -6895,9 +7069,9 @@ func (q *Queries) InsertAgentMissionRefusal(ctx context.Context, db DBTX, arg In
 }
 
 const insertAgentMissionThread = `-- name: InsertAgentMissionThread :exec
-INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, joined_at)
+INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at)
 VALUES ($1, $2, $3, $4, $5,
- $6::uuid[], $7, $8)
+ $6::uuid[], $7, $8, $9)
 `
 
 type InsertAgentMissionThreadParams struct {
@@ -6908,6 +7082,7 @@ type InsertAgentMissionThreadParams struct {
 	Depth      int32
 	Lineage    []pgtype.UUID
 	HandoffID  pgtype.UUID
+	WorkID     pgtype.UUID
 	JoinedAt   pgtype.Timestamptz
 }
 
@@ -6920,9 +7095,84 @@ func (q *Queries) InsertAgentMissionThread(ctx context.Context, db DBTX, arg Ins
 		arg.Depth,
 		arg.Lineage,
 		arg.HandoffID,
+		arg.WorkID,
 		arg.JoinedAt,
 	)
 	return err
+}
+
+const insertAgentMissionWork = `-- name: InsertAgentMissionWork :one
+INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue,
+ issued_at, issuer_org, issuer_account, issuer_revision, created_at)
+VALUES ($1, $2, $3, $4, $5, $6,
+ $7, $8, $9::uuid[], $10, $11, $12,
+ $13, $14, $15, $16)
+RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+`
+
+type InsertAgentMissionWorkParams struct {
+	MissionID      pgtype.UUID
+	Kind           string
+	EndpointID     pgtype.UUID
+	ThreadID       string
+	CallID         string
+	AppID          pgtype.UUID
+	App            string
+	Depth          int32
+	Lineage        []pgtype.UUID
+	Units          int32
+	Queue          string
+	IssuedAt       pgtype.Timestamptz
+	IssuerOrg      string
+	IssuerAccount  string
+	IssuerRevision int64
+	CreatedAt      pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAgentMissionWork(ctx context.Context, db DBTX, arg InsertAgentMissionWorkParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, insertAgentMissionWork,
+		arg.MissionID,
+		arg.Kind,
+		arg.EndpointID,
+		arg.ThreadID,
+		arg.CallID,
+		arg.AppID,
+		arg.App,
+		arg.Depth,
+		arg.Lineage,
+		arg.Units,
+		arg.Queue,
+		arg.IssuedAt,
+		arg.IssuerOrg,
+		arg.IssuerAccount,
+		arg.IssuerRevision,
+		arg.CreatedAt,
+	)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
 }
 
 const insertAgentPlatformSubscription = `-- name: InsertAgentPlatformSubscription :one
@@ -11069,7 +11319,7 @@ func (q *Queries) LockAgentHandoffs(ctx context.Context, db DBTX, accountID stri
 }
 
 const lockAgentMission = `-- name: LockAgentMission :one
-SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 FOR UPDATE
+SELECT id, account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call, root_org, root_account, title, state, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, finished_at FROM agent_missions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID) (AgentMission, error) {
@@ -11091,6 +11341,7 @@ func (q *Queries) LockAgentMission(ctx context.Context, db DBTX, id pgtype.UUID)
 		&i.MaxDepth,
 		&i.MaxThreads,
 		&i.MaxHandoffs,
+		&i.MaxJobs,
 		&i.AllowRevisits,
 		&i.CreatedAt,
 		&i.DeadlineAt,
@@ -11348,6 +11599,46 @@ type MarkAgentHandoffDeliveredParams struct {
 func (q *Queries) MarkAgentHandoffDelivered(ctx context.Context, db DBTX, arg MarkAgentHandoffDeliveredParams) error {
 	_, err := db.Exec(ctx, markAgentHandoffDelivered, arg.ID, arg.State)
 	return err
+}
+
+const markAgentMissionWorkCancelled = `-- name: MarkAgentMissionWorkCancelled :one
+UPDATE agent_mission_work SET cancelled_at = $1::timestamptz
+ WHERE id = $2 AND cancelled_at IS NULL
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+`
+
+type MarkAgentMissionWorkCancelledParams struct {
+	AsOf pgtype.Timestamptz
+	ID   pgtype.UUID
+}
+
+func (q *Queries) MarkAgentMissionWorkCancelled(ctx context.Context, db DBTX, arg MarkAgentMissionWorkCancelledParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, markAgentMissionWorkCancelled, arg.AsOf, arg.ID)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
 }
 
 const markAgentPlatformDelivered = `-- name: MarkAgentPlatformDelivered :exec
@@ -13458,6 +13749,15 @@ func (q *Queries) ReleaseAgentLock(ctx context.Context, db DBTX, arg ReleaseAgen
 	return i, err
 }
 
+const releaseAgentMissionWork = `-- name: ReleaseAgentMissionWork :exec
+UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved'
+`
+
+func (q *Queries) ReleaseAgentMissionWork(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, releaseAgentMissionWork, id)
+	return err
+}
+
 const releaseEndedSandboxNamedVolumeWriters = `-- name: ReleaseEndedSandboxNamedVolumeWriters :many
 UPDATE sandbox_named_volumes v SET writer_session_id=NULL, version_requested_at=NULL, updated_at=now()
   FROM sandbox_sessions s
@@ -13521,6 +13821,20 @@ func (q *Queries) ReleaseSandboxJob(ctx context.Context, db DBTX, arg ReleaseSan
 	var cancel_requested bool
 	err := row.Scan(&cancel_requested)
 	return cancel_requested, err
+}
+
+const releaseStaleAgentMissionWork = `-- name: ReleaseStaleAgentMissionWork :exec
+UPDATE agent_mission_work w SET state = 'released' FROM agent_missions m
+ WHERE m.id = w.mission_id AND w.state = 'reserved'
+ AND (w.created_at <= $1::timestamptz - interval '1 hour' OR m.state <> 'open')
+`
+
+// A call that crashed between reserving and starting holds units until a
+// retry settles it. Release reservations an hour old, and every reservation
+// of an ended mission.
+func (q *Queries) ReleaseStaleAgentMissionWork(ctx context.Context, db DBTX, asOf pgtype.Timestamptz) error {
+	_, err := db.Exec(ctx, releaseStaleAgentMissionWork, asOf)
+	return err
 }
 
 const renewAgentRunLease = `-- name: RenewAgentRunLease :one
@@ -13993,6 +14307,48 @@ func (q *Queries) RequeueSandboxSession(ctx context.Context, db DBTX, arg Requeu
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const reserveAgentMissionWorkAgain = `-- name: ReserveAgentMissionWorkAgain :one
+UPDATE agent_mission_work SET state = 'reserved', units = $1, created_at = $2
+ WHERE id = $3 AND state = 'released'
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+`
+
+type ReserveAgentMissionWorkAgainParams struct {
+	Units     int32
+	CreatedAt pgtype.Timestamptz
+	ID        pgtype.UUID
+}
+
+// A retry of a call whose earlier attempt created nothing.
+func (q *Queries) ReserveAgentMissionWorkAgain(ctx context.Context, db DBTX, arg ReserveAgentMissionWorkAgainParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, reserveAgentMissionWorkAgain, arg.Units, arg.CreatedAt, arg.ID)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
 }
 
 const resolveAgentDeliveryBucket = `-- name: ResolveAgentDeliveryBucket :one
@@ -15750,6 +16106,48 @@ func (q *Queries) ShareAgentArtifact(ctx context.Context, db DBTX, arg ShareAgen
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const startAgentMissionWork = `-- name: StartAgentMissionWork :one
+UPDATE agent_mission_work SET state = 'started', refs = $1::text[]
+ WHERE id = $2 AND state <> 'started'
+ RETURNING id, mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue, refs, issued_at, issuer_org, issuer_account, issuer_revision, state, created_at, cancel_attempt_at, cancelled_at
+`
+
+type StartAgentMissionWorkParams struct {
+	Refs []string
+	ID   pgtype.UUID
+}
+
+// A sweep may have released the reservation while the call ran. Work that
+// exists is tracked anyway, so an ended mission still cancels it.
+func (q *Queries) StartAgentMissionWork(ctx context.Context, db DBTX, arg StartAgentMissionWorkParams) (AgentMissionWork, error) {
+	row := db.QueryRow(ctx, startAgentMissionWork, arg.Refs, arg.ID)
+	var i AgentMissionWork
+	err := row.Scan(
+		&i.ID,
+		&i.MissionID,
+		&i.Kind,
+		&i.EndpointID,
+		&i.ThreadID,
+		&i.CallID,
+		&i.AppID,
+		&i.App,
+		&i.Depth,
+		&i.Lineage,
+		&i.Units,
+		&i.Queue,
+		&i.Refs,
+		&i.IssuedAt,
+		&i.IssuerOrg,
+		&i.IssuerAccount,
+		&i.IssuerRevision,
+		&i.State,
+		&i.CreatedAt,
+		&i.CancelAttemptAt,
+		&i.CancelledAt,
+	)
+	return i, err
 }
 
 const startAgentRun = `-- name: StartAgentRun :execrows

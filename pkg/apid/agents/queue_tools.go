@@ -165,6 +165,9 @@ func (h *Handler) queueTool(ctx context.Context, g CallbackToken, inv rapInvocat
 	if out.Status == "waiting" {
 		return nil
 	}
+	noteMissionWork(ctx, out.MessageID)
+	noteMissionWork(ctx, out.MessageIDs...)
+	h.joinMissionByClaim(ctx, in, out)
 	return h.answerQueueTool(state.WithAgentQueueDelivery(ctx, in), g, inv, out)
 }
 
@@ -236,6 +239,7 @@ func (h *Handler) resumeQueueClaim(ctx context.Context, in state.AgentQueueReque
 		return false, err
 	}
 	if err == nil {
+		h.joinMissionByClaim(ctx, in, out)
 		data, e := json.Marshal(out)
 		if e != nil {
 			return false, e

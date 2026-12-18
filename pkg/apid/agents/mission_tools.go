@@ -52,11 +52,12 @@ func missionTools() []rapTool {
 	}
 	none := map[string]any{}
 	return []rapTool{
-		objectTool(toolStartMission, "Start a mission with this thread as its root. Handoffs from this thread, and from every thread that receives one, join the mission and count against its limits. A thread belongs to at most one mission.", map[string]any{
+		objectTool(toolStartMission, "Start a mission with this thread as its root. Handoffs from this thread, and from every thread that receives one, join the mission and count against its limits. So do jobs, Run tasks, pipelines and sandbox sessions a member starts, and a worker thread that claims a member's job joins. A thread belongs to at most one mission.", map[string]any{
 			"title":          map[string]any{"type": "string", "minLength": 1, "maxLength": api.AgentMissionTitleMaxBytes, "description": "What the mission is for. Never include secrets."},
 			"max_depth":      limit(api.AgentMissionMaxDepth, api.AgentMissionDefaultDepth, "Longest chain of handoffs below this thread"),
 			"max_threads":    limit(api.AgentMissionMaxThreads, api.AgentMissionDefaultThreads, "Threads working at once, this one included"),
 			"max_handoffs":   limit(api.AgentMissionMaxHandoffs, api.AgentMissionDefaultHandoffs, "Handoffs over the mission's life"),
+			"max_jobs":       limit(api.AgentMissionMaxJobs, api.AgentMissionDefaultJobs, "Jobs, Run tasks, pipelines and sandbox sessions over the mission's life"),
 			"allow_revisits": map[string]any{"type": "boolean", "description": "Allow a handoff to an agent already earlier in the same chain. Off by default, which stops A to B to A loops."},
 			"expires_in":     map[string]any{"type": "string", "description": "Duration in whole seconds up to 720h, default 72h. Open work is cancelled when it passes."},
 		}, "title"),
@@ -64,8 +65,8 @@ func missionTools() []rapTool {
 		objectTool(toolGetMissionTimeline, "Page the mission's events as its root thread. Pass next_after as after to continue.", map[string]any{
 			"after": map[string]any{"type": "integer", "minimum": 0},
 		}),
-		objectTool(toolFinishMission, "Finish the mission as its root thread. Open handoffs are cancelled and no more work is admitted.", none),
-		objectTool(toolCancelMission, "Cancel the mission as its root thread. Open handoffs are cancelled and every member thread's further tool calls are refused.", none),
+		objectTool(toolFinishMission, "Finish the mission as its root thread. Open handoffs are cancelled, started jobs, runs and sandbox sessions are stopped, and no more work is admitted.", none),
+		objectTool(toolCancelMission, "Cancel the mission as its root thread. Open handoffs are cancelled, started jobs, runs and sandbox sessions are stopped, and every member thread's further tool calls are refused.", none),
 	}
 }
 
@@ -73,6 +74,7 @@ type missionLimitsBody struct {
 	MaxDepth      int  `json:"max_depth"`
 	MaxThreads    int  `json:"max_threads"`
 	MaxHandoffs   int  `json:"max_handoffs"`
+	MaxJobs       int  `json:"max_jobs"`
 	AllowRevisits bool `json:"allow_revisits"`
 }
 
@@ -86,6 +88,7 @@ type missionBody struct {
 	Limits      missionLimitsBody `json:"limits"`
 	LiveThreads int               `json:"live_threads"`
 	Handoffs    int               `json:"handoffs"`
+	Jobs        int               `json:"jobs"`
 	CreatedAt   time.Time         `json:"created_at"`
 	DeadlineAt  time.Time         `json:"deadline_at"`
 	FinishedAt  time.Time         `json:"finished_at,omitzero"`
@@ -94,8 +97,8 @@ type missionBody struct {
 func missionJSON(v agentstore.MissionView) ([]byte, error) {
 	l := v.Limits
 	return json.Marshal(missionBody{ID: v.ID, Title: v.Title, State: v.State, RootApp: v.RootApp, Root: v.Root, Depth: v.Depth,
-		Limits:      missionLimitsBody{MaxDepth: l.MaxDepth, MaxThreads: l.MaxThreads, MaxHandoffs: l.MaxHandoffs, AllowRevisits: l.AllowRevisits},
-		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt})
+		Limits:      missionLimitsBody{MaxDepth: l.MaxDepth, MaxThreads: l.MaxThreads, MaxHandoffs: l.MaxHandoffs, MaxJobs: l.MaxJobs, AllowRevisits: l.AllowRevisits},
+		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt})
 }
 
 var errMissionArgs = errors.New("invalid mission arguments")
@@ -106,12 +109,13 @@ func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentsto
 		MaxDepth      *int   `json:"max_depth"`
 		MaxThreads    *int   `json:"max_threads"`
 		MaxHandoffs   *int   `json:"max_handoffs"`
+		MaxJobs       *int   `json:"max_jobs"`
 		AllowRevisits bool   `json:"allow_revisits"`
 		ExpiresIn     string `json:"expires_in"`
 	}
 	in := agentstore.MissionStart{Owner: owner, CallID: inv.ID}
 	if !eventArgs(inv.Arguments, &args) {
-		return in, fmt.Errorf("%w: supply a title and optionally max_depth, max_threads, max_handoffs, allow_revisits and expires_in", errMissionArgs)
+		return in, fmt.Errorf("%w: supply a title and optionally max_depth, max_threads, max_handoffs, max_jobs, allow_revisits and expires_in", errMissionArgs)
 	}
 	title := strings.TrimSpace(args.Title)
 	if title == "" || len(title) > api.AgentMissionTitleMaxBytes || !utf8.ValidString(title) || strings.ContainsRune(title, 0) {
@@ -135,6 +139,9 @@ func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentsto
 		return in, err
 	}
 	if l.MaxHandoffs, err = pick(args.MaxHandoffs, api.AgentMissionDefaultHandoffs, api.AgentMissionMaxHandoffs, "max_handoffs"); err != nil {
+		return in, err
+	}
+	if l.MaxJobs, err = pick(args.MaxJobs, api.AgentMissionDefaultJobs, api.AgentMissionMaxJobs, "max_jobs"); err != nil {
 		return in, err
 	}
 	seconds, err := lockDuration(args.ExpiresIn, api.AgentMissionDefaultSeconds, 1, api.AgentMissionMaxSeconds)

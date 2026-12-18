@@ -1278,6 +1278,7 @@ CREATE TABLE agent_missions (
     max_depth integer NOT NULL,
     max_threads integer NOT NULL,
     max_handoffs integer NOT NULL,
+    max_jobs integer NOT NULL DEFAULT 512,
     allow_revisits boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL,
     deadline_at timestamptz NOT NULL,
@@ -1293,6 +1294,7 @@ CREATE TABLE agent_mission_threads (
     depth integer NOT NULL,
     lineage uuid[] NOT NULL DEFAULT '{}',
     handoff_id uuid,
+    work_id uuid,
     joined_at timestamptz NOT NULL,
     PRIMARY KEY (endpoint_id, thread_id)
 );
@@ -1307,5 +1309,31 @@ CREATE TABLE agent_mission_events (
     depth integer NOT NULL DEFAULT 0,
     handoff_id uuid,
     peer_app text NOT NULL DEFAULT '',
-    reason text NOT NULL DEFAULT ''
+    reason text NOT NULL DEFAULT '',
+    ref text NOT NULL DEFAULT ''
+);
+
+CREATE TABLE agent_mission_work (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    kind text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    app_id uuid NOT NULL,
+    app text NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] NOT NULL DEFAULT '{}',
+    units integer NOT NULL,
+    queue text NOT NULL DEFAULT '',
+    refs text[] NOT NULL DEFAULT '{}',
+    issued_at timestamptz NOT NULL,
+    issuer_org text NOT NULL DEFAULT '',
+    issuer_account text NOT NULL DEFAULT '',
+    issuer_revision bigint NOT NULL DEFAULT 0,
+    state text NOT NULL DEFAULT 'reserved',
+    created_at timestamptz NOT NULL,
+    cancel_attempt_at timestamptz,
+    cancelled_at timestamptz,
+    UNIQUE (endpoint_id, thread_id, call_id)
 );

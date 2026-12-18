@@ -32,8 +32,9 @@ func (h *Handler) startPipeline(ctx context.Context, grant CallbackToken, inv ra
 	if inv.CallID != nil {
 		callback.ProviderCallID = *inv.CallID
 	}
-	_, _, err = h.StartPipeline(ctx, caller.Account, request, fileGrants, callback)
+	job, _, err := h.StartPipeline(ctx, caller.Account, request, fileGrants, callback)
 	if err == nil {
+		noteMissionWork(ctx, job.ID)
 		return nil
 	}
 	problem := runtasks.Problem(err)

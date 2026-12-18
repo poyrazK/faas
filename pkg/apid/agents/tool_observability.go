@@ -118,6 +118,9 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 			problem = api.ErrCapacity("could not check the thread's mission")
 		case closed:
 			handle = h.refuseClosedMission
+		default:
+			// Work a member starts counts against its mission.
+			handle, problem = h.missionWorkHandle(ctx, g, inv, handle)
 		}
 	}
 	if problem == nil {

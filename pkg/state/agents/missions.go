@@ -61,8 +61,8 @@ func (e *MissionRefusal) Error() string {
 
 // MissionLimits bound what a mission admits.
 type MissionLimits struct {
-	MaxDepth, MaxThreads, MaxHandoffs int
-	AllowRevisits                     bool
+	MaxDepth, MaxThreads, MaxHandoffs, MaxJobs int
+	AllowRevisits                              bool
 }
 
 // MissionStart starts a mission with the calling thread as its root.
@@ -85,9 +85,9 @@ type Mission struct {
 // MissionView is a mission as one member thread sees it.
 type MissionView struct {
 	Mission
-	Depth                 int
-	Root                  bool
-	LiveThreads, Handoffs int
+	Depth                       int
+	Root                        bool
+	LiveThreads, Handoffs, Jobs int
 }
 
 // MissionEvent is one timeline entry.
@@ -101,11 +101,13 @@ type MissionEvent struct {
 	HandoffID string    `json:"handoff_id,omitempty"`
 	PeerApp   string    `json:"peer_app,omitempty"`
 	Reason    string    `json:"reason,omitempty"`
+	Ref       string    `json:"ref,omitempty"`
 }
 
 func missionRow(r sqlc.AgentMission, now time.Time) Mission {
 	m := Mission{ID: r.ID.String(), Title: r.Title, State: r.State, RootApp: r.RootApp,
-		Limits:    MissionLimits{MaxDepth: int(r.MaxDepth), MaxThreads: int(r.MaxThreads), MaxHandoffs: int(r.MaxHandoffs), AllowRevisits: r.AllowRevisits},
+		Limits: MissionLimits{MaxDepth: int(r.MaxDepth), MaxThreads: int(r.MaxThreads), MaxHandoffs: int(r.MaxHandoffs),
+			MaxJobs: int(r.MaxJobs), AllowRevisits: r.AllowRevisits},
 		CreatedAt: r.CreatedAt.Time.UTC(), DeadlineAt: r.DeadlineAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC()}
 	if m.State == MissionOpen && !now.Before(m.DeadlineAt) {
 		m.State, m.FinishedAt = MissionExpired, m.DeadlineAt
@@ -146,7 +148,7 @@ func (s *Store) retryStart(ctx context.Context, tx pgx.Tx, t sqlc.AgentMissionTh
 	}
 	l := in.Limits
 	if m.Title != in.Title || int(m.MaxDepth) != l.MaxDepth || int(m.MaxThreads) != l.MaxThreads ||
-		int(m.MaxHandoffs) != l.MaxHandoffs || m.AllowRevisits != l.AllowRevisits ||
+		int(m.MaxHandoffs) != l.MaxHandoffs || int(m.MaxJobs) != l.MaxJobs || m.AllowRevisits != l.AllowRevisits ||
 		m.DeadlineAt.Time.Sub(m.CreatedAt.Time) != in.Lifetime || !rootMatches(m, in.Owner) {
 		return MissionView{}, ErrMissionConflict
 	}
@@ -174,7 +176,7 @@ func (s *Store) insertMission(ctx context.Context, tx pgx.Tx, in MissionStart, n
 		AccountID: eventID(o.AccountID), OrgID: app.OrgID, RootAppID: app.ID, RootApp: app.Slug,
 		RootEndpoint: eventID(o.EndpointID), RootThread: o.ThreadID, RootCall: in.CallID,
 		RootOrg: o.IssuerOrg, RootAccount: o.IssuerAccount, Title: in.Title,
-		MaxDepth: int32(l.MaxDepth), MaxThreads: int32(l.MaxThreads), MaxHandoffs: int32(l.MaxHandoffs), AllowRevisits: l.AllowRevisits,
+		MaxDepth: int32(l.MaxDepth), MaxThreads: int32(l.MaxThreads), MaxHandoffs: int32(l.MaxHandoffs), MaxJobs: int32(l.MaxJobs), AllowRevisits: l.AllowRevisits,
 		CreatedAt: eventTime(now), DeadlineAt: eventTime(now.Add(in.Lifetime))})
 	if err != nil {
 		return MissionView{}, err
@@ -204,7 +206,11 @@ func (s *Store) missionView(ctx context.Context, db sqlc.DBTX, m sqlc.AgentMissi
 	if err != nil {
 		return MissionView{}, err
 	}
-	v.LiveThreads, v.Handoffs = int(c.LiveThreads), int(c.Handoffs)
+	w, err := s.q.AgentMissionWorkCounts(ctx, db, sqlc.AgentMissionWorkCountsParams{MissionID: m.ID, RecentSince: eventTime(now)})
+	if err != nil {
+		return MissionView{}, err
+	}
+	v.LiveThreads, v.Handoffs, v.Jobs = int(c.LiveThreads), int(c.Handoffs), int(w.Units)
 	if v.State != MissionOpen {
 		v.LiveThreads = 0
 	}
@@ -329,7 +335,7 @@ func (s *Store) MissionTimeline(ctx context.Context, o EventOwner, after int64, 
 		out = make([]MissionEvent, 0, len(rows))
 		for _, r := range rows {
 			e := MissionEvent{Seq: r.ID, At: r.At.Time.UTC(), Kind: r.Kind, App: r.App, Thread: r.ThreadID, Depth: int(r.Depth),
-				PeerApp: r.PeerApp, Reason: r.Reason}
+				PeerApp: r.PeerApp, Reason: r.Reason, Ref: r.Ref}
 			if r.HandoffID.Valid {
 				e.HandoffID = r.HandoffID.String()
 			}
@@ -361,6 +367,9 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 		return nil
 	})
 	if err != nil {
+		return err
+	}
+	if err := s.q.ReleaseStaleAgentMissionWork(ctx, s.pool, eventTime(now)); err != nil {
 		return err
 	}
 	return s.q.DeleteOldAgentMissions(ctx, s.pool, eventTime(now.Add(-missionRetention)))

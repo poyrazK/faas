@@ -4292,19 +4292,19 @@ SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = '
 
 -- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
- root_org, root_account, title, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+ root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
 RETURNING *;
 
 -- name: InsertAgentMissionThread :exec
-INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, joined_at)
+INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, work_id, joined_at)
 VALUES (sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(mission_id), sqlc.arg(app_id), sqlc.arg(depth),
- sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.arg(joined_at));
+ sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.narg(work_id), sqlc.arg(joined_at));
 
 -- name: InsertAgentMissionEvent :exec
-INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason)
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason, ref)
 VALUES (sqlc.arg(mission_id), sqlc.arg(at), sqlc.arg(kind), sqlc.arg(app), sqlc.arg(thread_id), sqlc.arg(depth),
- sqlc.narg(handoff_id), sqlc.arg(peer_app), sqlc.arg(reason));
+ sqlc.narg(handoff_id), sqlc.arg(peer_app), sqlc.arg(reason), sqlc.arg(ref));
 
 -- name: InsertAgentMissionRefusal :exec
 -- A looping agent can retry a refused handoff forever. Stop recording
@@ -4368,3 +4368,68 @@ SELECT t.mission_id, sqlc.arg(at), sqlc.arg(kind), h.sender_app, t.thread_id, t.
 -- Checked on every tool call of a thread, so one indexed join.
 SELECT m.state, m.deadline_at FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
  WHERE t.endpoint_id = sqlc.arg(endpoint_id) AND t.thread_id = sqlc.arg(thread_id);
+
+-- Slice 1b: mission work outside handoffs.
+
+-- name: AgentMissionWorkByCall :one
+SELECT * FROM agent_mission_work WHERE endpoint_id = $1 AND thread_id = $2 AND call_id = $3;
+
+-- name: AgentMissionWorkCounts :one
+SELECT coalesce(sum(w.units) FILTER (WHERE w.state <> 'released'), 0)::integer AS units,
+ coalesce(sum(w.units) FILTER (WHERE w.state <> 'released' AND w.created_at > sqlc.arg(recent_since)::timestamptz), 0)::integer AS recent_units
+ FROM agent_mission_work w WHERE w.mission_id = sqlc.arg(mission_id);
+
+-- name: InsertAgentMissionWork :one
+INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, lineage, units, queue,
+ issued_at, issuer_org, issuer_account, issuer_revision, created_at)
+VALUES (sqlc.arg(mission_id), sqlc.arg(kind), sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(call_id), sqlc.arg(app_id),
+ sqlc.arg(app), sqlc.arg(depth), sqlc.arg(lineage)::uuid[], sqlc.arg(units), sqlc.arg(queue), sqlc.arg(issued_at),
+ sqlc.arg(issuer_org), sqlc.arg(issuer_account), sqlc.arg(issuer_revision), sqlc.arg(created_at))
+RETURNING *;
+
+-- name: StartAgentMissionWork :one
+-- A sweep may have released the reservation while the call ran. Work that
+-- exists is tracked anyway, so an ended mission still cancels it.
+UPDATE agent_mission_work SET state = 'started', refs = sqlc.arg(refs)::text[]
+ WHERE id = sqlc.arg(id) AND state <> 'started'
+ RETURNING *;
+
+-- name: ReserveAgentMissionWorkAgain :one
+-- A retry of a call whose earlier attempt created nothing.
+UPDATE agent_mission_work SET state = 'reserved', units = sqlc.arg(units), created_at = sqlc.arg(created_at)
+ WHERE id = sqlc.arg(id) AND state = 'released'
+ RETURNING *;
+
+-- name: ReleaseAgentMissionWork :exec
+UPDATE agent_mission_work SET state = 'released' WHERE id = $1 AND state = 'reserved';
+
+-- name: AgentMissionJobByRef :one
+-- A claimed job's mission, through the enqueue that created it.
+SELECT w.* FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
+ WHERE w.kind = 'job' AND w.state = 'started' AND w.refs @> ARRAY[sqlc.arg(ref)::text]
+ AND m.account_id = sqlc.arg(account_id)
+ LIMIT 1;
+
+-- name: ClaimAgentMissionCancellations :many
+-- Started work of ended missions, leased for 30 seconds per attempt.
+WITH due AS (
+ SELECT w.id FROM agent_mission_work w JOIN agent_missions m ON m.id = w.mission_id
+ WHERE m.state <> 'open' AND w.state = 'started' AND w.cancelled_at IS NULL
+ AND (w.cancel_attempt_at IS NULL OR w.cancel_attempt_at <= sqlc.arg(as_of)::timestamptz - interval '30 seconds')
+ ORDER BY w.created_at LIMIT sqlc.arg(max_rows)::integer FOR UPDATE OF w SKIP LOCKED
+)
+UPDATE agent_mission_work w SET cancel_attempt_at = sqlc.arg(as_of)::timestamptz FROM due WHERE w.id = due.id
+ RETURNING w.*;
+
+-- name: MarkAgentMissionWorkCancelled :one
+UPDATE agent_mission_work SET cancelled_at = sqlc.arg(as_of)::timestamptz
+ WHERE id = sqlc.arg(id) AND cancelled_at IS NULL
+ RETURNING *;
+
+-- name: ReleaseStaleAgentMissionWork :exec
+-- A call that crashed between reserving and starting holds units until a
+-- retry settles it. Release reservations an hour old, and every reservation
+-- of an ended mission.
+UPDATE agent_mission_work w SET state = 'released' FROM agent_missions m
+ WHERE m.id = w.mission_id AND w.state = 'reserved'
+ AND (w.created_at <= sqlc.arg(as_of)::timestamptz - interval '1 hour' OR m.state <> 'open');

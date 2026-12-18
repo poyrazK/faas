@@ -301,6 +301,7 @@ type AgentMission struct {
 	MaxDepth      int32
 	MaxThreads    int32
 	MaxHandoffs   int32
+	MaxJobs       int32
 	AllowRevisits bool
 	CreatedAt     pgtype.Timestamptz
 	DeadlineAt    pgtype.Timestamptz
@@ -318,6 +319,7 @@ type AgentMissionEvent struct {
 	HandoffID pgtype.UUID
 	PeerApp   string
 	Reason    string
+	Ref       string
 }
 
 type AgentMissionThread struct {
@@ -328,7 +330,32 @@ type AgentMissionThread struct {
 	Depth      int32
 	Lineage    []pgtype.UUID
 	HandoffID  pgtype.UUID
+	WorkID     pgtype.UUID
 	JoinedAt   pgtype.Timestamptz
+}
+
+type AgentMissionWork struct {
+	ID              pgtype.UUID
+	MissionID       pgtype.UUID
+	Kind            string
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	CallID          string
+	AppID           pgtype.UUID
+	App             string
+	Depth           int32
+	Lineage         []pgtype.UUID
+	Units           int32
+	Queue           string
+	Refs            []string
+	IssuedAt        pgtype.Timestamptz
+	IssuerOrg       string
+	IssuerAccount   string
+	IssuerRevision  int64
+	State           string
+	CreatedAt       pgtype.Timestamptz
+	CancelAttemptAt pgtype.Timestamptz
+	CancelledAt     pgtype.Timestamptz
 }
 
 type AgentPlatformCurrent struct {

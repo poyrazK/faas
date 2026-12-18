@@ -13986,6 +13986,13 @@ const (
 	AgentMissionsOpenPerAccount   = 64
 	AgentMissionEventsMax         = 10000
 	AgentMissionTimelinePageSize  = 10
+	// Work a member thread starts outside handoffs (slice 1b): one unit per
+	// queued job, Run task, pipeline or sandbox session.
+	AgentMissionDefaultJobs   = 512
+	AgentMissionMaxJobs       = 4096
+	AgentMissionWorkPerMinute = 120
+	AgentMissionWorkUnitsMax  = 16
+	AgentMissionCancelBatch   = 32
 
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.

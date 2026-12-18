@@ -307,6 +307,7 @@ func (h *Handler) openSandbox(ctx context.Context, grant CallbackToken, inv rapI
 		}
 		return problem
 	}
+	noteMissionWork(ctx, sb.ID)
 	if !existing && h.Audit != nil {
 		h.Audit(ctx, "agent_sandbox.opened", caller.Account.ID, map[string]any{"sandbox_id": sb.ID, "tool": toolSandbox,
 			"thread_id": grant.ThreadID})

@@ -28081,6 +28081,7 @@
       "id",
       "max_depth",
       "max_handoffs",
+      "max_jobs",
       "max_threads",
       "org_id",
       "root_account",
@@ -28105,7 +28106,8 @@
       "joined_at",
       "lineage",
       "mission_id",
-      "thread_id"
+      "thread_id",
+      "work_id"
     ],
     "kind": "operational"
   },
@@ -28121,7 +28123,35 @@
       "mission_id",
       "peer_app",
       "reason",
+      "ref",
       "thread_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_work",
+    "columns": [
+      "app",
+      "app_id",
+      "call_id",
+      "cancel_attempt_at",
+      "cancelled_at",
+      "created_at",
+      "depth",
+      "endpoint_id",
+      "id",
+      "issued_at",
+      "issuer_account",
+      "issuer_org",
+      "issuer_revision",
+      "kind",
+      "lineage",
+      "mission_id",
+      "queue",
+      "refs",
+      "state",
+      "thread_id",
+      "units"
     ],
     "kind": "operational"
   }
