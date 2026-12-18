@@ -29408,17 +29408,25 @@ SELECT id FROM accounts WHERE id = $1 FOR NO KEY UPDATE;
 INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at)
 VALUES ($1, $2, $3, $4);
 
+-- name: SubmitFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at, submitted)
+VALUES ($1, $2, $3, $4, true)
+ON CONFLICT (account_id, attempt_id) DO UPDATE SET submitted = true;
+
 -- name: TrimFirstGitReviews :exec
+-- Only unsubmitted reviews count toward the per-account cap: a review with a
+-- deployment behind it stays listed until it expires.
 DELETE FROM first_git_preview_reviews
 WHERE first_git_preview_reviews.account_id = sqlc.arg(account_id) AND (expires_at <= now() OR attempt_id IN (
     SELECT older.attempt_id FROM first_git_preview_reviews older
-    WHERE older.account_id = sqlc.arg(account_id) ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET sqlc.arg(keep_count)::int
+    WHERE older.account_id = sqlc.arg(account_id) AND NOT older.submitted
+    ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET sqlc.arg(keep_count)::int
 ));
 
 -- name: ListFirstGitReviews :many
 SELECT operation_id FROM first_git_preview_reviews
 WHERE account_id = sqlc.arg(account_id) AND expires_at > now()
-ORDER BY expires_at DESC, attempt_id DESC LIMIT sqlc.arg(max_count)::int;
+ORDER BY submitted DESC, expires_at DESC, attempt_id DESC LIMIT sqlc.arg(max_count)::int;
 
 -- name: ReadDeploymentSubmission :one
 SELECT r.attempt_id, r.deployment_id::text AS deployment_id, r.accepted_at

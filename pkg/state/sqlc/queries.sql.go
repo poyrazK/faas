@@ -55561,7 +55561,7 @@ func (q *Queries) ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, 
 const listFirstGitReviews = `-- name: ListFirstGitReviews :many
 SELECT operation_id FROM first_git_preview_reviews
 WHERE account_id = $1 AND expires_at > now()
-ORDER BY expires_at DESC, attempt_id DESC LIMIT $2::int
+ORDER BY submitted DESC, expires_at DESC, attempt_id DESC LIMIT $2::int
 `
 
 type ListFirstGitReviewsParams struct {
@@ -120796,6 +120796,29 @@ func (q *Queries) StoredWorkflowManifest(ctx context.Context, db DBTX, appID pgt
 	return i, err
 }
 
+const submitFirstGitReview = `-- name: SubmitFirstGitReview :exec
+INSERT INTO first_git_preview_reviews (account_id, attempt_id, operation_id, expires_at, submitted)
+VALUES ($1, $2, $3, $4, true)
+ON CONFLICT (account_id, attempt_id) DO UPDATE SET submitted = true
+`
+
+type SubmitFirstGitReviewParams struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+}
+
+func (q *Queries) SubmitFirstGitReview(ctx context.Context, db DBTX, arg SubmitFirstGitReviewParams) error {
+	_, err := db.Exec(ctx, submitFirstGitReview,
+		arg.AccountID,
+		arg.AttemptID,
+		arg.OperationID,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const sumAccountBacklogBytes = `-- name: SumAccountBacklogBytes :one
 SELECT coalesce(sum(bytes), 0)::bigint FROM invocation_backlog_counters
 WHERE account_id=$1::uuid AND source IN ('queue','async_invoke','delayed_task')
@@ -122809,7 +122832,8 @@ const trimFirstGitReviews = `-- name: TrimFirstGitReviews :exec
 DELETE FROM first_git_preview_reviews
 WHERE first_git_preview_reviews.account_id = $1 AND (expires_at <= now() OR attempt_id IN (
     SELECT older.attempt_id FROM first_git_preview_reviews older
-    WHERE older.account_id = $1 ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET $2::int
+    WHERE older.account_id = $1 AND NOT older.submitted
+    ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET $2::int
 ))
 `
 
@@ -122818,6 +122842,8 @@ type TrimFirstGitReviewsParams struct {
 	KeepCount int32
 }
 
+// Only unsubmitted reviews count toward the per-account cap: a review with a
+// deployment behind it stays listed until it expires.
 func (q *Queries) TrimFirstGitReviews(ctx context.Context, db DBTX, arg TrimFirstGitReviewsParams) error {
 	_, err := db.Exec(ctx, trimFirstGitReviews, arg.AccountID, arg.KeepCount)
 	return err

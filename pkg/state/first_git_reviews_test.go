@@ -50,4 +50,24 @@ func firstGitReviewsSuite(t *testing.T, store state.Store) {
 	if ids, err := reviews.ListFirstGitReviews(ctx, other); err != nil || len(ids) != 1 || ids[0] != "review-22" {
 		t.Fatalf("unexpected account history: %v %v", ids, err)
 	}
+
+	// A submitted review survives any number of later plans, and submitting a
+	// review that was already trimmed puts it back.
+	submit := func(n int) {
+		err := reviews.SubmitFirstGitReview(ctx, first, state.FirstGitReviewRecord{
+			AttemptID: fmt.Sprintf("%032x", n), OperationID: fmt.Sprintf("review-%d", n), ExpiresAt: now.Add(time.Duration(n-1) * time.Minute),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	submit(3)
+	submit(2)
+	for n := 23; n <= 50; n++ {
+		save(first, n)
+	}
+	ids, err := reviews.ListFirstGitReviews(ctx, first)
+	if err != nil || len(ids) != 22 || ids[0] != "review-3" || ids[1] != "review-2" || ids[2] != "review-50" || ids[21] != "review-31" {
+		t.Fatalf("submitted reviews were trimmed or misordered: %v %v", ids, err)
+	}
 }

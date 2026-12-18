@@ -32,7 +32,9 @@ func (s *server) listFirstGitPreviews(w http.ResponseWriter, r *http.Request, ac
 		}
 		app, dep, problem := s.acceptedFirstGitPreview(r, acct, p)
 		if problem != nil {
-			if problem.Status == http.StatusForbidden || problem.Status == http.StatusConflict || problem.Status == http.StatusNotFound {
+			// A review this caller can no longer use is skipped; only a
+			// server-side failure fails the whole list.
+			if problem.Status < http.StatusInternalServerError {
 				continue
 			}
 			api.WriteProblem(w, problem)
@@ -45,10 +47,7 @@ func (s *server) listFirstGitPreviews(w http.ResponseWriter, r *http.Request, ac
 			continue
 		}
 		if dep.ID != "" {
-			if problem := s.firstGitRecoveryActions(r, acct, p, &row); problem != nil {
-				api.WriteProblem(w, problem)
-				return
-			}
+			s.firstGitRecoveryActions(r, acct, p, &row)
 		}
 		out.Items = append(out.Items, row)
 	}

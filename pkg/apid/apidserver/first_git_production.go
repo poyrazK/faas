@@ -179,6 +179,10 @@ func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request
 	submit.ContentLength = int64(len(body))
 	submit.Header.Set(api.DeploymentAttemptHeader, p.AttemptID)
 	submit.Header.Set("Idempotency-Key", p.buildOperationID(state.DeploymentKindGitHub))
+	if problem := s.submitFirstGitReview(ctx, acct, p); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	s.withDeploymentSubmission(s.idempotent(s.handleSourceRefDeploy))(w, submit, acct)
 }
 

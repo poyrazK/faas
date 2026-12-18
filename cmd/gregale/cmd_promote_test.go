@@ -29,6 +29,7 @@ func TestGitPromote(t *testing.T) {
 		{"json review", "", []string{"--json", "promote"}, 0, "", "stage_production"},
 		{"resume stage", "y\nn\n", []string{"resume", repo}, 0, "activate", "Verified HTTP 200"},
 		{"resume activation", "n\n", []string{"resume"}, 0, "", "Verified HTTP 200"},
+		{"decline retry", "n\n", []string{"resume", repo}, 0, "", "Production"},
 		{"wrong public release", "y\ny\n", []string{"promote"}, 1, "stage activate", ""},
 		{"changed accepted stage", "y\n", []string{"promote"}, 1, "stage", ""},
 		{"wrong stage", "y\n", []string{"promote"}, 1, "stage", ""},
@@ -51,8 +52,13 @@ func TestGitPromote(t *testing.T) {
 			if tc.name == "resume stage" || tc.name == "resume activation" {
 				preview.NextActions = []api.FirstGitNextAction{{ID: strings.ReplaceAll(tc.name, " ", "_"), DeploymentID: stageID}}
 			}
+			if tc.name == "decline retry" {
+				preview.NextActions = []api.FirstGitNextAction{{ID: "resume_stage", DeploymentID: stageID}}
+			}
+			var paths []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				path := strings.TrimPrefix(r.URL.Path, "/v1/first-git-previews")
+				paths = append(paths, path)
 				if path == "" {
 					writeJSONTest(w, api.FirstGitPreviewList{Items: []api.FirstGitPreview{preview}})
 					return
@@ -88,7 +94,9 @@ func TestGitPromote(t *testing.T) {
 						writeJSONTest(w, map[string]string{"id": stageID})
 						return
 					}
-					if tc.name == "resume stage" || len(writes) > 0 {
+					if tc.name == "decline retry" {
+						out.DeploymentID, out.Status, out.DeploymentState = stageID, "pending", "pending"
+					} else if tc.name == "resume stage" || len(writes) > 0 {
 						out.DeploymentID, out.Status = stageID, "ready_for_verification"
 						if path == "/verify" {
 							out.Verified, out.Status, out.Proof = true, "verified", proof(out.App, stageID)
@@ -130,6 +138,14 @@ func TestGitPromote(t *testing.T) {
 			code := run(tc.args)
 			if code != tc.exit || strings.Join(writes, " ") != tc.writes || !strings.Contains(stdout.String(), tc.contains) || strings.Contains(stdout.String(), "private-review-token") {
 				t.Fatalf("exit %d, writes %v, stdout %s, stderr %s", code, writes, stdout.String(), stderr())
+			}
+			if tc.name == "decline retry" {
+				// Declining the retry must stop: no stage, continue or verify.
+				for _, path := range paths {
+					if path != "" && path != "/status" {
+						t.Fatalf("declined retry still called %s (all: %v)", path, paths)
+					}
+				}
 			}
 		})
 	}

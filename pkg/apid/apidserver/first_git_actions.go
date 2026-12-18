@@ -123,42 +123,67 @@ func firstGitActions(out api.FirstGitPreview) []api.FirstGitNextAction {
 
 // Look up an accepted stage by its signed attempt, never by the current branch
 // or latest release. Discovery does not mint approvals, probe, or queue work.
-func (s *server) firstGitRecoveryActions(r *http.Request, acct state.Account, p firstGitPreviewPlan, out *api.FirstGitPreview) *api.Problem {
+//
+// A failed lookup never fails the response: it withholds production actions
+// instead, so one unreadable stage cannot hide the review or offer a second
+// stage for an app that may already have one.
+func (s *server) firstGitRecoveryActions(r *http.Request, acct state.Account, p firstGitPreviewPlan, out *api.FirstGitPreview) {
 	out.NextActions = firstGitActions(*out)
 	if p.PR != 0 || !out.HasExactPreviewProof() || out.Proof == nil {
-		return nil
+		return
+	}
+	withhold := func(operation string, err error) {
+		if err != nil {
+			logCustomerFailure(s.log, operation, err)
+		}
+		out.NextActions = withoutFirstGitProductionActions(out.NextActions)
 	}
 	ctx := r.Context()
 	app, err := s.store.AppByID(ctx, p.parentID().String())
 	if err != nil && !errors.Is(err, state.ErrNotFound) {
-		return api.ErrCapacity("could not recover the production app")
+		withhold("recover first production app", err)
+		return
 	}
 	if !p.matchesProductionAppIdentity(app) {
-		return nil
+		return
 	}
 	if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, "POST /v1/apps/{slug}/deployments/source-ref"); problem != nil {
-		return nil
+		return
 	}
 	dep, problem := s.firstGitProductionDeployment(ctx, p, app)
 	if problem != nil {
-		return problem
+		withhold("recover first production stage", problem)
+		return
 	}
 	if dep.ID == "" || dep.DeletedAt != nil {
-		return nil
+		return
 	}
 	a, err := dep.FirstGitActivation()
 	if err != nil {
-		return api.ErrCapacity("could not recover the production activation")
+		withhold("recover first production activation", err)
+		return
 	}
 	action := api.FirstGitNextAction{ID: "resume_stage", Label: "Resume production staging", DeploymentID: dep.ID, Actor: "client", Tool: "gregale_continue_first_git_preview", TrafficEffect: "none", Arguments: map[string]bool{"stage_production": true}}
 	if a.Status != "" {
 		for _, route := range []string{"PATCH /v1/apps/{slug}", "PATCH /v1/deployments/{id}/traffic"} {
 			if _, problem := appaccess.AuthorizeRoute(r, s.store, nil, acct, app, route); problem != nil {
-				return nil
+				// Activation exists but this caller cannot change traffic:
+				// never offer a fresh stage in its place.
+				withhold("", nil)
+				return
 			}
 		}
 		action.ID, action.Label, action.Arguments = "resume_activation", "Resume production activation", map[string]bool{"activate_production": true}
 	}
 	out.NextActions = []api.FirstGitNextAction{action}
-	return nil
+}
+
+func withoutFirstGitProductionActions(actions []api.FirstGitNextAction) []api.FirstGitNextAction {
+	kept := []api.FirstGitNextAction{}
+	for _, action := range actions {
+		if action.ID != "review_production" && action.ID != "review_activation" {
+			kept = append(kept, action)
+		}
+	}
+	return kept
 }

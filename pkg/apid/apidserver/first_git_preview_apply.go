@@ -131,6 +131,10 @@ func (s *server) enqueueFirstGitPreview(w http.ResponseWriter, r *http.Request, 
 	submit.ContentLength = int64(len(body))
 	submit.Header.Set(api.DeploymentAttemptHeader, p.AttemptID)
 	submit.Header.Set("Idempotency-Key", p.buildOperationID(state.DeploymentKindPreview))
+	if problem := s.submitFirstGitReview(r.Context(), acct, p); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	// The native attempt is attached in the deployment transaction. Even a
 	// missed HTTP reply or failed build therefore retains one accepted ID.
 	s.withDeploymentSubmission(s.idempotent(s.handleSourceRefDeploy))(w, submit, acct)
@@ -361,10 +365,7 @@ func (s *server) respondFirstGitPreview(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 	}
-	if problem := s.firstGitRecoveryActions(r, acct, p, &out); problem != nil {
-		api.WriteProblem(w, problem)
-		return
-	}
+	s.firstGitRecoveryActions(r, acct, p, &out)
 	writeJSON(w, http.StatusOK, out)
 }
 

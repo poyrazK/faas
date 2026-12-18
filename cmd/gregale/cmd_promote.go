@@ -117,20 +117,18 @@ func (r *startRunner) promoteGit(preview api.FirstGitPreview, interactive bool) 
 			if err != nil {
 				return startInputExit(err)
 			}
-			if !ok && !retry {
+			if !ok {
 				return 0
 			}
-			if ok {
-				next, err := r.client.StageFirstGitProduction(r.ctx, preview.OperationID)
-				if err != nil {
-					return printErr("Staging interrupted. Run gregale resume", err)
-				}
-				if err = validatePromotion(preview, next, current.DeploymentID, "", false); err != nil {
-					return printErr("Stage changed", err)
-				}
-				current = next
-				printPromotion(current)
+			next, err := r.client.StageFirstGitProduction(r.ctx, preview.OperationID)
+			if err != nil {
+				return printErr("Staging interrupted. Run gregale resume", err)
 			}
+			if err = validatePromotion(preview, next, current.DeploymentID, "", false); err != nil {
+				return printErr("Stage changed", err)
+			}
+			current = next
+			printPromotion(current)
 		}
 		if current, err = r.waitGitProduction(preview, current, false); err != nil {
 			return printErr("Could not verify the stage. Run gregale resume", err)

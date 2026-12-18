@@ -54215,6 +54215,7 @@ CREATE TABLE public.first_git_preview_reviews (
     attempt_id text NOT NULL,
     operation_id text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
+    submitted boolean DEFAULT false NOT NULL,
     CONSTRAINT first_git_preview_reviews_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
     CONSTRAINT first_git_preview_reviews_operation_id_check CHECK ((operation_id <> ''::text))
 );

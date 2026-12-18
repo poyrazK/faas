@@ -8520,6 +8520,7 @@ type FirstGitPreviewReview struct {
 	AttemptID   string
 	OperationID string
 	ExpiresAt   pgtype.Timestamptz
+	Submitted   bool
 }
 
 type FlagConversionDaily struct {
