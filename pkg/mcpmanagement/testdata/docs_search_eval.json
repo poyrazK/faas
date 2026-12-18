@@ -251,6 +251,14 @@
     {"query": "send 10 percent of my LLM calls to a new model and roll back if it does worse", "want": ["ai-gateway-model-canaries#run-a-model-canary", "ai-gateway-model-canaries"]},
     {"query": "resend a real LLM call to other models and compare cost and output", "want": ["ai-gateway-model-canaries#replay-a-call-on-other-models", "ai-gateway-model-canaries"]},
     {"query": "see AI cost by feature tag and trace an agent's calls", "want": ["ai-gateway-usage-quality", "ai-gateway-usage-quality#tag-calls-and-cap-a-tags-cost", "ai-gateway-usage-quality#trace-an-agents-calls"]},
-    {"query": "answer reworded LLM questions from a cache", "want": ["ai-gateway-caching#semantic-cache", "ai-gateway-caching"]}
+    {"query": "answer reworded LLM questions from a cache", "want": ["ai-gateway-caching#semantic-cache", "ai-gateway-caching"]},
+    {"query": "save the evidence for a failing route so I can check the fix later", "want": ["debug-capture"]},
+    {"query": "capture a cold-start latency regression on one route", "want": ["debug-capture#capture-warm-or-cold-start-requests", "debug-capture"]},
+    {"query": "check that my fix recovered the 5xx errors", "want": ["debug-verify"]},
+    {"query": "what exit code does debug verify return when the result is inconclusive", "want": ["debug-verify#verdicts-and-exit-codes", "debug-verify"]},
+    {"query": "open the retained request behind a failed recovery check", "want": ["debug-evidence"]},
+    {"query": "add a hypothesis note to a saved incident", "want": ["debug-follow-ups#add-notes", "debug-follow-ups"]},
+    {"query": "list open incident follow-ups for a shift handoff", "want": ["debug-incidents"]},
+    {"query": "send an incident to a teammate as one file and merge their copy back", "want": ["debug-archives"]}
   ]
 }
