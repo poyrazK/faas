@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,5 +58,23 @@ func TestDeploymentHistorySnapshotExpansionBound(t *testing.T) {
 	}
 	if _, err := decodeDeploymentCut(buf.Bytes()); err == nil {
 		t.Fatal("expanded oversized cut")
+	}
+}
+
+// A busy cluster's cut that still overflows the token once compressed must
+// report errDeploymentCut: the handler then serves unpinned history instead
+// of failing the first page.
+func TestDeploymentHistorySnapshotOverflowFallsBack(t *testing.T) {
+	ids := make([]string, 4000)
+	x := uint64(88172645463325252)
+	for i := range ids {
+		x ^= x << 13
+		x ^= x >> 7
+		x ^= x << 17
+		ids[i] = strconv.FormatUint(1000000000+x%3000000000, 10)
+	}
+	cut := "1000000000:4000000000:" + strings.Join(ids, ",")
+	if _, err := encodeDeploymentCut(cut, 28); !errors.Is(err, errDeploymentCut) {
+		t.Fatalf("want errDeploymentCut for an incompressible busy cut, got %v", err)
 	}
 }

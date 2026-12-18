@@ -100,6 +100,8 @@ func observeRecoveryHistory(ctx context.Context, c *api.Client, pin api.TaskTool
 		if cursor == "" {
 			out.HistoryComplete = true
 			if len(matches) == 0 {
+				// Visible history omits cleared deployments, so a submission
+				// cleared after it stopped serving also reads as missing.
 				out.Lookup = "missing_history_match"
 				return out
 			}

@@ -147,6 +147,7 @@ def sync_detailed(
     timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
     Filters combine with AND before pagination. Specify each at most
     once and repeat the same selection with every snapshot. Status is
     evaluated on each read. Time bounds are inclusive and since must
@@ -215,6 +216,7 @@ def sync(
     timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
     Filters combine with AND before pagination. Specify each at most
     once and repeat the same selection with every snapshot. Status is
     evaluated on each read. Time bounds are inclusive and since must
@@ -278,6 +280,7 @@ async def asyncio_detailed(
     timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
     Filters combine with AND before pagination. Specify each at most
     once and repeat the same selection with every snapshot. Status is
     evaluated on each read. Time bounds are inclusive and since must
@@ -344,6 +347,7 @@ async def asyncio(
     timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
     Filters combine with AND before pagination. Specify each at most
     once and repeat the same selection with every snapshot. Status is
     evaluated on each read. Time bounds are inclusive and since must

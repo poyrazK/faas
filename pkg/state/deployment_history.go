@@ -51,6 +51,7 @@ type memDeploymentHistory struct {
 func (m *MemStore) DeploymentHistorySnapshot(_ context.Context, token string) (DeploymentHistoryStore, string, error) {
 	if token == "" {
 		m.mu.Lock()
+		m.stampDeploymentHistoryLocked()
 		token = strconv.FormatUint(m.deploymentSequence, 10)
 		m.mu.Unlock()
 	}
@@ -126,7 +127,23 @@ func (h memDeploymentHistory) accountPage(accountID string, allowed map[string]b
 	})
 }
 
+// stampDeploymentHistoryLocked gives every row that was stored without going
+// through putDeploymentAtLocked its insertion sequence. Several MemStore
+// paths assign m.deployments directly; stamping before each cut and each
+// read places such a row inside a cut taken after it existed and past any
+// cut taken before. The caller holds m.mu.
+func (m *MemStore) stampDeploymentHistoryLocked() {
+	for id, d := range m.deployments {
+		if d.historySequence == 0 {
+			m.deploymentSequence++
+			d.historySequence = m.deploymentSequence
+			m.deployments[id] = d
+		}
+	}
+}
+
 func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int, include func(Deployment) bool) []Deployment {
+	h.store.stampDeploymentHistoryLocked()
 	var all []Deployment
 	for _, d := range h.store.deployments {
 		if d.DeletedAt != nil || d.historySequence > h.through || !include(d) {

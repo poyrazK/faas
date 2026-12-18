@@ -1501,6 +1501,7 @@ export class DeploymentsService {
    * timestamp from the next page. Unknown or
    * cross-account app slugs return the same IDOR-safe 404 surface as the
    * other app-scoped endpoints.
+   * Cleared deployments are omitted; their audit records are kept.
    * Filters combine with AND before pagination. Specify each at most
    * once and repeat the same selection with every snapshot. Status is
    * evaluated on each read. Time bounds are inclusive and since must
@@ -4183,6 +4184,7 @@ export class DeploymentsService {
    * Newest first, ordered by creation time and then deployment ID, both
    * descending. Pass `next_cursor` as `before` to include ties. A legacy
    * timestamp excludes the entire timestamp from the next page.
+   * Cleared deployments are omitted; their audit records are kept.
    *
    * @returns DeploymentListResponse A paginated list of deployments.
    * @throws ApiError

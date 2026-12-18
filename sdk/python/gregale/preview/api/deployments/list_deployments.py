@@ -89,6 +89,7 @@ def sync_detailed(
      Newest first, ordered by creation time and then deployment ID, both
     descending. Pass `next_cursor` as `before` to include ties. A legacy
     timestamp excludes the entire timestamp from the next page.
+    Cleared deployments are omitted; their audit records are kept.
 
     Args:
         limit (int | Unset):  Default: 50.
@@ -128,6 +129,7 @@ def sync(
      Newest first, ordered by creation time and then deployment ID, both
     descending. Pass `next_cursor` as `before` to include ties. A legacy
     timestamp excludes the entire timestamp from the next page.
+    Cleared deployments are omitted; their audit records are kept.
 
     Args:
         limit (int | Unset):  Default: 50.
@@ -162,6 +164,7 @@ async def asyncio_detailed(
      Newest first, ordered by creation time and then deployment ID, both
     descending. Pass `next_cursor` as `before` to include ties. A legacy
     timestamp excludes the entire timestamp from the next page.
+    Cleared deployments are omitted; their audit records are kept.
 
     Args:
         limit (int | Unset):  Default: 50.
@@ -199,6 +202,7 @@ async def asyncio(
      Newest first, ordered by creation time and then deployment ID, both
     descending. Pass `next_cursor` as `before` to include ties. A legacy
     timestamp excludes the entire timestamp from the next page.
+    Cleared deployments are omitted; their audit records are kept.
 
     Args:
         limit (int | Unset):  Default: 50.

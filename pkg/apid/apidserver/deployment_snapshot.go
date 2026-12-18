@@ -91,6 +91,13 @@ func (s *server) deploymentHistory(w http.ResponseWriter, r *http.Request, accou
 	}
 	if token == "start" {
 		plain, err := encodeDeploymentCut(cut, aead.Overhead())
+		if errors.Is(err, errDeploymentCut) {
+			// A busy cluster's in-flight list can exceed the token bound even
+			// compressed. Serve live history without a token, as an old store
+			// adapter does, rather than failing the first page; clients
+			// already accept a missing first token and walk unpinned.
+			return history, "", true
+		}
 		if err != nil {
 			return unavailable()
 		}
