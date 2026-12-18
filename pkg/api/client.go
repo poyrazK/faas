@@ -6896,6 +6896,29 @@ func (c *Client) changeAccountAbuseHold(ctx context.Context, method, accountID, 
 	return out, c.doReq(c.http, req, &out)
 }
 
+// CloseAccountSandboxSessions closes every sandbox session of an account,
+// paused ones included, via POST
+// /v1/admin/accounts/{id}/sandbox-sessions/close (operator-only). note is the
+// operator's audit note (3..500 chars).
+func (c *Client) CloseAccountSandboxSessions(ctx context.Context, accountID, note string) (AccountSandboxCloseResponse, error) {
+	body, err := json.Marshal(AccountSandboxCloseAction{Note: note})
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+		c.baseURL+"/v1/admin/accounts/"+url.PathEscape(accountID)+"/sandbox-sessions/close", bytes.NewReader(body))
+	if err != nil {
+		return AccountSandboxCloseResponse{}, err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	req.Header.Set("Idempotency-Key", newUUIDv4())
+	req.Header.Set("Content-Type", "application/json")
+	var out AccountSandboxCloseResponse
+	return out, c.doReq(c.http, req, &out)
+}
+
 // IssueAccountCredit issues a positive-cents credit to the named
 // account via POST /v1/admin/accounts/{id}/credits (issue #279).
 // accountID is the target account's UUID. idemKey is the

@@ -74425,6 +74425,44 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  # An operator closes every sandbox session of an account, paused ones
+  # included, so their stored bytes are freed (docs/runbooks/SandboxBeta.md).
+  /v1/admin/accounts/{id}/sandbox-sessions/close:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Account UUID whose sandbox sessions close.
+    post:
+      tags: [admin]
+      operationId: closeAccountSandboxSessions
+      summary: Close every sandbox session of an account (operator-only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountSandboxCloseAction' }
+      responses:
+        '200':
+          description: The sessions closed, or asked to close. A session asked before is not listed again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountSandboxCloseResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'code: admin_required — closing the sessions of another account needs an operator session with MFA and recent step-up.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: 'code: capacity_unavailable — sandbox sessions are not configured on this apid.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   # ─── ADR-371 egress flow log ──────────────────────────────────────────
   # Operator-only lookup: which tenant connected to an address at a time.
   /v1/admin/egress-flows:
@@ -118900,6 +118938,23 @@ components:
             - $ref: '#/components/schemas/AccountAbuseHold'
             - type: "null"
         changed: { type: boolean }
+
+    AccountSandboxCloseAction:
+      description: "Operator note recorded in the audit log when closing an account's sandbox sessions; the account sees a fixed outcome message."
+      type: object
+      required: [note]
+      properties:
+        note: { type: string, minLength: 3, maxLength: 500 }
+
+    AccountSandboxCloseResponse:
+      description: "The sandbox sessions an operator close closed or asked agentd to close."
+      type: object
+      required: [account_id, closed]
+      properties:
+        account_id: { type: string, format: uuid }
+        closed:
+          type: array
+          items: { type: string, format: uuid }
 
     EgressFlowLogEntry:
       description: "A destination address and port a tenant guest opened a new flow to, or tried to and was blocked."
