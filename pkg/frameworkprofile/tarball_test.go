@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -128,5 +130,65 @@ func TestDiscoverFastAPIInTarball(t *testing.T) {
 	entries["fixture/worker/main.py"] = entries["fixture/api/main.py"]
 	if root, _, err := DiscoverFastAPIInTarball(writeProfileArchive(t, entries)); err == nil {
 		t.Fatalf("selected %q from two FastAPI workloads", root)
+	}
+}
+
+// ADR-20261218222848: first Git deploy discovers every inferred HTTP server.
+func TestDiscoverWorkloadsInTarball(t *testing.T) {
+	entries := map[string]string{
+		"fixture/README.md":                       "Repository fixture",
+		"fixture/api/requirements.txt":            "fastapi\nuvicorn\n",
+		"fixture/api/main.py":                     "from fastapi import FastAPI\n\napp = FastAPI()\n",
+		"fixture/web/package.json":                `{"name":"web","scripts":{"start":"node server.js"},"dependencies":{"express":"^4"}}`,
+		"fixture/web/server.js":                   "const express = require('express')\n",
+		"fixture/web/node_modules/x/package.json": `{"name":"x","scripts":{"start":"node x.js"}}`,
+		"fixture/svc/go.mod":                      "module example.com/svc\n\ngo 1.22\n",
+		"fixture/svc/main.go":                     "package main\n\nimport \"net/http\"\n\nfunc main() { http.ListenAndServe(\":8080\", nil) }\n",
+	}
+	archive := writeProfileArchive(t, entries)
+	all, err := DiscoverWorkloadsInTarball(archive, IsServerFramework)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, w := range all {
+		got = append(got, w.Root+"="+w.Profile.Framework)
+	}
+	if want := []string{"api=fastapi", "svc=go-net-http", "web=express"}; !slices.Equal(got, want) {
+		t.Fatalf("workloads = %v, want %v (node_modules must be skipped)", got, want)
+	}
+	fastapi, err := DiscoverWorkloadsInTarball(archive, IsFastAPI)
+	if err != nil || len(fastapi) != 1 || fastapi[0].Root != "api" {
+		t.Fatalf("FastAPI-only discovery = %+v %v", fastapi, err)
+	}
+}
+
+func TestDiscoverWorkloadsSkipsGuessedEntrypoints(t *testing.T) {
+	archive := writeProfileArchive(t, map[string]string{
+		"fixture/requirements.txt": "flask\ngunicorn\n",
+		"fixture/README.md":        "no application object here",
+	})
+	workloads, err := DiscoverWorkloadsInTarball(archive, IsServerFramework)
+	if err != nil || len(workloads) != 0 {
+		t.Fatalf("a guessed Flask entrypoint was discovered: %+v %v", workloads, err)
+	}
+	profile, err := AnalyzeTarballAtRoot(archive, "")
+	if err != nil || profile.Framework != "flask" || ConfidentWorkload(profile, IsServerFramework) {
+		t.Fatalf("profile = %+v %v", profile, err)
+	}
+	if hint := StartCommandHint(profile); !strings.Contains(hint, "hosting.start") || !strings.Contains(hint, "Procfile") {
+		t.Fatalf("hint = %q", hint)
+	}
+	node := Profile{Framework: "express"}
+	if hint := StartCommandHint(node); !strings.Contains(hint, "scripts.start") {
+		t.Fatalf("node hint = %q", hint)
+	}
+}
+
+func TestServerFrameworksExcludeUninferredCommands(t *testing.T) {
+	for _, framework := range []string{"oci", "unknown", "python", ""} {
+		if IsServerFramework(framework) {
+			t.Fatalf("%q must not qualify: its start command is not inferred", framework)
+		}
 	}
 }
