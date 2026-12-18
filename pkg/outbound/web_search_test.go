@@ -291,9 +291,11 @@ func TestWebSearchDiscoveryFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		state      searchTestState
+		listed     bool
 	}{
-		{"revoked", "check the integration", searchTestState{missing: true}},
-		{"database", "temporarily unavailable", searchTestState{lookupErr: errors.New("private details")}},
+		{"revoked", "check the integration", searchTestState{missing: true}, false},
+		// A transient lookup error must not hide the tool for the whole run.
+		{"database", "temporarily unavailable", searchTestState{lookupErr: errors.New("private details")}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
@@ -302,8 +304,8 @@ func TestWebSearchDiscoveryFailures(t *testing.T) {
 			})
 			store.search = tc.state
 			cs := connect(t, serveCapabilities(t, store, tool))
-			if names := listed(t, cs); len(names) != 0 {
-				t.Fatalf("discovery = %v", names)
+			if names := listed(t, cs); slices.Equal(names, []string{"web_search"}) != tc.listed {
+				t.Fatalf("discovery = %v, want listed=%t", names, tc.listed)
 			}
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "hello"}})
 			if err != nil || !res.IsError || store.calls != 0 || len(store.decisions) != 0 {

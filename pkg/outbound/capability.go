@@ -255,7 +255,10 @@ func (g *CapabilityGateway) filterTools(cr capabilityRun, registered map[string]
 				if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
 					list.Tools = slices.DeleteFunc(list.Tools, func(tool *mcp.Tool) bool {
 						t, checked := registered[tool.Name].(preflightTool)
-						return checked && g.available(ctx, cr, t) != nil
+						// Hide only a missing or misconfigured integration. Harnesses
+						// list tools once per session, so a transient lookup error
+						// must not drop the tool for the run; calls report it.
+						return checked && errors.Is(g.available(ctx, cr, t), errCapabilityConfiguration)
 					})
 				}
 				return result, err
