@@ -25,6 +25,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/imageupload"
 	"github.com/onebox-faas/faas/pkg/apid/registrycreds"
 
+	"github.com/onebox-faas/faas/pkg/agentsessions"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid"
 	"github.com/onebox-faas/faas/pkg/apid/agentconnections"
@@ -350,7 +351,8 @@ type server struct {
 	// nobody until configured.
 	liveRollout livequeries.Rollout
 	// agentAPI serves the agent routes; nil until configureAgents runs.
-	agentAPI *agents.Handler
+	agentAPI      *agents.Handler
+	agentSessions *agentsessions.Store
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -4554,6 +4556,77 @@ func (s *server) handler() http.Handler {
 	// generic response cache is keyed only by Idempotency-Key and would replay a
 	// prior response for a different input before that conflict can be detected.
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createWorkflowRun))))
+	mux.HandleFunc("POST /v1/apps/{slug}/workflows/{name}/agent-sessions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession))))
+	mux.HandleFunc("GET /v1/apps/{slug}/session-agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession))))
+	// Session lists (/workflows/{name}/agent-sessions) overlap run-start
+	// lookups (/workflows/run-starts/{name}) and stored workflow reads
+	// (/workflows/stored/{name}), which ServeMux rejects at registration.
+	// Dispatch the two-segment reads here; the literal namespaces win, so a
+	// workflow named run-starts or stored cannot list sessions by this path.
+	listAgentSessions := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession)))
+	lookupRunStart := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart)))
+	getStoredWorkflow := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow))))
+	mux.HandleFunc("/v1/apps/{slug}/workflows/{workflow}/{child}", func(w http.ResponseWriter, r *http.Request) {
+		first, child := r.PathValue("workflow"), r.PathValue("child")
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+		var allow string
+		switch {
+		case first == "run-starts":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/run-starts/{name}"
+				lookupRunStart(w, r)
+				return
+			}
+			allow = "GET, HEAD"
+		case first == "stored":
+			if isRead {
+				r.SetPathValue("name", child)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/stored/{name}"
+				getStoredWorkflow(w, r)
+				return
+			}
+			allow = "DELETE, GET, HEAD, PUT"
+		case first == "schedules" && child == "occurrences":
+			allow = "GET, HEAD"
+		case first == "schedules" && (child == "occurrences:replay" || child == "occurrences:replay-preview"):
+			allow = "POST"
+		case child == "agent-sessions":
+			if isRead {
+				r.SetPathValue("name", first)
+				r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions"
+				listAgentSessions(w, r)
+				return
+			}
+			allow = "GET, HEAD, POST"
+		case child == "runs":
+			allow = "POST"
+		default:
+			r.Pattern = ""
+			http.NotFound(w, r)
+			return
+		}
+		r.Pattern = ""
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
+	// Deeper session routes (/workflows/{name}/agent-sessions/{session}/...)
+	// partly overlap literal namespaces such as
+	// /workflows/stored/{name}/live-verifications, which ServeMux also
+	// rejects. This method-less catch-all is less specific than every
+	// registered route under /workflows/{a}/{b}/..., so those still win; it
+	// serves session paths itself and answers 404 or 405 for the rest, as
+	// the mux would have.
+	readSession := s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.workflowAgentSession)))
+	writeSession := s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.workflowAgentSession)))
+	const deepWorkflowPattern = "/v1/apps/{slug}/workflows/{workflow}/{child}/{rest...}"
+	mux.HandleFunc(deepWorkflowPattern, func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("child") == "agent-sessions" && serveAgentSessionRoute(w, r, readSession, writeSession) {
+			return
+		}
+		r.Pattern = ""
+		muxFallthrough(w, r, mux, deepWorkflowPattern)
+	})
 	mux.HandleFunc("POST /v1/account/platform-tenants/{tenant_id}/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createTenantWorkflowRun))))
 	mux.HandleFunc("POST /v1/platform-tenant-self/apps/{slug}/workflows/{name}/runs", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.createPlatformTenantSelfWorkflowRun)))
 	mux.HandleFunc("GET /v1/platform-tenant-self/workflows/runs/{id}", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsRead)(s.getPlatformTenantSelfWorkflowRun)))
@@ -4563,7 +4636,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/platform-tenant-self/workflows/runs/{id}/callbacks", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsRead)(s.listPlatformTenantSelfWorkflowCallbacks)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/callbacks/{callback_id}", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.completePlatformTenantSelfWorkflowCallback)))
 	mux.HandleFunc("POST /v1/platform-tenant-self/workflows/runs/{id}/events", s.authLimited(s.requireScope(api.ScopePlatformTenantInvocationsManage)(s.idempotent(s.injectPlatformTenantSelfWorkflowEvent))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/run-starts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.lookupWorkflowRunStart))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/runs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listWorkflowRuns))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-preview", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.previewUnstartedWorkflowRunCancellations))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/runs:cancel-queued", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.cancelUnstartedWorkflowRuns))))
@@ -4588,7 +4660,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/tests/run", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.runStoredWorkflowTests)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/publish-check", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.checkStoredWorkflowPublication)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.listStoredWorkflows)))))
-	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(true)(s.getStoredWorkflow)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.storedWorkflowScope(false)(s.getStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/workflows/stored/{name}/failure-policy", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.setStoredWorkflowFailurePolicy)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/workflows/stored/{name}/failure-policy/resume", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.storedWorkflowScope(false)(s.resumeStoredWorkflowFailurePause)))))
@@ -8053,4 +8124,100 @@ func (s *server) WithExecutionEnvironments(enabled bool, bases map[api.Execution
 	s.executionEnvironmentsEnabled = enabled
 	s.executionEnvironmentBases = bases
 	return s
+}
+
+// serveAgentSessionRoute serves one agent session path below
+// /v1/apps/{slug}/workflows/{workflow}/agent-sessions/ for the deep workflow
+// catch-all. It sets the path values and pattern each route would have had
+// as its own registration. It reports false when rest is not a session path,
+// so the caller answers 404.
+func serveAgentSessionRoute(w http.ResponseWriter, r *http.Request, read, write http.HandlerFunc) bool {
+	segs := strings.Split(r.PathValue("rest"), "/")
+	for _, seg := range segs {
+		if seg == "" {
+			return false
+		}
+	}
+	method := r.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	var allow string
+	var h http.HandlerFunc
+	switch {
+	case len(segs) == 1:
+		allow = "DELETE, GET, HEAD"
+		switch method {
+		case http.MethodGet:
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}"
+			h = read
+		case http.MethodDelete:
+			r.Pattern = "DELETE /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}"
+			h = write
+		}
+	case len(segs) == 2 && segs[1] == "messages":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "events":
+		allow = "GET, HEAD"
+		if method == http.MethodGet {
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events"
+			h = read
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "patch":
+		allow = "GET, HEAD"
+		if method == http.MethodGet {
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "model-stream":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "cancel":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel"
+			h = write
+		}
+	case len(segs) == 4 && segs[1] == "runs" && segs[3] == "retry":
+		allow = "POST"
+		if method == http.MethodPost {
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry"
+			h = write
+		}
+	case len(segs) == 5 && segs[1] == "runs" && segs[3] == "approvals":
+		allow = "GET, HEAD, POST"
+		switch method {
+		case http.MethodGet:
+			r.Pattern = "GET /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}"
+			h = write
+		case http.MethodPost:
+			r.Pattern = "POST /v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}"
+			h = write
+		}
+		if h != nil {
+			r.SetPathValue("approval", segs[4])
+		}
+	default:
+		return false
+	}
+	if h == nil {
+		r.Pattern = ""
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return true
+	}
+	r.SetPathValue("name", r.PathValue("workflow"))
+	r.SetPathValue("session", segs[0])
+	if len(segs) > 2 {
+		r.SetPathValue("run", segs[2])
+	}
+	h(w, r)
+	return true
 }

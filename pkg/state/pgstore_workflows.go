@@ -157,14 +157,30 @@ func (s *PgStore) CreateWorkflowRunAdmitted(ctx context.Context, r *WorkflowRun,
 	if maxActive < 1 {
 		return 0, ErrWorkflowRunQuotaExceeded
 	}
-	if err := prepareWorkflowRun(r); err != nil {
-		return 0, err
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("pgstore: begin workflow admission: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }() //nolint:errcheck // no-op after Commit
+	count, err := AdmitWorkflowRunTx(ctx, tx, r, maxActive, maxParked)
+	if err != nil {
+		return count, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return count - 1, fmt.Errorf("pgstore: commit workflow admission: %w", err)
+	}
+	return count, nil
+}
+
+// AdmitWorkflowRunTx lets a caller commit an associated record (such as a
+// session message) in the very same transaction as the quota-checked run.
+func AdmitWorkflowRunTx(ctx context.Context, tx pgx.Tx, r *WorkflowRun, maxActive, maxParked int) (int, error) {
+	if maxActive < 1 {
+		return 0, ErrWorkflowRunQuotaExceeded
+	}
+	if err := prepareWorkflowRun(r); err != nil {
+		return 0, err
+	}
 	if err := sqlc.New().LockWorkflowRunAdmission(ctx, tx, r.AppID); err != nil {
 		return 0, fmt.Errorf("pgstore: lock workflow admission: %w", err)
 	}
@@ -177,9 +193,6 @@ func (s *PgStore) CreateWorkflowRunAdmitted(ctx context.Context, r *WorkflowRun,
 	}
 	if err := insertWorkflowRun(ctx, tx, r); err != nil {
 		return active, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return active, fmt.Errorf("pgstore: commit workflow admission: %w", err)
 	}
 	return active + 1, nil
 }
