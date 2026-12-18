@@ -73,6 +73,7 @@ type Provider struct {
 	sandboxStorageMode   string
 	sandboxStorageFrom   time.Time
 	sandboxStorageEvent  string
+	sandboxStorageMeter  string
 	products             map[api.Plan]string
 	successURL           string
 	returnURL            string
@@ -181,6 +182,7 @@ func newProvider(cfg Config, log *slog.Logger, dedupe usageDedupe) (*Provider, e
 		sandboxStorageMode:   cfg.SandboxStorageBillingMode,
 		sandboxStorageFrom:   sandboxStorageFrom.UTC(),
 		sandboxStorageEvent:  cfg.SandboxStorageUsageEventName,
+		sandboxStorageMeter:  cfg.SandboxStorageMeterID,
 		products: map[api.Plan]string{
 			api.PlanHobby: cfg.HobbyProductID,
 			api.PlanPro:   cfg.ProProductID,
@@ -591,6 +593,7 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 	validateEgressMeter := false
 	validateObjectStorageMeter := false
 	validatePostgresMeter := false
+	validateSandboxStorageMeter := false
 	for plan, productID := range p.products {
 		var product catalogProduct
 		path := "/v1/products/" + url.PathEscape(productID)
@@ -607,7 +610,7 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 			return fmt.Errorf("polar: validate %s product %q requires an active monthly recurring product", plan, productID)
 		}
 
-		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered := 0, 0, 0, 0, 0
+		fixed, computeMetered, egressMetered, objectStorageMetered, postgresMetered, sandboxStorageMetered := 0, 0, 0, 0, 0, 0
 		expectedFixedCents := billing.PlanMonthlyMillicents(plan) / api.MillicentsPerCent
 		for _, price := range product.Prices {
 			if price.IsArchived {
@@ -651,6 +654,12 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
 						return fmt.Errorf("polar: validate %s product %q managed postgres price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.postgresMeterID)
 					}
+				case p.sandboxStorageMeter:
+					sandboxStorageMetered++
+					validateSandboxStorageMeter = true
+					if price.PriceCurrency != api.BillingCurrencyLower || !decimalEqualsRatio(price.UnitAmount, 1, api.MillicentsPerCent) {
+						return fmt.Errorf("polar: validate %s product %q sandbox storage price must be %s 0.001 cents per charge millicent on meter %q", plan, productID, api.BillingCurrency, p.sandboxStorageMeter)
+					}
 				default:
 					return fmt.Errorf("polar: validate %s product %q has an unexpected metered price on meter %q", plan, productID, price.MeterID)
 				}
@@ -670,7 +679,13 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 		if p.postgresMode == ManagedPostgresBillingOff || p.postgresMode == "" {
 			validPostgresCount = postgresMetered <= 1
 		}
-		if fixed != 1 || computeMetered != 1 || !validEgressCount || !validObjectStorageCount || !validPostgresCount {
+		// Sandbox storage (ADR-20261122132055 §8 amendment 2): shadow and live
+		// need the price, because shadow is the dry run for live.
+		validSandboxStorageCount := sandboxStorageMetered == 1
+		if p.sandboxStorageMode == SandboxStorageBillingOff || p.sandboxStorageMode == "" {
+			validSandboxStorageCount = sandboxStorageMetered <= 1
+		}
+		if fixed != 1 || computeMetered != 1 || !validEgressCount || !validObjectStorageCount || !validPostgresCount || !validSandboxStorageCount {
 			return fmt.Errorf("polar: validate %s product %q requires one fixed price, one compute price, and one price for each enabled secondary meter", plan, productID)
 		}
 		for _, benefit := range product.Benefits {
@@ -694,6 +709,11 @@ func (p *Provider) validateCatalog(ctx context.Context) error {
 	}
 	if validatePostgresMeter {
 		if err := p.validateMeter(ctx, p.postgresMeterID, p.postgresEvent, "charge_millicents"); err != nil {
+			return err
+		}
+	}
+	if validateSandboxStorageMeter {
+		if err := p.validateMeter(ctx, p.sandboxStorageMeter, p.sandboxStorageEvent, "charge_millicents"); err != nil {
 			return err
 		}
 	}

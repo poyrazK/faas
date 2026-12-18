@@ -45,7 +45,11 @@ func cmdDeploymentSummaryInteractive(slug string) int {
 			}
 			labels = append(labels, fmt.Sprintf("%s · %s · %s · scope %s", deploymentLabel(deployment), deployment.Status, deployment.CreatedAt, scopeOrDefault(deployment.Scope)))
 		}
-		if len(labels) == 0 && deployments.NextBefore == "" {
+		next, err := nextDeploymentCursor(deployments, cursor, seen)
+		if err != nil {
+			return printErr("Invalid deployment pagination", err)
+		}
+		if len(labels) == 0 && next == "" {
 			message := "No releases available for %s."
 			if page > 0 {
 				message = "No older releases available for %s."
@@ -53,7 +57,7 @@ func cmdDeploymentSummaryInteractive(slug string) int {
 			PrintProgress(osStdout, message, slug)
 			return 0
 		}
-		more := deployments.NextBefore != ""
+		more := next != ""
 		if more {
 			labels = append(labels, "Show older releases")
 		}
@@ -67,11 +71,7 @@ func cmdDeploymentSummaryInteractive(slug string) int {
 			return 0
 		}
 		if more && selection == len(deployments.Items) {
-			if deployments.NextBefore == cursor || seen[deployments.NextBefore] {
-				return printErr("Invalid release pagination", errors.New("the server repeated a history cursor"))
-			}
-			seen[deployments.NextBefore] = true
-			cursor = deployments.NextBefore
+			cursor = next
 			continue
 		}
 		target := deployments.Items[selection]

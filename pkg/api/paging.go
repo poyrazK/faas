@@ -6,7 +6,32 @@ import (
 	"strconv"
 )
 
-// ListDeploymentsAll walks the next_before cursor on
+// Opaque legacy cursors have no ordering. Remember them across the walk
+// so a cycle cannot accumulate rows indefinitely. Keysets are strictly ordered.
+type deploymentWalk struct {
+	before string
+	seen   map[string]bool
+}
+
+func (w *deploymentWalk) advance(page DeploymentListResponse) error {
+	next, err := page.Continuation(w.before)
+	if err != nil {
+		return err
+	}
+	if next != "" && page.NextCursor == "" {
+		if w.seen[next] {
+			return errDeploymentCursor
+		}
+		if w.seen == nil {
+			w.seen = make(map[string]bool)
+		}
+		w.seen[next] = true
+	}
+	w.before = next
+	return nil
+}
+
+// ListDeploymentsAll walks the deployment cursor on
 // GET /v1/deployments until the server returns an empty cursor,
 // returning every deployment in created_at DESC order. Useful for
 // dashboards that want to render "every deploy ever" without forcing
@@ -19,17 +44,19 @@ import (
 // current page's rows are returned up to the cancellation point.
 func (c *Client) ListDeploymentsAll(ctx context.Context) ([]DeploymentResponse, error) {
 	var out []DeploymentResponse
-	cursor := ""
+	var walk deploymentWalk
 	for {
-		page, err := c.ListDeployments(ctx, cursor, 200)
+		page, err := c.ListDeployments(ctx, walk.before, 200)
 		if err != nil {
 			return out, err
 		}
+		if err := walk.advance(page); err != nil {
+			return out, err
+		}
 		out = append(out, page.Items...)
-		if page.NextBefore == "" {
+		if walk.before == "" {
 			return out, nil
 		}
-		cursor = page.NextBefore
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
@@ -72,21 +99,27 @@ const (
 
 func (c *Client) listAppDeploymentHistory(ctx context.Context, slug string, graphMode appDeploymentGraphMode) ([]DeploymentResponse, string, string, error) {
 	var out []DeploymentResponse
-	var cursor, graphDeploymentID, candidateDeploymentID string
+	var walk deploymentWalk
+	var graphDeploymentID, candidateDeploymentID string
 	for {
-		page, err := c.listAppDeployments(ctx, slug, cursor, 200, graphMode != omitAppDeploymentGraph && cursor == "")
+		page, err := c.listAppDeployments(ctx, slug, walk.before, 200, graphMode != omitAppDeploymentGraph && walk.before == "")
 		if err != nil {
 			return out, graphDeploymentID, candidateDeploymentID, err
 		}
-		if cursor == "" {
+		if walk.before == "" {
 			graphDeploymentID = page.ProductionGraphDeploymentID
 			candidateDeploymentID = page.ProductionGraphCandidateDeploymentID
 		}
+		if graphMode == preferAppDeploymentGraph && graphDeploymentID != "" {
+			return page.Items, graphDeploymentID, candidateDeploymentID, nil
+		}
+		if err := walk.advance(page); err != nil {
+			return out, graphDeploymentID, candidateDeploymentID, err
+		}
 		out = append(out, page.Items...)
-		if page.NextBefore == "" || (graphMode == preferAppDeploymentGraph && graphDeploymentID != "") {
+		if walk.before == "" {
 			return out, graphDeploymentID, candidateDeploymentID, nil
 		}
-		cursor = page.NextBefore
 		if err := ctx.Err(); err != nil {
 			return out, graphDeploymentID, candidateDeploymentID, err
 		}
