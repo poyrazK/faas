@@ -184,6 +184,10 @@ touch them. The tables below map each earlier name.
 | `gregale account slo` | `gregale alert slo list --account` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents missions cancel` | `gregale agent mission cancel` |
+| `gregale agents missions events` | `gregale agent mission events` |
+| `gregale agents missions get` | `gregale agent mission get` |
+| `gregale agents missions list` | `gregale agent mission list` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |

@@ -6346,8 +6346,9 @@ var cliCommands = []cliCommand{
 						{Name: "after", Short: "continue after this event seq", Value: "SEQ"},
 						{Name: "json", Short: "Print JSON", Bool: true},
 					}},
-				{Name: "cancel", Short: "Cancel a mission: open handoffs are cancelled and started jobs, runs and sandbox sessions stopped", Positionals: []string{"<mission-id>"},
-					Notes: []string{"Every member thread's further tool calls are then refused. A finished or expired mission is refused."},
+				{Name: "cancel", Short: "Cancel a mission and stop the work it started", Positionals: []string{"<mission-id>"},
+					Notes: []string{"Open handoffs are cancelled; started jobs, runs and sandbox sessions are stopped.",
+						"Every member thread's further tool calls are then refused. A finished or expired mission is refused."},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 			}},
 			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
