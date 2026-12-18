@@ -2754,6 +2754,10 @@ Outbound provider is temporarily unavailable
 
 Outbound circuit breaker is unavailable
 
+### `outbound_credential_exists`
+
+The response's `title` and `detail` describe the failure.
+
 ### `outbound_credential_key_limit`
 
 The response's `title` and `detail` describe the failure.
