@@ -229,11 +229,18 @@
     {"query": "deploy a Rust function", "want": ["runtimes/binary"]},
     {"query": "keep a Go function handler alive between requests", "want": ["runtimes/go124#persistent-handlers"]},
     {"query": "keep paused instances ready for faster wakes", "want": ["scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool"]},
-    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]},
+    {"query": "canary a new prompt version", "want": ["ai-gateway-managed-prompts#canary-a-new-version", "ai-gateway-managed-prompts", "ai-gateway#managed-prompts"]},
     {"query": "report exceptions from my node app to gregale issues", "want": ["issues-report-exceptions"]},
     {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
     {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
     {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
-    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]}
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]},
+    {"query": "cap how much each of my customers can spend on LLM calls per day", "want": ["ai-gateway-customer-spend"]},
+    {"query": "redact emails and credit card numbers before prompts reach OpenAI", "want": ["ai-gateway-guardrails#redact-or-block-personal-data-and-secrets", "ai-gateway-guardrails"]},
+    {"query": "block prompt injection with a moderation model", "want": ["ai-gateway-guardrails#moderate-requests-and-answers", "ai-gateway-guardrails"]},
+    {"query": "send 10 percent of my LLM calls to a new model and roll back if it does worse", "want": ["ai-gateway-model-canaries#run-a-model-canary", "ai-gateway-model-canaries"]},
+    {"query": "resend a real LLM call to other models and compare cost and output", "want": ["ai-gateway-model-canaries#replay-a-call-on-other-models", "ai-gateway-model-canaries"]},
+    {"query": "see AI cost by feature tag and trace an agent's calls", "want": ["ai-gateway-usage-quality", "ai-gateway-usage-quality#tag-calls-and-cap-a-tags-cost", "ai-gateway-usage-quality#trace-an-agents-calls"]},
+    {"query": "answer reworded LLM questions from a cache", "want": ["ai-gateway-caching#semantic-cache", "ai-gateway-caching"]}
   ]
 }
