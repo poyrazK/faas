@@ -7,8 +7,16 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE api_consumer_plans ADD COLUMN IF NOT EXISTS max_members integer NOT NULL DEFAULT 1;
-ALTER TABLE api_consumer_plans ADD CONSTRAINT api_consumer_plans_max_members_chk
-    CHECK (max_members BETWEEN 1 AND 100) NOT VALID;
+-- +goose StatementBegin
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='api_consumer_plans'::regclass
+        AND conname='api_consumer_plans_max_members_chk') THEN
+        ALTER TABLE api_consumer_plans ADD CONSTRAINT api_consumer_plans_max_members_chk
+            CHECK (max_members BETWEEN 1 AND 100) NOT VALID;
+    END IF;
+END $$;
+-- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
