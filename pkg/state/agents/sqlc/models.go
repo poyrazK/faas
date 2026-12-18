@@ -1278,6 +1278,7 @@ type SandboxToolCall struct {
 	Input          []byte
 	Progress       []byte
 	Output         []byte
+	Files          []byte
 	ExitCode       pgtype.Int4
 	StderrTail     pgtype.Text
 	ErrorCode      pgtype.Text

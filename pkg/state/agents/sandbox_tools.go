@@ -60,6 +60,14 @@ type SandboxToolRun struct {
 	StdoutOffset int64  `json:"stdout_offset,omitempty"`
 	StderrOffset int64  `json:"stderr_offset,omitempty"`
 	Overflow     bool   `json:"overflow,omitempty"`
+	// Exited is set once the command of a run that keeps its files has
+	// ended, with its ExitCode and Signal; its files are archived next.
+	// FilesAttempt names that archive before it is requested, so a
+	// reclaimed run finds it rather than archive twice.
+	Exited       bool   `json:"exited,omitempty"`
+	ExitCode     int    `json:"exit_code,omitempty"`
+	Signal       int    `json:"signal,omitempty"`
+	FilesAttempt string `json:"files_attempt,omitempty"`
 }
 
 // SandboxToolProgress is a version's durable pipeline progress

@@ -20670,6 +20670,7 @@
       "error_code",
       "error_message",
       "exit_code",
+      "files",
       "finished_at",
       "id",
       "idempotency_key",

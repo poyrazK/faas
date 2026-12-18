@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -184,6 +185,8 @@ type guest struct {
 	exit   int
 	inputs []string
 	cmds   [][]string
+	// files: the command left files under SandboxToolFilesDir.
+	files bool
 }
 
 func (g *guest) serve(t *testing.T) *httptest.Server {
@@ -191,9 +194,21 @@ func (g *guest) serve(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Cmd []string `json:"cmd"`
+			Cmd        []string `json:"cmd"`
+			Background bool     `json:"background"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if !body.Background {
+			// The files check runs in the foreground.
+			g.mu.Lock()
+			exit := 1
+			if g.files && slices.Contains(body.Cmd, api.SandboxToolFilesDir) {
+				exit = 0
+			}
+			g.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(sandboxproto.ExecResult{ExitCode: exit})
+			return
+		}
 		g.mu.Lock()
 		g.cmds = append(g.cmds, body.Cmd)
 		g.mu.Unlock()

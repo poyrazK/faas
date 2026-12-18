@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS sandbox_tool_calls (
  -- The run's durable progress: its session, command handle and output.
  progress jsonb NOT NULL DEFAULT '{}',
  output jsonb,
+ -- The archive of /workspace/.gregale/out when the command left files.
+ files jsonb,
  exit_code integer,
  stderr_tail text CHECK (stderr_tail IS NULL OR octet_length(stderr_tail) <= 4096),
  error_code text CHECK (error_code IS NULL OR char_length(error_code) BETWEEN 1 AND 64),

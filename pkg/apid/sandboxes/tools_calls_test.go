@@ -197,3 +197,50 @@ func TestToolCallRefusesBadInputAndUnreadyTools(t *testing.T) {
 		t.Fatalf("refused calls recorded %d", len(ts.calls))
 	}
 }
+
+func TestToolCallReturnsTheFilesItLeft(t *testing.T) {
+	g := &guest{stdout: `{"score":0.9}`}
+	f, ts := readyTool(t, g)
+	g.mu.Lock()
+	g.files = true
+	g.mu.Unlock()
+	var persisted []string
+	f.h.PersistJobWorkspace = func(_ context.Context, sandboxID, _, directory, attemptID string) (api.PersistSandboxWorkspaceResponse, error) {
+		persisted = append(persisted, sandboxID+" "+directory+" "+attemptID)
+		return api.PersistSandboxWorkspaceResponse{SnapshotID: "snap-1", Bytes: 2048, SHA256: strings.Repeat("a", 64), Entries: 2}, nil
+	}
+	var call api.SandboxToolCall
+	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+	c := runCall(t, f, ts, call.ID)
+	if c.State != api.SandboxToolCallSucceeded || len(persisted) != 1 || !strings.Contains(persisted[0], " "+api.SandboxToolFilesDir+" ") {
+		t.Fatalf("call = %+v persisted %q", c, persisted)
+	}
+	var files api.PersistSandboxWorkspaceResponse
+	if err := json.Unmarshal(c.Files, &files); err != nil || files.SnapshotID != "snap-1" || files.Entries != 2 {
+		t.Fatalf("files = %s (%v)", c.Files, err)
+	}
+	var read api.SandboxToolCall
+	r := httptest.NewRequest(http.MethodGet, "/v1/sandbox-tools/analyze-report/calls/"+call.ID, nil)
+	r.SetPathValue("name", "analyze-report")
+	r.SetPathValue("id", call.ID)
+	w := httptest.NewRecorder()
+	f.h.GetToolCall(w, r, pro())
+	_ = json.Unmarshal(w.Body.Bytes(), &read)
+	if read.Files == nil || read.Files.SnapshotID != "snap-1" || read.Files.Bytes != 2048 {
+		t.Fatalf("read = %s", w.Body)
+	}
+}
+
+func TestToolCallFailsWhenItsFilesDoNotSave(t *testing.T) {
+	g := &guest{stdout: `{"score":0.9}`, files: true}
+	f, ts := readyTool(t, g)
+	f.h.PersistJobWorkspace = func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error) {
+		return api.PersistSandboxWorkspaceResponse{}, errors.New("gateway timeout")
+	}
+	var call api.SandboxToolCall
+	callTool(t, f, `{"input":{"ticker":"ACME"}}`, "", &call)
+	c := runCall(t, f, ts, call.ID)
+	if c.State != api.SandboxToolCallFailed || c.ErrorCode != api.SandboxToolCallErrFiles || c.ExitCode == nil || *c.ExitCode != 0 {
+		t.Fatalf("call = %+v", c)
+	}
+}

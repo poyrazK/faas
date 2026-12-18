@@ -8,14 +8,17 @@ package sandboxes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/sandboxtool"
 	"github.com/onebox-faas/faas/pkg/state"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
@@ -120,7 +123,11 @@ func (h *Handler) writeToolCall(w http.ResponseWriter, r *http.Request, store To
 	if created && !toolCallDone(c) {
 		status = http.StatusAccepted
 	}
-	httpkit.WriteJSON(w, status, toolCallView(c))
+	view := toolCallView(c)
+	if view.Files != nil {
+		view.Files.URL = h.toolCallFilesLink(r.Context(), c.AccountID, view.Files)
+	}
+	httpkit.WriteJSON(w, status, view)
 }
 
 func toolCallDone(c agentstore.SandboxToolCall) bool {
@@ -206,10 +213,36 @@ func toolCallView(c agentstore.SandboxToolCall) api.SandboxToolCall {
 	if c.ErrorCode != "" {
 		out.Error = &api.SandboxToolError{Code: c.ErrorCode, Message: c.ErrorMessage}
 	}
+	var files api.PersistSandboxWorkspaceResponse
+	if len(c.Files) > 0 && json.Unmarshal(c.Files, &files) == nil && files.SnapshotID != "" {
+		out.Files = &api.SandboxToolCallFiles{SnapshotID: files.SnapshotID, Bytes: files.Bytes, SHA256: files.SHA256,
+			Entries: files.Entries, ExpiresAt: files.ExpiresAt}
+	}
 	if c.StartedAt != nil && c.FinishedAt != nil {
 		out.DurationMS = c.FinishedAt.Sub(*c.StartedAt).Milliseconds()
 	}
 	return out
+}
+
+// toolCallFilesLink signs a download of a call's file archive for this
+// read, as an archive link does; empty once the archive is gone.
+func (h *Handler) toolCallFilesLink(ctx context.Context, accountID string, files *api.SandboxToolCallFiles) string {
+	if h.Tokens == nil || h.Files == nil {
+		return ""
+	}
+	snap, err := h.readySnapshot(ctx, accountID, files.SnapshotID)
+	if err != nil {
+		return ""
+	}
+	expires := h.now().Add(time.Duration(api.SandboxFileLinkDefaultSec) * time.Second)
+	if snap.ExpiresAt.Before(expires) {
+		expires = snap.ExpiresAt
+	}
+	ticket, err := h.Tokens.SignSnapshot(sandboxtoken.SnapshotClaims{SnapshotID: snap.ID, AccountID: accountID, ExpiresAt: expires})
+	if err != nil {
+		return ""
+	}
+	return "/v1/sandbox-snapshots/" + snap.ID + "/archive?" + url.Values{api.SandboxFileLinkTokenParam: {ticket}}.Encode()
 }
 
 // RunToolCalls runs the sandbox tool call worker until ctx ends.
@@ -273,7 +306,7 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 	}
 	spec := toolRunSpec{AccountID: c.AccountID, VersionID: c.VersionID, ToolName: c.ToolName, N: c.N,
 		CheckpointID: c.ReadyCheckpointID, Command: c.Command, TimeoutSec: c.TimeoutSec, OutputSchema: c.OutputSchema,
-		Input: c.Input, ExpiresAt: c.CreatedAt.Add(toolCallBudget(c.TimeoutSec)).Add(time.Minute)}
+		Input: c.Input, ExpiresAt: c.CreatedAt.Add(toolCallBudget(c.TimeoutSec)).Add(time.Minute), Files: true}
 	switch {
 	case c.Deleted && c.Run.Handle == "":
 		// A command already sent finishes; one not yet sent never starts.
@@ -295,6 +328,13 @@ func (h *Handler) stepToolCall(ctx context.Context, store ToolStore, c *agentsto
 		return delay, nil
 	}
 	c.ExitCode, c.StderrTail = res.ExitCode, res.StderrTail
+	if res.Files != nil {
+		raw, err := json.Marshal(res.Files)
+		if err != nil {
+			return 0, fmt.Errorf("encode call files: %w", err)
+		}
+		c.Files = raw
+	}
 	if res.Passed {
 		c.State, c.Output = api.SandboxToolCallSucceeded, res.Output
 		return 0, nil

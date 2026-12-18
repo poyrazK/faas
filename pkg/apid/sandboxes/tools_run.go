@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/onebox-faas/faas/pkg/api"
@@ -38,6 +39,9 @@ type toolRunSpec struct {
 	Input        json.RawMessage
 	// ExpiresAt bounds the run's session.
 	ExpiresAt time.Time
+	// Files archives what the command left under SandboxToolFilesDir (a
+	// call; examples at publish do not).
+	Files bool
 }
 
 // toolRunResult is a finished run. Code is the failure:
@@ -51,6 +55,7 @@ type toolRunResult struct {
 	Error      string
 	StderrTail string
 	DurationMS int64
+	Files      *api.PersistSandboxWorkspaceResponse
 }
 
 // stepToolRun advances run by one step and returns the delay until the
@@ -89,8 +94,11 @@ func (h *Handler) stepToolRun(ctx context.Context, store ToolStore, acct state.A
 		return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrStart,
 			Error: "the sandbox could not authorize the command"})
 	}
-	if run.Handle == "" {
+	switch {
+	case run.Handle == "":
 		return h.dispatchToolRun(ctx, store, spec, run, token, fence)
+	case run.Exited:
+		return h.collectToolRunFiles(ctx, store, spec, run, token, fence)
 	}
 	return h.pollToolRun(ctx, store, spec, run, token)
 }
@@ -212,7 +220,72 @@ func (h *Handler) pollToolRun(ctx context.Context, store ToolStore, spec toolRun
 		return toolPollDelay, nil, nil
 	}
 	code, _ := out.Exited()
+	if spec.Files {
+		run.Exited, run.ExitCode, run.Signal = true, code, out.Signal
+		return 0, nil, nil
+	}
 	return h.endToolRun(ctx, store, spec, run, judgeToolRun(spec, run, code, out.Signal))
+}
+
+// collectToolRunFiles archives the files the command left under
+// SandboxToolFilesDir, then ends the run with its judged result. The
+// archive's attempt is recorded before it is requested; a reclaimed run
+// finds the archive that attempt made or fails, never archives twice.
+func (h *Handler) collectToolRunFiles(ctx context.Context, store ToolStore, spec toolRunSpec, run *agentstore.SandboxToolRun,
+	token string, fence func() error) (time.Duration, *toolRunResult, error) {
+	res := judgeToolRun(spec, run, run.ExitCode, run.Signal)
+	if run.FilesAttempt == "" {
+		has, err := h.toolRunHasFiles(ctx, run.SessionID, token)
+		if err != nil {
+			return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrFiles,
+				Error: "could not look for the command's files", ExitCode: res.ExitCode})
+		}
+		if !has {
+			return h.endToolRun(ctx, store, spec, run, res)
+		}
+		run.FilesAttempt = uuid.NewString()
+		if err := fence(); err != nil {
+			return 0, nil, err
+		}
+		archive, err := h.persistJobWorkspace(ctx, run.SessionID, token, api.SandboxToolFilesDir, run.FilesAttempt)
+		if err == nil && archive.SnapshotID != "" {
+			res.Files = &archive
+			return h.endToolRun(ctx, store, spec, run, res)
+		}
+	}
+	// The request failed, timed out or ran under an earlier lease: the
+	// compute node may still have committed the archive.
+	lookupCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stop()
+	snap, err := h.readySnapshot(lookupCtx, spec.AccountID, sandboxproto.JobArchiveSnapshotID(run.SessionID, run.FilesAttempt))
+	if err == nil && snap.SandboxID == run.SessionID {
+		res.Files = &api.PersistSandboxWorkspaceResponse{SnapshotID: snap.ID, Bytes: snap.Bytes, SHA256: snap.SHA256,
+			ExpiresAt: snap.ExpiresAt, EntriesUnknown: true}
+		return h.endToolRun(ctx, store, spec, run, res)
+	}
+	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
+		return 0, nil, err
+	}
+	return h.endToolRun(ctx, store, spec, run, toolRunResult{Code: api.SandboxToolCallErrFiles,
+		Error: "could not save the command's files under " + api.SandboxToolFilesDir, ExitCode: res.ExitCode})
+}
+
+// toolRunHasFiles reports whether the command left any entry under
+// SandboxToolFilesDir.
+func (h *Handler) toolRunHasFiles(ctx context.Context, sessionID, token string) (bool, error) {
+	body := struct {
+		Cmd       []string `json:"cmd"`
+		TimeoutMS int      `json:"timeout_ms"`
+	}{[]string{"/bin/sh", "-c", `[ -d "$1" ] && [ -n "$(ls -A "$1")" ]`, "sh", api.SandboxToolFilesDir}, 10_000}
+	raw, err := h.JobClient.SandboxData(ctx, sessionID, token, http.MethodPost, "/exec", nil, body)
+	if err != nil {
+		return false, err
+	}
+	var res sandboxproto.ExecResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return false, fmt.Errorf("decode files check: %w", err)
+	}
+	return res.ExitCode == 0 && res.Signal == 0 && !res.TimedOut, nil
 }
 
 // appendRunOutput keeps the result's stdout up to the result bound (and

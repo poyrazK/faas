@@ -4424,7 +4424,7 @@ RETURNING id::text AS id;
 -- name: GetSandboxToolCall :one
 -- One of the account's calls with its tool's name and version number.
 SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
-  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.exit_code,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.files, c.exit_code,
   coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
   coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
   c.created_at, c.started_at, c.finished_at
@@ -4455,6 +4455,7 @@ RETURNING c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS
 -- finished_at.
 UPDATE sandbox_tool_calls
 SET state=sqlc.arg(new_state)::text, progress=sqlc.arg(new_progress)::jsonb, output=sqlc.narg(output)::jsonb,
+  files=sqlc.narg(files)::jsonb,
   exit_code=sqlc.narg(exit_code)::int, stderr_tail=NULLIF(sqlc.arg(stderr_tail)::text, ''),
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
   started_at=CASE WHEN sqlc.arg(new_state)::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,

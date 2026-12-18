@@ -320,7 +320,7 @@ func cmdSandboxToolCall(args []string) int {
 			return printErr("Could not read the sandbox tool call", err)
 		}
 	}
-	return printSandboxToolCall(call)
+	return printSandboxToolCall(client.BaseURL(), call)
 }
 
 // sandboxToolRef splits name[@N].
@@ -356,7 +356,10 @@ func sandboxToolCallInput(file, inline string) (json.RawMessage, error) {
 	return json.RawMessage(data), nil
 }
 
-func printSandboxToolCall(c api.SandboxToolCall) int {
+func printSandboxToolCall(base string, c api.SandboxToolCall) int {
+	if c.Files != nil && c.Files.URL != "" && strings.HasPrefix(c.Files.URL, "/") {
+		c.Files.URL = strings.TrimRight(base, "/") + c.Files.URL
+	}
 	if jsonOutput {
 		if code := jsonOut(writeJSON(c)); code != 0 || c.State != api.SandboxToolCallFailed {
 			return code
@@ -371,6 +374,7 @@ func printSandboxToolCall(c api.SandboxToolCall) int {
 			pretty.Write(c.Output)
 		}
 		_, _ = fmt.Fprintln(osStdout, pretty.String())
+		printSandboxToolCallFiles(c.Files)
 		return 0
 	case api.SandboxToolCallFailed:
 		msg := "failed"
@@ -384,4 +388,18 @@ func printSandboxToolCall(c api.SandboxToolCall) int {
 	}
 	_, _ = fmt.Fprintf(osStdout, "call:     %s\ntool:     %s@%d\nstate:    %s\n", c.ID, c.Tool, c.Version, c.State)
 	return 0
+}
+
+// printSandboxToolCallFiles names the call's file archive on stderr, so
+// stdout stays the result object.
+func printSandboxToolCallFiles(f *api.SandboxToolCallFiles) {
+	if f == nil {
+		return
+	}
+	link := f.URL
+	if link == "" {
+		link = "(expired)"
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "files: %d bytes (tar of %s), until %s\n  %s\n", f.Bytes, api.SandboxToolFilesDir,
+		f.ExpiresAt.UTC().Format(time.RFC3339), link)
 }

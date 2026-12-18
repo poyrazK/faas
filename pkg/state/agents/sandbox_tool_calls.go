@@ -30,16 +30,19 @@ var ErrSandboxToolCallLeaseLost = errors.New("agents: sandbox tool call lease lo
 // SandboxToolCall is one call: its outcome, and when claimed what its
 // version runs and the worker's lease.
 type SandboxToolCall struct {
-	ID             string
-	AccountID      string
-	ToolID         string
-	VersionID      string
-	ToolName       string
-	N              int
-	State          string
-	Input          json.RawMessage
-	Run            SandboxToolRun
-	Output         json.RawMessage
+	ID        string
+	AccountID string
+	ToolID    string
+	VersionID string
+	ToolName  string
+	N         int
+	State     string
+	Input     json.RawMessage
+	Run       SandboxToolRun
+	Output    json.RawMessage
+	// Files is the api.PersistSandboxWorkspaceResponse of the archive of
+	// the files the command left, when it left any.
+	Files          json.RawMessage
 	ExitCode       *int
 	StderrTail     string
 	ErrorCode      string
@@ -129,7 +132,7 @@ func (s *Store) SandboxToolCall(ctx context.Context, accountID, id string) (Sand
 		return SandboxToolCall{}, fmt.Errorf("read tool call: %w", err)
 	}
 	c := SandboxToolCall{ID: r.ID, AccountID: r.AccountID, ToolID: r.ToolID, VersionID: r.VersionID, ToolName: r.ToolName,
-		N: int(r.N), State: r.State, Input: r.Input, Output: r.Output, ExitCode: int4Ptr(r.ExitCode), StderrTail: r.StderrTail,
+		N: int(r.N), State: r.State, Input: r.Input, Output: r.Output, Files: r.Files, ExitCode: int4Ptr(r.ExitCode), StderrTail: r.StderrTail,
 		ErrorCode: r.ErrorCode, ErrorMessage: r.ErrorMessage, IdempotencyKey: r.IdempotencyKey, CreatedAt: r.CreatedAt.Time.UTC(),
 		StartedAt: optTime(r.StartedAt), FinishedAt: optTime(r.FinishedAt)}
 	if err := json.Unmarshal(r.Progress, &c.Run); err != nil {
@@ -173,7 +176,7 @@ func (s *Store) SaveSandboxToolCall(ctx context.Context, c SandboxToolCall, dela
 		exit = pgtype.Int4{Int32: int32(*c.ExitCode), Valid: true} //nolint:gosec // G115: an exit code.
 	}
 	n, err := s.q.SaveSandboxToolCall(ctx, s.pool, sqlc.SaveSandboxToolCallParams{NewState: c.State, NewProgress: progress,
-		Output: nullJSON(c.Output), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: c.ErrorMessage,
+		Output: nullJSON(c.Output), Files: nullJSON(c.Files), ExitCode: exit, StderrTail: c.StderrTail, ErrorCode: c.ErrorCode, ErrorMessage: c.ErrorMessage,
 		DelaySeconds: int32(delay / time.Second), Release: release, CallID: c.ID, Token: c.Lease}) //nolint:gosec // G115: seconds.
 	if err != nil {
 		return fmt.Errorf("save tool call: %w", err)

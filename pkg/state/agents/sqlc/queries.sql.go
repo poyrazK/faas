@@ -6102,7 +6102,7 @@ func (q *Queries) GetSandboxTaskResult(ctx context.Context, db DBTX, arg GetSand
 
 const getSandboxToolCall = `-- name: GetSandboxToolCall :one
 SELECT c.id::text AS id, c.account_id::text AS account_id, c.tool_id::text AS tool_id, c.version_id::text AS version_id,
-  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.exit_code,
+  t.name::text AS tool_name, v.n, c.state, c.input, c.progress, c.output, c.files, c.exit_code,
   coalesce(c.stderr_tail, '')::text AS stderr_tail, coalesce(c.error_code, '')::text AS error_code,
   coalesce(c.error_message, '')::text AS error_message, coalesce(c.idempotency_key, '')::text AS idempotency_key,
   c.created_at, c.started_at, c.finished_at
@@ -6128,6 +6128,7 @@ type GetSandboxToolCallRow struct {
 	Input          []byte
 	Progress       []byte
 	Output         []byte
+	Files          []byte
 	ExitCode       pgtype.Int4
 	StderrTail     string
 	ErrorCode      string
@@ -6153,6 +6154,7 @@ func (q *Queries) GetSandboxToolCall(ctx context.Context, db DBTX, arg GetSandbo
 		&i.Input,
 		&i.Progress,
 		&i.Output,
+		&i.Files,
 		&i.ExitCode,
 		&i.StderrTail,
 		&i.ErrorCode,
@@ -15658,20 +15660,22 @@ func (q *Queries) SaveSandboxJob(ctx context.Context, db DBTX, arg SaveSandboxJo
 const saveSandboxToolCall = `-- name: SaveSandboxToolCall :execrows
 UPDATE sandbox_tool_calls
 SET state=$1::text, progress=$2::jsonb, output=$3::jsonb,
-  exit_code=$4::int, stderr_tail=NULLIF($5::text, ''),
-  error_code=NULLIF($6::text, ''), error_message=NULLIF($7::text, ''),
+  files=$4::jsonb,
+  exit_code=$5::int, stderr_tail=NULLIF($6::text, ''),
+  error_code=NULLIF($7::text, ''), error_message=NULLIF($8::text, ''),
   started_at=CASE WHEN $1::text <> 'queued' THEN coalesce(started_at, now()) ELSE started_at END,
   finished_at=CASE WHEN $1::text IN ('succeeded','failed') THEN coalesce(finished_at, now()) ELSE NULL END,
-  next_at=now() + make_interval(secs => $8::int),
-  lease_token=CASE WHEN $9::boolean THEN NULL ELSE lease_token END,
-  lease_until=CASE WHEN $9::boolean THEN NULL ELSE lease_until END, updated_at=now()
-WHERE id=$10::text::uuid AND lease_token=$11::text AND lease_until > now()
+  next_at=now() + make_interval(secs => $9::int),
+  lease_token=CASE WHEN $10::boolean THEN NULL ELSE lease_token END,
+  lease_until=CASE WHEN $10::boolean THEN NULL ELSE lease_until END, updated_at=now()
+WHERE id=$11::text::uuid AND lease_token=$12::text AND lease_until > now()
 `
 
 type SaveSandboxToolCallParams struct {
 	NewState     string
 	NewProgress  []byte
 	Output       []byte
+	Files        []byte
 	ExitCode     pgtype.Int4
 	StderrTail   string
 	ErrorCode    string
@@ -15689,6 +15693,7 @@ func (q *Queries) SaveSandboxToolCall(ctx context.Context, db DBTX, arg SaveSand
 		arg.NewState,
 		arg.NewProgress,
 		arg.Output,
+		arg.Files,
 		arg.ExitCode,
 		arg.StderrTail,
 		arg.ErrorCode,

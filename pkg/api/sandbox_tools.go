@@ -59,6 +59,9 @@ const (
 	SandboxToolIODir      = "/workspace/.gregale"
 	SandboxToolInputPath  = SandboxToolIODir + "/input.json"
 	SandboxToolOutputPath = SandboxToolIODir + "/output.json"
+	// SandboxToolFilesDir is where a call's command leaves files; they come
+	// back as one archive with a signed download link.
+	SandboxToolFilesDir = SandboxToolIODir + "/out"
 )
 
 var sandboxToolName = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,62}$`)
@@ -164,6 +167,7 @@ const (
 	SandboxToolCallErrDispatch = "dispatch_failed"
 	SandboxToolCallErrTimeout  = "call_timeout"
 	SandboxToolCallErrDeleted  = "deleted"
+	SandboxToolCallErrFiles    = "files_failed"
 )
 
 // CallSandboxToolRequest is POST /v1/sandbox-tools/{name}/calls: Input
@@ -187,13 +191,28 @@ type SandboxToolCall struct {
 	ExitCode   *int              `json:"exit_code,omitempty"`
 	StderrTail string            `json:"stderr_tail,omitempty"`
 	Error      *SandboxToolError `json:"error,omitempty"`
-	CreatedAt  time.Time         `json:"created_at"`
-	StartedAt  *time.Time        `json:"started_at,omitempty"`
-	FinishedAt *time.Time        `json:"finished_at,omitempty"`
-	DurationMS int64             `json:"duration_ms,omitempty"`
+	// Files is the archive of the files the command left under
+	// SandboxToolFilesDir, with a download link signed for this read.
+	Files      *SandboxToolCallFiles `json:"files,omitempty"`
+	CreatedAt  time.Time             `json:"created_at"`
+	StartedAt  *time.Time            `json:"started_at,omitempty"`
+	FinishedAt *time.Time            `json:"finished_at,omitempty"`
+	DurationMS int64                 `json:"duration_ms,omitempty"`
 }
 
 // Done reports a call that will not change again.
 func (c SandboxToolCall) Done() bool {
 	return c.State == SandboxToolCallSucceeded || c.State == SandboxToolCallFailed
+}
+
+// SandboxToolCallFiles is a call's file archive (a tar of
+// SandboxToolFilesDir). URL is a download link signed for one read, empty
+// once the archive expired.
+type SandboxToolCallFiles struct {
+	SnapshotID string    `json:"snapshot_id"`
+	Bytes      int64     `json:"bytes"`
+	SHA256     string    `json:"sha256"`
+	Entries    int64     `json:"entries,omitempty"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	URL        string    `json:"url,omitempty"`
 }

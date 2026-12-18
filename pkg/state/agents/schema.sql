@@ -467,6 +467,7 @@ CREATE TABLE sandbox_tool_calls (
  input jsonb NOT NULL,
  progress jsonb NOT NULL DEFAULT '{}',
  output jsonb,
+ files jsonb,
  exit_code integer,
  stderr_tail text,
  error_code text,

@@ -6069,7 +6069,8 @@ var cliCommands = []cliCommand{
 					{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
 				}, Examples: []string{"gregale sandbox tool publish 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name analyze-report --entrypoint analyze.py --description 'Summarize a financial report' --schema input.json --example acme=acme.json"}},
 			{Name: "call", Short: "Call a tool with one JSON input and print its result", Positionals: []string{"<name>[@N]"},
-				Notes: []string{"The call runs in a fresh session from the version's ready checkpoint and closes it after; nothing runs between calls. A tool error (non-zero exit, a bad result) exits 1 with the exit code and the stderr tail."},
+				Notes: []string{"The call runs in a fresh session from the version's ready checkpoint and closes it after; nothing runs between calls. A tool error (non-zero exit, a bad result) exits 1 with the exit code and the stderr tail.",
+					"Files the command leaves under /workspace/.gregale/out come back as one tar archive; stderr shows its signed download link."},
 				Flags: []cliFlag{
 					{Name: "input", Short: "JSON file of the input; - reads stdin", Value: "FILE"},
 					{Name: "input-json", Short: "the input as inline JSON", Value: "JSON"},
