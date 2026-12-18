@@ -182,6 +182,8 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agents directory get` | `gregale agent directory get` |
+| `gregale agents directory list` | `gregale agent directory list` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents missions budget` | `gregale agent mission budget` |

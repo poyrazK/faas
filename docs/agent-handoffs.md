@@ -60,6 +60,10 @@ Call `gregale_handoff` on the sending thread with the receiving app's slug.
 }
 ```
 
+If the receiving app publishes an [agent card](agent-directory.md), add
+`skill` to hand the work to one of its skills; `context` is then checked
+against the skill's input schema.
+
 Save the returned `handoff_id`. The receiver gets a `user` record in a new
 `handoff-<handoff_id>` thread. Only the platform-generated inspection
 command and ID appear in the offer. For example, the record data could be

@@ -25,6 +25,8 @@ at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
 agent and receive the result on the original thread.
 To run several agents toward one goal with shared limits, a timeline and
 one cancel for all of it, [start a mission](agent-missions.md).
+To let agents find each other and hand work to a declared skill,
+[publish an agent card](agent-directory.md).
 When a task needs a person's decision or more context, [ask a person for
 input](agent-human-input.md) and resume when their reply arrives.
 When several threads need the same staging environment or test fixture,
