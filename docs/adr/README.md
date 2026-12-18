@@ -2682,3 +2682,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
 - [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
 - [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed
+- [ADR-20261218082208 · Ongoing secret sync from Doppler and 1Password](20261218082208-ongoing-secret-sync-from-providers.md) — proposed; apid pulls with a sealed read-only provider token (+ Doppler webhook), mirrors removals of keys it owns, applies at next cold wake (opt-in scoped restart), synced keys refuse Gregale edits until detached
