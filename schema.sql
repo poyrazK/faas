@@ -76129,17 +76129,17 @@ COMMENT ON COLUMN public.sandbox_sessions.network_live_lease IS 'ADR-20261210094
 
 
 --
--- Name: COLUMN sandbox_sessions.network_ipv6; Type: COMMENT; Schema: public; Owner: -
---
-
-COMMENT ON COLUMN public.sandbox_sessions.network_ipv6 IS 'ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.';
-
-
---
 -- Name: COLUMN sandbox_sessions.created_by_run_token_id; Type: COMMENT; Schema: public; Owner: -
 --
 
 COMMENT ON COLUMN public.sandbox_sessions.created_by_run_token_id IS 'ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.';
+
+
+--
+-- Name: COLUMN sandbox_sessions.network_ipv6; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.network_ipv6 IS 'ADR-20261213134629 whether the running VM has IPv6 egress, recorded by agentd at boot; holds only under network_live_lease.';
 
 
 --
