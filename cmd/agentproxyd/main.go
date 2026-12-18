@@ -32,8 +32,11 @@ type config struct {
 	tunnel             netip.Prefix
 	nodePrefix         int
 	addresses          []netip.Addr
+	addresses6         []netip.Addr
 	httpListen         string
 	tlsListen          string
+	httpListen6        string
+	tlsListen6         string
 	registrationListen string
 	metricsListen      string
 	blocklist          string
@@ -46,6 +49,10 @@ func parseFlags(args []string) (config, error) {
 	addresses := fs.String("addresses", "", "the agent public addresses, comma-separated")
 	httpListen := fs.String("http-listen", "127.0.0.1:15080", "where nftables redirects agent TCP 80")
 	tlsListen := fs.String("tls-listen", "127.0.0.1:15443", "where nftables redirects agent TCP 443")
+	addresses6 := fs.String("addresses6", "", "the IPv6 addresses agent traffic to IPv6 hosts leaves from, comma-separated; "+
+		"empty refuses IPv6 destinations (ADR-20261213134629 amendment 2026-12-18)")
+	httpListen6 := fs.String("http-listen6", "", "where nftables redirects agent IPv6 TCP 80: the gateway's IPv6 tunnel address")
+	tlsListen6 := fs.String("tls-listen6", "", "where nftables redirects agent IPv6 TCP 443: the gateway's IPv6 tunnel address")
 	registration := fs.String("registration-listen", "", "the gateway's tunnel address and port for vmmd's registrations")
 	metrics := fs.String("metrics-listen", "127.0.0.1:9473", "the loopback Prometheus listener")
 	blocklist := fs.String("blocklist", "", "the blocklist file, one domain per line; reloaded on SIGHUP")
@@ -53,7 +60,7 @@ func parseFlags(args []string) (config, error) {
 		return config{}, err
 	}
 	cfg := config{nodePrefix: *nodePrefix, httpListen: *httpListen, tlsListen: *tlsListen, registrationListen: *registration,
-		metricsListen: *metrics, blocklist: *blocklist}
+		metricsListen: *metrics, blocklist: *blocklist, httpListen6: *httpListen6, tlsListen6: *tlsListen6}
 	var err error
 	if cfg.tunnel, err = netip.ParsePrefix(*tunnel); err != nil || !cfg.tunnel.Addr().Is4() {
 		return config{}, fmt.Errorf("agentproxyd: -tunnel-cidr %q must be an IPv4 network", *tunnel)
@@ -71,6 +78,9 @@ func parseFlags(args []string) (config, error) {
 	host, _, err := net.SplitHostPort(cfg.registrationListen)
 	if a, perr := netip.ParseAddr(host); err != nil || perr != nil || !cfg.tunnel.Contains(a) {
 		return config{}, fmt.Errorf("agentproxyd: -registration-listen %q must be an address in the agent tunnel", cfg.registrationListen)
+	}
+	if err := parseIPv6(&cfg, *addresses6); err != nil {
+		return config{}, err
 	}
 	return cfg, nil
 }
@@ -98,15 +108,21 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 		return err
 	}
 	reg := prometheus.NewRegistry()
-	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses,
+	p := &agentproxy.Proxy{Registry: registry, Blocklist: blocklist, Addresses: cfg.addresses, Addresses6: cfg.addresses6,
 		OriginalDestination: origdst.TCP, Dial: dialFrom, PeekTimeout: time.Duration(api.AgentEgressPeekTimeoutSec) * time.Second,
 		ConnLog: log, Metrics: agentproxy.NewMetrics(reg, registry)}
 	p.Configure(agentproxy.Caps{PerVM: api.AgentEgressConnsPerVM, PerAccountDomain: api.AgentEgressConnsPerAccountDomain,
 		PerDomainFleet: api.AgentEgressConnsPerDomainFleet})
 
-	errs := make(chan error, 4)
-	for _, addr := range []string{cfg.httpListen, cfg.tlsListen} {
-		ln, err := net.Listen("tcp4", addr)
+	errs := make(chan error, 6)
+	listeners := []struct{ network, addr string }{{"tcp4", cfg.httpListen}, {"tcp4", cfg.tlsListen}}
+	if len(cfg.addresses6) > 0 {
+		listeners = append(listeners, struct{ network, addr string }{"tcp6", cfg.httpListen6},
+			struct{ network, addr string }{"tcp6", cfg.tlsListen6})
+	}
+	for _, l := range listeners {
+		addr := l.addr
+		ln, err := net.Listen(l.network, addr)
 		if err != nil {
 			return fmt.Errorf("agentproxyd: listen %s: %w", addr, err)
 		}
@@ -127,7 +143,8 @@ func run(ctx context.Context, cfg config, log *slog.Logger) error {
 	signal.Notify(hup, syscall.SIGHUP)
 	sweep := time.NewTicker(time.Minute)
 	defer sweep.Stop()
-	log.Info("agentproxyd: serving", "tunnel", cfg.tunnel.String(), "addresses", len(cfg.addresses), "blocklist", blocklist.Len())
+	log.Info("agentproxyd: serving", "tunnel", cfg.tunnel.String(), "addresses", len(cfg.addresses),
+		"addresses6", len(cfg.addresses6), "blocklist", blocklist.Len())
 	for {
 		select {
 		case <-ctx.Done():
@@ -168,5 +185,45 @@ func loadBlocklist(b *agentproxy.Blocklist, path string) error {
 // dialFrom connects to dst from the agent address local.
 func dialFrom(ctx context.Context, local netip.Addr, dst netip.AddrPort) (net.Conn, error) {
 	d := net.Dialer{LocalAddr: net.TCPAddrFromAddrPort(netip.AddrPortFrom(local, 0))}
-	return d.DialContext(ctx, "tcp4", dst.String())
+	network := "tcp4"
+	if dst.Addr().Is6() {
+		network = "tcp6"
+	}
+	return d.DialContext(ctx, network, dst.String())
+}
+
+// parseIPv6 reads the IPv6 egress flags: the addresses, and both IPv6
+// listeners on the gateway's IPv6 tunnel address, which nftables' redirect
+// delivers to (ADR-20261213134629 amendment 2026-12-18, G3).
+func parseIPv6(cfg *config, addresses6 string) error {
+	if strings.TrimSpace(addresses6) == "" {
+		if cfg.httpListen6 != "" || cfg.tlsListen6 != "" {
+			return errors.New("agentproxyd: -http-listen6 and -tls-listen6 need -addresses6")
+		}
+		return nil
+	}
+	for _, raw := range strings.Split(addresses6, ",") {
+		a, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil || !a.Is6() || a.Is4In6() {
+			return fmt.Errorf("agentproxyd: -addresses6 entry %q is not an IPv6 address", raw)
+		}
+		cfg.addresses6 = append(cfg.addresses6, a)
+	}
+	for _, l := range []struct{ flag, value string }{{"-http-listen6", cfg.httpListen6}, {"-tls-listen6", cfg.tlsListen6}} {
+		ap, err := netip.ParseAddrPort(l.value)
+		if err != nil || !agentproxy.TunnelIPv6Prefix.Contains(ap.Addr()) || agentproxy.TunnelIPv4(ap.Addr()) != gatewayFromRegistration(cfg) {
+			return fmt.Errorf("agentproxyd: %s %q must be the gateway's IPv6 tunnel address and a port", l.flag, l.value)
+		}
+	}
+	return nil
+}
+
+// gatewayFromRegistration is the gateway's IPv4 tunnel address, from the
+// registration listener.
+func gatewayFromRegistration(cfg *config) netip.Addr {
+	ap, err := netip.ParseAddrPort(cfg.registrationListen)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr()
 }
