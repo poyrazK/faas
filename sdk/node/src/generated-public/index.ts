@@ -355,6 +355,7 @@ export type { CreateDatabaseSwitchRequest } from './models/CreateDatabaseSwitchR
 export type { CreateDeploymentOverrides } from './models/CreateDeploymentOverrides.js';
 export type { CreateDeploymentRequest } from './models/CreateDeploymentRequest.js';
 export type { CreateDeployTokenRequest } from './models/CreateDeployTokenRequest.js';
+export type { CreatedOutboundAIAccessToken } from './models/CreatedOutboundAIAccessToken.js';
 export type { CreateEdgeRuleListRequest } from './models/CreateEdgeRuleListRequest.js';
 export type { CreateEdgeRuleRequest } from './models/CreateEdgeRuleRequest.js';
 export type { CreateExecutionRequest } from './models/CreateExecutionRequest.js';
@@ -377,6 +378,7 @@ export type { CreateObjectStorageComputeBindingRequest } from './models/CreateOb
 export type { CreateObjectUploadRouteRequest } from './models/CreateObjectUploadRouteRequest.js';
 export type { CreateOrgAPIKeyRequest } from './models/CreateOrgAPIKeyRequest.js';
 export type { CreateOrgRequest } from './models/CreateOrgRequest.js';
+export type { CreateOutboundAIAccessTokenRequest } from './models/CreateOutboundAIAccessTokenRequest.js';
 export type { CreateOutboundAIEvaluationRequest } from './models/CreateOutboundAIEvaluationRequest.js';
 export type { CreateOutboundAIPromptEvaluationRequest } from './models/CreateOutboundAIPromptEvaluationRequest.js';
 export type { CreateOutboundAIReplayRequest } from './models/CreateOutboundAIReplayRequest.js';
@@ -1403,6 +1405,8 @@ export type { OrgResponse } from './models/OrgResponse.js';
 export type { OrgSecurityPolicy } from './models/OrgSecurityPolicy.js';
 export type { OrgSlug } from './models/OrgSlug.js';
 export type { OrgWithRole } from './models/OrgWithRole.js';
+export type { OutboundAIAccessToken } from './models/OutboundAIAccessToken.js';
+export type { OutboundAIAccessTokenList } from './models/OutboundAIAccessTokenList.js';
 export type { OutboundAIBudgetAlert } from './models/OutboundAIBudgetAlert.js';
 export type { OutboundAIBudgetAlertList } from './models/OutboundAIBudgetAlertList.js';
 export type { OutboundAIBudgetThresholdWebhookPayload } from './models/OutboundAIBudgetThresholdWebhookPayload.js';

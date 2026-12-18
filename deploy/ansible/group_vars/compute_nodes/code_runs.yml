@@ -8,7 +8,16 @@
 faas_code_runs_enabled: true
 # The dedicated active Scale platform account that owns template captures.
 # Empty leaves templates off: every run cold boots.
-faas_execution_template_account_id: "022d0347-c6d2-4908-b583-dee2026873bf"  # code-runs template platform account (Scale, complimentary; created 2026-12-18)
+#
+# Off on production since 2026-12-18. With an account set, vmmd checks its
+# native snapshot tree at startup with openat2(2). faas-vmmd.service has
+# RestrictSUIDSGID=yes, and systemd's filter for that option answers every
+# openat2 call with ENOSYS, so vmmd exits ("open private root
+# /srv/fc/native-snap: function not implemented") and never becomes ready.
+# rc.411 took bhs-2 down this way. The account to restore once vmmd can open
+# the tree under its unit is 022d0347-c6d2-4908-b583-dee2026873bf
+# (code-runs template platform account, Scale, complimentary).
+faas_execution_template_account_id: ""
 faas_execution_template_shapes:
   - runtime: node24
     memory_mb: 512
