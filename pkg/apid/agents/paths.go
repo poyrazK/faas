@@ -10,7 +10,7 @@ func IsAgentPath(path string) bool {
 		slug, tail, _ := strings.Cut(rest, "/")
 		return slug != "" && strings.HasPrefix(tail, "agent-artifacts/")
 	}
-	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs"} {
+	for _, root := range []string{"/v1/agents", "/v1/agent-runs", "/v1/agent-callbacks", ToolsetPath, "/v1/sandboxes", "/v1/sandbox-snapshots", "/v1/sandbox-templates", "/v1/sandbox-jobs", "/v1/sandbox-sdk"} {
 		if rest, ok := strings.CutPrefix(path, root); ok && (rest == "" || strings.HasPrefix(rest, "/")) {
 			return true
 		}

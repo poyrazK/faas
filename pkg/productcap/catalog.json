@@ -93,6 +93,7 @@
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
         "/v1/sandbox-jobs",
+        "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -3220,6 +3221,26 @@
       ]
     },
     {
+      "id": "issue-slack",
+      "name": "Issue Slack alerts",
+      "category": "observability",
+      "description": "Connect Slack to send issue alerts and act on issues from Slack.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/issues",
+      "acceptance_test": "pkg/apid/apidserver/handlers_issue_slack_oauth_test.go::TestSlackOAuthDashboardAndSignedCallbacksPostgres",
+      "parent": "issues",
+      "routes": [
+        "/dashboard/apps/{}/issues/slack-routing",
+        "/integrations/slack",
+        "/oauth/slack"
+      ]
+    },
+    {
       "id": "issue-split-rules",
       "name": "Issue split rules",
       "category": "observability",
@@ -3242,7 +3263,7 @@
       "id": "issue-trackers",
       "name": "Issue tracker integrations",
       "category": "observability",
-      "description": "Link issues to Linear and Slack.",
+      "description": "Link issues to GitHub and Linear tickets and keep them in sync.",
       "maturity": "preview",
       "plans": [
         "hobby",
@@ -3253,13 +3274,10 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_tracker_native_test.go::TestNativeIssueLinearConnectionScopesSealsAndDisconnects",
       "parent": "issues",
       "routes": [
-        "/dashboard/apps/{}/issues/slack-routing",
         "/dashboard/apps/{}/issues/tracker-notifications",
         "/dashboard/apps/{}/issues/tracker-review",
         "/hooks/issue-trackers",
-        "/integrations/slack",
         "/oauth/linear",
-        "/oauth/slack",
         "/v1/apps/{}/issue-tracker-linear-connection",
         "/v1/apps/{}/issues/{}/native-linear-tickets",
         "/v1/apps/{}/issues/{}/native-tickets",

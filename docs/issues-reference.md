@@ -1337,7 +1337,7 @@ Preview is offline and emits the ordered routing policy plus original line numbe
 
 > **Preview.** The webhook bridge below works on every Issues plan. The Slack
 > workspace installation and native Slack alerts in the subsections that follow
-> are a preview (`issue-trackers`) and appear only for accounts in it.
+> are a preview (`issue-slack`) and appear only for accounts in it.
 
 The Node SDK exposes `issueSlackMessageFromWebhook` for signature verification,
 app/team/event filtering, and Slack plain-text alert formatting. The runnable
@@ -1481,7 +1481,7 @@ native escalation and Slack handling actions are described below; workspace OAut
 
 ## GitHub and Linear tracker links
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1501,7 +1501,7 @@ A group can acquire 20 references directly. Merges preserve all existing referen
 
 ## Create a GitHub or Linear ticket
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1522,7 +1522,7 @@ If a timeout, server error or crash leaves creation uncertain, the CLI stops rat
 
 ## Synchronize tracker status
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1542,7 +1542,7 @@ The CLI finds the link through paginated issue-group references, checks exact pr
 
 ## Use the native GitHub connection
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1562,7 +1562,7 @@ Native mode cannot be combined with `--token-env`; `--linear-state` applies only
 
 ## Native GitHub ticket creation
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1586,7 +1586,7 @@ The API is `POST /v1/apps/{slug}/issues/{issue_id}/native-tickets` with `request
 
 ## Automatic native GitHub lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1614,7 +1614,7 @@ The API is GET/PUT `/v1/apps/{slug}/issues/{issue_id}/tracker-links/{link_id}/au
 
 ## Connect a Linear team
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1644,7 +1644,7 @@ operations. Native Linear creation and lifecycle sync are described below; OAuth
 
 ## Native Linear ticket creation
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1686,7 +1686,7 @@ the stored personal API key; Native Linear lifecycle sync is described below; OA
 
 ## Native Linear lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1732,7 +1732,7 @@ sync is described below.
 
 ## Automatic native Linear lifecycle sync
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1780,7 +1780,7 @@ needs only `enabled: false` and the current `expected_revision`.
 
 ## Manage tracker sync in the dashboard
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
@@ -1822,7 +1822,7 @@ workflow UUIDs.
 
 ## Provider callbacks for prompt tracker refresh
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 
