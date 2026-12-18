@@ -89,6 +89,7 @@ func newCustomerJobFixture(t *testing.T) *customerJobFixture {
 	mustCustomerJob(t, os.WriteFile(recipientPath, []byte(identity.Recipient().String()), 0444))
 	receiver := f.webhookReceiver(t)
 	f.h = newMetalHarness(t, "FAAS_E2E_APID_CONFIG="+cfgPath, "FAAS_OBJECT_STORAGE_CONFIG="+objectCfg,
+		"FAAS_FLAGS_ENABLED=1",         // Creating a platform tenant requires Customer Flags (ADR-20261210122852).
 		"FAAS_EGRESS_ALLOW_LOOPBACK=1", // Existing host-only webhook test client; no guest egress grant.
 		"FAAS_CUSTOMER_JOB_S3_ACCESS=fixture-access", "FAAS_CUSTOMER_JOB_S3_SECRET=fixture-secret",
 		"FAAS_HOST_AGE_IDENTITY_PATH="+identityPath, "FAAS_HOST_AGE_RECIPIENT_PATH="+recipientPath)

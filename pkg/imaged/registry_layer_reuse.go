@@ -65,7 +65,7 @@ func (h *Handler) reuseRegistryAppLayer(ctx context.Context, app state.App, dep 
 	if err := h.publishContainerRootfs(ctx, app, dep, prepared, "", "app-layer", key, result); err != nil {
 		return reuseKey, false, fmt.Errorf("imaged: stamp reused rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, key); err != nil {
+	if err := h.replicateAssembledLayer(ctx, key); err != nil {
 		return reuseKey, false, err
 	}
 	return reuseKey, true, nil

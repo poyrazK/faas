@@ -1168,10 +1168,8 @@ func (h *Handler) stageScanExt4(ctx context.Context, be storage.StorageBackend, 
 		return p, func() {}, nil
 	}
 
-	// Remote backend (OCI registry, hybrid router, …). Stage
-	// the ext4 bytes to a local tempdir so grype dir:<path> can
-	// scan a filesystem path regardless of where the canonical
-	// bytes live.
+	// A remote backend may already have the layer in its node cache.
+	// Stage the exact object opened by Get, even if the key is replaced.
 	appsKey := storagekey.AppLayer(layerSlug, layerID)
 	rc, err := be.Get(ctx, appsKey)
 	if err != nil {
@@ -1199,15 +1197,23 @@ func (h *Handler) stageScanExt4(ctx context.Context, be storage.StorageBackend, 
 		}
 	}
 	stagedPath := filepath.Join(stageDir, "rootfs.ext4")
-	out, openErr := os.OpenFile(stagedPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	cleanup := func() { _ = os.RemoveAll(stageDir) }
+	// Only the read-only extractor and hashers see this link. Never
+	// chmod or write through it. A failed link leaves the stream unread.
+	if linker, ok := rc.(storage.LocalFileLinker); ok && linker.LinkTo(stagedPath) == nil {
+		return stageDir, cleanup, nil
+	}
+	out, openErr := os.OpenFile(stagedPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if openErr != nil {
 		_ = os.RemoveAll(stageDir)
 		return "", func() {}, fmt.Errorf("imaged: scan stage OpenFile(%q): %w", stagedPath, openErr)
 	}
-	if _, copyErr := io.Copy(out, rc); copyErr != nil {
+	// A routed app layer can be a sparse local file without LinkTo. Stage
+	// the opened stream without allocating its unused ext4 capacity.
+	if _, _, copyErr := storage.CopySparse(ctx, out, rc); copyErr != nil {
 		_ = out.Close()
 		_ = os.RemoveAll(stageDir)
-		return "", func() {}, fmt.Errorf("imaged: scan stage io.Copy: %w", copyErr)
+		return "", func() {}, fmt.Errorf("imaged: scan stage sparse copy: %w", copyErr)
 	}
 	if syncErr := out.Sync(); syncErr != nil {
 		_ = out.Close()
@@ -1218,7 +1224,6 @@ func (h *Handler) stageScanExt4(ctx context.Context, be storage.StorageBackend, 
 		_ = os.RemoveAll(stageDir)
 		return "", func() {}, fmt.Errorf("imaged: scan stage Close: %w", closeErr)
 	}
-	cleanup := func() { _ = os.RemoveAll(stageDir) }
 	return stageDir, cleanup, nil
 }
 
@@ -1326,13 +1331,17 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 	}
 	defer cleanup()
 	markScanPhase(ctx, "stage")
-	// Grype runs while the artifact is hashed rather than after it: each took
-	// about 7 s on production and the deploy waited for both in turn
-	// (deploy-path review P15). The hash still decides reuse, which cancels
-	// the scan; the stop runs before cleanup removes the staged artifact.
-	scan := h.startDeployGrype(ctx, scanDir)
-	defer scan.stop()
-	artifactDigest, artifactErr := h.scanArtifactDigest(be, storagekey.AppLayer(scanLayer(app.Slug, dep)), scanDir)
+	// A published digest lets us check for reuse before starting extraction.
+	// Without one, keep overlapping Grype with the full hash (review P15).
+	var scan *deployGrype
+	var artifactErr error
+	artifactDigest := h.takePublishedScanDigest(be, storagekey.AppLayer(scanLayer(app.Slug, dep)), scanDir)
+	publishedDigest := artifactDigest != ""
+	if !publishedDigest {
+		scan = h.startDeployGrype(ctx, scanDir)
+		defer scan.stop() // also join on a hash error, before cleanup
+		artifactDigest, artifactErr = digestScanArtifact(scanDir)
+	}
 	markScanPhase(ctx, "digest")
 	if artifactErr != nil {
 		h.log.Warn("imaged: hash scan artifact", "deployment", dep.ID, "app", app.Slug, "err", artifactErr)
@@ -1345,9 +1354,14 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 		result = h.reusableDeployScan(ctx, app, dep, artifactDigest)
 	}
 	if result != nil {
-		scan.stop()
+		if scan != nil {
+			scan.stop()
+		}
 		markScanPhase(ctx, "reuse")
 	} else {
+		if scan == nil {
+			scan = h.startDeployGrype(ctx, scanDir)
+		}
 		result, err = scan.wait()
 		h.lastDeployScanner.record(result, err, time.Now())
 		markScanPhase(ctx, "scan_wait")
@@ -1426,6 +1440,7 @@ func (h *Handler) runDeployScan(ctx context.Context, app state.App, dep state.De
 		"critical", result.SeverityCounts.Critical, "high", result.SeverityCounts.High,
 		"medium", result.SeverityCounts.Medium, "low", result.SeverityCounts.Low, "unknown", result.SeverityCounts.Unknown,
 		"reused_from", result.ReusedFrom, "deferred", deferredScan(ctx),
+		"published_digest", publishedDigest, "grype_started", scan != nil,
 	}, append(timing.attrs(), scan.phaseAttrs()...)...)...)
 	return checkVerifiedScanGate(app.SecurityPolicy, dep, "complete", result)
 }
@@ -2986,7 +3001,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 				_ = h.markDeployFailed(ctx, dep.ID, err, "stamp rootfs")
 				return fmt.Errorf("imaged: stamp rootfs: %w", err)
 			}
-			if err := h.replicateLayer(ctx, appsKey); err != nil {
+			if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 				_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 				return err
 			}
@@ -3053,7 +3068,7 @@ func (h *Handler) buildImageLayer(ctx context.Context, app state.App, dep state.
 			_ = h.markDeployFailed(ctx, dep.ID, err, "stamp rootfs")
 			return fmt.Errorf("imaged: stamp rootfs: %w", err)
 		}
-		if err := h.replicateLayer(ctx, appsKey); err != nil {
+		if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 			_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 			return err
 		}
@@ -3671,7 +3686,7 @@ func (h *Handler) buildFunctionLayer(ctx context.Context, app state.App, dep sta
 			return err
 		}
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
+	if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 		return err
 	}
@@ -5831,6 +5846,11 @@ func (h *Handler) buildFullRootfsLayer(
 	if len(appManifest.Layers) == 0 {
 		return fmt.Errorf("imaged: full-rootfs image has zero layers")
 	}
+	// The primary image is now known to be self-contained. Shared drive0
+	// staging can run alongside its blob downloads and ext4 conversion.
+	if prepared.Verification.ID == "" {
+		h.startMinimalBase(ctx, dep.ID)
+	}
 	closers := make([]io.ReadCloser, 0, len(appManifest.Layers))
 	for _, l := range appManifest.Layers {
 		start := time.Now()
@@ -5898,7 +5918,7 @@ func (h *Handler) buildFullRootfsLayer(
 		_ = h.markDeployFailed(ctx, dep.ID, err, "stamp full-rootfs")
 		return fmt.Errorf("imaged: stamp full-rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, appsKey); err != nil {
+	if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 		_ = h.markDeployFailed(ctx, dep.ID, err, "replicate app layer")
 		return err
 	}

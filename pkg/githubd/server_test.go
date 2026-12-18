@@ -211,6 +211,10 @@ func newServerUnderTest(t *testing.T, svc *Service) *Server {
 	}
 }
 
+func (*recordingDeliveryStore) DeferDelivery(context.Context, WebhookDelivery, time.Duration) error {
+	panic("unexpected delivery deferral")
+}
+
 type recordingDeliveryStore struct {
 	deliveries []WebhookDelivery
 }

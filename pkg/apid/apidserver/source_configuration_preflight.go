@@ -9,9 +9,12 @@ import (
 	"strings"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidsource"
 	"github.com/onebox-faas/faas/pkg/apid/projectsetup"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/managedpostgres"
+	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -59,6 +62,21 @@ func (s *server) checkSourceConfiguration(ctx context.Context, app state.App, co
 			NextAction: "Fix .gregale/required-secrets.json in the selected source and retry."})
 	} else if len(required) > 0 {
 		s.checkSourceSecrets(ctx, app, required, &report)
+	}
+	// Reviewed source keeps the target's settings. A file-backed build
+	// only consumes them if this archive selects the Docker pipeline.
+	options := inlineSourceBuild(app)
+	if options == nil && app.Manifest.ProjectImage == "" && app.Type != state.AppTypeFunction && len(app.Manifest.DockerfileBuild.SecretNames()) > 0 {
+		profile, err := frameworkprofile.AnalyzeTarballAtRoot(archive, app.RootDir)
+		if err != nil {
+			addConfigurationCheck(&report, api.SourceConfigurationCheck{Kind: "source", Status: api.SourceConfigurationUnknown,
+				NextAction: "Check the build files in the selected source and retry."})
+		} else if fw, _ := frameworkprofile.BuildFramework(profile.Framework); fw == markers.FrameworkDocker {
+			options = profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild)
+		}
+	}
+	for _, check := range apidsource.BuildSecretChecks(ctx, s.store, app, report.Scope, options) {
+		addConfigurationCheck(&report, check)
 	}
 	dependencies, err := sourcePostgresDependencies(archive, app, api.DefaultEnvScope)
 	if err != nil {

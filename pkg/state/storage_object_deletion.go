@@ -221,6 +221,29 @@ const SourceOrphanGrace = 24 * time.Hour
 func SourceArchiveCollectible(ctx context.Context, builds interface {
 	BuildByID(context.Context, string) (Build, error)
 }, key string, now time.Time, retention time.Duration) (bool, error) {
+	return collectSourceArchive(ctx, builds, key, now, retention, nil)
+}
+
+// DeleteSourceArchive repeats the reference check at deletion. For orphaned
+// delivery keys the claim row stays locked until removal finishes, preventing
+// a retry from publishing between a sweep's decision and its delete.
+func DeleteSourceArchive(ctx context.Context, builds interface {
+	BuildByID(context.Context, string) (Build, error)
+}, key string, now time.Time, retention time.Duration, remove func() error) (bool, error) {
+	return collectSourceArchive(ctx, builds, key, now, retention, remove)
+}
+
+func collectSourceArchive(ctx context.Context, builds interface {
+	BuildByID(context.Context, string) (Build, error)
+}, key string, now time.Time, retention time.Duration, remove func() error) (bool, error) {
+	collect := func(eligible bool) (bool, error) {
+		if eligible && remove != nil {
+			if err := remove(); err != nil {
+				return false, err
+			}
+		}
+		return eligible, nil
+	}
 	name, ok := strings.CutPrefix(key, "sources/")
 	if !ok {
 		return false, nil
@@ -240,11 +263,22 @@ func SourceArchiveCollectible(ctx context.Context, builds interface {
 	}
 	build, err := builds.BuildByID(ctx, name)
 	if errors.Is(err, ErrNotFound) {
+		if id.Version() == 5 {
+			// An undated key with no receipt may still belong to an accepted
+			// deployment awaiting its build row. Never infer age from absence.
+			receipts, ok := builds.(interface {
+				collectDeliverySource(context.Context, string, time.Time, func() error) (bool, error)
+			})
+			if !ok {
+				return false, nil
+			}
+			return receipts.collectDeliverySource(ctx, name, now.Add(-max(retention, SourceOrphanGrace)), remove)
+		}
 		// First Git source keys can date from the review, before the
 		// archive and deployment are published. Keep them through the
 		// receipt window plus time for an apply already reading source.
 		grace := api.FirstGitPreviewReviewTTL + api.FirstGitPreviewReceiptTTL + 5*time.Minute
-		return !created.IsZero() && now.Sub(created) >= max(retention, grace), nil
+		return collect(!created.IsZero() && now.Sub(created) >= max(retention, grace))
 	}
 	if err != nil {
 		return false, err
@@ -254,7 +288,7 @@ func SourceArchiveCollectible(ctx context.Context, builds interface {
 		if build.EnqueuedAt.After(created) {
 			created = build.EnqueuedAt
 		}
-		return !created.IsZero() && now.Sub(created) >= retention, nil
+		return collect(!created.IsZero() && now.Sub(created) >= retention)
 	default:
 		return false, nil
 	}

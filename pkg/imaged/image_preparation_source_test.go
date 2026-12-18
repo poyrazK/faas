@@ -26,8 +26,14 @@ func TestSourceImagePreparationDefersEvidenceUntilAssemblyCompletes(t *testing.T
 					t.Fatal("unfinished assembly selected producer", err)
 				}
 			}
-			if err := f.h.prepareImageLayer(ctx, f.store, f.app, f.dep, p); err != nil {
+			rep := &checkpointReplicator{}
+			f.h.WithArtifactReplicator(rep)
+			transferred, err := f.h.prepareImageLayer(ctx, f.store, f.app, f.dep, p)
+			if err != nil {
 				t.Fatal(err)
+			}
+			if len(rep.keys) != 1 || transferred == "" || transferred != rep.keys[0] {
+				t.Fatalf("source transfer %q, replicated %v", transferred, rep.keys)
 			}
 			value, err := f.store.GetCurrentSourceBuildRootfs(ctx, f.app.AccountID, f.app.ID, f.dep.ID)
 			if err != nil {

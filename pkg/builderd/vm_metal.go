@@ -373,20 +373,20 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 		bManifest.DependencyCache = true
 	}
 	var cacheRestored bool
+	var seed *dependencyCacheSeed
 	var driveErr error
 	if cachePath == "" {
 		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, "", nil, req.ServiceContextArchives)
 	} else {
 		// A new app with no cache of its own starts from its account's
 		// family cache (retail-store feedback A4); it publishes to its own.
-		d.dependencyCacheMu.Lock()
-		stagePath := dependencyCacheStagePath(d.driveDir, cachePath, req.DependencyCacheSeedKey, req.DependencyCacheKey)
-		d.dependencyCacheMu.Unlock()
-		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, stagePath,
+		cacheRestored, driveErr = createBuildDrive1WithCacheStager(ctx, drive1Path, bManifest, req.SourcePath, req.SourceSHA256, cachePath,
 			func(src, dst string, maxBytes int64) error {
 				d.dependencyCacheMu.Lock()
 				defer d.dependencyCacheMu.Unlock()
-				return stageDependencyCacheForDrive(src, dst, maxBytes, os.Link)
+				var err error
+				seed, err = stageBuildDependencyCache(d.driveDir, src, req.DependencyCacheSeedKey, req.DependencyCacheKey, dst, maxBytes)
+				return err
 			}, req.ServiceContextArchives)
 	}
 	if driveErr != nil {
@@ -408,6 +408,7 @@ func (d *VMMDriver) Spawn(ctx context.Context, req VMRequest) (BuildHandle, erro
 		DependencyCacheKey:          req.DependencyCacheKey,
 		DependencyCacheSeedKey:      req.DependencyCacheSeedKey,
 		DependencyCacheRestored:     cacheRestored,
+		dependencySeed:              seed,
 		WarmScopeKey:                req.WarmScopeKey,
 		BuilderSliceOOMKillsAtStart: oomKillsAtStart,
 		BuilderSliceOOMCounterValid: oomCounterErr == nil && !req.Borrowed,
@@ -866,20 +867,11 @@ func (d *VMMDriver) waitForCompletion(ctx context.Context, h BuildHandle, retain
 			case res.DependencyCacheDeferred:
 				// ExportDeferredCache exports and publishes it.
 			case res.DependencyCacheUnchanged:
-				// The guest kept the imported cache: nothing was exported, and
-				// the stored generation is still the right one. Refresh its
-				// age so the TTL sweep keeps it.
-				now := time.Now()
 				d.dependencyCacheMu.Lock()
-				touchErr := os.Chtimes(cachePath, now, now)
+				touchErr := h.refreshDependencyCache(d.driveDir, cachePath, time.Now())
 				d.dependencyCacheMu.Unlock()
 				_ = os.RemoveAll(cacheSource)
-				if os.IsNotExist(touchErr) {
-					// It ran on a family cache it did not change; the
-					// next build seeds from the family again.
-					touchErr = nil
-				}
-				if touchErr != nil {
+				if touchErr != nil && !os.IsNotExist(touchErr) {
 					res.DependencyCacheStoreError = touchErr.Error()
 				}
 			default:

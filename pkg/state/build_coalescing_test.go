@@ -21,7 +21,7 @@ type coalescingStore interface {
 	ClaimQueuedBuild(context.Context, string) (state.Build, error)
 	ClaimQueuedBuildWithNodeAffinity(context.Context, string, string, time.Duration) (state.Build, error)
 	ClaimNextQueuedBuild(context.Context) (state.Build, error)
-	SetBuildCacheOutcome(context.Context, string, string, string) error
+	SetBuildCacheOutcome(context.Context, state.Build, string, string) error
 	UpdateBuildStatus(context.Context, string, state.BuildStatus, state.FailureClass, bool, bool) error
 	CreateBuildProvenance(context.Context, state.BuildProvenance) error
 	BuildByID(context.Context, string) (state.Build, error)
@@ -61,7 +61,7 @@ func testBuildCoalescing(t *testing.T, store coalescingStore, ctx context.Contex
 		if err != nil {
 			t.Fatalf("claim %s: %v", id, err)
 		}
-		if err := store.SetBuildCacheOutcome(ctx, id, "miss", key); err != nil {
+		if err := store.SetBuildCacheOutcome(ctx, c, "miss", key); err != nil {
 			t.Fatal(err)
 		}
 		return c
@@ -91,7 +91,7 @@ func testBuildCoalescing(t *testing.T, store coalescingStore, ctx context.Contex
 	if err := store.DeferBuildBehind(ctx, waiterClaim, producer.ID); err != nil {
 		t.Fatalf("defer: %v", err)
 	}
-	if got, err := store.BuildByID(ctx, waiter.ID); err != nil || got.Status != state.BuildQueued {
+	if got, err := store.BuildByID(ctx, waiter.ID); err != nil || got.Status != state.BuildQueued || got.CacheStatus != "" || got.CacheKeySHA256 != "" {
 		t.Fatalf("deferred build = %+v, %v; want queued", got, err)
 	}
 

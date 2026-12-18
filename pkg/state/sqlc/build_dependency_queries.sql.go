@@ -27,7 +27,8 @@ func (q *Queries) BuildImagePinned(ctx context.Context, db DBTX, deploymentID st
 }
 
 const deferBuildDependencyClaim = `-- name: DeferBuildDependencyClaim :exec
-UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='running'
+UPDATE builds SET status='queued', started_at=NULL, was_requeued = true, cache_status=NULL, cache_key_sha256=NULL
+ WHERE id=$1 AND status='running'
 `
 
 func (q *Queries) DeferBuildDependencyClaim(ctx context.Context, db DBTX, id pgtype.UUID) error {

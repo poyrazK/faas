@@ -1123,7 +1123,7 @@ func (h *Handler) buildLocalOCIAppLayer(ctx context.Context, app state.App, dep 
 	}
 	if !pendingLayer {
 		// A pending layer is replicated after its upload.
-		if err := h.replicateLayer(ctx, appsKey); err != nil {
+		if err := h.replicateAssembledLayer(ctx, appsKey); err != nil {
 			return err
 		}
 	}

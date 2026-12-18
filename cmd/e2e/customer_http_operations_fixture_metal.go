@@ -106,6 +106,7 @@ func newCustomerHTTPFixture(t *testing.T) *customerHTTPFixture {
 	// empty schema; the harness waits for migrations it does not run.
 	mustCustomerHTTP(t, db.MigrateUp(t.Context(), pool))
 	f.h = e2etest.Start(t, pool, e2etest.DeployWake|e2etest.GatewaydPublic|e2etest.Meterd,
+		"FAAS_FLAGS_ENABLED=1", // Creating a platform tenant requires Customer Flags (ADR-20261210122852).
 		"FAAS_E2E_APID_CONFIG="+configPath, "FAAS_WORKLOAD_IDENTITY_KEY_PATH="+keyPath, "FAAS_OBJECT_STORAGE_CONFIG="+objectPath,
 		"FAAS_WORKFLOW_S3_ACCESS=fixture-access", "FAAS_WORKFLOW_S3_SECRET=fixture-secret",
 		"FAAS_HOST_AGE_IDENTITY_PATH="+agePath, "FAAS_HOST_AGE_RECIPIENT_PATH="+recipientPath, "FAAS_HOST_KEY_PATH="+agePath, "FAAS_EGRESS_ALLOW_LOOPBACK=1")

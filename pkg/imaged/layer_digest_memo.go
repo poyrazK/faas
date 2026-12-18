@@ -119,19 +119,18 @@ func (h *Handler) buildAppLayer(ctx context.Context, in rootfs.BuildInput) (root
 	return result, err
 }
 
-// scanArtifactDigest is digestScanArtifact for the layer stored under key,
-// staged at path, without hashing it again when this process just published
-// it.
-func (h *Handler) scanArtifactDigest(be storage.StorageBackend, key, path string) (string, error) {
+// takePublishedScanDigest returns an empty string when the caller must
+// hash the staged artifact. Consume the memo only after staging.
+func (h *Handler) takePublishedScanDigest(be storage.StorageBackend, key, path string) string {
 	if digest, stored, ok := h.layerDigests.take(be, key); ok {
 		// As in stageScanExt4: the local backend's scan reads the stored file
 		// in place, and any other backend's scan reads a copy staged from it.
 		if _, inPlace := be.(*storage.LocalStorageBackend); !inPlace {
-			return digest, nil
+			return digest
 		}
 		if _, scanned, err := scanArtifactFile(path); err == nil && os.SameFile(scanned, stored) {
-			return digest, nil
+			return digest
 		}
 	}
-	return digestScanArtifact(path)
+	return ""
 }

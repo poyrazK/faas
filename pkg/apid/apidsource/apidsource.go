@@ -152,6 +152,13 @@ type HostingPhaseObserver interface {
 // bridge stamps it from req.Pusher.Login; the apid paths leave
 // it empty.
 type EnqueueParams struct {
+	// AdmitDelivery admits a new submission and stages its settings after
+	// source checks, before publication. Accepted deliveries skip this step.
+	AdmitDelivery func(context.Context, *EnqueueParams) (context.Context, error)
+	// UndoDelivery rolls back staged settings on a definite rejection while
+	// the deterministic key is still exclusive to this submission.
+	UndoDelivery         func(context.Context)
+	BuildSecretAdmission *BuildSecretAdmission
 	ProjectDeployGroupID string
 	// IntentID gives durable non-webhook orchestration the same recovery
 	// guarantees as DeliveryID. The two namespaces cannot collide.
@@ -168,9 +175,13 @@ type EnqueueParams struct {
 	// one current preview policy snapshot before granting this batch.
 	OperationAdmissionEnabled bool
 	DeliveryID                string
+	DeliveryRate              *state.DeliveryRate
 	// OperationID is a trusted APID workflow identity, persisted before enqueue.
 	// It is separate from authenticated GitHub delivery identities.
 	OperationID string
+	// ResumeBuildContext restores settings committed with the build itself.
+	// Only a pending operation missing its build needs this, never a full replay.
+	ResumeBuildContext func(context.Context, state.Deployment) context.Context
 	// RetryOf preserves the original deployment and copies its input settings.
 	// RetryFrom records the requested stage; retained source is rebuilt when
 	// intermediate stage checkpoints are unavailable.
@@ -311,6 +322,13 @@ type EnqueueResult struct {
 	BuildID      string
 	StagedReview *api.AppReleaseReview
 
+	// SourceRejected means admission refused this submission before any
+	// deployment or source publication. Its caller can discard its spool.
+	SourceRejected bool
+
+	// A concurrent attempt committed a different spool for this delivery.
+	SourceReused bool
+
 	// DeploymentAcceptanceUncertain reports a failed read or write at the
 	// acceptance boundary of a replayable operation.
 	DeploymentAcceptanceUncertain bool
@@ -365,6 +383,15 @@ func publishSourceWithDeadline(ctx context.Context, be storage.StorageBackend, b
 		return fmt.Errorf("publish source archive: %w", err)
 	}
 	return nil
+}
+
+// A failed PUT can have committed. Keep the receipt unless the backend
+// positively confirms absence. A previous attempt's receipt stays intact.
+func sourceMayExist(ctx context.Context, be storage.StorageBackend, buildID string) bool {
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	exists, supported, err := storage.Exists(probe, be, "sources/"+buildID+".tar.gz")
+	return err != nil || !supported || exists
 }
 
 // sourcePublishTimeout allows a 30 s floor plus 8 MiB/s of transfer, so a
@@ -494,8 +521,16 @@ func Enqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams) 
 		p.ReleaseCommand = resolved.Command
 		p.ReleaseCommandShell = resolved.CommandShell
 	}
+	if p.DeliveryID != "" {
+		if p.OperationID != "" {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: ambiguous work identity")
+		}
+		if prior, err := resumeDelivery(ctx, store, notif, p); err != nil || prior.DeploymentID != "" {
+			return prior, err
+		}
+	}
 	if p.ImageRef != "" {
-		return enqueueProjectImage(ctx, store, notif, p)
+		return enqueueDeliveryImage(ctx, store, notif, p)
 	}
 	if p.ImagePort < 0 || p.ImagePort > 65535 {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: port %d out of range", p.ImagePort)
@@ -547,7 +582,111 @@ func buildMinutesProblem(ctx context.Context, reader BuildMinutesStore, p Enqueu
 	return api.ErrPlanLimitBuildMinutes(limits, used)
 }
 
-func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, p EnqueueParams, sourceStorage storage.StorageBackend) (EnqueueResult, error) {
+// Verify the original operation before resuming a partial handoff. The same
+// check runs after a competing caller wins between lookup and reservation.
+func resumeOperation(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	deploymentID, buildID := OperationIDs(p.OperationID, p.AppID)
+	reader, ok := store.(interface {
+		DeploymentByID(context.Context, string) (state.Deployment, error)
+		BuildByID(context.Context, string) (state.Build, error)
+	})
+	if !ok {
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow recovery unavailable")
+	}
+	existing, readErr := reader.DeploymentByID(ctx, deploymentID)
+	if readErr == nil {
+		if existing.AppID != p.AppID || existing.Kind != p.Kind || workflowScope(existing.Scope) != workflowScope(p.Scope) {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow deployment identity changed")
+		}
+		if p.ExpectedSourceSHA256 != "" && existing.SourceSHA256 != p.ExpectedSourceSHA256 {
+			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
+		}
+		build, buildErr := reader.BuildByID(ctx, buildID)
+		if buildErr == nil {
+			if build.DeploymentID != existing.ID {
+				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow build identity changed")
+			}
+			return EnqueueResult{DeploymentID: existing.ID, BuildID: build.ID}, nil
+		}
+		if !errors.Is(buildErr, state.ErrNotFound) {
+			return EnqueueResult{DeploymentID: existing.ID}, buildErr
+		}
+		if existing.Status != state.DeployPending || existing.DeletedAt != nil || existing.BuildID != "" {
+			return EnqueueResult{DeploymentID: existing.ID}, state.ErrConflict
+		}
+		if p.ResumeBuildContext != nil {
+			ctx = p.ResumeBuildContext(ctx, existing)
+		}
+		out, err := ResumeOperationBuild(ctx, store, notif, p, existing)
+		out.DeploymentID = existing.ID
+		return out, err
+	}
+	if !errors.Is(readErr, state.ErrNotFound) {
+		return EnqueueResult{DeploymentAcceptanceUncertain: true}, readErr
+	}
+	return EnqueueResult{}, nil
+}
+
+// Resolve a race with the fast replay lookup before staging any settings
+// or overwriting the deterministic archive. Busy deliveries retry via githubd.
+func claimDelivery(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (state.DeliveryClaim, EnqueueResult, error) {
+	admissions, ok := store.(state.DeliveryAdmissionStore)
+	if !ok {
+		return state.DeliveryClaim{}, EnqueueResult{}, errors.New("apidsource.Enqueue: delivery admission unavailable")
+	}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	resume := resumeDelivery
+	if p.OperationID != "" {
+		id, buildID = OperationIDs(p.OperationID, p.AppID)
+		resume = resumeOperation
+	}
+	claim, err := admissions.BeginDelivery(ctx, id, buildID, p.DeliveryRate)
+	if errors.Is(err, state.ErrConflict) || errors.Is(err, state.ErrDeliveryInProgress) {
+		if prior, readErr := resume(ctx, store, notif, p); readErr != nil || prior.DeploymentID != "" {
+			return state.DeliveryClaim{}, prior, readErr
+		}
+	}
+	return claim, EnqueueResult{SourceRejected: err != nil}, err
+}
+
+func releaseDelivery(ctx context.Context, store Store, p EnqueueParams, claim state.DeliveryClaim, result EnqueueResult) {
+	if result.DeploymentID != "" {
+		return
+	}
+	if !result.DeploymentAcceptanceUncertain && p.UndoDelivery != nil {
+		p.UndoDelivery(context.WithoutCancel(ctx))
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := store.(state.DeliveryAdmissionStore).ReleaseDelivery(cleanup, claim); err != nil && p.Log != nil {
+		p.Log.Warn("could not release delivery reservation", "app_id", p.AppID, "err", err)
+	}
+}
+
+func enqueueDeliveryImage(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (result EnqueueResult, retErr error) {
+	if p.DeliveryID != "" {
+		claim, prior, err := claimDelivery(ctx, store, notif, p)
+		if err != nil || prior.DeploymentID != "" {
+			return prior, err
+		}
+		defer func() {
+			if retErr != nil {
+				releaseDelivery(ctx, store, p, claim, result)
+			}
+		}()
+		ctx = claim.Context(ctx)
+	}
+	if p.AdmitDelivery != nil {
+		admitted, err := p.AdmitDelivery(ctx, &p)
+		if err != nil {
+			return EnqueueResult{}, err
+		}
+		ctx = admitted
+	}
+	return enqueueProjectImage(ctx, store, notif, p)
+}
+
+func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, p EnqueueParams, sourceStorage storage.StorageBackend) (result EnqueueResult, retErr error) {
 	// Publish before creating any durable work. Polling workers can claim a
 	// queued row without receiving its notification.
 	id, err := uuid.NewV7()
@@ -565,51 +704,16 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 	} else if p.OperationID != "" {
 		deploymentID, buildID = OperationIDs(p.OperationID, p.AppID)
 	}
-	var recovered *state.Deployment
 	if p.OperationID != "" {
-		reader, ok := store.(interface {
-			DeploymentByID(context.Context, string) (state.Deployment, error)
-			BuildByID(context.Context, string) (state.Build, error)
-		})
-		if !ok {
-			return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow recovery unavailable")
-		}
-		existing, readErr := reader.DeploymentByID(ctx, deploymentID)
-		if readErr == nil {
-			if existing.AppID != p.AppID || existing.Kind != p.Kind || workflowScope(existing.Scope) != workflowScope(p.Scope) {
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow deployment identity changed")
-			}
-			if p.ExpectedSourceSHA256 != "" && existing.SourceSHA256 != p.ExpectedSourceSHA256 {
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: reviewed source checksum changed")
-			}
-			build, buildErr := reader.BuildByID(ctx, buildID)
-			if buildErr == nil {
-				if build.DeploymentID != existing.ID {
-					return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: workflow build identity changed")
-				}
-				return EnqueueResult{DeploymentID: existing.ID, BuildID: build.ID}, nil
-			}
-			if !errors.Is(buildErr, state.ErrNotFound) {
-				return EnqueueResult{DeploymentID: existing.ID}, buildErr
-			}
-			if existing.Status != state.DeployPending {
-				return EnqueueResult{DeploymentID: existing.ID}, state.ErrConflict
-			}
-			recovered = &existing
-		} else if !errors.Is(readErr, state.ErrNotFound) {
-			return EnqueueResult{DeploymentAcceptanceUncertain: true}, readErr
+		if prior, err := resumeOperation(ctx, store, notif, p); err != nil || prior.DeploymentID != "" {
+			return prior, err
 		}
 	}
 	var sourceErr error
 	sourceSHA256 := ""
 	var inferredProfile json.RawMessage
-	// Slice 3j-4: recorded only from an accepted archive; a recovered row
-	// already has its own, a retry keeps none.
 	var buildRegistryScope []string
-	if recovered != nil {
-		sourceSHA256 = recovered.SourceSHA256
-		inferredProfile = append(json.RawMessage(nil), recovered.InferredProfile...)
-	} else if p.RetryOf != "" {
+	if p.RetryOf != "" {
 		sourceErr = publishRetrySource(ctx, sourceStorage, buildID, p)
 	} else {
 		sourceSHA256, err = hashSourceFile(p.SourcePath)
@@ -713,8 +817,52 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 				inferredProfile = nil
 			}
 		}
+		// Function runtimes take precedence over source markers in builderd.
+		pipeline, _ := frameworkprofile.BuildFramework(profile.Framework)
+		if runtimeProfile, ok := frameworkprofile.ProfileForFunctionRuntime(p.FunctionRuntime); ok {
+			pipeline, _ = frameworkprofile.BuildFramework(runtimeProfile.Framework)
+		}
+		if pipeline == markers.FrameworkDocker && p.UploadedImage == nil {
+			if problem := checkBuildSecrets(ctx, store, p, profile); problem != nil {
+				return EnqueueResult{SourceRejected: true}, problem
+			}
+		}
+		var claim state.DeliveryClaim
+		if replayable {
+			var prior EnqueueResult
+			claim, prior, err = claimDelivery(ctx, store, notif, p)
+			if err != nil || prior.DeploymentID != "" {
+				return prior, err
+			}
+			cleanupCtx := ctx
+			defer func() {
+				if retErr != nil {
+					releaseDelivery(cleanupCtx, store, p, claim, result)
+				}
+			}()
+			ctx = claim.Context(ctx)
+		}
+		if p.AdmitDelivery != nil {
+			ctx, err = p.AdmitDelivery(ctx, &p)
+			if err != nil {
+				return EnqueueResult{SourceRejected: true}, err
+			}
+		}
 		buildRegistryScope = sourceBuildRegistryScope(p)
-		sourceErr = publishSourceWithDeadline(ctx, sourceStorage, buildID, p.SourcePath, p.OperationID != "")
+		publishCtx := ctx
+		if replayable {
+			var cancel context.CancelFunc
+			publishCtx, cancel = context.WithDeadline(reqbudget.WithoutBudget(context.WithoutCancel(ctx)), claim.PublishDeadline())
+			defer cancel()
+			if err := publishCtx.Err(); err != nil {
+				return EnqueueResult{}, err
+			}
+		}
+		sourceErr = publishSourceWithDeadline(publishCtx, sourceStorage, buildID, p.SourcePath, replayable)
+		if replayable && sourceStorage != nil && (sourceErr == nil || sourceMayExist(publishCtx, sourceStorage, buildID)) {
+			claim = claim.WithSource()
+			ctx = claim.Context(ctx)
+		}
 	}
 	if err := sourceErr; err != nil {
 		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: source handoff: %w", err)
@@ -829,8 +977,9 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 		// A deterministic ID conflict means this delivery/app pair crossed
 		// the commit boundary during an earlier attempt. Recover the durable
 		// row rather than creating duplicate customer work.
-		if !replayable || !errors.Is(err, state.ErrConflict) {
-			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !errors.Is(err, state.ErrReleaseReviewChanged)}
+		conflict := errors.Is(err, state.ErrConflict) || (p.DeliveryID != "" && errors.Is(err, state.ErrDeploymentSubmissionConflict))
+		if !replayable || !conflict {
+			out := EnqueueResult{DeploymentAcceptanceUncertain: replayable && !state.DeploymentCreateRejected(err)}
 			return out, fmt.Errorf("apidsource.Enqueue: create deployment: %w", err)
 		}
 		idempotent, ok := store.(interface {
@@ -857,6 +1006,7 @@ func enqueueWithSourceStorage(ctx context.Context, store Store, notif Notifier, 
 
 	out, err := finishSourceEnqueue(ctx, store, notif, p, d, prev, buildID, replayable)
 	out.DeploymentID = d.ID
+	out.SourceReused = p.DeliveryID != "" && d.SourcePath != "" && d.SourcePath != p.SourcePath
 	return out, err
 }
 
@@ -876,18 +1026,8 @@ func ResumeOperationBuild(ctx context.Context, store Store, notif Notifier, p En
 
 func finishSourceEnqueue(ctx context.Context, store Store, notif Notifier, p EnqueueParams, d, prev state.Deployment, buildID string, replayable bool) (EnqueueResult, error) {
 	if replayable {
-		if reader, ok := store.(interface {
-			BuildByID(context.Context, string) (state.Build, error)
-		}); ok {
-			existing, readErr := reader.BuildByID(ctx, buildID)
-			switch {
-			case readErr == nil && existing.DeploymentID == d.ID:
-				return EnqueueResult{DeploymentID: d.ID, BuildID: existing.ID}, nil
-			case readErr == nil:
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: build id collision %s", buildID)
-			case !errors.Is(readErr, state.ErrNotFound):
-				return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, readErr)
-			}
+		if prior, err := queuedSourceBuild(ctx, store, d.ID, buildID); err != nil || prior.BuildID != "" {
+			return prior, err
 		}
 	}
 
@@ -1049,13 +1189,9 @@ func finishSourceEnqueue(ctx context.Context, store Store, notif Notifier, p Enq
 	return EnqueueResult{DeploymentID: d.ID, BuildID: build.ID, StagedReview: d.StagedReview}, nil
 }
 
-var githubDeliveryNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("gregale.dev/github-delivery/v1"))
-
 // GitHubDeliveryIDs ties a native webhook deployment and build to one delivery and app.
 func GitHubDeliveryIDs(deliveryID, appID string) (deploymentID, buildID string) {
-	key := deliveryID + "\x00" + appID
-	return uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00deployment")).String(),
-		uuid.NewSHA1(githubDeliveryNamespace, []byte(key+"\x00build")).String()
+	return state.GitHubDeliveryIDs(deliveryID, appID)
 }
 
 // IntentIDs lets an orchestrator recover the exact deployment/build before
@@ -1096,6 +1232,74 @@ func OperationIDs(operationID, appID string) (deploymentID, buildID string) {
 		}
 	}
 	return deployment.String(), build.String()
+}
+
+// The source is published before the deployment is committed. Redelivery
+// can therefore complete a missing queue handoff using the accepted archive,
+// even if settings have since changed. The worker still resolves secrets.
+func resumeDelivery(ctx context.Context, store Store, notif Notifier, p EnqueueParams) (EnqueueResult, error) {
+	reader, ok := store.(interface {
+		DeploymentByID(context.Context, string) (state.Deployment, error)
+		BuildByID(context.Context, string) (state.Build, error)
+	})
+	if !ok {
+		return EnqueueResult{}, errors.New("apidsource.Enqueue: delivery recovery unavailable")
+	}
+	id, buildID := GitHubDeliveryIDs(p.DeliveryID, p.AppID)
+	d, err := reader.DeploymentByID(ctx, id)
+	if errors.Is(err, state.ErrNotFound) {
+		return EnqueueResult{}, nil
+	}
+	if err != nil {
+		return EnqueueResult{DeploymentAcceptanceUncertain: true}, err
+	}
+	kind := p.Kind
+	if p.ImageRef != "" {
+		kind = state.DeploymentKindImage
+	}
+	if d.ID != id || d.AppID != p.AppID || d.Kind != kind || d.CommitSHA != p.CommitSHA ||
+		workflowScope(d.Scope) != workflowScope(p.Scope) || d.DeletedAt != nil {
+		return EnqueueResult{}, state.ErrConflict
+	}
+	accepted := EnqueueResult{DeploymentID: d.ID}
+	if kind == state.DeploymentKindImage {
+		return accepted, nil
+	}
+	if prior, err := queuedSourceBuild(ctx, store, d.ID, buildID); err != nil || prior.BuildID != "" {
+		if err != nil {
+			return accepted, err
+		}
+		return prior, nil
+	}
+	if d.Status != state.DeployPending || d.BuildID != "" {
+		return accepted, state.ErrConflict
+	}
+	p.SourceBytes = d.SourceBytes
+	out, err := finishSourceEnqueue(ctx, store, notif, p, d, state.Deployment{}, buildID, true)
+	out.DeploymentID = d.ID
+	return out, err
+}
+
+// queuedSourceBuild returns a nonempty result only for work already
+// committed under this delivery's deterministic identities.
+func queuedSourceBuild(ctx context.Context, store Store, deploymentID, buildID string) (EnqueueResult, error) {
+	reader, ok := store.(interface {
+		BuildByID(context.Context, string) (state.Build, error)
+	})
+	if !ok {
+		return EnqueueResult{}, nil
+	}
+	existing, err := reader.BuildByID(ctx, buildID)
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		return EnqueueResult{}, nil
+	case err != nil:
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: recover build %s: %w", buildID, err)
+	case existing.DeploymentID != deploymentID:
+		return EnqueueResult{}, fmt.Errorf("apidsource.Enqueue: build id collision %s", buildID)
+	default:
+		return EnqueueResult{DeploymentID: deploymentID, BuildID: existing.ID}, nil
+	}
 }
 
 func workflowScope(scope string) string {

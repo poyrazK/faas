@@ -43,6 +43,10 @@ func (s *MemStore) ReserveAccountDeployRate(ctx context.Context, accountID strin
 	if err := s.checkOrgAccessLocked(ctx); err != nil {
 		return AccountDeployRateSnapshot{}, err
 	}
+	return s.reserveAccountDeployRateLocked(accountID, limit, n, now)
+}
+
+func (s *MemStore) reserveAccountDeployRateLocked(accountID string, limit, n int, now time.Time) (AccountDeployRateSnapshot, error) {
 	if _, ok := s.billingResourceAccountLocked(accountID); !ok {
 		return AccountDeployRateSnapshot{}, ErrNotFound
 	}
@@ -68,6 +72,18 @@ func (s *PgStore) ReserveAccountDeployRate(ctx context.Context, accountID string
 		return AccountDeployRateSnapshot{}, mapErr(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	snapshot, err = reserveAccountDeployRateTx(ctx, tx, accountID, limit, n, now)
+	if err != nil {
+		return AccountDeployRateSnapshot{}, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return AccountDeployRateSnapshot{}, mapErr(err)
+	}
+	return snapshot, nil
+}
+
+func reserveAccountDeployRateTx(ctx context.Context, tx pgx.Tx, accountID string, limit, n int, now time.Time) (AccountDeployRateSnapshot, error) {
+	var err error
 	if _, err = tx.Exec(ctx, `
 		INSERT INTO account_deploy_rate_limits (account_id, deploys_used, deploys_window_start, updated_at)
 		VALUES ($1, 0, $2, $2)
@@ -91,9 +107,6 @@ func (s *PgStore) ReserveAccountDeployRate(ctx context.Context, accountID string
 		UPDATE account_deploy_rate_limits
 		SET deploys_used = $2, deploys_window_start = $3, updated_at = $4
 		WHERE account_id = $1`, accountID, row.Used, row.WindowStart, now); err != nil {
-		return AccountDeployRateSnapshot{}, mapErr(err)
-	}
-	if err = tx.Commit(ctx); err != nil {
 		return AccountDeployRateSnapshot{}, mapErr(err)
 	}
 	return deployRateSnapshot(row, limit, allowed), nil

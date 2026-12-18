@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -68,10 +69,94 @@ func dependencyCacheStagePath(driveDir, ownPath, family, ownKey string) string {
 	if err != nil {
 		return ownPath
 	}
-	if info, err := os.Stat(siblingPath); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(siblingPath); err != nil || !info.IsDir() {
 		return ownPath
 	}
 	return siblingPath
+}
+
+// A family pointer can move while a build runs. Remember the directory
+// used for this import, never a later generation of the sibling's cache.
+type dependencyCacheSeed struct {
+	path  string
+	info  os.FileInfo
+	index os.FileInfo
+}
+
+// The caller holds dependencyCacheMu across selection and staging.
+func stageBuildDependencyCache(driveDir, ownPath, family, ownKey, dst string, maxBytes int64) (*dependencyCacheSeed, error) {
+	src := dependencyCacheStagePath(driveDir, ownPath, family, ownKey)
+	if err := stageDependencyCacheForDrive(src, dst, maxBytes, os.Link); err != nil {
+		return nil, err
+	}
+	if src == ownPath {
+		return nil, nil
+	}
+	return stagedDependencySeed(src), nil
+}
+
+// The import already succeeded. If its identity cannot be established,
+// skip optional retention without discarding the staged cache.
+func stagedDependencySeed(src string) *dependencyCacheSeed {
+	info, err := os.Lstat(src)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	// A hit refreshes the directory mtime. The immutable index identifies
+	// the generation even after another service refreshes its TTL.
+	index, err := os.Lstat(filepath.Join(src, "index.json"))
+	if err != nil || !index.Mode().IsRegular() {
+		return nil
+	}
+	return &dependencyCacheSeed{path: src, info: info, index: index}
+}
+
+// refreshDependencyCache finishes an unchanged import under dependencyCacheMu.
+// Only a new set of links needs a sweep. A local hit just renews its TTL.
+func (h BuildHandle) refreshDependencyCache(driveDir, ownPath string, now time.Time) error {
+	if h.dependencySeed == nil {
+		return os.Chtimes(ownPath, now, now)
+	}
+	retained, err := h.dependencySeed.retain(ownPath, dependencyCacheMaxBytes)
+	if err != nil || !retained {
+		return err
+	}
+	return sweepDependencyCaches(driveDir, now)
+}
+
+// After a successful build kept an unchanged family import, retain it for
+// this app even if another service publishes next. Link only immutable
+// files, never copy a second payload. GC counts shared inodes once. A
+// concurrent publish wins and an evicted or rotated seed is disposable.
+// The caller holds dependencyCacheMu.
+func (s *dependencyCacheSeed) retain(ownPath string, maxBytes int64) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	if _, err := os.Lstat(ownPath); !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	info, err := os.Lstat(s.path)
+	if err != nil || !os.SameFile(info, s.info) {
+		return false, nil
+	}
+	index, err := os.Lstat(filepath.Join(s.path, "index.json"))
+	if err != nil || !os.SameFile(index, s.index) || index.Size() != s.index.Size() || !index.ModTime().Equal(s.index.ModTime()) {
+		return false, nil
+	}
+	tmp, err := os.MkdirTemp(filepath.Dir(ownPath), ".publish-*")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	staged := filepath.Join(tmp, "cache")
+	if err := linkDependencyCache(s.path, staged, maxBytes, os.Link); err != nil {
+		return false, err
+	}
+	if err := os.Rename(staged, ownPath); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // recordDependencyCacheFamily points family at key after key's cache was

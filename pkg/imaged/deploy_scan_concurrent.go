@@ -53,7 +53,7 @@ func (g *deployGrype) stop() {
 
 // phaseAttrs returns the scan's phases unless it was stopped early.
 func (g *deployGrype) phaseAttrs() []any {
-	if g.stopped {
+	if g == nil || g.stopped {
 		return nil
 	}
 	return g.timing.phaseAttrs()

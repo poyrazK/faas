@@ -98,15 +98,43 @@ func TestBuildOrReuseAppLayerPatchesRuntimeSettings(t *testing.T) {
 		t.Fatalf("builds %d patches %d republishes %d; want an unchanged republish", len(builder.calls), len(builder.patches), builder.republishes)
 	}
 
-	// A layer the patch cannot handle is built, and its record survives for
-	// its own manifest.
+	// A rollback and a subsequent roll forward should reuse both exact
+	// layers, including after an imaged restart.
+	h.WithLayerReuse(h.layerReuse.dir)
+	back := deploy("dep-4", v1)
+	forward := deploy("dep-5", v2)
+	if back.ArtifactDigest != first.ArtifactDigest || back.ContentBytes != first.ContentBytes ||
+		forward.ArtifactDigest != second.ArtifactDigest || forward.ContentBytes != second.ContentBytes ||
+		len(builder.calls) != 1 || len(builder.patches) != 1 || builder.republishes != 3 {
+		t.Fatalf("alternating settings: builds=%d patches=%d republishes=%d", len(builder.calls), len(builder.patches), builder.republishes)
+	}
+	if src, ok := h.layerReuse.scanSource(back.ArtifactDigest); !ok || src.DeploymentID != "dep-1" {
+		t.Fatalf("exact reuse replaced original scan source: %+v", src)
+	}
+	if _, ok := h.layerReuse.scanSource(forward.ArtifactDigest); ok {
+		t.Fatal("republishing a patched layer fabricated a scan source")
+	}
+
+	// If the previous settings' layer was collected, patch the latest
+	// layer instead of unpacking the source image.
+	if err := be.Delete(ctx, back.ImageKey); err != nil {
+		t.Fatal(err)
+	}
+	deploy("dep-6", v1)
+	if len(builder.calls) != 1 || len(builder.patches) != 2 || builder.patches[1].Source.Digest != forward.ArtifactDigest {
+		t.Fatal("collected previous layer did not fall back to a patch")
+	}
+
+	// New settings with an unsupported or failed patch still rebuild.
+	v3, v4 := v1, v1
+	v3.Port, v4.Port = 8081, 8082
 	builder.patchErr = rootfs.ErrManifestPatchUnsupported
-	deploy("dep-4", v1)
+	deploy("dep-7", v3)
 	if len(builder.calls) != 2 {
 		t.Fatalf("builds %d, want a build after an unsupported patch", len(builder.calls))
 	}
 	builder.patchErr = errors.New("disk full")
-	deploy("dep-5", v2)
+	deploy("dep-8", v4)
 	if len(builder.calls) != 3 {
 		t.Fatalf("builds %d, want a build after a failed patch", len(builder.calls))
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -75,8 +74,7 @@ func (m *MemStore) RequeuePreemptedBuild(_ context.Context, claim Build) error {
 	if !ok || b.Status != BuildRunning || b.DeploymentID != claim.DeploymentID || !b.StartedAt.Equal(claim.StartedAt) {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(claim.ID, b)
 	m.buildPreemptions[claim.ID]++
 	return nil

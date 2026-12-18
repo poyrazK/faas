@@ -158,6 +158,21 @@ Secret values never reach the image or the build log. A `HEALTHCHECK` command
 in the Dockerfile gates readiness: the deployment serves only after it passes,
 and an instance whose check keeps failing restarts. Use `HEALTHCHECK NONE` to
 opt out.
+
+Gregale checks declared Dockerfile secrets and SSH keys in the target scope
+before queuing a new source build. If a required key is missing or restricted
+to release tasks, the API returns HTTP 409 with `build_secret_unavailable`
+and the affected names. Check aliases and the target scope first. For a new
+build-only token, run `gregale env set --app my-api NPM_TOKEN="$NPM_TOKEN" --build-only`
+and resubmit. If Gregale cannot check the metadata, it returns HTTP 503 with
+`build_secret_check_unavailable`. Retry the request once the store recovers.
+The worker checks again when it starts.
+
+For a production source review with `check_configuration` enabled,
+`build_secret` checks cover the target's inline Compose build. A reviewed
+release keeps the target's build settings. It ignores new build options in
+the repository manifest.
+
 ### Retries and retention
 
 `gregale release retry` rebuilds from the uploaded source for 24 hours after
@@ -353,6 +368,74 @@ With `--json`, the receipt keeps the existing deployment/provenance fields and
 adds `release_summary` with `previous_deployment_id`, `changes`,
 `rollback_target_id`, and `rollback_command`. A queued `--no-wait` deploy has
 no release summary yet because the new release is not live.
+
+### Measure deployment time
+
+`GET /v1/deployments/{id}` returns `timings` when measurements are available.
+`GET /v1/apps/{slug}/deployments/{id}/summary` includes the same fields under
+`deployment.timings`. Durations use milliseconds. An omitted field means
+the interval is unavailable or still open. Zero is a recorded duration.
+
+| Field | Interval |
+| --- | --- |
+| `time_to_ready_ms` | Deployment creation through the first completed readiness stage, excluding upload time |
+| `build_queue_ms` | Build enqueue through worker start |
+| `build_execution_ms` | Worker start through build finish, including cache lookup |
+| `post_build_image_ms` | Successful build finish through the end of the enclosing image build stage |
+| `hosting_verification_ms` | Hosting verification from first attempt through completion, including retries |
+
+Intervals overlap. For example, verification can run during snapshot
+preparation. Use `time_to_ready_ms` for the total.
+
+From the repository root, run `python3 scripts/first-hour/deployment_timings.py receipts/*.json`
+on saved detail or summary responses. The report counts each deployment
+once, separates incomplete, cancelled and failed runs, and shows the median
+and nearest-rank p95 for ready deployments by build cache outcome. Each
+interval has its own sample size. Older receipts contribute any recorded
+stage durations and verification timestamps.
+
+### Explain a rebuild
+
+Deployment details and the current deployment in a summary can include
+`build_cache` alongside `build_cache_status` and `cache_key_sha256`.
+
+```json
+{
+  "build_cache": {
+    "status": "miss",
+    "reason": "source_changed",
+    "previous_deployment": "63ea27d9-705a-467a-810d-d9e4a3655554",
+    "dependencies_restored": true
+  }
+}
+```
+
+In this example the source archive changed from the older live deployment
+in the same app and scope. The builder imported a dependency cache. BuildKit
+checks each step against its inputs and can still run an install step.
+The previous deployment identifies the comparison only.
+
+| Reason | What happened |
+| --- | --- |
+| `exact_match` | The builder used a verified cached image and skipped the build VM. |
+| `clean_rebuild` | The deployment explicitly bypassed the cache. |
+| `source_changed` | The source archive digest differs from the live revision. |
+| `recipe_changed` | Same archive, different build key. Check build settings, runtime and builder versions. |
+| `entry_missing` | The worker found no matching local image and could not establish an input change. |
+| `cache_unavailable`, `builder_unavailable`, `lease_failed`, `reuse_unavailable` | The worker could not use the cache, identify its build environment, reserve the artifact or enable the requested reuse. |
+| `entry_invalid`, `source_maps_invalid`, `builder_changed`, `origin_unverified` | The worker rebuilt after a validation failure or builder change. |
+
+`dependencies_restored: false` means an eligible build started without
+a staged dependency cache. An absent field means no restore was reported.
+Older builds may only have the original status. The timing report groups
+ready deployments with known results by `by_cache_reason` and
+`by_dependency_cache` so you can compare restored and cold builds.
+
+When a service keeps an unchanged BuildKit cache imported from an eligible
+sibling, the builder can retain it under the service's own key. Changing
+another service's dependencies then leaves that cache available. Files
+are hard-linked on the builder node and remain subject to cache eviction.
+
 ## Deploy from GitHub
 
 Connect GitHub once, bind an app to a repository, and every push to the app's

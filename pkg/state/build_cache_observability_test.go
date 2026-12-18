@@ -28,14 +28,14 @@ func TestMemStoreBuildCacheOutcomeAndStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "hit", ""); !errors.Is(err, state.ErrNotFound) {
+	if err := store.SetBuildCacheOutcome(ctx, build, "hit", ""); !errors.Is(err, state.ErrNotFound) {
 		t.Fatalf("SetBuildCacheOutcome before claim = %v, want ErrNotFound", err)
 	}
-	if _, err := store.ClaimQueuedBuild(ctx, build.ID); err != nil {
+	if build, err = store.ClaimQueuedBuild(ctx, build.ID); err != nil {
 		t.Fatal(err)
 	}
 	key := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "hit", key); err != nil {
+	if err := store.SetBuildCacheOutcome(ctx, build, "hit", key); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateBuildStatus(ctx, build.ID, state.BuildSucceeded, "", false, true); err != nil {
@@ -76,13 +76,13 @@ func TestBuildCacheOutcomeValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.ClaimQueuedBuild(ctx, build.ID); err != nil {
+	if build, err = store.ClaimQueuedBuild(ctx, build.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "unknown", ""); err == nil {
+	if err := store.SetBuildCacheOutcome(ctx, build, "unknown", ""); err == nil {
 		t.Fatal("unknown cache status accepted")
 	}
-	if err := store.SetBuildCacheOutcome(ctx, build.ID, "hit", "not-a-sha256"); err == nil {
+	if err := store.SetBuildCacheOutcome(ctx, build, "hit", "not-a-sha256"); err == nil {
 		t.Fatal("malformed cache key accepted")
 	}
 }

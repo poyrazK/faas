@@ -394,7 +394,8 @@ func (tx *trafficTenantBindingTx) readScopedAfter(ctx context.Context) (trafficB
 
 func (tx *trafficTenantBindingTx) Commit(ctx context.Context) error {
 	if err := tx.Validate(ctx); err != nil {
-		return err
+		// Validation still precedes the driver's COMMIT.
+		return deliveryWriteFailure(ctx, err, false)
 	}
 	defer tx.release(ctx)
 	return tx.Tx.Commit(ctx)

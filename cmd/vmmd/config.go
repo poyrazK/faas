@@ -151,6 +151,9 @@ type Config struct {
 	// It is on by default on Firecracker 1.16+ hosts with the tsc
 	// clocksource; FAAS_RESTORE_CLOCK_REALTIME=0 overrides TOML.
 	DisableRestoreClockRealtime bool `toml:"disable_restore_clock_realtime"`
+	// SparseInitSnapshots enables tracked cold boots for sparse first
+	// deployment captures. Off by default. FAAS_SPARSE_INIT_SNAPSHOTS overrides TOML.
+	SparseInitSnapshots bool `toml:"sparse_init_snapshots"`
 	// SandboxDiffSnapshots captures restored persistent sandbox sessions as
 	// Diff snapshots merged over their parent image (ADR-20261122132055).
 	// Off by default (built dark); FAAS_SANDBOX_DIFF_SNAPSHOTS=1 overrides
@@ -1345,6 +1348,13 @@ func loadConfig(path string, readConfig func(string) ([]byte, error)) (*Config, 
 			return nil, fmt.Errorf("vmmd: FAAS_RESTORE_CLOCK_REALTIME must be a boolean (got %q)", v)
 		}
 		c.DisableRestoreClockRealtime = !enabled
+	}
+	if v := os.Getenv("FAAS_SPARSE_INIT_SNAPSHOTS"); v != "" {
+		enabled, perr := strconv.ParseBool(v)
+		if perr != nil {
+			return nil, fmt.Errorf("vmmd: FAAS_SPARSE_INIT_SNAPSHOTS must be a boolean (got %q)", v)
+		}
+		c.SparseInitSnapshots = enabled
 	}
 	if v := os.Getenv("FAAS_SANDBOX_DIFF_SNAPSHOTS"); v != "" {
 		enabled, perr := strconv.ParseBool(v)

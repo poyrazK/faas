@@ -43,6 +43,32 @@ func TestHookRecoveryDurableBoundAndAcceptedInbox(t *testing.T) {
 	}
 }
 
+func TestWebhookDeferBusyDelivery(t *testing.T) {
+	pool := pgtest.OpenMigrated(t)
+	if err := db.MigrateUp(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	store, ctx := NewPGWebhookDeliveryStore(pool), t.Context()
+	if _, err := store.Enqueue(ctx, WebhookDelivery{DeliveryID: "busy", EventType: "push", Payload: []byte(`{}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE github_webhook_deliveries SET attempts=$1 WHERE delivery_id='busy'", webhookMaxAttempts-1); err != nil {
+		t.Fatal(err)
+	}
+	d, err := store.Claim(ctx)
+	if err != nil || d.Attempts != webhookMaxAttempts {
+		t.Fatalf("last claim: %+v %v", d, err)
+	}
+	if err := store.DeferDelivery(ctx, d, 9*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	var pending bool
+	if err := pool.QueryRow(ctx, `SELECT status='pending' AND attempts=$1 AND next_attempt_at > now()+interval '8 minutes'
+		FROM github_webhook_deliveries WHERE delivery_id='busy'`, webhookMaxAttempts-1).Scan(&pending); err != nil || !pending {
+		t.Fatalf("lost lease retry: %v %v", pending, err)
+	}
+}
+
 type recoveryClaims struct {
 	ids   []string
 	delay time.Time

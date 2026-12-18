@@ -4322,7 +4322,8 @@
       "preemptions",
       "source_bytes",
       "started_at",
-      "status"
+      "status",
+      "was_requeued"
     ],
     "kind": "operational"
   },
@@ -9326,6 +9327,18 @@
       "account_id",
       "installation_id",
       "verified_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "github_delivery_admissions",
+    "columns": [
+      "account_id",
+      "build_id",
+      "deployment_id",
+      "token",
+      "touched_at",
+      "window_start"
     ],
     "kind": "operational"
   },

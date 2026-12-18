@@ -127,6 +127,8 @@ type Machine struct {
 	// (ADR-20261024225612). Empty omits the field: the guest sees the
 	// host's CPUID. JailerVMM.WithCPUTemplate sets it at boot.
 	CPUTemplate string `json:"cpu_template,omitempty"`
+	// TrackDirtyPages is set only for eligible cold boots on the canary.
+	TrackDirtyPages bool `json:"track_dirty_pages,omitempty"`
 }
 
 type NetIface struct {

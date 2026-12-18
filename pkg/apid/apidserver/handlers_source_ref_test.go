@@ -42,6 +42,8 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/apidsource"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
@@ -1341,5 +1343,112 @@ func TestSourceRef_Idempotency(t *testing.T) {
 	deps, _ := e.store.ListDeploymentsForApp(context.Background(), e.appID, 0, 0)
 	if len(deps) != 1 {
 		t.Errorf("deployment count = %d, want 1 (replay must NOT create a new row)", len(deps))
+	}
+}
+
+func actionsReplayFixture(t *testing.T, manifest string) (sourceRefTestEnv, state.Account, state.App, state.GitHubPushRunIdentity, func(int)) {
+	t.Helper()
+	t.Setenv("FAAS_STORAGE_BACKEND", "local")
+	e := newSourceRefTestServer(t, api.PlanPro, "fixture", 7777)
+	ctx := t.Context()
+	acct, err := e.store.AccountByID(ctx, e.acctID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.store.CreateApp(ctx, state.App{AccountID: acct.ID, Slug: "push-replay", Type: state.AppTypeApp, Status: state.AppActive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const repo = "onebox-faas/hello"
+	run := state.GitHubPushRunIdentity{RepositoryID: 22, RunID: 11, Attempt: 1, Branch: "main", Commit: strings.Repeat("a", 40)}
+	if err := e.store.UpsertGithubInstallBinding(ctx, state.GitHubBinding{
+		AccountID: acct.ID, AppID: app.ID, BindingID: "push-replay", RepoFullName: repo,
+		InstallID: 7777, OwnerID: 7, RepoID: run.RepositoryID, ProductionBranch: run.Branch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.store.SetGitHubAppProductionTrigger(ctx, app.ID, acct.ID, state.ProductionTriggerActions); err != nil {
+		t.Fatal(err)
+	}
+	ctx = authmw.WithPrincipal(ctx, acct, &state.APIKey{AppID: app.ID, AccountID: acct.ID, GitHubPush: run, Scopes: api.ScopesAdminOnly}, nil)
+	e.gh.branchFound, e.gh.branchSHA, e.gh.streamSHA = true, run.Commit, run.Commit
+	archive := buildSourceRefTarGzWithManifest(t, manifest)
+	body, err := json.Marshal(api.SourceRefDeployRequest{Repo: repo, Ref: run.Commit, SourceBranch: run.Branch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit := func(want int) {
+		t.Helper()
+		e.gh.streamBody, e.gh.streamBytes = nopReadCloser{bytes.NewReader(archive)}, int64(len(archive))
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/apps/push-replay/deployments/source-ref", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("slug", app.Slug)
+		rec := httptest.NewRecorder()
+		e.srv.handleSourceRefDeploy(rec, req, acct)
+		if rec.Code != want {
+			t.Fatalf("submit = %d %s", rec.Code, rec.Body)
+		}
+	}
+	return e, acct, app, run, submit
+}
+
+func TestSourceRef_ActionsResumeBuildAccess(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		e, _, app, run, submit := actionsReplayFixture(t, "access: public\n")
+		id, build := apidsource.OperationIDs(run.OperationID(), app.ID)
+		// Simulate a stop after CreateDeployment but before CreateBuildWithID.
+		_, err := e.store.CreateDeployment(t.Context(), state.Deployment{
+			ID: id, AppID: app.ID, CommitSHA: run.Commit, Kind: state.DeploymentKindGitHub,
+			Status: state.DeployPending, TrafficPercentExplicit: dark,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		submit(http.StatusAccepted)
+		if d, err := e.store.DeploymentByID(t.Context(), id); err != nil || d.BuildID != build {
+			t.Fatalf("resumed build = %q, %v", d.BuildID, err)
+		}
+		got, err := e.store.AppByID(t.Context(), app.ID)
+		if err != nil || dark && got.ManifestAccess() != app.ManifestAccess() ||
+			!dark && (got.Manifest.DeclaredAccess != api.ServiceAccessPublic || got.RequireAuthn || got.PublicAuthMode != api.AppPublicAuthModeOpen) {
+			t.Fatalf("resumed access (dark=%v) = %+v, %v", dark, got.ManifestAccess(), err)
+		}
+	}
+}
+
+func TestSourceRef_ActionsReplayPreservesNewerSettings(t *testing.T) {
+	e, acct, app, run, submit := actionsReplayFixture(t, "scaling:\n  min_instances: 1\n  max_instances: 3\n  target: {metric: rps, value: 10}\n")
+	ctx := t.Context()
+	id, build := apidsource.OperationIDs(run.OperationID(), app.ID)
+	claim, err := e.store.BeginDelivery(ctx, id, build, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	submit(api.ErrCapacity("busy").Status)
+	if got, err := e.store.AppByID(ctx, app.ID); err != nil || got.ScalingPolicyRevision != app.ScalingPolicyRevision {
+		t.Fatalf("busy operation wrote settings: %d, %v", got.ScalingPolicyRevision, err)
+	}
+	if err := e.store.ReleaseDelivery(ctx, claim); err != nil {
+		t.Fatal(err)
+	}
+	submit(http.StatusAccepted)
+	if d, err := e.store.DeploymentByID(ctx, id); err != nil || d.BuildID != build {
+		t.Fatalf("expected a verified Actions deployment: %+v, %v", d, err)
+	}
+	current, err := e.store.AppByID(ctx, app.ID)
+	if err != nil || current.ScalingPolicy == nil || current.ScalingPolicy.MaxInstances != 3 {
+		t.Fatalf("initial scaling = %+v, %v", current.ScalingPolicy, err)
+	}
+	newer := *current.ScalingPolicy
+	newer.MaxInstances = 4
+	if _, err := e.store.UpdateApp(ctx, app.ID, state.UpdateAppParams{SetScalingPolicy: true, ScalingPolicy: &newer}); err != nil {
+		t.Fatal(err)
+	}
+	submit(http.StatusAccepted)
+	if got, err := e.store.AppByID(ctx, app.ID); err != nil || !scalingPoliciesEqual(got.ScalingPolicy, &newer) {
+		t.Fatalf("replay overwrote updated scaling = %+v, %v", got.ScalingPolicy, err)
+	}
+	if rate, err := e.store.ReadAccountDeployRate(ctx, acct.ID, acct.Plan.DeploysPerHour(), time.Now()); err != nil || rate.Used != 1 {
+		t.Fatalf("replay charged quota: %+v, %v", rate, err)
 	}
 }

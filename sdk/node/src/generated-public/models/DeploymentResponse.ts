@@ -6,6 +6,7 @@ import type { AppReleaseReview } from './AppReleaseReview.js';
 import type { BuildPlan } from './BuildPlan.js';
 import type { CanaryCachePreparation } from './CanaryCachePreparation.js';
 import type { DatabaseSwitch } from './DatabaseSwitch.js';
+import type { DeploymentBuildCache } from './DeploymentBuildCache.js';
 import type { DeploymentCachePreflight } from './DeploymentCachePreflight.js';
 import type { DeploymentCompanion } from './DeploymentCompanion.js';
 import type { DeploymentConfigurationStatus } from './DeploymentConfigurationStatus.js';
@@ -16,6 +17,7 @@ import type { DeploymentPromotionHold } from './DeploymentPromotionHold.js';
 import type { DeploymentReadinessProbe } from './DeploymentReadinessProbe.js';
 import type { DeploymentRelease } from './DeploymentRelease.js';
 import type { DeploymentStageState } from './DeploymentStageState.js';
+import type { DeploymentTimings } from './DeploymentTimings.js';
 import type { DeploymentWorkerDrainStatus } from './DeploymentWorkerDrainStatus.js';
 import type { DevPatchPreview } from './DevPatchPreview.js';
 import type { DurableEntityValidatorDeploymentInfo } from './DurableEntityValidatorDeploymentInfo.js';
@@ -87,6 +89,14 @@ export type DeploymentResponse = {
    * Builderd cache decision for the associated build. Omitted until the build reaches its cache lookup.
    */
   build_cache_status?: 'hit' | 'miss' | 'invalidated' | 'bypassed';
+  /**
+   * Optional cache evidence on deployment detail reads and the current deployment in a summary.
+   */
+  build_cache?: DeploymentBuildCache;
+  /**
+   * Available on deployment detail reads and the current deployment in a summary.
+   */
+  timings?: DeploymentTimings;
   /**
    * SHA-256 digest of the versioned BuildCacheRecipe. Plan, runtime base, builder identity, platform, framework, and source root remain part of the digest input.
    */

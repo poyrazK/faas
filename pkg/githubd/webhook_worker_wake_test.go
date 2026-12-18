@@ -9,6 +9,10 @@ import (
 
 // wakingWebhookStore has no deliveries; it reports each claim and wakes the
 // worker the way PGWebhookStore does after an enqueue.
+func (*wakingWebhookStore) DeferDelivery(context.Context, WebhookDelivery, time.Duration) error {
+	panic("unexpected delivery deferral")
+}
+
 type wakingWebhookStore struct {
 	queued chan struct{}
 	claims chan struct{}

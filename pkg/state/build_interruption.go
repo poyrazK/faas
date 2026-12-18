@@ -33,7 +33,7 @@ func (s *PgStore) RequeueInterruptedBuild(ctx context.Context, claim Build, noti
 	if status != DeployPending && status != DeployBuilding {
 		return ErrNotFound
 	}
-	tag, err := tx.Exec(ctx, `update builds set status='queued', started_at=null
+	tag, err := tx.Exec(ctx, `update builds set status='queued', started_at=null, was_requeued = true, cache_status=null, cache_key_sha256=null
 		where id=$1 and deployment_id=$2 and status='running' and started_at=$3`, claim.ID, claim.DeploymentID, claim.StartedAt)
 	if err != nil {
 		return fmt.Errorf("state: requeue interrupted build: %w", err)
@@ -68,8 +68,7 @@ func (m *MemStore) RequeueInterruptedBuild(ctx context.Context, claim Build, not
 	if !ok || (d.Status != DeployPending && d.Status != DeployBuilding) {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(claim.ID, b)
 	m.appendDeploymentLogLocked(claim.DeploymentID, "build", notice)
 	return nil

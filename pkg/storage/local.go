@@ -140,6 +140,10 @@ func (l *LocalStorageBackend) join(key string) (string, error) {
 // chunk). A cancellation leaves the temp file behind for best-effort
 // cleanup; the caller sees ctx.Err() wrapped with %w.
 func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) error {
+	return l.put(ctx, key, key, r)
+}
+
+func (l *LocalStorageBackend) put(ctx context.Context, key, artifactKey string, r io.Reader) error {
 	if err := validateKey(key); err != nil {
 		return err
 	}
@@ -181,8 +185,7 @@ func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) 
 			_ = os.Remove(tmp)
 		}
 	}()
-	if _, err := copyArtifactContext(ctx, f, r, key); err != nil {
-		_ = os.Remove(tmp)
+	if err := writeLocalArtifact(ctx, f, r, artifactKey); err != nil {
 		return fmt.Errorf("storage: put %q: %w", key, err)
 	}
 	if err := f.Sync(); err != nil {
@@ -197,6 +200,10 @@ func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) 
 		_ = os.Remove(tmp)
 		return fmt.Errorf("storage: put %q: chmod tmp: %w", key, err)
 	}
+	// Cloning and fsync can both block without consulting the context.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("storage: put %q: %w", key, err)
+	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("storage: put %q: close: %w", key, err)
@@ -207,6 +214,31 @@ func (l *LocalStorageBackend) Put(ctx context.Context, key string, r io.Reader) 
 		return fmt.Errorf("storage: put %q: rename: %w", key, err)
 	}
 	return nil
+}
+
+func writeLocalArtifact(ctx context.Context, f *os.File, r io.Reader, key string) error {
+	if isSnapshotDriveKey(key) {
+		if _, cloned := cloneSpool(f, r, key); cloned {
+			// Older layers may contain allocated zeros. A reflink alone
+			// would retain those blocks after the frozen source is retired.
+			if err := sparsifyClonedDrive(ctx, f); err == nil {
+				return nil
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// If extent queries or hole punching fail, the source is still
+			// unread. Restore the empty destination for the sparse writer.
+			if err := f.Truncate(0); err != nil {
+				return err
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+		}
+	}
+	_, err := copyArtifactContext(ctx, f, r, key)
+	return err
 }
 
 // Get opens the key for reading. A missing key returns ErrNotFound

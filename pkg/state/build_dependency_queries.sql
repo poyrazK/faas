@@ -15,7 +15,8 @@ WHERE b.id=$1 AND b.deployment_id=$2 AND b.status='running'
 FOR UPDATE;
 
 -- name: DeferBuildDependencyClaim :exec
-UPDATE builds SET status='queued',started_at=NULL WHERE id=$1 AND status='running';
+UPDATE builds SET status='queued', started_at=NULL, was_requeued = true, cache_status=NULL, cache_key_sha256=NULL
+ WHERE id=$1 AND status='running';
 
 -- name: ReadBuildDependencyTarget :one
 SELECT d.status,d.traffic_percent,coalesce(d.parked_reason,'')::text AS parked_reason,

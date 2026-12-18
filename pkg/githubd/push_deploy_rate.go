@@ -16,7 +16,7 @@ import (
 // failed check and no deployment, and the delivery completes. The budget is
 // advisory here: a store without the rate or a failed read leaves the bridge's
 // per-app admission as the only gate.
-func (s *Service) holdPushOverDeployRate(ctx context.Context, project state.Project, apps []state.App, held map[string]string) {
+func (s *Service) holdPushOverDeployRate(ctx context.Context, project state.Project, apps []state.App, held map[string]string) error {
 	need := 0
 	for _, app := range apps {
 		if _, ok := held[app.ID]; !ok {
@@ -24,24 +24,45 @@ func (s *Service) holdPushOverDeployRate(ctx context.Context, project state.Proj
 		}
 	}
 	if need <= 1 || s.Reconcile == nil {
-		return
+		return nil
 	}
 	rates, ok := s.Reconcile.Store.(state.AccountDeployRateStore)
 	if !ok {
-		return
+		return nil
 	}
 	acct, err := state.ProjectResourceAccount(ctx, s.Reconcile.Store, project)
 	if err != nil {
 		s.Log.Warn("githubd: deploy rate owner", "project_id", project.ID, "err", err)
-		return
+		return nil
 	}
 	rate, err := rates.ReadAccountDeployRate(ctx, acct.ResourceOwnerID(), acct.Plan.DeploysPerHour(), time.Now().UTC())
 	if err != nil {
 		s.Log.Warn("githubd: read deploy rate", "project_id", project.ID, "err", err)
-		return
+		return nil
 	}
 	if rate.Remaining >= need {
-		return
+		return nil
+	}
+	// Only a fresh push can be held as a unit. Once any service owns a
+	// slot, let the bridge resume each accepted handoff and charge only
+	// outstanding work. A further shortfall must keep the inbox retryable.
+	if delivery := webhookDeliveryID(ctx); delivery != "" {
+		if reader, ok := s.Reconcile.Store.(interface {
+			GitHubDeliveryStarted(context.Context, []string) (bool, error)
+		}); ok {
+			ids := make([]string, 0, need)
+			for _, app := range apps {
+				id, _ := state.GitHubDeliveryIDs(delivery, app.ID)
+				ids = append(ids, id)
+			}
+			started, err := reader.GitHubDeliveryStarted(ctx, ids)
+			if err != nil {
+				return fmt.Errorf("githubd: check project push admissions: %w", err)
+			}
+			if started {
+				return nil
+			}
+		}
 	}
 	reason := fmt.Sprintf("Not deployed: this push needs %d deploys for its services and the account has %d of %d left this hour (resets at %s). No service was deployed, so the project stays on one release. Push again or run `gregale deploy` after the reset.",
 		need, rate.Remaining, rate.Limit, rate.WindowResetsAt.UTC().Format(time.RFC3339))
@@ -51,4 +72,5 @@ func (s *Service) holdPushOverDeployRate(ctx context.Context, project state.Proj
 		}
 	}
 	s.Log.Info("githubd: push over deploy rate", "project_id", project.ID, "need", need, "remaining", rate.Remaining)
+	return nil
 }

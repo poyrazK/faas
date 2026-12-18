@@ -19,7 +19,8 @@ LIMIT 1;
 -- Requeues a running claim to wait for an identical build. Fenced like
 -- RequeueBuildIfClaim: a stale worker cannot defer a newer claim.
 UPDATE builds
-   SET status = 'queued', started_at = NULL, coalesced_with = sqlc.arg(producer_id)::uuid
+   SET status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL,
+       coalesced_with = sqlc.arg(producer_id)::uuid
  WHERE id = sqlc.arg(claim_id)::uuid
    AND deployment_id = sqlc.arg(deployment_id)::uuid
    AND status = 'running'

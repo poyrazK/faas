@@ -133,6 +133,10 @@ func TestWebhookRejectLog_OncePerCodePerInterval(t *testing.T) {
 
 // scriptedDeliveryStore hands out a fixed set of deliveries once and records
 // how the worker settled each. It cancels the worker when the queue drains.
+func (*scriptedDeliveryStore) DeferDelivery(context.Context, WebhookDelivery, time.Duration) error {
+	panic("unexpected delivery deferral")
+}
+
 type scriptedDeliveryStore struct {
 	mu        sync.Mutex
 	queue     []WebhookDelivery

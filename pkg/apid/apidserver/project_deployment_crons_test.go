@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/reposcan"
@@ -51,6 +52,20 @@ func TestProjectApplyCronOnlyPartialFailureAndReuse(t *testing.T) {
 	if len(ignored.Builds) != 0 {
 		t.Fatalf("no-triggers rebuilt: %+v", ignored.Builds)
 	}
+	// One service already has a matching pending deployment. Leave
+	// exactly one slot for the other, then reuse both at zero remaining.
+	partial := apply(map[string]string{"only": "back"})
+	if len(partial.Builds) != 1 || partial.Builds[0].DeploymentID == "" {
+		t.Fatalf("first cron-only change=%+v", partial.Builds)
+	}
+	limit, now := acct.Plan.DeploysPerHour(), time.Now().UTC()
+	rate, err := store.MemStore.ReadAccountDeployRate(t.Context(), acct.ID, limit, now)
+	if err != nil || rate.Remaining <= 1 {
+		t.Fatalf("initial quota=%+v, %v", rate, err)
+	}
+	if rate, err = store.MemStore.ReserveAccountDeployRate(t.Context(), acct.ID, limit, rate.Remaining-1, now); err != nil || rate.Remaining != 1 {
+		t.Fatalf("reserve quota=%+v, %v", rate, err)
+	}
 	changed := apply(nil)
 	if len(changed.Builds) != 2 {
 		t.Fatalf("cron-only builds=%+v", changed.Builds)
@@ -60,6 +75,12 @@ func TestProjectApplyCronOnlyPartialFailureAndReuse(t *testing.T) {
 		if err != nil || len(rows) != 1 || build.Configuration == nil || build.Configuration.Crons.Status != "pending" {
 			t.Fatalf("early mutation/result: %+v %+v %v", build, rows, err)
 		}
+	}
+	if changed.Builds[0].DeploymentID != partial.Builds[0].DeploymentID && changed.Builds[1].DeploymentID != partial.Builds[0].DeploymentID {
+		t.Fatalf("pending deployment lost: %+v", changed.Builds)
+	}
+	if rate, err = store.MemStore.ReadAccountDeployRate(t.Context(), acct.ID, limit, now); err != nil || rate.Remaining != 0 {
+		t.Fatalf("expected one new charge: %+v, %v", rate, err)
 	}
 	again := apply(nil)
 	if len(again.Builds) != 2 {

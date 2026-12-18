@@ -723,6 +723,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 	}
 	explicitSourceRoot := strings.TrimSpace(opts.SourceRoot) != ""
 	imageArchive := opts.IsImageArchive()
+	buildApp := app
 	if imageArchive {
 		// Rechecked at commit: the release flag or the app's signing policy
 		// may have changed while the bytes uploaded.
@@ -736,24 +737,30 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		}
 		opts.SourceRoot = ""
 	} else {
-		root, rootErr := sourcecontext.DeploymentRoot(opts.SourceRoot, app.RootDir)
+		var scopeProblem *api.Problem
+		buildApp, scopeProblem = s.sourceBuildApp(r.Context(), app, rolloutReq)
+		if scopeProblem != nil {
+			api.WriteProblem(w, scopeProblem)
+			return
+		}
+		root, rootErr := sourcecontext.DeploymentRoot(opts.SourceRoot, buildApp.RootDir)
 		if rootErr != nil {
 			api.WriteProblem(w, api.ErrSourceInvalid("invalid source_root: "+rootErr.Error()))
 			return
 		}
 		opts.SourceRoot = root
 	}
-	if app.Type == state.AppTypeFunction {
-		if opts.Dockerfile && !api.FunctionRuntimeBuildsFromDockerfile(app.Runtime) {
-			api.WriteProblem(w, api.FunctionDockerfileProblem(app.Runtime, true))
+	if buildApp.Type == state.AppTypeFunction {
+		if opts.Dockerfile && !api.FunctionRuntimeBuildsFromDockerfile(buildApp.Runtime) {
+			api.WriteProblem(w, api.FunctionDockerfileProblem(buildApp.Runtime, true))
 			return
 		}
-		if opts.Runtime != "" && opts.Runtime != app.Runtime {
+		if opts.Runtime != "" && opts.Runtime != buildApp.Runtime {
 			api.WriteProblem(w, api.NewProblem(http.StatusBadRequest, api.CodeValidation,
 				"Runtime mismatch", "function deploys must match the app's runtime"))
 			return
 		}
-		if problem := api.FunctionHandlerProblem(app.Runtime, opts.Handler); problem != nil {
+		if problem := api.FunctionHandlerProblem(buildApp.Runtime, opts.Handler); problem != nil {
 			api.WriteProblem(w, problem)
 			return
 		}
@@ -792,7 +799,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		tree.manifestApp.RootDir = ""
 	} else {
 		var prob *api.Problem
-		if tree, prob = s.resolveUploadedSourceTree(row.PartPath, acct, app, &opts, explicitSourceRoot); prob != nil {
+		if tree, prob = s.resolveUploadedSourceTree(row.PartPath, acct, buildApp, &opts, explicitSourceRoot); prob != nil {
 			api.WriteProblem(w, prob)
 			return
 		}
@@ -845,7 +852,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		// A prebuilt image owns its whole FROM chain, like a Dockerfile build.
 		kind = state.DeploymentKindDockerfile
 	}
-	if !s.admitAccountDeploy(w, r, acct) {
+	if !eligibleAccountDeploy(w, r, acct) {
 		return
 	}
 	sourceURL := opts.SourceURL
@@ -860,6 +867,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		return
 	}
 	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery:             s.admitSourceDeploy(w.Header(), acct),
 		PrepareBuild:              s.stagePostgresChangesForBuild(acct, app, stagedManifest),
 		OperationDefinitions:      sourceOperationSpecs(manifest),
 		OperationAdmissionEnabled: s.operation.OperationDefinitionsAdmission(app.AccountID, app.ID, rolloutReq.Scope, sourceOperationSpecs(manifest)),
@@ -873,7 +881,7 @@ func (s *server) handleCommitUpload(w http.ResponseWriter, r *http.Request, acct
 		DockerfileBuild:           sourceBuild.options,
 		UploadedImage:             imageupload.Params(imageSummary, opts.ImageName),
 		Handler:                   opts.Handler,
-		FunctionRuntime:           functionRuntimeForApp(app),
+		FunctionRuntime:           functionRuntimeForApp(buildApp),
 		SourceURL:                 sourceURL,
 		CommitSHA:                 opts.CommitSHA,
 		Source:                    "upload-session:" + uploadID,

@@ -12,6 +12,11 @@
      A captured drive is itself a clone of the instance's writable drive,
      which is a clone of the cached app layer, so the cache entry shares
      every block the guest did not write.
+     Direct local publication also clones an unread v2 snapshot drive into
+     the destination's temporary file. This keeps sharing intact even on a
+     single node without a cache backend. The local backend still syncs the
+     temporary file and renames it atomically. Streams, partially read files
+     and unsupported clone operations use the existing sparse copy.
   2. A replica node fetches the drive whole from the parent. After the
      replica's drive and its main app layer are both local, snapshothipd
      shares every drive block whose bytes equal the layer's block at the

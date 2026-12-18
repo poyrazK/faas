@@ -651,6 +651,7 @@ type MemStore struct {
 	orgResourcePolicies       map[string]Account
 	freeQuotaSuspended        map[string]bool
 	accountDeployRates        map[string]accountDeployRateRow
+	deliveryClaims            map[string]DeliveryClaim
 	keys                      map[string]APIKey
 	agentClients              map[string]AgentClient // ADR-20261030133644
 	keyDisplayPrefixes        map[string]string
@@ -9306,7 +9307,7 @@ func (m *MemStore) CreateDeployment(ctx context.Context, d Deployment) (Deployme
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
 	created, _, err := m.createDeployment(ctx, d, nil, nil)
-	return created, err
+	return created, deliveryWriteFailure(ctx, err, false)
 }
 
 func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment, activity OrgActivity) (Deployment, int64, error) {
@@ -9316,7 +9317,8 @@ func (m *MemStore) CreateDeploymentWithActivity(ctx context.Context, d Deploymen
 	d.releaseConfigAttempt = projectReleaseConfigAttempt(ctx)
 	d.releaseWorkerAttempt = projectReleaseWorkerAttempt(ctx)
 	d.retryDeploymentID = deploymentRetryTarget(ctx, d.AppID)
-	return m.createDeployment(ctx, d, &activity, nil)
+	created, outboxID, err := m.createDeployment(ctx, d, &activity, nil)
+	return created, outboxID, deliveryWriteFailure(ctx, err, false)
 }
 
 func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
@@ -9690,6 +9692,15 @@ func (m *MemStore) createDeployment(ctx context.Context, d Deployment, activity 
 				return Deployment{}, 0, err
 			}
 		}
+	}
+	if claim, ok := ctx.Value(deliveryClaimKey{}).(DeliveryClaim); ok {
+		if claim.deploymentID != d.ID {
+			return Deployment{}, 0, ErrInvalidArgument
+		}
+		if claim.token == "" || m.deliveryClaims[d.ID].token != claim.token {
+			return Deployment{}, 0, ErrDeliveryInProgress
+		}
+		m.finishDeliveryLocked(claim)
 	}
 	m.recordRecoveryPredecessorLocked(d)
 	if reviewedSpec.ID != "" {
@@ -13597,6 +13608,9 @@ func (m *MemStore) createBuildWithID(ctx context.Context, id, deploymentID strin
 	dep.BuildID = id
 	m.putDeploymentLocked(deploymentID, dep)
 	m.putBuildLocked(b.ID, b)
+	if receipt, ok := m.deliveryClaims[deploymentID]; ok && receipt.buildID == id && receipt.token == "" {
+		delete(m.deliveryClaims, deploymentID)
+	}
 	if notBefore != nil {
 		if m.buildNotBefore == nil {
 			m.buildNotBefore = map[string]time.Time{}
@@ -13641,6 +13655,7 @@ func (m *MemStore) BuildByID(_ context.Context, id string) (Build, error) {
 	if !ok {
 		return Build{}, ErrNotFound
 	}
+	b.Preemptions = m.buildPreemptions[id]
 	return b, nil
 }
 
@@ -13683,6 +13698,9 @@ func (m *MemStore) UpdateBuildStatus(_ context.Context, id string, status BuildS
 		return ErrNotFound
 	}
 	b.Status = status
+	if status == BuildQueued || (status == BuildRunning && started) {
+		b.CacheStatus, b.CacheKeySHA256 = "", ""
+	}
 	if fc != "" {
 		b.FailureClass = fc
 	}
@@ -14000,8 +14018,7 @@ func (m *MemStore) ClaimQueuedBuild(_ context.Context, id string) (Build, error)
 	if !ok || b.Status != BuildQueued || !m.buildDependencyEligibleLocked(b, time.Now()) || !m.buildDueLocked(id, time.Now()) || m.previewBuildWaitsLocked(b) {
 		return Build{}, ErrNotFound
 	}
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(id, b)
 	return b, nil
 }
@@ -14028,8 +14045,7 @@ func (m *MemStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, nod
 		!m.buildEligibleOnNodeLocked(ctx, b, nodeID, affinityGrace, time.Now()) {
 		return Build{}, ErrNotFound
 	}
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(id, b)
 	return b, nil
 }
@@ -14115,8 +14131,7 @@ func (m *MemStore) ClaimNextQueuedBuild(_ context.Context) (Build, error) {
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14229,8 +14244,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithFairness(_ context.Context, fairnessW
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14308,8 +14322,7 @@ func (m *MemStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, nod
 		return Build{}, ErrNotFound
 	}
 	b := m.builds[pick]
-	b.Status = BuildRunning
-	b.StartedAt = time.Now()
+	b.startClaim()
 	m.putBuildLocked(pick, b)
 	return b, nil
 }
@@ -14341,8 +14354,7 @@ func (m *MemStore) RequeueBuild(_ context.Context, id string) error {
 	if b.Status != BuildRunning {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(id, b)
 	return nil
 }
@@ -14357,8 +14369,7 @@ func (m *MemStore) RequeueBuildIfClaim(_ context.Context, claim Build) error {
 	if !ok || b.Status != BuildRunning || b.DeploymentID != claim.DeploymentID || !b.StartedAt.Equal(claim.StartedAt) {
 		return ErrNotFound
 	}
-	b.Status = BuildQueued
-	b.StartedAt = time.Time{}
+	b.requeue()
 	m.putBuildLocked(claim.ID, b)
 	return nil
 }

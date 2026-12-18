@@ -41,6 +41,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/apidsource"
+	authmw "github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/reqbudget"
@@ -309,7 +310,12 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		api.WriteProblem(w, prob)
 		return
 	}
-	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, app.RootDir, "", app); prob != nil {
+	buildApp, scopeProblem := s.sourceBuildApp(r.Context(), app, rolloutReq)
+	if scopeProblem != nil {
+		api.WriteProblem(w, scopeProblem)
+		return
+	}
+	if prob := scanForAppStatefulShapeAtRoot(spoolPath, false, buildApp.RootDir, "", buildApp); prob != nil {
 		api.WriteProblem(w, prob)
 		return
 	}
@@ -318,23 +324,23 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	if req.StageVerificationPath != "" || production != nil {
-		report := s.checkSourceConfiguration(r.Context(), app, resolvedSHA, spoolPath)
+		report := s.checkSourceConfiguration(r.Context(), buildApp, resolvedSHA, spoolPath)
 		if report.Status != api.SourceConfigurationReady {
 			api.WriteProblem(w, sourceConfigurationProblem(report))
 			return
 		}
 	}
-	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, app, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.agentStepsAllowed(acct))
+	manifest, manifestProblem := loadReviewedSourceManifest(spoolPath, buildApp, acct.Plan, req.ExpectedSource != nil || reviewedFirstGit != nil, s.agentStepsAllowed(acct))
 	if manifestProblem != nil {
 		api.WriteProblem(w, manifestProblem)
 		return
 	}
-	sourceBuild, _, buildProblem := resolveSourceDockerfileBuild(spoolPath, app.RootDir, app, manifest)
+	sourceBuild, _, buildProblem := resolveSourceDockerfileBuild(spoolPath, buildApp.RootDir, buildApp, manifest)
 	if buildProblem != nil {
 		api.WriteProblem(w, buildProblem)
 		return
 	}
-	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, app, manifest, req.ExpectedSource != nil || reviewedFirstGit != nil, s.releasePhaseOff)
+	releaseCommand, releaseProblem := reviewedSourceReleaseCommand(spoolPath, buildApp, manifest, req.ExpectedSource != nil || reviewedFirstGit != nil, s.releasePhaseOff)
 	if releaseProblem != nil {
 		api.WriteProblem(w, releaseProblem)
 		return
@@ -368,28 +374,47 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if !s.admitCanaryDeployment(w, r, rollout) {
 		return
 	}
-	stagedManifest := sourceRefManifestStaged{accountID: acct.ID, appID: app.ID}
+	// A replay must never stage the old manifest over newer app settings.
+	// Enqueue invokes admission only for the owner of a new operation.
+	var stagedManifest sourceRefManifestStaged
+	undo := func(ctx context.Context) {
+		if sourceRefManifestNeedsRollback(stagedManifest) {
+			if err := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); err != nil {
+				s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", err)
+			}
+		}
+	}
+	stage := func(ctx context.Context) (context.Context, *api.Problem) {
+		staged, problem := s.stageSourceDeploymentManifest(sched.stageRequest(r.WithContext(ctx)), acct, app, manifest, rollout, !req.NoTriggers)
+		stagedManifest = staged
+		if staged.cronIntent != nil {
+			ctx = state.ContextWithDeploymentSubmission(ctx, staged.cronIntent.SessionID)
+		}
+		if staged.eventSubscriptionIntent != nil {
+			ctx = state.ContextWithDeploymentEventSubscriptionConfig(ctx, staged.eventSubscriptionIntent)
+		}
+		return staged.buildContext(ctx), problem
+	}
+	// Ordinary source deployments stage before annotation validation and
+	// compensate every later refusal. Requests with a possible operation
+	// identity must wait for verification and exclusive admission.
+	_, key, _ := authmw.AccountFromContext(r)
+	stageOnAdmission := rebuild != nil || reviewedFirstGit != nil || key != nil && key.GitHubPush.Valid()
+	operationID := ""
 	manifestCommitted := false
-	defer func(ctx context.Context) {
-		if manifestCommitted || !sourceRefManifestNeedsRollback(stagedManifest) {
+	defer func() {
+		// Enqueue owns compensation under the claim for durable operations.
+		if operationID == "" && !manifestCommitted {
+			undo(r.Context())
+		}
+	}()
+	if !stageOnAdmission {
+		stagedCtx, problem := stage(r.Context())
+		if problem != nil {
+			api.WriteProblem(w, problem)
 			return
 		}
-		if rollbackErr := s.rollbackSourceRefManifest(context.WithoutCancel(ctx), stagedManifest); rollbackErr != nil {
-			s.log.Warn("source-ref manifest rollback incomplete", "app_id", app.ID, "err", rollbackErr)
-		}
-	}(r.Context())
-	stagedManifest, manifestProblem = s.stageSourceDeploymentManifest(sched.stageRequest(r), acct, app, manifest, rollout, !req.NoTriggers)
-	if stagedManifest.cronIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentSubmission(r.Context(), stagedManifest.cronIntent.SessionID))
-	}
-	// Guarded like the cron intent above: contextcheck follows the request
-	// through the branch, not through an unconditional WithContext.
-	if stagedManifest.eventSubscriptionIntent != nil {
-		r = r.WithContext(state.ContextWithDeploymentEventSubscriptionConfig(r.Context(), stagedManifest.eventSubscriptionIntent))
-	}
-	if manifestProblem != nil {
-		api.WriteProblem(w, manifestProblem)
-		return
+		r = r.WithContext(stagedCtx)
 	}
 
 	// Issue #977 / ADR-116: validate annotation fields carried on
@@ -417,7 +442,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			return
 		}
 	}
-	if !s.admitAccountDeploy(w, r, acct) {
+	if !eligibleAccountDeploy(w, r, acct) {
 		return
 	}
 
@@ -430,7 +455,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
-	checkBranch, operationID := branchRef, ""
+	checkBranch := branchRef
 	if rebuild == nil {
 		var problem *api.Problem
 		operationID, problem = s.githubPushRunOperation(r, acct, app, req, rollout.Scope, installID, branchRef, resolvedSHA)
@@ -475,10 +500,49 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			deployCtx = state.ContextWithReviewedPRPreview(deployCtx, app, renewFor, limits)
 		}
 	}
-	res, err := apidsource.Enqueue(stagedManifest.buildContext(deployCtx), s.store, s.notif, apidsource.EnqueueParams{
-		OperationID:                 operationID,
+	admit := s.admitSourceDeploy(w.Header(), acct)
+	prepareBuild := s.stagePostgresChangesForBuild(acct, app, stagedManifest)
+	if stageOnAdmission {
+		charge := admit
+		admit = func(ctx context.Context, submission *apidsource.EnqueueParams) (context.Context, error) {
+			submission.UndoDelivery = undo
+			ctx, problem := stage(ctx)
+			if problem != nil {
+				return nil, problem
+			}
+			submission.PrepareBuild = s.stagePostgresChangesForBuild(acct, app, stagedManifest)
+			return charge(ctx, submission)
+		}
+		// A committed deployment with a missing build skips admission but
+		// still needs its deployment-specific capture intent before queueing.
+		dark := rollout.TrafficPercentExplicit && rollout.TrafficPercent == 0 && rollout.CanaryTotalSteps == 0
+		if !req.NoTriggers && !dark {
+			prepareBuild = func(ctx context.Context, d state.Deployment) error {
+				prepare, problem := s.prepareBridgePostgresChanges(ctx, acct, app, manifest, d.Scope)
+				if problem != nil {
+					return problem
+				}
+				if prepare != nil {
+					return prepare(ctx, d)
+				}
+				return nil
+			}
+		}
+	}
+	res, err := apidsource.Enqueue(deployCtx, s.store, s.notif, apidsource.EnqueueParams{
+		AdmitDelivery: admit,
+		OperationID:   operationID,
+		// Access is applied in the build transaction. A partial handoff
+		// skipped admission, so restore only this hook using the saved rollout.
+		ResumeBuildContext: func(ctx context.Context, d state.Deployment) context.Context {
+			if access := s.sourceBuildAccess(acct, app, manifest, d); access != nil {
+				return access(ctx)
+			}
+			return ctx
+		},
+		DeliveryRate:                operationDeployRate(acct, operationID),
 		Rebuild:                     rebuildSource,
-		PrepareBuild:                s.stagePostgresChangesForBuild(acct, app, stagedManifest),
+		PrepareBuild:                prepareBuild,
 		ExpectedReview:              rolloutReq.ExpectedReview,
 		ReviewedRolloutMode:         req.NativeRollout,
 		ReviewedSettings:            reviewedSettings,
@@ -489,7 +553,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		Kind:                        deploymentKind,
 		SourcePath:                  spoolPath,
 		SourceBytes:                 spoolBytes,
-		SourceRoot:                  app.RootDir,
+		SourceRoot:                  buildApp.RootDir,
 		DockerfilePath:              sourceBuild.path,
 		DockerfileBuild:             sourceBuild.options,
 		SourceURL:                   fmt.Sprintf("github://%s@%s", req.Repo, resolvedSHA),
@@ -504,7 +568,7 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 		StagedGitHubCheck:           githubCheck,
 		StagedCheckPolicyRevision:   checkPolicy.Revision,
 		Scope:                       rollout.Scope,
-		FunctionRuntime:             functionRuntimeForApp(app),
+		FunctionRuntime:             functionRuntimeForApp(buildApp),
 		LogSpool:                    spoolRoot(),
 		Log:                         s.log,
 		// Issue #606 / SAFE-RELEASES-E.1: server-stamped actor
@@ -548,10 +612,10 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		// A queued source build may have committed even when its reply was
 		// lost. Retain reviewed source on ambiguous enqueue failure.
-		if req.ExpectedSource != nil && !errors.Is(err, state.ErrReleaseReviewChanged) {
+		if req.ExpectedSource != nil && !res.SourceRejected && !errors.Is(err, state.ErrReleaseReviewChanged) {
 			sourceAccepted = true
 		}
-		if reviewedFirstGit != nil && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {
+		if operationID != "" && (res.DeploymentID != "" || res.DeploymentAcceptanceUncertain) {
 			// A committed operation can resume its build. Preserve its
 			// settings and any spool referenced by that deployment.
 			id, _ := apidsource.OperationIDs(operationID, app.ID)
@@ -560,12 +624,11 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 			stop()
 			switch {
 			case readErr == nil:
-				manifestCommitted = accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA
-				sourceAccepted = manifestCommitted && accepted.SourcePath == spoolPath
+				sourceAccepted = accepted.AppID == app.ID && accepted.CommitSHA == resolvedSHA && accepted.SourcePath == spoolPath
 			case !errors.Is(readErr, state.ErrNotFound):
 				// The submission may have committed. A replay uses its saved
 				// source and does not reapply manifest settings.
-				manifestCommitted, sourceAccepted = true, true
+				sourceAccepted = true
 			}
 		}
 		if firstPreview != nil && firstPreview.PR > 0 {
@@ -593,6 +656,9 @@ func (s *server) deploySourceRef(w http.ResponseWriter, r *http.Request, acct st
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not read deployment"))
 		return
+	}
+	if operationID != "" && d.SourcePath != "" && d.SourcePath != spoolPath {
+		sourceAccepted = false
 	}
 	d.StagedReview = res.StagedReview
 	s.auditDeploymentSchedule(r, acct, app, d, sched, scheduleResult)

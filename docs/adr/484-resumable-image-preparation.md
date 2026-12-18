@@ -31,6 +31,13 @@ to reference the original export or cache lease, so existing cleanup protects
 it. A crash before this commit can repeat conversion from the retained input;
 it does not repeat the customer source build.
 
+Within one preparation attempt, imaged remembers which main layer key it
+successfully replicated during assembly. If the key reloaded from the
+deployment matches, scanning can start without a second transfer. This
+information lives only in that attempt. A worker resuming at layer_published
+repeats replication before announcing the layer or scanning it. Companion
+transfers and asynchronous uploads do not count as the main transfer.
+
 Hold the existing per-deployment session advisory lock across preparation.
 Every begin rotates the claim token without changing the original input or
 completed phase. Checkpoint updates, status transitions and rootfs publication
@@ -56,6 +63,28 @@ and security-gate failures still fail the candidate. The existing stale-row
 reconciler bounds recovery for an unavailable owner or repeatedly failing
 infrastructure. The predecessor's serving deployment is untouched.
 
+### Overlap the minimal base with full-rootfs conversion
+
+An unsigned, single-container OCI image with no runtime selected can
+prepare its minimal boot drive while downloading and converting the app
+layers. Start only after imaged has selected the full-rootfs path and
+validated that the app manifest contains layers. Signed images may bind
+the current base producer during conversion. Those images, sidecars,
+upstream splits, functions and source builds retain their own ordering.
+
+The fresh preparation claim owns this work. Try the same staging lock as
+ordinary minimal-base preparation. Leave staging to the normal post-layer
+step if the lock is busy. On failure or cancellation, cancel and join any
+outstanding work before releasing the claim. The app layer's error retains
+priority when the layer fails.
+
+At the existing runtime-base gate, recheck the deployment after publishing
+the layer and apply the runtime upgrade checks. Wait for staging and, for a
+verified base, recheck the artifact bytes and confirm that the producer
+and its scan lease are current. A stale base uses the retry window. A resumed
+`layer_published` checkpoint stages again without rebuilding the app.
+The staging result stays in memory and grants no scan or admission authority.
+
 ## Consequences
 
 Completed conversion and scan checkpoints survive daemon restarts. The worker
@@ -75,12 +104,21 @@ serialization; older binaries do not participate in preparation locking.
 
 ## Verification
 
+`TestMinimalBaseConcurrentPreparation` makes both builders wait for each
+other to start. It covers explicit and automatic full-rootfs selection,
+failure, cancellation and a stale-base retry. `TestMinimalBaseProducerChangedBeforeScan`
+replaces a verified producer, artifact bytes or scan before the security gate.
+`TestMinimalBaseBusyFallsBackAfterLayer` exercises lock contention.
+
 TestImagePreparationCheckpointContract covers source preservation, token
 replacement, phase ordering, node routing and terminal fences in memory and
 PostgreSQL. TestImagePreparationResumesAfterCrash interrupts assembly,
 publication, scanning, the snapshotting transition and handoff completion,
 then constructs a fresh handler and recovers without the original event.
 TestImagePreparationShutdownLeavesRecoverableInput verifies graceful shutdown.
+TestImagePreparationReplicatesOnce checks transfer count and announcement
+order. TestImagePreparationRetriesReplicationWithoutRebuilding interrupts
+publication after commit and fails the first transfer on restart.
 TestImagePreparationSerializesDuplicateDelivery exercises PostgreSQL locking.
 TestImagePreparationRetriesSnapshotHandoff verifies a notifier outage resumes
 without repeating assembly or scanning. Prepared-scan tests verify reuse of

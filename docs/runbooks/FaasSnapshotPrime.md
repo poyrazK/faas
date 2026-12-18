@@ -94,3 +94,131 @@ For fresh parked captures or recorded snapshots that still await activation, see
 For release_blocked work, use [app-task runner diagnostics](FaasAppTasks.md) to
 distinguish queued commands, restore/execution, cancellation and lease recovery.
 A missing or incompatible release task remains a deployment gate finding.
+
+## Measure the path from pending to live
+
+Use the JSON lines from schedd, imaged and vmmd for the same run, with
+synchronized clocks. The saved [native qualification logs](../ops/evidence/20261210-operations-native-qualification/README.md)
+provide a reproducible example from a nested-KVM test node.
+
+```sh
+logs=docs/ops/evidence/20261210-operations-native-qualification
+python3 -I scripts/first-hour/deployment_prime_timings.py \
+  "$logs/customer-http-operations.log" "$logs/customer-workflow-operations.log"
+```
+
+The report counts unique image deployments with matching pending and live
+scheduler notifications. Source upload and build occur before this interval.
+The report joins the VM by deployment and instance using the scheduler's
+priming record or vmmd's successful cold boot readiness record. It ignores
+duplicate log dumps and omits ambiguous or missing timings. Check the sample
+count for each field. Fast successful parks below 10 seconds omit their timing
+log, so use the init capture histogram for fleet-wide capture percentiles.
+
+The analyzer also reads vmmd's `vmm: snapshot capture timing` lines in
+JSON or Go's default text format. For the same instance and init capture
+namespace, compare `snapshot_create_ms` (Firecracker writing memory and
+device state), `snapshot_freeze_drive_ms` (freezing the private drive), and
+`snapshot_publish_drive_ms` (storing that frozen drive). Concurrent remote
+publication reports one `snapshot_publish_mem_drive_ms` interval instead.
+Keep the local and remote cohorts separate.
+
+### Measure runtime base preparation
+
+For fresh image preparations, compare `image_layer_ms` with
+`image_runtime_base_ms`. The latter measures the time left at the base
+gate after layer publication and replication, including the publication
+notice and final checks. When `runtime_base_parallel=true`, the worker
+also records the entire background operation as `runtime_base_stage_ms`.
+The analyzer calls it `image_runtime_base_stage_ms`. It overlaps the
+other intervals, so adding it to `image_preparation_ms` would double count.
+
+The report groups fresh deployments under `by_base_preparation.parallel`
+and `by_base_preparation.serial`. Older logs lack an explicit mode and
+contribute only to the overall intervals. Recovered checkpoints are excluded
+from the comparison. Compare the same image, node class, storage backend
+and cache state, and track failures separately. Lock contention, signed
+images and different base choices can all put work in the serial group.
+Check both `image_preparation_ms` and `pending_to_live_ms` before attributing
+a shorter wait to an end-to-end improvement.
+
+### Verify sparse first snapshots
+
+Leave `sparse_init_snapshots` off until the native gate passes. The
+`FAAS_SPARSE_INIT_SNAPSHOTS` environment variable overrides vmmd's TOML.
+The experiment requires a detected Firecracker version of at least 1.14.0.
+[Firecracker's snapshot guide](https://github.com/firecracker-microvm/firecracker/blob/v1.17.0/docs/snapshotting/snapshot-support.md)
+describes Diff snapshots as a developer preview. Only the first Diff of a
+fresh boot can stand alone. A subsequent Diff would need the prior image.
+
+When enabled, vmmd turns on KVM dirty tracking at boot for eligible
+request and service VMs. This can add CPU cost even to a cold boot that
+serves traffic without an immediate capture. Only a terminal deployment
+init capture with a matching v2 memory and state key can use the sparse
+path. A warm capture or failed create consumes the opportunity. Adoptions
+and restores have no first-boot marker. The separate sandbox merge policy
+is unchanged. All three snapshot objects retain their existing formats.
+
+On an isolated native x86_64 Linux KVM host with the usual metal fixtures,
+matching Firecracker and jailer binaries, and `FAAS_TEST_FC_VERSION` set
+to their version, run the following as part of native qualification.
+
+```sh
+RUN_REGEX='^TestMetal(TwoRestoresDistinctUUID|SparseInitRestores)$' \
+  FAAS_TEST_FREE_PAGE_REPORTING=1 make test-metal PKGS=./pkg/fcvm RUN_ARGS=-v
+make leakcheck
+```
+
+Both tests must pass without skips. The sparse test checks a 512 MiB
+image, allocated blocks before export, two restores without cold fallback,
+HTTP responses and distinct guest identities. Repeat with free page
+reporting disabled on nodes where that configuration is used.
+
+For a timing comparison, run matched disposable deployments on isolated
+nodes with the flag off and on. Keep the guest, RAM, storage, image and
+host type fixed. Compare the analyzer's `by_create_mode` groups for
+`snapshot_create_ms`, `cold_boot_ms` and `pending_to_live_ms`. The
+`create_allocated_bytes` field measures the jail memory file before
+export. `mem_bytes` is its logical length. Neither measures bytes sent
+to object storage. Older logs only contribute to the overall timings.
+
+Look for `sparse_init` on the candidate. A `full_retry` includes the
+failed attempt and a single Full capture while paused, after a definite
+bad-request response or invalid output. A timeout or uncertain response
+fails the capture. Review failed deployments separately since the analyzer
+only includes completed traces. Disable the flag and restart the canary
+vmmd if restores fail, retries recur or end-to-end timings regress.
+
+### Check local drive publication
+
+On a test node with a writable reflink-enabled XFS directory, check the
+local drive's shared extents and benchmark publication with the same input
+file presented as a stream and as a file. Check that the shared-block test
+passes. A skip means this filesystem could not prove sharing.
+
+```sh
+TMPDIR=/srv/fc go test ./pkg/storage -run '^TestLocalSnapshotDrive' -v \
+  -bench '^BenchmarkLocalSnapshotDrivePublication$' -benchtime=4x -count=2
+```
+
+### Check cold boot readiness
+
+`initial_wake_ms` includes `cold_boot_ms`. During cold boot, `pre_ready_ms`
+measures VM setup after image resolution and `wait_ready_ms` measures the
+application gate, including any required image health check. These intervals
+overlap the parent timings. The later interval from capture to live includes
+publication and routing work. Older logs lack per-instance readiness times.
+
+For a local check of gRPC reconnect behavior, run the same in-memory health
+service with the default client and the startup client. The listener refuses
+connections for the first 50 ms. The result measures time to SERVING and the
+number of client Check calls, including calls rejected by the transport.
+
+```sh
+go test ./pkg/fcvm -run '^$' -bench '^BenchmarkGRPCReadinessDelayedListener$' -benchtime=5x
+```
+
+For release measurements, compare first deployment, unchanged redeployment
+and a one-line edit on an isolated app with the same resources and probe.
+Keep the node type, cache state and source revision with each result. Use
+dedicated KVM hardware for latency acceptance.

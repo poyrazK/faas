@@ -11,9 +11,11 @@ import (
 // share (2026-11-17), so a capture logs where its time went. Each mark
 // records the time since the previous one, so the phases sum to total_ms.
 type captureTimer struct {
-	start, last time.Time
-	phases      []any
-	now         func() time.Time
+	createMode           string
+	createAllocatedBytes int64
+	start, last          time.Time
+	phases               []any
+	now                  func() time.Time
 }
 
 func newCaptureTimer(now func() time.Time) *captureTimer {
@@ -40,5 +42,6 @@ func logSnapshotCaptureTiming(instance, key string, resumed bool, memBytes, driv
 	slog.Default().Info("vmm: snapshot capture timing", append([]any{
 		"instance", instance, "key", key, "resume_before_publish", resumed,
 		"mem_bytes", memBytes, "drive_written_bytes", driveWritten,
+		"create_mode", t.createMode, "create_allocated_bytes", t.createAllocatedBytes,
 	}, t.attrs()...)...)
 }

@@ -101,8 +101,14 @@ func buildSignedTestLayer(t *testing.T, h *Handler, th *testHarness, prepared bo
 		return err
 	}
 	ctx := context.WithValue(t.Context(), imagePreparationClaimKey{}, imagePreparationClaim{id: th.dep.ID, token: p.ClaimToken, store: th.store})
-	if err := h.prepareImageLayer(ctx, th.store, th.app, th.dep, p); err != nil {
+	rep := &checkpointReplicator{}
+	h.WithArtifactReplicator(rep)
+	transferred, err := h.prepareImageLayer(ctx, th.store, th.app, th.dep, p)
+	if err != nil {
 		return err
+	}
+	if len(rep.keys) != 1 || transferred == "" || transferred != rep.keys[0] {
+		t.Fatalf("registry transfer %q, replicated %v", transferred, rep.keys)
 	}
 	resumed, err := th.store.BeginImagePreparation(ctx, th.dep.ID, "registry-node")
 	if err == nil && resumed.Phase != state.ImageLayerPublished {

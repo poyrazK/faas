@@ -1,6 +1,7 @@
 package apidserver
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -28,6 +29,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/appaccess"
 	"github.com/onebox-faas/faas/pkg/apid/appwake"
 	"github.com/onebox-faas/faas/pkg/apid/cronrun"
+	"github.com/onebox-faas/faas/pkg/apid/deploytiming"
 	"github.com/onebox-faas/faas/pkg/apid/edgerules"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/apid/object"
@@ -7147,6 +7149,22 @@ func (s *server) deploymentResponse(parent context.Context, d state.Deployment, 
 	return s.decoratedDeploymentResponse(parent, d, app, s.readDeploymentDecorations(parent, d))
 }
 
+// The stored cache evidence may describe an earlier attempt. Only expose
+// it through the checked build_cache field, including on list responses
+// where the current build is deliberately not fetched.
+func deploymentResponseStages(raw json.RawMessage) json.RawMessage {
+	if !bytes.Contains(raw, []byte(`"build_cache"`)) {
+		return bytes.Clone(raw)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	delete(fields, "build_cache")
+	public, _ := json.Marshal(fields)
+	return public
+}
+
 func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Deployment, app state.App, decorations deploymentDecorations) api.DeploymentResponse {
 	var workerDrain *api.DeploymentWorkerDrainStatus
 	if drain := decorations.drain; drain != nil {
@@ -7178,7 +7196,7 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 		StagedReview:      d.StagedReview,
 		PromotionHold:     promotionHold,
 		WorkerDrain:       workerDrain,
-		StageState:        append(json.RawMessage(nil), d.StageState...),
+		StageState:        deploymentResponseStages(d.StageState),
 		ID:                d.ID,
 		AppID:             d.AppID,
 		Revision:          d.Revision, // ADR-198 — the `v42` handle.
@@ -7438,15 +7456,20 @@ func (s *server) decoratedDeploymentResponse(parent context.Context, d state.Dep
 func (s *server) deploymentResponseWithBuild(ctx context.Context, d state.Deployment, app state.App) api.DeploymentResponse {
 	resp := s.deploymentResponse(ctx, d, app)
 	resp.DurableEntityValidator = s.durable.DeploymentValidatorInfo(ctx, d, app)
-	if d.BuildID == "" {
-		return resp
+	return s.withBuildTimings(ctx, d, resp)
+}
+
+func (s *server) withBuildTimings(ctx context.Context, d state.Deployment, resp api.DeploymentResponse) api.DeploymentResponse {
+	var build state.Build
+	if d.BuildID != "" {
+		if b, err := s.store.BuildByID(ctx, d.BuildID); err == nil && b.ID == d.BuildID && b.DeploymentID == d.ID {
+			build = b
+			resp.BuildCacheStatus = b.CacheStatus
+			resp.CacheKeySHA256 = b.CacheKeySHA256
+			resp.BuildCache = state.DeploymentCacheDecision(d, b)
+		}
 	}
-	build, err := s.store.BuildByID(ctx, d.BuildID)
-	if err != nil {
-		return resp
-	}
-	resp.BuildCacheStatus = build.CacheStatus
-	resp.CacheKeySHA256 = build.CacheKeySHA256
+	resp.Timings = deploytiming.Project(d, build)
 	return resp
 }
 

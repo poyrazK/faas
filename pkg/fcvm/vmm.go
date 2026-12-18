@@ -45,6 +45,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 )
@@ -60,6 +61,9 @@ import (
 // kernel/base rootfs in (cheap) and link the per-app layer / snapshot files, then
 // reference them by their in-chroot basenames.
 type JailerVMM struct {
+	// At most one capture may add an extra storage writer at a time.
+	overlapSnapshotUpload sync.Mutex
+
 	// sealedPlain keeps decrypted sealed snapshots on this node (slice
 	// 3d-5); nil decrypts each wake into the instance's staging.
 	sealedPlain                   *SealedPlainCache
@@ -76,7 +80,7 @@ type JailerVMM struct {
 	fcName                          string                       // chroot dir name jailer derives from the exec-file basename
 	readyTimeout                    time.Duration                // WAKING/cold-boot readiness budget (spec §6)
 	// tcpReadinessDial substitutes a deterministic probe in pure-Go tests.
-	// nil uses net.DialTimeout; configure only before the VMM is used.
+	// nil uses net.Dialer.DialContext; configure only before the VMM is used.
 	tcpReadinessDial func(string, string, time.Duration) (net.Conn, error)
 	destroyWait      time.Duration // cap for DestroyWithExport's wait-for-exit; 0 => 10m
 	exportMaxBytes   int64         // cap for build-artifact copy-out; 0 => api.MaxExportedLayerBytes
@@ -110,6 +114,8 @@ type JailerVMM struct {
 	// sandboxDiff takes persistent sandbox sessions' captures as merged
 	// diffs (ADR-20261122132055).
 	sandboxDiff sandboxDiffSnapshots
+	// sparseInitSnapshots is fixed at vmmd startup. See sparse_init_snapshot.go.
+	sparseInitSnapshots bool
 	// captureDeltas is the sandbox_capture_deltas switch (sandbox_capture_delta.go).
 	captureDeltas sandboxCaptureDeltas
 	// restoreReseedThread boots app VMs with the thread-mode reseed barrier
@@ -479,14 +485,17 @@ type coldBootArtifactTiming struct {
 // started in startJailer; reads in DestroyWithExport block until the watchdog
 // signals done via the cond.
 type instanceRecord struct {
-	waitErr     error // guarded by JailerVMM.mu; done alone cannot prove a failed Wait
-	cmd         *exec.Cmd
-	consolePath string        // serial console file used to detect a guest halt
-	isBuilder   bool          // builderd owns the expected process exit/export path
-	stopping    bool          // explicit stop owns the exit; guarded by JailerVMM.mu
-	exited      bool          // set by the watchdog when cmd.Wait completes
-	exitCode    int           // captured from cmd.Wait's ProcessState.ExitCode()
-	done        chan struct{} // closed by the watchdog; readers <-done to wake
+	// firstSnapshotBytes is consumed before the first /snapshot/create
+	// on a tracked cold boot. Guarded by JailerVMM.mu.
+	firstSnapshotBytes int64
+	waitErr            error // guarded by JailerVMM.mu; done alone cannot prove a failed Wait
+	cmd                *exec.Cmd
+	consolePath        string        // serial console file used to detect a guest halt
+	isBuilder          bool          // builderd owns the expected process exit/export path
+	stopping           bool          // explicit stop owns the exit; guarded by JailerVMM.mu
+	exited             bool          // set by the watchdog when cmd.Wait completes
+	exitCode           int           // captured from cmd.Wait's ProcessState.ExitCode()
+	done               chan struct{} // closed by the watchdog; readers <-done to wake
 	// fileConsole marks a guest whose stdout and stderr are its console
 	// file, not a pipe into vmmd (console_file.go).
 	fileConsole bool
@@ -1438,7 +1447,9 @@ func (v *JailerVMM) BootColdBoot(ctx context.Context, l Lease, spec ColdBootSpec
 		v.logColdBootBreakdown(ctx, l, breakdown)
 		return nil
 	}
-	if err = v.boot(withProbeHost(ctx, spec.ProbeHost), l, BuildColdBootConfig(spec, l.Slot), false, spec.HealthcheckPath, spec.HealthcheckGRPC, spec.HealthcheckGRPCService, spec.ImageHealthcheckRequired, spec.StartupDeadlineS, spec.ExecutionMode, spec.WorkerPushDelivery, spec.Workloads, spec.SecretsEnvJSON, spec.APIEnvJSON, spec.ServiceDiscoveryIP, spec.AppTask, nil, &breakdown); err != nil {
+	cfg := BuildColdBootConfig(spec, l.Slot)
+	cfg.MachineConfig.TrackDirtyPages = v.trackInitPages(l, spec)
+	if err = v.boot(withProbeHost(ctx, spec.ProbeHost), l, cfg, false, spec.HealthcheckPath, spec.HealthcheckGRPC, spec.HealthcheckGRPCService, spec.ImageHealthcheckRequired, spec.StartupDeadlineS, spec.ExecutionMode, spec.WorkerPushDelivery, spec.Workloads, spec.SecretsEnvJSON, spec.APIEnvJSON, spec.ServiceDiscoveryIP, spec.AppTask, nil, &breakdown); err != nil {
 		return err
 	}
 	breakdown.TotalMs = time.Since(t0).Milliseconds()
@@ -1589,7 +1600,11 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 	if _, _, err = awaitWakeNetwork(ctx); err != nil {
 		return err
 	}
-	if err = v.startJailer(ctx, l, "--config-file", VMConfigName); err != nil {
+	var firstSnapshotBytes int64
+	if v.sparseInitSnapshots && jailed.MachineConfig.TrackDirtyPages {
+		firstSnapshotBytes = int64(jailed.MachineConfig.MemSizeMib) << 20
+	}
+	if err = v.startJailerForBoot(ctx, l, firstSnapshotBytes, "--config-file", VMConfigName); err != nil {
 		return err
 	}
 	startedJailerAt := time.Now()
@@ -1678,6 +1693,13 @@ func (v *JailerVMM) boot(ctx context.Context, l Lease, cfg VMConfig, skipReady b
 			return fmt.Errorf("vmm: readiness: %w", err)
 		}
 		readyAt = time.Now()
+		// The full breakdown is normally debug-only. Include the deployment
+		// even for guests that skip the scheduler's HTTP priming burst.
+		fields, _ := wire.FromContext(ctx)
+		slog.InfoContext(ctx, "vmm: cold boot readiness", "instance", l.Instance,
+			"deployment", fields.DeploymentID, "wake_id", fields.WakeID,
+			"pre_ready_ms", readinessStartedAt.Sub(bootStartedAt).Milliseconds(),
+			"wait_ready_ms", readyAt.Sub(readinessStartedAt).Milliseconds())
 		if trackColdBootCPU {
 			if coldBootCPU.StartupMillicores > coldBootCPU.ConfiguredMillicores {
 				v.emitColdBootCPU(ctx, l, readyAt, events.ColdBootCPU{
@@ -3906,7 +3928,7 @@ func (v *JailerVMM) SendStatelessAdvisory(ctx context.Context, l Lease, appID st
 // runner is alive), then Snapshot fires the init-tier capture with
 // the trailing Kill (the legacy park step).
 func (v *JailerVMM) Snapshot(ctx context.Context, l Lease, spec SnapshotSpec) (SnapshotInfo, error) {
-	info, err := v.SnapshotKeepAlive(ctx, l, spec)
+	info, err := v.captureSnapshot(ctx, l, spec, true)
 	if err != nil {
 		return SnapshotInfo{}, err
 	}
@@ -3935,6 +3957,10 @@ func (v *JailerVMM) Snapshot(ctx context.Context, l Lease, spec SnapshotSpec) (S
 // for the vmmd side, distinct from the engine's Destroy-the-VM
 // failure handler in pkg/sched.engine.captureWarmSnapshotLocked).
 func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec SnapshotSpec) (info SnapshotInfo, retErr error) {
+	return v.captureSnapshot(ctx, l, spec, false)
+}
+
+func (v *JailerVMM) captureSnapshot(ctx context.Context, l Lease, spec SnapshotSpec, terminal bool) (info SnapshotInfo, retErr error) {
 	if v.nativeRecovery != nil {
 		// This legacy path creates memory/state files before drive export.
 		// Native capture requires its original output/publication session;
@@ -4032,36 +4058,44 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 		}
 	}()
 	memSrc := filepath.Join(root, memName)
-	// diffBytes is a merged Diff capture's dirty bytes, -1 for a Full one.
+	// Only a merged sandbox Diff is eligible for a memory delta.
 	diffBytes := int64(-1)
-	snapshotType := "Full"
-	if diffParent != nil {
-		snapshotType = "Diff"
+	var snapshotType string
+	create := func(kind string) error {
+		snapshotType = kind
+		return v.apiPut(ctx, l.Instance, "/snapshot/create", map[string]any{
+			"snapshot_type": kind, "snapshot_path": stateName, "mem_file_path": memName,
+		})
 	}
-	create := map[string]any{
-		"snapshot_type": snapshotType,
-		"snapshot_path": stateName,
-		"mem_file_path": memName,
+	firstBytes := v.takeFirstSnapshotBytes(l.Instance)
+	switch {
+	case diffParent != nil:
+		timer.createMode, err = "sandbox_diff", create("Diff")
+	case firstBytes > 0 && terminal && capture == nil && parentErr == nil &&
+		spec.operatorGeneration == "" && spec.admittedParent.Binding.ProtocolVersion == 0 && ordinaryInitSnapshot(spec):
+		timer.createMode, err = createSparseInit(ctx, l.Instance, root, firstBytes, create)
+	default:
+		timer.createMode, err = "full", create("Full")
 	}
-	if err := v.apiPut(ctx, l.Instance, "/snapshot/create", create); err != nil {
+	if err != nil {
 		// Keep the Firecracker response in the vmmd journal. The gRPC
 		// boundary intentionally reduces this to an Internal problem, but
 		// the response body is the only useful explanation for a snapshot
 		// rejection on a bare-metal node.
-		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", snapshotType, "err", err)
+		slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", snapshotType, "create_mode", timer.createMode, "err", err)
 		return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot: %w", err)
 	}
 	timer.mark("create")
+	timer.createAllocatedBytes = allocatedBytesOrLogical(memSrc, -1)
 	if diffParent != nil {
 		merged, mergedDiff, mergeErr := v.mergeDiffCapture(ctx, l, diffParent, memSrc)
 		if mergeErr != nil {
 			// The guest is still paused: a Full capture of it matches the
 			// drive frozen below exactly, whatever the bitmap holds.
 			slog.Default().Warn("vmm: diff capture merge failed; taking a full capture", "instance", l.Instance, "err", mergeErr)
-			create["snapshot_type"] = "Full"
 			_ = os.Remove(memSrc)
 			_ = os.Remove(filepath.Join(root, stateName))
-			if err := v.apiPut(ctx, l.Instance, "/snapshot/create", create); err != nil {
+			if err := create("Full"); err != nil {
 				slog.Default().Error("vmm: create snapshot failed", "instance", l.Instance, "snapshot_type", "Full", "err", err)
 				return SnapshotInfo{}, fmt.Errorf("vmm: create snapshot after failed diff merge: %w", err)
 			}
@@ -4238,45 +4272,18 @@ func (v *JailerVMM) SnapshotKeepAlive(ctx context.Context, l Lease, spec Snapsho
 	}
 	timer.mark("publish_vmstate")
 
+	upload := snapshotUpload{store: store}
 	if spec.StorageKey != "" && store != nil && !memPublishedLocally {
-		// nolint:forbidigo // memTmpPath is a vmmd-allocated tmp under
-		// os.TempDir(); not a customer-supplied location, so the
-		// openCustomerFile guard does not apply.
-		f, oerr := os.Open(memTmpPath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot mem for publish: %w", oerr)
-		} else {
-			var mem io.Reader = f
-			if base := v.memDeltaBaseFor(spec, diffBytes, memBytes); base != "" {
-				mem = storage.WithMemoryDeltaBase(f, base)
-				if spec.memDeltaUsed != nil {
-					*spec.memDeltaUsed = base
-				}
-			}
-			if perr := store.Put(ctx, spec.StorageKey, mem); perr != nil {
-				_ = f.Close()
-				return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot mem: %w", perr)
-			}
-			_ = f.Close()
-		}
+		upload.memoryPath = memTmpPath
+		upload.memoryBase = v.memDeltaBaseFor(spec, diffBytes, memBytes)
 	}
-	timer.mark("publish_mem")
-
 	if driveKey != "" {
-		// nolint:forbidigo // frozenDrivePath is a vmmd-created immutable clone.
-		f, oerr := os.Open(frozenDrivePath)
-		if oerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: open snapshot private drive for publish: %w", oerr)
-		}
-		if perr := store.Put(ctx, driveKey, storage.WithDriveDeltaBase(f, v.driveBaseKey(l.Instance))); perr != nil {
-			_ = f.Close()
-			return SnapshotInfo{}, fmt.Errorf("vmm: publish snapshot private drive: %w", perr)
-		}
-		if cerr := f.Close(); cerr != nil {
-			return SnapshotInfo{}, fmt.Errorf("vmm: close snapshot private drive: %w", cerr)
-		}
+		upload.driveKey, upload.drivePath = driveKey, frozenDrivePath
+		upload.driveBase = v.driveBaseKey(l.Instance)
 	}
-	timer.mark("publish_drive")
+	if err := v.publishSnapshotData(ctx, spec, upload, timer); err != nil {
+		return SnapshotInfo{}, err
+	}
 
 	// Logical snapshot lengths are required for Firecracker compatibility,
 	// but they are not the disk footprint of a sparse memory image. Resolve
@@ -5971,6 +5978,10 @@ func (v *JailerVMM) mkChrootLegacy(instance string) (string, error) {
 // to avoid mixing error noise into the customer's log tail.
 
 func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...string) error {
+	return v.startJailerForBoot(ctx, l, 0, extraFCArgs...)
+}
+
+func (v *JailerVMM) startJailerForBoot(ctx context.Context, l Lease, firstSnapshotBytes int64, extraFCArgs ...string) error {
 	if err := v.prepareJournalLaunch(l); err != nil {
 		return err
 	}
@@ -6099,7 +6110,7 @@ func (v *JailerVMM) startJailer(ctx context.Context, l Lease, extraFCArgs ...str
 	}
 	v.mu.Lock()
 	v.proc[l.Instance] = cmd
-	rec := &instanceRecord{cmd: cmd, consolePath: consolePath, isBuilder: l.IsBuilder, done: make(chan struct{}), fileConsole: fileConsole}
+	rec := &instanceRecord{cmd: cmd, consolePath: consolePath, isBuilder: l.IsBuilder, done: make(chan struct{}), fileConsole: fileConsole, firstSnapshotBytes: firstSnapshotBytes}
 	v.recs[l.Instance] = rec
 	v.mu.Unlock()
 	if fileConsole {
@@ -7196,11 +7207,23 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	// so the wake.readiness_200 emit can carry the elapsed_ms
 	// field. Keep it local: one JailerVMM serves many concurrent instances.
 	readinessStartedAt := time.Now()
+	// Bound in-flight probes and retry sleeps too. A health RPC or HTTP
+	// request can otherwise spend another two seconds past the answer margin.
+	ctx, cancelReadiness := context.WithDeadline(ctx, deadline)
+	defer cancelReadiness()
+	deadline, _ = ctx.Deadline() // includes a shorter caller deadline
 	// A guest that stops during startup (crash-looped workload, guest-init
 	// exit) can never become ready: stop probing at once and report what the
 	// workload printed instead of waiting out the whole startup deadline.
 	ctx, stopGuestWatch := v.cancelOnGuestStop(ctx, l.Instance)
 	defer stopGuestWatch()
+	active := func() bool { return ctx.Err() == nil && time.Now().Before(deadline) }
+	wait := func(delay time.Duration) {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
 	defer func() {
 		if err != nil && errors.Is(context.Cause(ctx), errGuestStopped) && !v.guestStopRequested(l.Instance) {
 			err = v.guestStoppedDuringStartup(l)
@@ -7208,49 +7231,42 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	}()
 
 	if healthcheckGRPC {
-		conn, connErr := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, connErr := newReadinessGRPCClient(addr)
 		if connErr != nil {
 			return fmt.Errorf("vmm: create gRPC readiness client: %w", connErr)
 		}
 		defer func() { _ = conn.Close() }()
-		responseCount := 0
-		for {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				if errors.Is(ctxErr, context.DeadlineExceeded) {
-					return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-				}
-				return ctxErr
-			}
-			if time.Now().After(deadline) {
-				return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-			}
+		var seen readinessObservation
+		for active() {
 			probeCount++
 			probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 			serving, probeErr := grpcHealthcheckProbe(probeCtx, conn, healthcheckGRPCService)
 			cancel()
+			if !active() {
+				break
+			}
 			if probeErr == nil {
-				responseCount++
+				seen.responses++
 				if serving {
 					v.emitReadiness200(ctx, l, "", probeCount, readinessStartedAt)
 					return nil
 				}
 			}
-			select {
-			case <-ctx.Done():
-				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-					return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, responseCount, readyTimeout)
-				}
-				return ctx.Err()
-			case <-time.After(10 * time.Millisecond):
-			}
+			wait(seen.nextProbeDelay())
 		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return grpcHealthcheckNotReadyProblem(l, healthcheckGRPCService, seen.responses, readyTimeout)
 	}
 
 	// Legacy TCP-accept readiness contract.
 	if healthcheckPath == "" {
 		dial := v.tcpReadinessDial
 		if dial == nil {
-			dial = net.DialTimeout
+			dial = func(network, addr string, timeout time.Duration) (net.Conn, error) {
+				return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, addr)
+			}
 		}
 		// Track ECONNREFUSED specifically across the loop — a
 		// sustained ECONNREFUSED is the kernel's "no listener"
@@ -7259,17 +7275,14 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 		// "not ready" message so we don't misclassify a slow
 		// boot as a misconfigured listener.
 		connRefusedCount := 0
-		for {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				if errors.Is(ctxErr, context.DeadlineExceeded) {
-					return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
-				}
-				return ctxErr
-			}
+		for active() {
 			probeCount++
 			conn, err := dial("tcp", addr, 200*time.Millisecond)
 			if err == nil {
 				_ = conn.Close()
+				if !active() {
+					break
+				}
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
 			}
@@ -7281,11 +7294,12 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 			if isConnRefusedErr(err) {
 				connRefusedCount++
 			}
-			if time.Now().After(deadline) {
-				return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
-			}
-			time.Sleep(10 * time.Millisecond)
+			wait(readinessProbeMinDelay)
 		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return ctx.Err()
+		}
+		return v.notReadyProblem(l, healthcheckPath, connRefusedCount, readyTimeout)
 	}
 
 	// PR-D HTTP GET probe. Reuse the cached client across probes —
@@ -7294,19 +7308,17 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 	// the deadline.
 	client := v.healthcheckClient()
 	var seen readinessObservation
-	for {
-		if ctx.Err() != nil {
-			return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
-		}
-		if time.Now().After(deadline) {
-			return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
-		}
+	for active() {
 		probeCount++
 		if status, initialStatus, transportErr, probeErr := healthcheckProbeHTTPResult(ctx, client, addr, healthcheckPath); probeErr == nil {
-			switch {
-			case status/100 == 2:
+			if status/100 == 2 {
+				if !active() {
+					break
+				}
 				v.emitReadiness200(ctx, l, healthcheckPath, probeCount, readinessStartedAt)
 				return nil
+			}
+			switch {
 			case initialStatus > 0:
 				seen.responses++
 				seen.lastStatus = status
@@ -7317,12 +7329,12 @@ func (v *JailerVMM) waitReadyWithProbe(ctx context.Context, l Lease, healthcheck
 				seen.nonHTTP++
 			}
 		}
-		select {
-		case <-ctx.Done():
-			return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
-		case <-time.After(seen.nextProbeDelay()):
-		}
+		wait(seen.nextProbeDelay())
 	}
+	if ctx.Err() != nil {
+		return v.readinessCutShort(ctx, l, healthcheckPath, seen, readyTimeout, readinessStartedAt)
+	}
+	return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, readyTimeout)
 }
 
 // Readiness probe cadence. While nothing listens a probe costs the guest a
@@ -7337,7 +7349,7 @@ const (
 	readinessProbeMaxDelay = 100 * time.Millisecond
 )
 
-// nextProbeDelay is the wait before the next HTTP readiness probe.
+// nextProbeDelay is the wait before the next HTTP or gRPC readiness probe.
 func (o *readinessObservation) nextProbeDelay() time.Duration {
 	if o.responses+o.nonHTTP == 0 {
 		o.delay = readinessProbeMinDelay
@@ -7365,6 +7377,23 @@ func (v *JailerVMM) readinessCutShort(ctx context.Context, l Lease, healthcheckP
 		return v.healthcheckNotReadyProblem(l, healthcheckPath, seen, time.Since(startedAt).Round(time.Second))
 	}
 	return ctx.Err()
+}
+
+// A guest is normally still binding its port on the first dial. The default
+// gRPC reconnect delay leaves a healthy guest waiting about a second. Keep
+// one bounded Check pending while the transport retries on the startup cadence.
+func newReadinessGRPCClient(addr string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	return grpc.NewClient("passthrough:///"+addr, append(opts,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{
+				BaseDelay: readinessProbeMinDelay, Multiplier: 2,
+				Jitter: 0.2, MaxDelay: readinessProbeMaxDelay,
+			},
+			MinConnectTimeout: 200 * time.Millisecond,
+		}),
+		grpc.WithDefaultCallOptions(grpc.WaitForReady(true)),
+	)...)
 }
 
 func grpcHealthcheckProbe(ctx context.Context, conn *grpc.ClientConn, service string) (bool, error) {
@@ -7935,8 +7964,8 @@ func (v *JailerVMM) notReadyProblem(l Lease, healthcheckPath string, connRefused
 		fmt.Sprintf("guest %s not ready after %s: startup_phase=guest_startup; no readiness connection was accepted", l.Instance, readyTimeout))
 }
 
-// readinessObservation summarizes the HTTP readiness probes of one wake.
-// responses counts real HTTP answers; connRefused counts probes nothing
+// readinessObservation summarizes the application readiness probes of one wake.
+// responses counts real HTTP or gRPC answers; connRefused counts probes nothing
 // accepted; nonHTTP counts connections the app accepted and answered with
 // bytes that are not HTTP. A transport failure is never an answer (H4-21: a
 // crashed app was reported as "answered 348 readiness probes without a 2xx").
@@ -8808,13 +8837,10 @@ func stageWritable(root, src string, uid, gid int) (string, error) {
 
 func stageWritableAs(root, src, name string, uid, gid int) (string, error) {
 	dst := filepath.Join(root, name)
-	// A read-only sibling drive may already have hard-linked this basename in (the
-	// M0 fixture points drive0 and drive1 at the same image); drop that link first
-	// so the copy below can't truncate the shared source through it.
-	if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("stage writable %s: %w", src, err)
-	}
-	if err := copyFile(src, dst); err != nil {
+	// CloneFile replaces any sibling hard link before writing. Across
+	// filesystems it copies data extents, keeping the app layer's holes
+	// intact through guest boot and the following snapshot.
+	if _, err := storage.CloneFile(dst, src); err != nil {
 		return "", fmt.Errorf("copy writable %s: %w", src, err)
 	}
 	if err := os.Chmod(dst, 0o600); err != nil {

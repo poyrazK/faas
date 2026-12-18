@@ -8254,9 +8254,9 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 	return s.createDeployment(ctx, d, &activity, nil)
 }
 
-// createDeployment reruns the whole create when its traffic policy analysis
-// ran out of time, as app delete does: the analysis runs before COMMIT, so a
-// refused attempt saved nothing. Concurrent deploys of a project's services
+// createDeployment retries the whole transaction after a serialization
+// failure or traffic analysis timeout. Neither can commit partial work.
+// Concurrent deploys of a project's services
 // tripped the 2 s analysis budget and a raw API caller got 422
 // traffic_policy_too_complex with Retry-After 2 (2026-11-12 agent feedback);
 // only the Go client resent it. Each attempt gets its own copy of activity,
@@ -8264,7 +8264,7 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	var created Deployment
 	var outboxID int64
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryDeploymentCreation(ctx, func() error {
 		var attemptActivity *OrgActivity
 		if activity != nil {
 			copied := *activity
@@ -8277,7 +8277,7 @@ func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *
 		}
 		return err
 	})
-	return created, outboxID, err
+	return created, outboxID, deliveryWriteFailure(ctx, err, false)
 }
 
 func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
@@ -8848,8 +8848,13 @@ func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activi
 			return Deployment{}, 0, err
 		}
 	}
+	if claim, ok := ctx.Value(deliveryClaimKey{}).(DeliveryClaim); ok {
+		if err := consumeDeliveryTx(ctx, tx, created.ID, claim); err != nil {
+			return Deployment{}, 0, err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", err)
+		return Deployment{}, 0, fmt.Errorf("state: commit create deployment: %w", deliveryWriteFailure(ctx, err, true))
 	}
 	if schedule.result != nil {
 		*schedule.result = schedules
@@ -14800,6 +14805,12 @@ func (s *PgStore) createBuildWithIDOnce(ctx context.Context, id, deploymentID st
 	if err != nil {
 		return Build{}, 0, err
 	}
+	// Once the build exists it is authoritative for source retention.
+	if buildID, parseErr := uuid.Parse(id); parseErr == nil && buildID.Version() == 5 {
+		if _, err := tx.Exec(ctx, `DELETE FROM github_delivery_admissions WHERE deployment_id=$1 AND build_id=$2 AND token IS NULL`, deploymentID, id); err != nil {
+			return Build{}, 0, err
+		}
+	}
 	if _, err := tx.Exec(ctx, `update deployments set build_id=$2 where id=$1`, deploymentID, id); err != nil {
 		return Build{}, 0, err
 	}
@@ -14861,9 +14872,9 @@ func (s *PgStore) BuildByID(ctx context.Context, id string) (Build, error) {
 		`select id, deployment_id, kind, source_bytes, status, coalesce(failure_class,''), coalesce(log_path,''),
 		        started_at, finished_at, enqueued_at,
 		        cancelled_at, cancelled_by_deployment_cascade,
-		        coalesce(cache_status,''), coalesce(cache_key_sha256,'')
+		        coalesce(cache_status,''), coalesce(cache_key_sha256,''), preemptions, was_requeued
 		 from builds where id = $1`, id)
-	return scanBuild(row)
+	return scanBuildRow(row, true)
 }
 
 func (s *PgStore) BuildByDeployment(ctx context.Context, deploymentID string) (Build, error) {
@@ -14914,7 +14925,9 @@ func (s *PgStore) UpdateBuildStatus(ctx context.Context, id string, status Build
 		   status        = $2,
 		   failure_class = case when $3 = '' then failure_class else $3 end,
 		   started_at    = case when $4 then now() else started_at end,
-		   finished_at   = case when $5 then now() else finished_at end
+		   finished_at   = case when $5 then now() else finished_at end,
+		   cache_status = case when $2 = 'queued' or ($2 = 'running' and $4) then null else cache_status end,
+		   cache_key_sha256 = case when $2 = 'queued' or ($2 = 'running' and $4) then null else cache_key_sha256 end
 		 where id = $1`
 	}
 	tag, err := s.pool.Exec(ctx, query, id, string(status), string(fc), started, finished)
@@ -15187,7 +15200,7 @@ func (s *PgStore) QueuedBuildsCount(ctx context.Context) (int, error) {
 func (s *PgStore) ClaimQueuedBuild(ctx context.Context, id string) (Build, error) {
 	row := s.pool.QueryRow(ctx,
 		`update builds
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
 		   and (not_before is null or not_before <= now())
 		   and not (kind = 'preview' and exists (
@@ -15222,7 +15235,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 	}
 	row := s.pool.QueryRow(ctx,
 		`update builds b
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		  from deployments d
 		 where b.id = $1
 		   and b.status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=b.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=b.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
@@ -15282,7 +15295,7 @@ func (s *PgStore) ClaimQueuedBuildWithNodeAffinity(ctx context.Context, id, node
 func (s *PgStore) ClaimNextQueuedBuild(ctx context.Context) (Build, error) {
 	row := s.pool.QueryRow(ctx,
 		`update builds
-		   set status = 'running', started_at = now()
+		   set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where id = (
 		   select id from builds
 		    where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes')))
@@ -15314,7 +15327,7 @@ func (s *PgStore) ClaimNextQueuedBuild(ctx context.Context) (Build, error) {
 // account's build and use another available row.
 func (s *PgStore) ClaimNextQueuedBuildWithFairness(ctx context.Context, fairnessWindow time.Duration) (Build, error) {
 	row := s.pool.QueryRow(ctx,
-		`update builds set status='running', started_at = now()
+		`update builds set status='running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
     where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes'))) and id = (
       select b.id
         from builds b
@@ -15358,7 +15371,7 @@ func (s *PgStore) ClaimNextQueuedBuildWithNodeAffinity(ctx context.Context, node
 		return s.ClaimNextQueuedBuild(ctx)
 	}
 	row := s.pool.QueryRow(ctx,
-		`update builds set status = 'running', started_at = now()
+		`update builds set status = 'running', started_at = now(), cache_status = NULL, cache_key_sha256 = NULL
 		 where status = 'queued' and not exists (select 1 from deployment_build_dependency_gates g where g.deployment_id=builds.deployment_id and g.check_after>now()) and not exists (select 1 from builds w where w.id=builds.coalesced_with and (w.status='queued' or (w.status='running' and w.started_at > now() - interval '30 minutes'))) and id = (
 		   select b.id
 		     from builds b
@@ -15449,7 +15462,7 @@ func (s *PgStore) RecordRecentBuildClaim(ctx context.Context, accountID, buildID
 func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL
+		   set status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and status = 'running'`,
 		id)
 	if err != nil {
@@ -15467,7 +15480,7 @@ func (s *PgStore) RequeueBuild(ctx context.Context, id string) error {
 func (s *PgStore) RequeueBuildIfClaim(ctx context.Context, claim Build) error {
 	tag, err := s.pool.Exec(ctx,
 		`update builds
-		   set status = 'queued', started_at = NULL
+		   set status = 'queued', started_at = NULL, was_requeued = true, cache_status = NULL, cache_key_sha256 = NULL
 		 where id = $1 and deployment_id = $2 and status = 'running' and started_at = $3`,
 		claim.ID, claim.DeploymentID, claim.StartedAt)
 	if err != nil {
@@ -28575,6 +28588,10 @@ func scanDeployments(rows pgx.Rows) ([]Deployment, error) {
 }
 
 func scanBuild(row pgx.Row) (Build, error) {
+	return scanBuildRow(row, false)
+}
+
+func scanBuildRow(row pgx.Row, withAttemptHistory bool) (Build, error) {
 	b := Build{}
 	var kind, statusStr, fc, cacheStatus, cacheKeySHA256 string
 	// pgtype.Timestamptz is the canonical nullable timestamptz
@@ -28593,7 +28610,11 @@ func scanBuild(row pgx.Row) (Build, error) {
 	// the trap by always being a value type with a `.Valid`
 	// flag.
 	var startedAt, finishedAt, cancelledAt pgtype.Timestamptz
-	if err := row.Scan(&b.ID, &b.DeploymentID, &kind, &b.SourceBytes, &statusStr, &fc, &b.LogPath, &startedAt, &finishedAt, &b.EnqueuedAt, &cancelledAt, &b.CancelledByDeploymentCascade, &cacheStatus, &cacheKeySHA256); err != nil {
+	dest := []any{&b.ID, &b.DeploymentID, &kind, &b.SourceBytes, &statusStr, &fc, &b.LogPath, &startedAt, &finishedAt, &b.EnqueuedAt, &cancelledAt, &b.CancelledByDeploymentCascade, &cacheStatus, &cacheKeySHA256}
+	if withAttemptHistory {
+		dest = append(dest, &b.Preemptions, &b.WasRequeued)
+	}
+	if err := row.Scan(dest...); err != nil {
 		return Build{}, mapErr(err)
 	}
 	if startedAt.Valid {

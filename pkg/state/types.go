@@ -3537,6 +3537,7 @@ type StageState struct {
 	RetryIntent                  *DeploymentRetryIntent              `json:"retry_intent,omitempty"`
 	BuildDependencyGate          *BuildDependencyGate                `json:"build_dependency_gate,omitempty"`
 	DependencyGate               *DeploymentDependencyGate           `json:"dependency_gate,omitempty"`
+	BuildCache                   *BuildCacheEvidence                 `json:"build_cache,omitempty"`
 	HostingVerification          *HostingVerificationProgress        `json:"hosting_verification,omitempty"`
 	RetryRequestedStage          StageName                           `json:"retry_requested_stage,omitempty"`
 	RetryRestartReason           string                              `json:"retry_restart_reason,omitempty"`
@@ -3610,14 +3611,17 @@ type Build struct {
 	LogPath      string
 	StartedAt    time.Time
 	FinishedAt   time.Time
-	EnqueuedAt   time.Time // set at CreateBuild; builderd measures queue wait against it (ADR-030)
+	// Preemptions is populated by BuildByID alongside the timing fields.
+	Preemptions int
+	// WasRequeued means StartedAt refers to a later attempt. Populated by BuildByID.
+	WasRequeued bool
+	EnqueuedAt  time.Time // set at CreateBuild; builderd measures queue wait against it (ADR-030)
 	// CancelledAt is the wall-clock at which the build row
 	// transitioned to BuildCancelled. Set by MarkBuildCancelled
 	// (ADR-124). Nil for every other row.
 	CancelledAt *time.Time
-	// CacheStatus records the builderd cache decision. It is empty for
-	// builds created before cache observability was added and otherwise
-	// belongs to the closed set hit|miss|invalidated.
+	// CacheStatus is the current attempt's decision (hit, miss,
+	// invalidated or bypassed). Empty means no recorded decision.
 	CacheStatus string
 	// CacheKeySHA256 is the digest of the versioned BuildCacheRecipe used
 	// for the lookup. It is safe to expose because the recipe excludes

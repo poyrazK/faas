@@ -42,19 +42,34 @@ func validateBuildCacheOutcome(status, keySHA256 string) error {
 	return nil
 }
 
-// SetBuildCacheOutcome records the decision made by builderd after it has
-// claimed a running build. The running-state guard prevents a late cache
-// decision from writing into a build that cancellation or the reaper already
-// moved to a terminal state.
-func (s *PgStore) SetBuildCacheOutcome(ctx context.Context, buildID, status, keySHA256 string) error {
+// A queued build has no current decision. Clear it on claim as well, since
+// a worker from before this change may have requeued the same build ID.
+func (b *Build) requeue() {
+	b.WasRequeued = true
+	b.Status, b.StartedAt = BuildQueued, time.Time{}
+	b.CacheStatus, b.CacheKeySHA256 = "", ""
+}
+
+func (b *Build) startClaim() {
+	b.Status, b.StartedAt = BuildRunning, time.Now()
+	b.CacheStatus, b.CacheKeySHA256 = "", ""
+}
+
+// SetBuildCacheOutcome only accepts the worker that owns this running
+// attempt. A previous worker can finish its lookup after a requeue.
+func (s *PgStore) SetBuildCacheOutcome(ctx context.Context, claim Build, status, keySHA256 string) error {
 	if err := validateBuildCacheOutcome(status, keySHA256); err != nil {
 		return err
+	}
+	if claim.StartedAt.IsZero() {
+		return ErrNotFound
 	}
 	tag, err := s.pool.Exec(ctx, `
 		update builds
 		   set cache_status = $2,
 		       cache_key_sha256 = nullif($3, '')
-		 where id = $1 and status = 'running'`, buildID, status, keySHA256)
+		 where id = $1 and status = 'running'
+           and deployment_id = $4 and started_at = $5`, claim.ID, status, keySHA256, claim.DeploymentID, claim.StartedAt)
 	if err != nil {
 		return err
 	}
@@ -81,19 +96,19 @@ func (s *PgStore) BuildCacheStatsForApp(ctx context.Context, appID string, since
 }
 
 // SetBuildCacheOutcome is the in-memory mirror of the Postgres CAS.
-func (m *MemStore) SetBuildCacheOutcome(_ context.Context, buildID, status, keySHA256 string) error {
+func (m *MemStore) SetBuildCacheOutcome(_ context.Context, claim Build, status, keySHA256 string) error {
 	if err := validateBuildCacheOutcome(status, keySHA256); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	b, ok := m.builds[buildID]
-	if !ok || b.Status != BuildRunning {
+	b, ok := m.builds[claim.ID]
+	if !ok || b.Status != BuildRunning || b.DeploymentID != claim.DeploymentID || claim.StartedAt.IsZero() || !b.StartedAt.Equal(claim.StartedAt) {
 		return ErrNotFound
 	}
 	b.CacheStatus = status
 	b.CacheKeySHA256 = keySHA256
-	m.putBuildLocked(buildID, b)
+	m.putBuildLocked(claim.ID, b)
 	return nil
 }
 

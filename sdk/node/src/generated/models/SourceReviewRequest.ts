@@ -16,7 +16,7 @@ export type SourceReviewRequest = {
    */
   environment?: string;
   /**
-   * Check declared production secrets and managed PostgreSQL bindings from the full commit SHA in ref.
+   * Check declared production secrets, inline build secrets and managed PostgreSQL bindings for the full commit SHA in ref.
    */
   check_configuration?: boolean;
 };

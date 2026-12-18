@@ -121,19 +121,7 @@ func stageDependencyCacheForDrive(src, dst string, maxBytes int64, link func(str
 	if link == nil {
 		link = os.Link
 	}
-	linkErr := walkDependencyCache(src, maxBytes, func(path, rel string, entry fs.DirEntry) error {
-		if rel == "." {
-			return os.MkdirAll(dst, 0o700)
-		}
-		target := filepath.Join(dst, rel)
-		if entry.IsDir() {
-			return os.MkdirAll(target, 0o700)
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
-			return err
-		}
-		return link(path, target)
-	})
+	linkErr := linkDependencyCache(src, dst, maxBytes, link)
 	if linkErr == nil {
 		return nil
 	}
@@ -146,12 +134,35 @@ func stageDependencyCacheForDrive(src, dst string, maxBytes int64, link func(str
 	return nil
 }
 
+func linkDependencyCache(src, dst string, maxBytes int64, link func(string, string) error) error {
+	return walkDependencyCache(src, maxBytes, func(path, rel string, entry fs.DirEntry) error {
+		if rel == "." {
+			return os.MkdirAll(dst, 0o700)
+		}
+		target := filepath.Join(dst, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+			return err
+		}
+		return link(path, target)
+	})
+}
+
 // walkDependencyCache validates a BuildKit local cache and optionally visits
 // each entry after it has passed the path-shape and aggregate-size checks.
 // Keeping validation in the same walk as copying preserves the cold fallback's
 // I/O cost while allowing same-filesystem publication to validate without
 // copying the complete cache tree a second time.
 func walkDependencyCache(src string, maxBytes int64, visit func(string, string, fs.DirEntry) error) error {
+	root, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if !root.IsDir() {
+		return errors.New("dependency cache root is not a directory")
+	}
 	index, err := os.Lstat(filepath.Join(src, "index.json"))
 	if err != nil {
 		return err

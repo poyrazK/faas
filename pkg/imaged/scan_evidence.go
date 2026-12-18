@@ -1,12 +1,18 @@
 package imaged
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/storage"
+	"github.com/onebox-faas/faas/pkg/storagekey"
 )
 
 // digestScanArtifact hashes the exact ext4 blob handed to Grype. Remote
@@ -25,8 +31,35 @@ func digestScanArtifact(path string) (string, error) {
 		return "", fmt.Errorf("open scan artifact: %w", err)
 	}
 	defer func() { _ = f.Close() }() //nolint:errcheck // read-only hash; close is best-effort after EOF.
+	return digestScanBytes(f)
+}
+
+// Revalidate a checkpoint against a fresh read of the stored bytes. No
+// extractor needs a pathname here, so remote storage can stream straight
+// into SHA-256 without creating and syncing a second ext4 staging file.
+func (h *Handler) digestStoredScanArtifact(ctx context.Context, be storage.StorageBackend, app state.App, dep state.Deployment) (string, error) {
+	if _, local := be.(*storage.LocalStorageBackend); local {
+		path, cleanup, err := h.stageScanExt4(ctx, be, app, dep)
+		if err != nil {
+			return "", err
+		}
+		defer cleanup()
+		return digestScanArtifact(path)
+	}
+	reader, err := be.Get(ctx, storagekey.AppLayer(scanLayer(app.Slug, dep)))
+	if err != nil {
+		return "", err
+	}
+	digest, err := digestScanBytes(reader)
+	if err := errors.Join(err, reader.Close(), ctx.Err()); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+func digestScanBytes(reader io.Reader) (string, error) {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, reader); err != nil {
 		return "", fmt.Errorf("hash scan artifact: %w", err)
 	}
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil

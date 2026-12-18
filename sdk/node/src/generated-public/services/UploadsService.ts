@@ -168,8 +168,9 @@ export class UploadsService {
       errors: {
         400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
         404: `code: not_found`,
-        409: `Upload session conflict or code application_standards_pending while inherited controls await persistence.`,
+        409: `Upload session conflict, build_secret_unavailable for missing or restricted build secrets, or application_standards_pending while inherited controls await persistence.`,
         410: `code: upload_session_expired — the resumable-upload session has been swept by the reaper and cannot be appended to or committed. The CLI is expected to detect this on the first PATCH/COMMIT after expiry and mint a fresh session.`,
+        503: `A source build could not read secret metadata (build_secret_check_unavailable). Retry when the store recovers.`,
       },
     });
   }

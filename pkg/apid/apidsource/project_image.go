@@ -73,7 +73,8 @@ func enqueueProjectImage(ctx context.Context, store Store, notif Notifier, p Enq
 		}
 	}
 	if err != nil {
-		return EnqueueResult{}, fmt.Errorf("apidsource: create image deployment: %w", err)
+		uncertain := p.DeliveryID != "" && !state.DeploymentCreateRejected(err)
+		return EnqueueResult{DeploymentAcceptanceUncertain: uncertain}, fmt.Errorf("apidsource: create image deployment: %w", err)
 	}
 	payload, _ := json.Marshal(map[string]string{
 		"kind": "image", "status": string(d.Status), "app_id": p.AppID,

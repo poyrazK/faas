@@ -21,7 +21,8 @@ class SourceReviewRequest:
     environment: str | Unset = UNSET
     """Registered target environment; omitted selects default."""
     check_configuration: bool | Unset = UNSET
-    """Check declared production secrets and managed PostgreSQL bindings from the full commit SHA in ref."""
+    """Check declared production secrets, inline build secrets and managed PostgreSQL bindings for the full commit
+    SHA in ref."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:

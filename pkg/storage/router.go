@@ -216,7 +216,14 @@ func (r *PrefixRouter) Put(ctx context.Context, key string, rd io.Reader) error 
 	if err != nil {
 		return err
 	}
-	if err := b.Put(ctx, rem, rd); err != nil {
+	// Keep the logical artifact type when routing apps/ to a separate
+	// directory. Only the relative key belongs in the filesystem path.
+	if local, ok := b.(*LocalStorageBackend); ok && prefix != "" && isSparseArtifactKey(key) {
+		err = local.put(ctx, rem, key, rd)
+	} else {
+		err = b.Put(ctx, rem, rd)
+	}
+	if err != nil {
 		// Re-add the route prefix so the caller sees the full key in
 		// the error chain. dispatch() returned the matched prefix at
 		// call time; rebuilding prefix+rem is exact and deterministic

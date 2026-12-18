@@ -3957,6 +3957,7 @@ type Build struct {
 	CoalescedWith                pgtype.UUID
 	BuilderNodeName              pgtype.Text
 	Preemptions                  int32
+	WasRequeued                  bool
 }
 
 type BuildExportPublication struct {
@@ -8796,6 +8797,15 @@ type GithubConnectionVerification struct {
 	InstallationID int64
 	VerifiedAt     pgtype.Timestamptz
 	Access         []byte
+}
+
+type GithubDeliveryAdmission struct {
+	DeploymentID pgtype.UUID
+	BuildID      pgtype.UUID
+	Token        pgtype.UUID
+	AccountID    pgtype.UUID
+	WindowStart  pgtype.Timestamptz
+	TouchedAt    pgtype.Timestamptz
 }
 
 type GithubDeliveryTarget struct {

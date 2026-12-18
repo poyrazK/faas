@@ -514,6 +514,18 @@ HTTP 503 Service Unavailable · Build SBOM unavailable
 
 See [Builds and framework detection](build.md).
 
+### `build_secret_check_unavailable`
+
+HTTP 503 Service Unavailable · Could not check build secrets
+
+See [Deploys](deploys.md).
+
+### `build_secret_unavailable`
+
+HTTP 409 Conflict · Build secrets unavailable
+
+See [Deploys](deploys.md).
+
 ### `build_timeout`
 
 HTTP 503 Service Unavailable

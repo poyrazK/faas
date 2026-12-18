@@ -14,6 +14,27 @@ import (
 	"github.com/onebox-faas/faas/pkg/fcvm"
 )
 
+func TestLoadConfigSparseInitSnapshots(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vmmd.toml")
+	t.Setenv("FAAS_SPARSE_INIT_SNAPSHOTS", "")
+	if cfg, err := LoadConfig(path); err != nil || cfg.SparseInitSnapshots {
+		t.Fatalf("expected sparse init off by default, err=%v", err)
+	}
+	if err := os.WriteFile(path, []byte("sparse_init_snapshots = true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"", "0", "1"} {
+		t.Setenv("FAAS_SPARSE_INIT_SNAPSHOTS", env)
+		if cfg, err := LoadConfig(path); err != nil || cfg.SparseInitSnapshots != (env != "0") {
+			t.Fatalf("sparse init override %q, err=%v", env, err)
+		}
+	}
+	t.Setenv("FAAS_SPARSE_INIT_SNAPSHOTS", "sometimes")
+	if _, err := LoadConfig(path); err == nil || !strings.Contains(err.Error(), "FAAS_SPARSE_INIT_SNAPSHOTS") {
+		t.Fatalf("expected invalid override error, got %v", err)
+	}
+}
+
 func TestLoadConfigPublicIfaceEnvConfiguresRuntimePolicy(t *testing.T) {
 	t.Setenv("FAAS_PUBLIC_IFACE", "ens4")
 	t.Setenv("FAAS_HOST_BRIDGE_CIDR", "10.123.0.0/16")

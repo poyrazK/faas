@@ -61,9 +61,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/trafficproblem"
 	"github.com/onebox-faas/faas/pkg/cronexpr"
 	"github.com/onebox-faas/faas/pkg/featurehints"
+	"github.com/onebox-faas/faas/pkg/frameworkprofile"
 	"github.com/onebox-faas/faas/pkg/githubd"
 	"github.com/onebox-faas/faas/pkg/gregalemanifest"
 	"github.com/onebox-faas/faas/pkg/logsanitize"
+	"github.com/onebox-faas/faas/pkg/markers"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/reconcile"
@@ -1069,14 +1071,35 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 	}
 	out := make([]appliedBuild, 0, len(touched))
 	selected, accepted := reconcile.ProjectDeploymentSelection(touched), make(map[string]bool, len(touched))
+	if !acct.MayDeploy() {
+		for _, app := range touched {
+			out = append(out, appliedBuild{Slug: app.Slug, AppID: app.ID, Error: acct.DeployBlockedProblem().Detail})
+		}
+		return out
+	}
 	// The whole selection deploys or none of it: a budget that runs out
 	// part-way left the project on mixed releases.
-	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, len(touched), timeNow().UTC())
+	admissions, refused := s.projectBuildAdmissions(ctx, r, acct, touched, environment, overrideFreeze, scanDir, cronPlans)
+	propagateProjectRefusals(touched, selected, refused)
+	// Reattaching a pending cron deployment still satisfies dependencies
+	// but never creates a deployment or consumes another slot.
+	need := 0
+	for _, app := range touched {
+		if refused[app.ID] == "" && cronPlans[app.ID].plan.Reuse == nil {
+			need++
+		}
+	}
+	rateShortfall, rateReserved := s.reserveProjectDeployRate(ctx, acct, need, timeNow().UTC())
 	// service:<name> build contexts wait for the build of the service whose
 	// image they read (ADR-20261209221722).
 	imagePins := buildimagepins.New(s.store, acct.ID, project.ID, environment, touched)
 	for _, app := range touched {
 		res := appliedBuild{Slug: app.Slug, AppID: app.ID}
+		if refusal := refused[app.ID]; refusal != "" {
+			res.Error = refusal
+			out = append(out, res)
+			continue
+		}
 		if rateShortfall != "" {
 			res.Error = rateShortfall
 			out = append(out, res)
@@ -1084,15 +1107,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		}
 		if blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, accepted); blocker != "" {
 			res.Error = blocker
-			out = append(out, res)
-			continue
-		}
-		// Project apply admits builds through consumeAccountDeployRate
-		// directly, so it skipped the account gate admitAccountDeploy
-		// applies to every other deploy path (spec §4.7: past_due and
-		// later cannot deploy).
-		if !acct.MayDeploy() {
-			res.Error = acct.DeployBlockedProblem().Detail
 			out = append(out, res)
 			continue
 		}
@@ -1128,12 +1142,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			}
 		}
 		cronPlan, managedCrons := cronPlans[app.ID]
-		if managedCrons && cronPlan.err != nil {
-			res.Error = "cron planning failed (server logs carry the detail)"
-			s.log.Warn("apid: project cron planning failed", "app_id", app.ID, "err", cronPlan.err)
-			out = append(out, res)
-			continue
-		}
 		if managedCrons && cronPlan.plan.Reuse != nil {
 			if tracker != nil {
 				_, err := s.store.(state.DeploymentSubmissionStore).AttachDeploymentSubmission(ctx, app.ID, state.ProjectWorkloadAttempt(tracker.Receipt.AttemptID, app.ID), cronPlan.plan.Reuse.ID)
@@ -1242,23 +1250,6 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			// Held until the apply returns: a service the apply skips
 			// after this point leaves its upload open for a retry.
 			defer localImage.release()
-		}
-		rate, rateErr := state.AccountDeployRateSnapshot{Allowed: true}, error(nil)
-		if !rateReserved {
-			rate, rateErr = s.consumeAccountDeployRate(ctx, acct, timeNow().UTC())
-		}
-		if rateErr != nil {
-			_ = os.Remove(staged)
-			s.log.Warn("apid: apply deploy-rate admission failed", "app_id", app.ID, "account_id", acct.ID, "err", rateErr)
-			res.Error = "deploy admission failed (server logs carry the detail)"
-			out = append(out, res)
-			continue
-		}
-		if !rate.Allowed {
-			_ = os.Remove(staged)
-			res.Error = fmt.Sprintf("deploy rate limit reached; window resets at %s", rate.WindowResetsAt.UTC().Format(time.RFC3339))
-			out = append(out, res)
-			continue
 		}
 		manifest, manifestProblem := loadSourceRefManifest(staged, sourceApp, acct.Plan, s.agentStepsAllowed(acct))
 		if manifestProblem != nil {
@@ -1433,8 +1424,8 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 			SourceBytes:               bytes,
 			SourceRoot:                sourceApp.RootDir,
 			Scope:                     environment,
-			DockerfilePath:            app.Manifest.BuildDockerfile,
-			DockerfileBuild:           app.Manifest.DockerfileBuild,
+			DockerfilePath:            sourceApp.Manifest.BuildDockerfile,
+			DockerfileBuild:           sourceApp.Manifest.DockerfileBuild,
 			FunctionRuntime:           functionRuntimeForApp(app),
 			LogSpool:                  spoolRoot(),
 			Log:                       s.log,
@@ -1467,8 +1458,17 @@ func (s *server) applyBuildsForAddedChangedOrdered(
 		if localImage.uploadID != "" {
 			useProjectLocalImage(&enqParams, localImage)
 		}
+		enqParams.BuildSecretAdmission = admissions[app.ID]
+		if !rateReserved {
+			enqParams.AdmitDelivery = s.admitSourceDeploy(nil, acct)
+			if enqParams.ImageRef == "" {
+				enqParams.DeliveryRate = operationDeployRate(acct, operationID)
+			}
+		}
 		enqRes, enqErr := apidsource.Enqueue(deployCtx, s.store, s.notif, enqParams)
-		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" {
+		// A definite preflight refusal has no deployment referencing the
+		// archive. Keep it on uncertain acceptance or a failed handoff.
+		if app.Manifest.ProjectImage != "" || localImage.uploadID != "" || enqRes.SourceRejected {
 			_ = os.Remove(staged)
 		}
 		if enqErr != nil {
@@ -1552,6 +1552,110 @@ func composeDockerBuildContext(scanDir string, workload reposcan.Workload, app s
 	}
 	info, err := fs.Stat(os.DirFS(scanDir), path.Join(root, dockerfile))
 	return err == nil && info.Mode().IsRegular()
+}
+
+// Exclude known failures from the batch charge. Keep the later admission
+// check too, since staging can still fail after the reservation.
+func propagateProjectRefusals(apps []state.App, selected map[string]bool, refused map[string]string) {
+	if len(refused) == 0 {
+		return
+	}
+	eligible := make(map[string]bool, len(apps))
+	for _, app := range apps {
+		eligible[strings.ToLower(app.WorkloadName)] = refused[app.ID] == ""
+	}
+	// Usually dependency order resolves the whole chain in one pass.
+	for changed := true; changed; {
+		changed = false
+		for _, app := range apps {
+			if refused[app.ID] != "" {
+				continue
+			}
+			blocker := reconcile.ProjectDependencyAdmissionBlocker(app, selected, eligible)
+			if blocker == "" {
+				for _, service := range app.Manifest.DockerfileBuild.ServiceContexts() {
+					key := strings.ToLower(service)
+					if selected[key] && !eligible[key] {
+						blocker = fmt.Sprintf("service %q, whose image this build reads, was refused; fix it and deploy again", service)
+						break
+					}
+				}
+			}
+			if blocker != "" {
+				refused[app.ID] = blocker
+				eligible[strings.ToLower(app.WorkloadName)] = false
+				changed = true
+			}
+		}
+	}
+}
+
+// A batch reserves capacity before the first service is staged. Exclude
+// rejected builds from that reservation and keep independent services eligible.
+// A single service is charged by Enqueue after its normal preflight.
+func (s *server) projectBuildAdmissions(ctx context.Context, r *http.Request, acct state.Account, apps []state.App, scope, overrideFreeze, scanDir string, plans map[string]projectDeploymentCronPlan) (map[string]*apidsource.BuildSecretAdmission, map[string]string) {
+	admissions := make(map[string]*apidsource.BuildSecretAdmission)
+	refused := make(map[string]string)
+	for _, app := range apps {
+		plan := plans[app.ID]
+		if plan.err != nil {
+			refused[app.ID] = "cron planning failed (server logs carry the detail)"
+			s.log.Warn("apid: project cron planning failed", "app_id", app.ID, "err", plan.err)
+			continue
+		}
+		if len(apps) < 2 {
+			continue
+		}
+		// Check without auditing an override until the service is actually
+		// processed. Recheck at enqueue since a freeze or policy can change
+		// while earlier services are staged.
+		if problem, _ := s.checkReleaseFreeze(r, acct, app, scope, overrideFreeze); problem != nil {
+			refused[app.ID] = problem.Detail
+			continue
+		}
+		if problem := s.releaseApprovalCanaryProblem(ctx, app, &api.CreateDeploymentRequest{Scope: scope}); problem != nil {
+			refused[app.ID] = problem.Detail
+			continue
+		}
+		if plan.plan.Reuse != nil {
+			continue
+		}
+		if !reconcileProductionEnvironment(scope) {
+			resolved, err := state.ResolveAppForEnvironment(ctx, s.store, app, scope)
+			if err != nil {
+				refused[app.ID] = "environment workload settings could not be loaded"
+				continue
+			}
+			app = resolved
+		}
+		options := app.Manifest.DockerfileBuild
+		if len(options.SecretNames()) == 0 || app.Manifest.ProjectImage != "" || app.Type == state.AppTypeFunction ||
+			projectLocalImageUpload(ctx, projectAppServiceName(app)) != "" {
+			continue
+		}
+		if app.Manifest.BuildDockerfile == "" && options.InlineDockerfile() == "" {
+			root, err := sourcecontext.EffectiveRoot(app.RootDir)
+			if err != nil {
+				refused[app.ID] = "invalid build context"
+				continue
+			}
+			profile, err := frameworkprofile.AnalyzeDir(filepath.Join(scanDir, root))
+			if err != nil {
+				refused[app.ID] = "could not check the build context"
+				continue
+			}
+			if fw, _ := frameworkprofile.BuildFramework(profile.Framework); fw != markers.FrameworkDocker {
+				continue
+			}
+		}
+		admission, problem := apidsource.AdmitBuildSecrets(ctx, s.store, app, scope, options)
+		if problem != nil {
+			refused[app.ID] = projectApplyEnqueueError(r, problem)
+			continue
+		}
+		admissions[app.ID] = admission
+	}
+	return admissions, refused
 }
 
 // orderAppsByWorkload keeps build enqueueing aligned with the Compose graph.

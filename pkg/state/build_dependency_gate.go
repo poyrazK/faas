@@ -242,8 +242,7 @@ func (m *MemStore) CheckBuildDependencies(_ context.Context, claim Build, now ti
 	}
 	m.putDeploymentLocked(candidate.ID, candidate)
 	if updated.Status == "waiting" {
-		build.Status = BuildQueued
-		build.StartedAt = time.Time{}
+		build.requeue()
 		m.putBuildLocked(build.ID, build)
 	}
 	return &updated, nil

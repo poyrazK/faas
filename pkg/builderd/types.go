@@ -180,16 +180,17 @@ type VMResult struct {
 // BuildHandle is what Spawn returns; it's the caller's handle into a running
 // (or recently-running) builder VM. Always pair with WaitForCompletion.
 type BuildHandle struct {
-	Instance                string    // "build-<BuildID>" — the vmmd instance name
-	HostDrive1              string    // host-side 28 GiB tmp file (cleaned up by WaitForCompletion)
-	ExportDir               string    // host dir vmmd copies build-done.json + /build/out/* into
-	BuildID                 string    // echoes req.BuildID
-	TimeoutSec              int       // wall-clock budget the caller selected
-	StartedAt               time.Time // when Spawn returned; for log lines / metrics
-	DependencyCacheKey      string    // cache generation to publish after success
-	DependencyCacheSeedKey  string    // cache family to record DependencyCacheKey under after publish
-	DependencyCacheRestored bool      // a prior BuildKit cache was staged into drive1
-	WarmScopeKey            string    // scope bound to a retained warm drive
+	Instance                string               // "build-<BuildID>" — the vmmd instance name
+	HostDrive1              string               // host-side 28 GiB tmp file (cleaned up by WaitForCompletion)
+	ExportDir               string               // host dir vmmd copies build-done.json + /build/out/* into
+	BuildID                 string               // echoes req.BuildID
+	TimeoutSec              int                  // wall-clock budget the caller selected
+	StartedAt               time.Time            // when Spawn returned; for log lines / metrics
+	DependencyCacheKey      string               // cache generation to publish after success
+	DependencyCacheSeedKey  string               // cache family to record DependencyCacheKey under after publish
+	DependencyCacheRestored bool                 // a prior BuildKit cache was staged into drive1
+	dependencySeed          *dependencyCacheSeed // the sibling generation actually staged into drive1
+	WarmScopeKey            string               // scope bound to a retained warm drive
 	// BuilderSliceOOMKillsAtStart snapshots the parent builder slice's
 	// cumulative oom_kill counter before vmmd starts this operation. While
 	// this build is the slice's only builder (SliceShared reports false), a

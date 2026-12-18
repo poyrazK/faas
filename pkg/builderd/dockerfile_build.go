@@ -63,15 +63,10 @@ var errBuildContextsUnavailable = errors.New("build.additional_contexts are not 
 // engine or Dockerfile under it.
 func declaredDockerfileBuild(app state.App, dep state.Deployment) *api.DockerfileBuildOptions {
 	profile, persisted := persistedProfile(dep)
-	if persisted && profile.DockerfileBuild != nil {
-		return profile.DockerfileBuild
+	if !persisted {
+		return app.Manifest.DockerfileBuild
 	}
-	options := app.Manifest.DockerfileBuild
-	if persisted && options.InlineDockerfile() != "" {
-		options = options.Clone()
-		options.Inline = ""
-	}
-	return options
+	return profile.EffectiveDockerfileBuild(app.Manifest.DockerfileBuild)
 }
 
 // hasInlineDockerfile reports a Compose build.dockerfile_inline

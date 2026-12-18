@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,11 +23,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/fcvm/leakcheck"
+	"github.com/onebox-faas/faas/pkg/state"
 	"github.com/onebox-faas/faas/pkg/storage"
 	"github.com/onebox-faas/faas/pkg/wire"
 )
@@ -544,6 +548,39 @@ func TestMetalEgressCapEnforced(t *testing.T) {
 //   - The reseed not actually re-keying the pool (regression of the
 //     reseedFromHWRNG io.CopyN call)
 func TestMetalTwoRestoresDistinctUUID(t *testing.T) {
+	testMetalTwoRestores(t, false)
+}
+
+// A Full fallback could pass both restore checks. Also prove the guest was
+// captured as a standalone Diff and the jail file actually contained holes.
+func TestMetalSparseInitRestores(t *testing.T) {
+	version := os.Getenv("FAAS_TEST_FC_VERSION")
+	if !(&JailerVMM{}).WithSparseInitSnapshots(true, version).sparseInitSnapshots {
+		t.Skip("requires FAAS_TEST_FC_VERSION matching Firecracker >= 1.14.0")
+	}
+	var sparse atomic.Bool
+	var allocated atomic.Int64
+	old := slog.Default()
+	defer slog.SetDefault(old)
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			switch a.Key {
+			case "create_mode":
+				sparse.Store(a.Value.String() == "sparse_init")
+			case "create_allocated_bytes":
+				allocated.Store(a.Value.Int64())
+			}
+			return a
+		},
+	})))
+	testMetalTwoRestores(t, true)
+	if !sparse.Load() || allocated.Load() <= 0 || allocated.Load() >= 512<<20 {
+		t.Fatalf("expected a sparse initial capture, sparse=%v allocated=%d", sparse.Load(), allocated.Load())
+	}
+}
+
+func testMetalTwoRestores(t *testing.T, sparse bool) {
+	t.Helper()
 	kernel, _, _ := metalImages(t)
 
 	// Build the V6 rootfs (guest-init + busybox + app.json) in t.TempDir so
@@ -558,7 +595,12 @@ func TestMetalTwoRestoresDistinctUUID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create snapshot storage: %v", err)
 	}
-	m := NewManager(wire.ExecRunner{}, newMetalVMM(t, 30*time.Second).WithStorage(store),
+	ramMiB := 128
+	if sparse {
+		ramMiB = 512
+	}
+	vmm := newMetalVMM(t, 30*time.Second).WithStorage(store).WithSparseInitSnapshots(sparse, os.Getenv("FAAS_TEST_FC_VERSION"))
+	m := NewManager(wire.ExecRunner{}, vmm,
 		Paths{Kernel: kernel}, os.Getenv("FAAS_TEST_FC_VERSION"), nil, nil)
 	withCgroupRootAt(t, "/sys/fs/cgroup")
 
@@ -575,7 +617,7 @@ func TestMetalTwoRestoresDistinctUUID(t *testing.T) {
 		BaseKey:    base,
 		LayerKey:   layer,
 		VcpuCount:  2,
-		MemSizeMiB: 128,
+		MemSizeMiB: ramMiB,
 	}); err != nil {
 		t.Fatalf("V6 prime cold boot: %v", err)
 	}
@@ -615,8 +657,14 @@ func TestMetalTwoRestoresDistinctUUID(t *testing.T) {
 		VMStateStorageKey: "snap/v6prime/vmstate",
 		VMStatePath:       snapDir + "/vmstate",
 	}
-	if _, err := m.Park(ctx, "v6prime", SnapshotSpec{VMStatePath: snap.VMStatePath, StorageKey: snap.StorageKey, VMStateStorageKey: snap.VMStateStorageKey}); err != nil {
+	if sparse {
+		snap.StorageKey = state.SnapshotCaptureMemKey(uuid.NewString(), state.SnapshotTierInit, uuid.NewString())
+		snap.VMStateStorageKey = state.SnapshotVMStateKey(state.Snapshot{StorageKey: snap.StorageKey})
+	}
+	if info, err := m.Park(ctx, "v6prime", SnapshotSpec{VMStatePath: snap.VMStatePath, StorageKey: snap.StorageKey, VMStateStorageKey: snap.VMStateStorageKey}); err != nil {
 		t.Fatalf("V6 prime park: %v", err)
+	} else if sparse && info.MemBytes != int64(ramMiB)<<20 {
+		t.Fatalf("unexpected init memory length %d", info.MemBytes)
 	}
 
 	// Two restores from the same snapshot. Distinct instances → distinct
@@ -644,7 +692,7 @@ func TestMetalTwoRestoresDistinctUUID(t *testing.T) {
 			defer wg.Done()
 			inst, err := m.Wake(ctx, WakeRequest{
 				Instance: name, Plan: "hobby", BaseKey: base, LayerKey: layer,
-				VcpuCount: 2, MemSizeMiB: 128, Snapshot: snap,
+				VcpuCount: 2, MemSizeMiB: ramMiB, Snapshot: snap,
 			})
 			if err != nil {
 				mu.Lock()

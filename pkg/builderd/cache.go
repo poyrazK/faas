@@ -684,55 +684,72 @@ func (c *Cache) touchEntry(layerPath string) {
 // link keeps the artifact alive even if the canonical cache entry is evicted
 // before imaged consumes the handoff.
 func (c *Cache) LeaseBuild(recipe BuildCacheRecipe, deploymentID string) (CacheEntry, bool, error) {
+	entry, outcome, err := c.leaseBuild(recipe, deploymentID)
+	return entry, outcome == cacheOutcomeHit, err
+}
+
+// Classify and lease under the same lock. A separate advisory lookup
+// verified hits twice and could still report a hit after eviction.
+func (c *Cache) leaseBuild(recipe BuildCacheRecipe, deploymentID string) (CacheEntry, string, error) {
 	if c == nil || c.root == "" {
-		return CacheEntry{}, false, nil
+		return CacheEntry{}, cacheOutcomeMiss, nil
 	}
 	key, err := recipe.key()
 	if err != nil {
-		return CacheEntry{}, false, nil
+		return CacheEntry{}, cacheOutcomeMiss, nil
 	}
 	leasePath, err := buildcache.LeasePath(c.root, deploymentID)
 	if err != nil {
-		return CacheEntry{}, false, err
+		return CacheEntry{}, cacheOutcomeMiss, err
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	entry, ok := c.lookupKey(key, recipe.Framework, recipe.Plan)
 	if !ok {
-		return CacheEntry{}, false, nil
+		if _, err := os.Stat(c.entryPath(key, recipe.Framework, recipe.Plan)); err == nil {
+			return CacheEntry{}, cacheOutcomeInvalidated, nil
+		}
+		return CacheEntry{}, cacheOutcomeMiss, nil
 	}
+	if err := linkBuildLease(entry.Path, leasePath); err != nil {
+		return CacheEntry{}, cacheOutcomeMiss, err
+	}
+	c.touchEntry(entry.Path)
+	entry.Path = leasePath
+	return entry, cacheOutcomeHit, nil
+}
+
+func linkBuildLease(path, leasePath string) error {
 	if err := os.MkdirAll(filepath.Dir(leasePath), 0o770); err != nil {
-		return CacheEntry{}, false, fmt.Errorf("cache: create lease directory: %w", err)
+		return fmt.Errorf("cache: create lease directory: %w", err)
 	}
 	if err := os.Chmod(filepath.Dir(leasePath), 0o770); err != nil {
-		return CacheEntry{}, false, fmt.Errorf("cache: chmod lease directory: %w", err)
+		return fmt.Errorf("cache: chmod lease directory: %w", err)
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(leasePath), ".lease-*")
 	if err != nil {
-		return CacheEntry{}, false, fmt.Errorf("cache: reserve lease: %w", err)
+		return fmt.Errorf("cache: reserve lease: %w", err)
 	}
 	tmpPath := tmp.Name()
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
-		return CacheEntry{}, false, fmt.Errorf("cache: close lease reservation: %w", err)
+		return fmt.Errorf("cache: close lease reservation: %w", err)
 	}
 	if err := os.Remove(tmpPath); err != nil {
-		return CacheEntry{}, false, fmt.Errorf("cache: remove lease reservation: %w", err)
+		return fmt.Errorf("cache: remove lease reservation: %w", err)
 	}
-	if err := os.Link(entry.Path, tmpPath); err != nil {
-		return CacheEntry{}, false, fmt.Errorf("cache: link lease: %w", err)
+	if err := os.Link(path, tmpPath); err != nil {
+		return fmt.Errorf("cache: link lease: %w", err)
 	}
 	if err := os.Rename(tmpPath, leasePath); err != nil {
 		_ = os.Remove(tmpPath)
-		return CacheEntry{}, false, fmt.Errorf("cache: publish lease: %w", err)
+		return fmt.Errorf("cache: publish lease: %w", err)
 	}
 	if err := syncCacheDirectory(filepath.Dir(leasePath)); err != nil {
 		_ = os.Remove(leasePath)
-		return CacheEntry{}, false, fmt.Errorf("cache: persist lease: %w", err)
+		return fmt.Errorf("cache: persist lease: %w", err)
 	}
-	c.touchEntry(entry.Path)
-	entry.Path = leasePath
-	return entry, true, nil
+	return nil
 }
 
 // syncCacheDirectory persists a lease rename before CompleteBuild commits its

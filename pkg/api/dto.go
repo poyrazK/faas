@@ -3691,12 +3691,15 @@ type DeploymentResponse struct {
 	// exact-source artifact-cache decision (not the separate BuildKit
 	// dependency-layer cache). They are populated on deployment detail reads
 	// after builderd reaches the cache lookup.
-	BuildCacheStatus string `json:"build_cache_status,omitempty"`
-	CacheKeySHA256   string `json:"cache_key_sha256,omitempty"`
-	ImageDigest      string `json:"image_digest"`
-	Kind             string `json:"kind"`
-	Status           string `json:"status"`
-	Error            string `json:"error,omitempty"`
+	BuildCacheStatus string                `json:"build_cache_status,omitempty"`
+	CacheKeySHA256   string                `json:"cache_key_sha256,omitempty"`
+	BuildCache       *DeploymentBuildCache `json:"build_cache,omitempty"`
+	ImageDigest      string                `json:"image_digest"`
+	Kind             string                `json:"kind"`
+	Status           string                `json:"status"`
+	Error            string                `json:"error,omitempty"`
+	// Timings is populated on detail reads and the current deployment in a summary.
+	Timings *DeploymentTimings `json:"timings,omitempty"`
 	// ErrorCode carries the RFC 7807 code ADR-021 lifted from the
 	// puller-side sentinels (image_not_found / image_egress_denied /
 	// image_manifest_invalid). Empty for every deployment created

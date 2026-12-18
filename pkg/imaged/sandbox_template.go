@@ -44,7 +44,7 @@ func (h *Handler) publishSandboxTemplateRootfs(ctx context.Context, app state.Ap
 	if err := h.publishSourceRootfs(ctx, app, dep, key, result, source); err != nil {
 		return fmt.Errorf("imaged: stamp sandbox template rootfs: %w", err)
 	}
-	if err := h.replicateLayer(ctx, key); err != nil {
+	if err := h.replicateAssembledLayer(ctx, key); err != nil {
 		return err
 	}
 	h.log.Info("imaged: build sandbox template rootfs", "app", app.Slug, "bytes", result.ContentBytes)
