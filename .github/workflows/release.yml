@@ -1370,6 +1370,28 @@ jobs:
           echo "FIRECRACKER_DIGEST=$FIRECRACKER_DIGEST" >> "$GITHUB_ENV"
           echo "release firecracker digest=$FIRECRACKER_DIGEST"
 
+      # ADR-20261027090013 §12 amendment 2026-12-17: the sandbox SDK package
+      # files ride in the signed bundle as one support file, sandbox-sdk.tar,
+      # and apid serves them to beta accounts. A pack failure must not block
+      # the release: the bundle then ships without them and apid says so.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Pack the sandbox SDKs
+        id: sandbox_sdk
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sandbox-sdk"
+          python3 scripts/sandbox_sdk_pack.py check
+          python3 scripts/sandbox_sdk_pack.py pack --out "$out/files"
+          cp sdk/SANDBOX_SDK_VERSION "$out/files/"
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+            -cf "$out/sandbox-sdk.tar" -C "$out/files" .
+          echo "file=$out/sandbox-sdk.tar" >> "$GITHUB_OUTPUT"
       - name: Build canonical daemon tarball and SPDX SBOM
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1393,6 +1415,7 @@ jobs:
           KERNEL_FILE: ${{ runner.temp }}/gregale-release/vmlinux
           FIRECRACKER_FILE: ${{ runner.temp }}/gregale-release/firecracker-vmm
           SIGSTORE_TRUSTED_ROOT_FILE: ${{ runner.temp }}/sigstore/trusted-root.json
+          SANDBOX_SDK_FILE: ${{ steps.sandbox_sdk.outputs.file }}
         run: |
           set -euo pipefail
           MANIFEST_FILE="$OUT_DIR/production-manifest.yaml"
