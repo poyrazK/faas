@@ -1,6 +1,6 @@
 # ADR-20261218140941 · Sandbox workspace sync
 
-- **Status:** proposed (slices 1–4 built)
+- **Status:** proposed (slices 1–4 and 5a–5b built)
 - **Date:** 2026-12-18
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
   and two routes).
@@ -177,6 +177,46 @@ interrupted. Following decision 4 it never keeps the session awake:
 A sync under `--watch` that stops on conflicts prints them and waits for the
 next change; one that fails ends the watch only when the session has ended.
 
+### Git fast path (slice 5a)
+
+On a first sync (no recorded base) of a directory that is a repository's
+top level into an empty sandbox directory, unless `--git=false`:
+
+1. The CLI picks the newest commit of HEAD origin is known to hold: its
+   merge base with the upstream, else with `origin/HEAD`.
+2. The sandbox runs, in the target directory, `git init`, `git remote add
+   origin URL` (GitHub in any form becomes `https://github.com/O/R.git`;
+   other URLs lose their credentials) and `git fetch --depth=1 origin
+   COMMIT`, then checks it out detached. A fetch it cannot make (a private
+   repository the sandbox holds no credentials for, no egress, no git)
+   removes the partial `.git`, and the sync sends the whole tree as usual.
+3. The sandbox's manifest right after the checkout becomes the base, so the
+   three-way plan sends only what differs from origin's commit: local
+   commits' changes and the working tree's, deletions included.
+
+After every sync of such a pair, the CLI moves the sandbox repository's HEAD
+to the local HEAD: local commits the sandbox lacks go as a `git bundle`
+(`HEAD --not <last HEAD>`, at most 32 MiB, written to a staging-named file
+and removed after), the branch ref (or a detached HEAD) is set without
+touching the working tree, and the index is reset to it, so `git status`
+and `git log` in the sandbox match the local ones. When the sandbox's HEAD
+is no longer the one the last sync left, the sandbox has commits of its own:
+its history is kept, the files still sync, and the report says so. The base
+file records that HEAD (`git_head`). `.git` itself is never synced.
+
+### Tool surfaces (slice 5b)
+
+`gregale_sync_sandbox_workspace` in the management MCP server runs the
+serving CLI's `sandbox session sync --json` (the local-CLI pattern of local
+deploys, ADR-20261026141841): listed only on local connections (not hosted
+or remote grants, whose files are not the caller's) with sandbox writes, in
+the `sandbox` toolset. Its `path` is an absolute local directory, not the
+filesystem root or the home directory. Conflicts are an answer, not an
+error: `applied: false` with `conflicts`. The `workspace_sync` journey in
+`tests/journeys` drives the CLI against a deployed session: first push with
+ignores, a chunked delta and a sandbox-side file in one two-way sync, a
+conflict and `keep-both`.
+
 ### CLI
 
 `gregale sandbox session sync <id> [local-directory] [--to /workspace/DIR]
@@ -211,8 +251,11 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    remote `files:watch` (vmmd: not activity, no thaw, no pause fence),
    debounced, echo suppression by hash locally and by pushed path remotely;
    resumes a paused session on a local change.
-5. Git fast path; SDK (`sandbox.sync()`), MCP and `gregale_sandbox` tool
-   surfaces; journey test.
+5. **Built (5a):** git fast path. **Built (5b):** the MCP tool and the
+   journey. **Open (5c):** an SDK `sandbox.sync()`. The engine is Go
+   (`pkg/wsync`); the TypeScript and Python session SDKs would need a port
+   of the manifest, plan and apply stream, and the Go SDK has no session
+   client yet.
 
 ## Not yet
 
