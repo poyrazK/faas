@@ -708,6 +708,8 @@ func run(args []string) (status int) {
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
+	case "sandbox-sdk":
+		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":
 		return cmdSandboxDesktop(args[1:])
 	case "agents":
