@@ -118,3 +118,110 @@ RETURNING id, created_at;
 
 -- name: GetResolution :one
 SELECT * FROM agent_context_resolutions WHERE account_id = @account_id AND id = @id;
+
+-- Context runs and the inspector (ADR-20261218233807 §4–5).
+
+-- name: DigestKey :one
+INSERT INTO agent_context_digest_keys (account_id, key) VALUES (@account_id, @key)
+ON CONFLICT (account_id) DO UPDATE SET account_id = EXCLUDED.account_id
+RETURNING key;
+
+-- name: RecordTurn :one
+WITH run AS (
+  INSERT INTO agent_context_runs AS r (account_id, run_key, source, turn_count, input_tokens, cached_input_tokens, output_tokens, cost_millicents)
+  VALUES (@account_id, @run_key, @source, 1, @input_tokens, @cached_input_tokens, @output_tokens, @cost_millicents)
+  ON CONFLICT (account_id, run_key) DO UPDATE SET
+    turn_count = r.turn_count + 1,
+    input_tokens = r.input_tokens + EXCLUDED.input_tokens,
+    cached_input_tokens = r.cached_input_tokens + EXCLUDED.cached_input_tokens,
+    output_tokens = r.output_tokens + EXCLUDED.output_tokens,
+    cost_millicents = r.cost_millicents + EXCLUDED.cost_millicents,
+    last_at = now()
+  RETURNING r.id, r.turn_count
+), turn AS (
+  INSERT INTO agent_context_turns (run_id, n, integration_id, call_id, model, usage_known, input_tokens,
+    cached_input_tokens, output_tokens, cost_millicents, content_kept, segments)
+  SELECT run.id, run.turn_count, sqlc.narg(integration_id), @call_id, @model, @usage_known, @input_tokens,
+    @cached_input_tokens, @output_tokens, @cost_millicents, @content_kept, @segments
+  FROM run WHERE run.turn_count <= @turns_max::int
+  RETURNING n
+)
+SELECT run.turn_count, EXISTS (SELECT 1 FROM turn)::boolean AS stored FROM run;
+
+-- name: TouchRun :one
+INSERT INTO agent_context_runs AS r (account_id, run_key, source) VALUES (@account_id, @run_key, @source)
+ON CONFLICT (account_id, run_key) DO UPDATE SET last_at = now()
+RETURNING r.id, r.resolution_id;
+
+-- name: PinRun :exec
+UPDATE agent_context_runs SET resolution_id = @resolution_id WHERE id = @id AND resolution_id IS NULL;
+
+-- name: CountContextChange :exec
+UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = @id;
+
+-- name: NextEventSeq :one
+UPDATE agent_context_runs SET event_count = event_count + 1, last_at = now()
+WHERE id = @id AND event_count < @events_max::int
+RETURNING event_count;
+
+-- name: InsertEvent :exec
+INSERT INTO agent_context_run_events (run_id, seq, kind, resolution_id, package, version, path)
+VALUES (@run_id, @seq, @kind, sqlc.narg(resolution_id), @package, @version, @path);
+
+-- name: ListRuns :many
+SELECT r.id, r.run_key, r.source, r.resolution_id, r.turn_count, r.input_tokens, r.cached_input_tokens,
+  r.output_tokens, r.cost_millicents, r.context_changes, r.created_at, r.last_at,
+  coalesce(res.body->'root'->>'name', '')::text AS root_name,
+  coalesce((res.body->'root'->>'version')::int, 0)::int AS root_version,
+  coalesce((res.body->>'budget_tokens')::bigint, 0)::bigint AS budget_tokens,
+  o.result, o.score, o.note, o.recorded_at
+FROM agent_context_runs r
+LEFT JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = @account_id
+  AND (NOT @paged::boolean OR (r.last_at, r.id) < (@before_at::timestamptz, @before_id::uuid))
+ORDER BY r.last_at DESC, r.id DESC
+LIMIT @lim;
+
+-- name: GetRun :one
+SELECT r.id, r.run_key, r.source, r.resolution_id, r.turn_count, r.input_tokens, r.cached_input_tokens,
+  r.output_tokens, r.cost_millicents, r.context_changes, r.created_at, r.last_at,
+  coalesce(res.body->'root'->>'name', '')::text AS root_name,
+  coalesce((res.body->'root'->>'version')::int, 0)::int AS root_version,
+  coalesce((res.body->>'budget_tokens')::bigint, 0)::bigint AS budget_tokens,
+  o.result, o.score, o.note, o.recorded_at
+FROM agent_context_runs r
+LEFT JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = @account_id AND r.run_key = @run_key;
+
+-- name: RunTurns :many
+SELECT * FROM (
+  SELECT * FROM agent_context_turns WHERE run_id = @run_id ORDER BY n DESC LIMIT @lim
+) t ORDER BY n;
+
+-- name: RunTurn :many
+SELECT * FROM agent_context_turns WHERE run_id = @run_id AND n BETWEEN @from_n AND @to_n ORDER BY n;
+
+-- name: LastTurn :one
+SELECT * FROM agent_context_turns WHERE run_id = @run_id ORDER BY n DESC LIMIT 1;
+
+-- name: RunEvents :many
+SELECT * FROM (
+  SELECT * FROM agent_context_run_events WHERE run_id = @run_id ORDER BY seq DESC LIMIT @lim
+) e ORDER BY seq;
+
+-- name: ReadPaths :many
+SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = @run_id AND kind = 'read';
+
+-- name: UpsertOutcome :one
+INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES (@run_id, @result, @score, @note)
+ON CONFLICT (run_id) DO UPDATE SET result = EXCLUDED.result, score = EXCLUDED.score, note = EXCLUDED.note, recorded_at = now()
+RETURNING recorded_at;
+
+-- name: SweepRuns :execrows
+DELETE FROM agent_context_runs WHERE id IN (
+  SELECT r.id FROM agent_context_runs r JOIN accounts a ON a.id = r.account_id
+  WHERE (a.plan = ANY(@plans::text[])) = @in_plans::boolean AND r.last_at < @cutoff
+  ORDER BY r.last_at LIMIT @batch
+  FOR UPDATE OF r SKIP LOCKED);

@@ -68,3 +68,64 @@ CREATE TABLE agent_context_resolutions (
     CONSTRAINT agent_context_resolutions_digest_key UNIQUE (account_id, digest)
 );
 
+
+CREATE TABLE agent_context_digest_keys (
+    account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    key        bytea NOT NULL CHECK (octet_length(key) = 32),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE agent_context_runs (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id          uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    run_key             text NOT NULL CHECK (run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'),
+    source              text NOT NULL CHECK (source IN ('header', 'agent_run', 'execution')),
+    resolution_id       uuid REFERENCES agent_context_resolutions(id) ON DELETE SET NULL,
+    turn_count          integer NOT NULL DEFAULT 0 CHECK (turn_count >= 0),
+    event_count         integer NOT NULL DEFAULT 0 CHECK (event_count >= 0),
+    input_tokens        bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    cached_input_tokens bigint NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
+    output_tokens       bigint NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    cost_millicents     bigint NOT NULL DEFAULT 0 CHECK (cost_millicents >= 0),
+    context_changes     integer NOT NULL DEFAULT 0 CHECK (context_changes >= 0),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    last_at             timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT agent_context_runs_key UNIQUE (account_id, run_key)
+);
+
+CREATE TABLE agent_context_turns (
+    run_id              uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    n                   integer NOT NULL CHECK (n >= 1),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    integration_id      uuid,
+    call_id             text NOT NULL DEFAULT '' CHECK (octet_length(call_id) <= 128),
+    model               text NOT NULL DEFAULT '' CHECK (octet_length(model) <= 256),
+    usage_known         boolean NOT NULL,
+    input_tokens        bigint NOT NULL CHECK (input_tokens >= 0),
+    cached_input_tokens bigint NOT NULL CHECK (cached_input_tokens >= 0),
+    output_tokens       bigint NOT NULL CHECK (output_tokens >= 0),
+    cost_millicents     bigint NOT NULL CHECK (cost_millicents >= 0),
+    content_kept        boolean NOT NULL DEFAULT false,
+    segments            jsonb NOT NULL CHECK (jsonb_typeof(segments) = 'array' AND octet_length(segments::text) <= 262144),
+    PRIMARY KEY (run_id, n)
+);
+
+CREATE TABLE agent_context_run_events (
+    run_id        uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    seq           integer NOT NULL CHECK (seq >= 1),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome')),
+    resolution_id uuid,
+    package       text NOT NULL DEFAULT '' CHECK (octet_length(package) <= 64),
+    version       integer NOT NULL DEFAULT 0 CHECK (version >= 0),
+    path          text NOT NULL DEFAULT '' CHECK (octet_length(path) <= 512),
+    PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE agent_context_run_outcomes (
+    run_id      uuid PRIMARY KEY REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    result      text NOT NULL CHECK (result IN ('success', 'failure', 'abandoned')),
+    score       double precision CHECK (score IS NULL OR (score >= 0 AND score <= 1)),
+    note        text NOT NULL DEFAULT '' CHECK (octet_length(note) <= 280),
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);

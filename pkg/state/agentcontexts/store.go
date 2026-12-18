@@ -1,6 +1,7 @@
 // Package agentcontexts stores agent context packages (ADR-20261218233807
 // §1): packages, immutable versions and their files, the account's
-// content-addressed file bytes, and resolutions. apid is the only writer.
+// content-addressed file bytes, and resolutions. apid is the only writer
+// of packages; context runs (runs.go) are written by outboundd and apid.
 // Every write of one account serializes on one advisory lock, so package
 // counts, version numbers, stored bytes and pruning cannot race.
 package agentcontexts
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -43,6 +45,8 @@ var (
 type Store struct {
 	pool *pgxpool.Pool
 	q    *sqlc.Queries
+	// keys caches each account's segment digest key (runs.go).
+	keys sync.Map
 }
 
 // New returns a store over pool.

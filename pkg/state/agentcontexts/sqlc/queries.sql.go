@@ -11,6 +11,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countContextChange = `-- name: CountContextChange :exec
+UPDATE agent_context_runs SET context_changes = context_changes + 1 WHERE id = $1
+`
+
+func (q *Queries) CountContextChange(ctx context.Context, db DBTX, id pgtype.UUID) error {
+	_, err := db.Exec(ctx, countContextChange, id)
+	return err
+}
+
 const countPackages = `-- name: CountPackages :one
 SELECT count(*)::int FROM agent_context_packages WHERE account_id = $1
 `
@@ -59,6 +68,26 @@ type DeleteVersionParams struct {
 func (q *Queries) DeleteVersion(ctx context.Context, db DBTX, arg DeleteVersionParams) error {
 	_, err := db.Exec(ctx, deleteVersion, arg.PackageID, arg.Version)
 	return err
+}
+
+const digestKey = `-- name: DigestKey :one
+
+INSERT INTO agent_context_digest_keys (account_id, key) VALUES ($1, $2)
+ON CONFLICT (account_id) DO UPDATE SET account_id = EXCLUDED.account_id
+RETURNING key
+`
+
+type DigestKeyParams struct {
+	AccountID pgtype.UUID
+	Key       []byte
+}
+
+// Context runs and the inspector (ADR-20261218233807 §4–5).
+func (q *Queries) DigestKey(ctx context.Context, db DBTX, arg DigestKeyParams) ([]byte, error) {
+	row := db.QueryRow(ctx, digestKey, arg.AccountID, arg.Key)
+	var key []byte
+	err := row.Scan(&key)
+	return key, err
 }
 
 const existingBlobs = `-- name: ExistingBlobs :many
@@ -164,6 +193,73 @@ func (q *Queries) GetResolution(ctx context.Context, db DBTX, arg GetResolutionP
 	return i, err
 }
 
+const getRun = `-- name: GetRun :one
+SELECT r.id, r.run_key, r.source, r.resolution_id, r.turn_count, r.input_tokens, r.cached_input_tokens,
+  r.output_tokens, r.cost_millicents, r.context_changes, r.created_at, r.last_at,
+  coalesce(res.body->'root'->>'name', '')::text AS root_name,
+  coalesce((res.body->'root'->>'version')::int, 0)::int AS root_version,
+  coalesce((res.body->>'budget_tokens')::bigint, 0)::bigint AS budget_tokens,
+  o.result, o.score, o.note, o.recorded_at
+FROM agent_context_runs r
+LEFT JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = $1 AND r.run_key = $2
+`
+
+type GetRunParams struct {
+	AccountID pgtype.UUID
+	RunKey    string
+}
+
+type GetRunRow struct {
+	ID                pgtype.UUID
+	RunKey            string
+	Source            string
+	ResolutionID      pgtype.UUID
+	TurnCount         int32
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContextChanges    int32
+	CreatedAt         pgtype.Timestamptz
+	LastAt            pgtype.Timestamptz
+	RootName          string
+	RootVersion       int32
+	BudgetTokens      int64
+	Result            pgtype.Text
+	Score             pgtype.Float8
+	Note              pgtype.Text
+	RecordedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) GetRun(ctx context.Context, db DBTX, arg GetRunParams) (GetRunRow, error) {
+	row := db.QueryRow(ctx, getRun, arg.AccountID, arg.RunKey)
+	var i GetRunRow
+	err := row.Scan(
+		&i.ID,
+		&i.RunKey,
+		&i.Source,
+		&i.ResolutionID,
+		&i.TurnCount,
+		&i.InputTokens,
+		&i.CachedInputTokens,
+		&i.OutputTokens,
+		&i.CostMillicents,
+		&i.ContextChanges,
+		&i.CreatedAt,
+		&i.LastAt,
+		&i.RootName,
+		&i.RootVersion,
+		&i.BudgetTokens,
+		&i.Result,
+		&i.Score,
+		&i.Note,
+		&i.RecordedAt,
+	)
+	return i, err
+}
+
 const getVersion = `-- name: GetVersion :one
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 AND version = $2
 `
@@ -206,6 +302,34 @@ type InsertBlobParams struct {
 
 func (q *Queries) InsertBlob(ctx context.Context, db DBTX, arg InsertBlobParams) error {
 	_, err := db.Exec(ctx, insertBlob, arg.AccountID, arg.Sha256, arg.Body)
+	return err
+}
+
+const insertEvent = `-- name: InsertEvent :exec
+INSERT INTO agent_context_run_events (run_id, seq, kind, resolution_id, package, version, path)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertEventParams struct {
+	RunID        pgtype.UUID
+	Seq          int32
+	Kind         string
+	ResolutionID pgtype.UUID
+	Package      string
+	Version      int32
+	Path         string
+}
+
+func (q *Queries) InsertEvent(ctx context.Context, db DBTX, arg InsertEventParams) error {
+	_, err := db.Exec(ctx, insertEvent,
+		arg.RunID,
+		arg.Seq,
+		arg.Kind,
+		arg.ResolutionID,
+		arg.Package,
+		arg.Version,
+		arg.Path,
+	)
 	return err
 }
 
@@ -309,6 +433,31 @@ func (q *Queries) InsertVersionFiles(ctx context.Context, db DBTX, arg InsertVer
 	return err
 }
 
+const lastTurn = `-- name: LastTurn :one
+SELECT run_id, n, created_at, integration_id, call_id, model, usage_known, input_tokens, cached_input_tokens, output_tokens, cost_millicents, content_kept, segments FROM agent_context_turns WHERE run_id = $1 ORDER BY n DESC LIMIT 1
+`
+
+func (q *Queries) LastTurn(ctx context.Context, db DBTX, runID pgtype.UUID) (AgentContextTurn, error) {
+	row := db.QueryRow(ctx, lastTurn, runID)
+	var i AgentContextTurn
+	err := row.Scan(
+		&i.RunID,
+		&i.N,
+		&i.CreatedAt,
+		&i.IntegrationID,
+		&i.CallID,
+		&i.Model,
+		&i.UsageKnown,
+		&i.InputTokens,
+		&i.CachedInputTokens,
+		&i.OutputTokens,
+		&i.CostMillicents,
+		&i.ContentKept,
+		&i.Segments,
+	)
+	return i, err
+}
+
 const latestVersion = `-- name: LatestVersion :one
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 ORDER BY version DESC LIMIT 1
 `
@@ -387,6 +536,98 @@ func (q *Queries) ListPackages(ctx context.Context, db DBTX, accountID pgtype.UU
 	return items, nil
 }
 
+const listRuns = `-- name: ListRuns :many
+SELECT r.id, r.run_key, r.source, r.resolution_id, r.turn_count, r.input_tokens, r.cached_input_tokens,
+  r.output_tokens, r.cost_millicents, r.context_changes, r.created_at, r.last_at,
+  coalesce(res.body->'root'->>'name', '')::text AS root_name,
+  coalesce((res.body->'root'->>'version')::int, 0)::int AS root_version,
+  coalesce((res.body->>'budget_tokens')::bigint, 0)::bigint AS budget_tokens,
+  o.result, o.score, o.note, o.recorded_at
+FROM agent_context_runs r
+LEFT JOIN agent_context_resolutions res ON res.id = r.resolution_id
+LEFT JOIN agent_context_run_outcomes o ON o.run_id = r.id
+WHERE r.account_id = $1
+  AND (NOT $2::boolean OR (r.last_at, r.id) < ($3::timestamptz, $4::uuid))
+ORDER BY r.last_at DESC, r.id DESC
+LIMIT $5
+`
+
+type ListRunsParams struct {
+	AccountID pgtype.UUID
+	Paged     bool
+	BeforeAt  pgtype.Timestamptz
+	BeforeID  pgtype.UUID
+	Lim       int32
+}
+
+type ListRunsRow struct {
+	ID                pgtype.UUID
+	RunKey            string
+	Source            string
+	ResolutionID      pgtype.UUID
+	TurnCount         int32
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContextChanges    int32
+	CreatedAt         pgtype.Timestamptz
+	LastAt            pgtype.Timestamptz
+	RootName          string
+	RootVersion       int32
+	BudgetTokens      int64
+	Result            pgtype.Text
+	Score             pgtype.Float8
+	Note              pgtype.Text
+	RecordedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) ListRuns(ctx context.Context, db DBTX, arg ListRunsParams) ([]ListRunsRow, error) {
+	rows, err := db.Query(ctx, listRuns,
+		arg.AccountID,
+		arg.Paged,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRunsRow{}
+	for rows.Next() {
+		var i ListRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunKey,
+			&i.Source,
+			&i.ResolutionID,
+			&i.TurnCount,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.CostMillicents,
+			&i.ContextChanges,
+			&i.CreatedAt,
+			&i.LastAt,
+			&i.RootName,
+			&i.RootVersion,
+			&i.BudgetTokens,
+			&i.Result,
+			&i.Score,
+			&i.Note,
+			&i.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVersions = `-- name: ListVersions :many
 SELECT package_id, version, account_id, digest, manifest, warnings, file_count, total_bytes, total_tokens, note, created_at FROM agent_context_package_versions WHERE package_id = $1 ORDER BY version DESC
 `
@@ -434,6 +675,24 @@ SELECT pg_advisory_xact_lock(hashtextextended('agent_contexts:' || $1::text, 0))
 func (q *Queries) LockAccount(ctx context.Context, db DBTX, accountKey string) error {
 	_, err := db.Exec(ctx, lockAccount, accountKey)
 	return err
+}
+
+const nextEventSeq = `-- name: NextEventSeq :one
+UPDATE agent_context_runs SET event_count = event_count + 1, last_at = now()
+WHERE id = $1 AND event_count < $2::int
+RETURNING event_count
+`
+
+type NextEventSeqParams struct {
+	ID        pgtype.UUID
+	EventsMax int32
+}
+
+func (q *Queries) NextEventSeq(ctx context.Context, db DBTX, arg NextEventSeqParams) (int32, error) {
+	row := db.QueryRow(ctx, nextEventSeq, arg.ID, arg.EventsMax)
+	var event_count int32
+	err := row.Scan(&event_count)
+	return event_count, err
 }
 
 const packageByID = `-- name: PackageByID :one
@@ -512,6 +771,20 @@ func (q *Queries) PackageShas(ctx context.Context, db DBTX, packageID pgtype.UUI
 	return items, nil
 }
 
+const pinRun = `-- name: PinRun :exec
+UPDATE agent_context_runs SET resolution_id = $1 WHERE id = $2 AND resolution_id IS NULL
+`
+
+type PinRunParams struct {
+	ResolutionID pgtype.UUID
+	ID           pgtype.UUID
+}
+
+func (q *Queries) PinRun(ctx context.Context, db DBTX, arg PinRunParams) error {
+	_, err := db.Exec(ctx, pinRun, arg.ResolutionID, arg.ID)
+	return err
+}
+
 const prunableVersions = `-- name: PrunableVersions :many
 SELECT v.version FROM agent_context_package_versions v
 JOIN agent_context_packages p ON p.id = v.package_id
@@ -549,6 +822,231 @@ func (q *Queries) PrunableVersions(ctx context.Context, db DBTX, arg PrunableVer
 	return items, nil
 }
 
+const readPaths = `-- name: ReadPaths :many
+SELECT DISTINCT package, path FROM agent_context_run_events WHERE run_id = $1 AND kind = 'read'
+`
+
+type ReadPathsRow struct {
+	Package string
+	Path    string
+}
+
+func (q *Queries) ReadPaths(ctx context.Context, db DBTX, runID pgtype.UUID) ([]ReadPathsRow, error) {
+	rows, err := db.Query(ctx, readPaths, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadPathsRow{}
+	for rows.Next() {
+		var i ReadPathsRow
+		if err := rows.Scan(&i.Package, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordTurn = `-- name: RecordTurn :one
+WITH run AS (
+  INSERT INTO agent_context_runs AS r (account_id, run_key, source, turn_count, input_tokens, cached_input_tokens, output_tokens, cost_millicents)
+  VALUES ($1, $2, $3, 1, $4, $5, $6, $7)
+  ON CONFLICT (account_id, run_key) DO UPDATE SET
+    turn_count = r.turn_count + 1,
+    input_tokens = r.input_tokens + EXCLUDED.input_tokens,
+    cached_input_tokens = r.cached_input_tokens + EXCLUDED.cached_input_tokens,
+    output_tokens = r.output_tokens + EXCLUDED.output_tokens,
+    cost_millicents = r.cost_millicents + EXCLUDED.cost_millicents,
+    last_at = now()
+  RETURNING r.id, r.turn_count
+), turn AS (
+  INSERT INTO agent_context_turns (run_id, n, integration_id, call_id, model, usage_known, input_tokens,
+    cached_input_tokens, output_tokens, cost_millicents, content_kept, segments)
+  SELECT run.id, run.turn_count, $8, $9, $10, $11, $4,
+    $5, $6, $7, $12, $13
+  FROM run WHERE run.turn_count <= $14::int
+  RETURNING n
+)
+SELECT run.turn_count, EXISTS (SELECT 1 FROM turn)::boolean AS stored FROM run
+`
+
+type RecordTurnParams struct {
+	AccountID         pgtype.UUID
+	RunKey            string
+	Source            string
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	IntegrationID     pgtype.UUID
+	CallID            string
+	Model             string
+	UsageKnown        bool
+	ContentKept       bool
+	Segments          []byte
+	TurnsMax          int32
+}
+
+type RecordTurnRow struct {
+	TurnCount int32
+	Stored    bool
+}
+
+func (q *Queries) RecordTurn(ctx context.Context, db DBTX, arg RecordTurnParams) (RecordTurnRow, error) {
+	row := db.QueryRow(ctx, recordTurn,
+		arg.AccountID,
+		arg.RunKey,
+		arg.Source,
+		arg.InputTokens,
+		arg.CachedInputTokens,
+		arg.OutputTokens,
+		arg.CostMillicents,
+		arg.IntegrationID,
+		arg.CallID,
+		arg.Model,
+		arg.UsageKnown,
+		arg.ContentKept,
+		arg.Segments,
+		arg.TurnsMax,
+	)
+	var i RecordTurnRow
+	err := row.Scan(&i.TurnCount, &i.Stored)
+	return i, err
+}
+
+const runEvents = `-- name: RunEvents :many
+SELECT run_id, seq, created_at, kind, resolution_id, package, version, path FROM (
+  SELECT run_id, seq, created_at, kind, resolution_id, package, version, path FROM agent_context_run_events WHERE run_id = $1 ORDER BY seq DESC LIMIT $2
+) e ORDER BY seq
+`
+
+type RunEventsParams struct {
+	RunID pgtype.UUID
+	Lim   int32
+}
+
+func (q *Queries) RunEvents(ctx context.Context, db DBTX, arg RunEventsParams) ([]AgentContextRunEvent, error) {
+	rows, err := db.Query(ctx, runEvents, arg.RunID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextRunEvent{}
+	for rows.Next() {
+		var i AgentContextRunEvent
+		if err := rows.Scan(
+			&i.RunID,
+			&i.Seq,
+			&i.CreatedAt,
+			&i.Kind,
+			&i.ResolutionID,
+			&i.Package,
+			&i.Version,
+			&i.Path,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const runTurn = `-- name: RunTurn :many
+SELECT run_id, n, created_at, integration_id, call_id, model, usage_known, input_tokens, cached_input_tokens, output_tokens, cost_millicents, content_kept, segments FROM agent_context_turns WHERE run_id = $1 AND n BETWEEN $2 AND $3 ORDER BY n
+`
+
+type RunTurnParams struct {
+	RunID pgtype.UUID
+	FromN int32
+	ToN   int32
+}
+
+func (q *Queries) RunTurn(ctx context.Context, db DBTX, arg RunTurnParams) ([]AgentContextTurn, error) {
+	rows, err := db.Query(ctx, runTurn, arg.RunID, arg.FromN, arg.ToN)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextTurn{}
+	for rows.Next() {
+		var i AgentContextTurn
+		if err := rows.Scan(
+			&i.RunID,
+			&i.N,
+			&i.CreatedAt,
+			&i.IntegrationID,
+			&i.CallID,
+			&i.Model,
+			&i.UsageKnown,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.CostMillicents,
+			&i.ContentKept,
+			&i.Segments,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const runTurns = `-- name: RunTurns :many
+SELECT run_id, n, created_at, integration_id, call_id, model, usage_known, input_tokens, cached_input_tokens, output_tokens, cost_millicents, content_kept, segments FROM (
+  SELECT run_id, n, created_at, integration_id, call_id, model, usage_known, input_tokens, cached_input_tokens, output_tokens, cost_millicents, content_kept, segments FROM agent_context_turns WHERE run_id = $1 ORDER BY n DESC LIMIT $2
+) t ORDER BY n
+`
+
+type RunTurnsParams struct {
+	RunID pgtype.UUID
+	Lim   int32
+}
+
+func (q *Queries) RunTurns(ctx context.Context, db DBTX, arg RunTurnsParams) ([]AgentContextTurn, error) {
+	rows, err := db.Query(ctx, runTurns, arg.RunID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentContextTurn{}
+	for rows.Next() {
+		var i AgentContextTurn
+		if err := rows.Scan(
+			&i.RunID,
+			&i.N,
+			&i.CreatedAt,
+			&i.IntegrationID,
+			&i.CallID,
+			&i.Model,
+			&i.UsageKnown,
+			&i.InputTokens,
+			&i.CachedInputTokens,
+			&i.OutputTokens,
+			&i.CostMillicents,
+			&i.ContentKept,
+			&i.Segments,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const storedBytes = `-- name: StoredBytes :one
 SELECT coalesce(sum(size), 0)::bigint FROM agent_context_blobs WHERE account_id = $1
 `
@@ -558,6 +1056,58 @@ func (q *Queries) StoredBytes(ctx context.Context, db DBTX, accountID pgtype.UUI
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sweepRuns = `-- name: SweepRuns :execrows
+DELETE FROM agent_context_runs WHERE id IN (
+  SELECT r.id FROM agent_context_runs r JOIN accounts a ON a.id = r.account_id
+  WHERE (a.plan = ANY($1::text[])) = $2::boolean AND r.last_at < $3
+  ORDER BY r.last_at LIMIT $4
+  FOR UPDATE OF r SKIP LOCKED)
+`
+
+type SweepRunsParams struct {
+	Plans   []string
+	InPlans bool
+	Cutoff  pgtype.Timestamptz
+	Batch   int32
+}
+
+func (q *Queries) SweepRuns(ctx context.Context, db DBTX, arg SweepRunsParams) (int64, error) {
+	result, err := db.Exec(ctx, sweepRuns,
+		arg.Plans,
+		arg.InPlans,
+		arg.Cutoff,
+		arg.Batch,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const touchRun = `-- name: TouchRun :one
+INSERT INTO agent_context_runs AS r (account_id, run_key, source) VALUES ($1, $2, $3)
+ON CONFLICT (account_id, run_key) DO UPDATE SET last_at = now()
+RETURNING r.id, r.resolution_id
+`
+
+type TouchRunParams struct {
+	AccountID pgtype.UUID
+	RunKey    string
+	Source    string
+}
+
+type TouchRunRow struct {
+	ID           pgtype.UUID
+	ResolutionID pgtype.UUID
+}
+
+func (q *Queries) TouchRun(ctx context.Context, db DBTX, arg TouchRunParams) (TouchRunRow, error) {
+	row := db.QueryRow(ctx, touchRun, arg.AccountID, arg.RunKey, arg.Source)
+	var i TouchRunRow
+	err := row.Scan(&i.ID, &i.ResolutionID)
+	return i, err
 }
 
 const updatePackage = `-- name: UpdatePackage :one
@@ -600,6 +1150,31 @@ func (q *Queries) UpdatePackage(ctx context.Context, db DBTX, arg UpdatePackageP
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const upsertOutcome = `-- name: UpsertOutcome :one
+INSERT INTO agent_context_run_outcomes (run_id, result, score, note) VALUES ($1, $2, $3, $4)
+ON CONFLICT (run_id) DO UPDATE SET result = EXCLUDED.result, score = EXCLUDED.score, note = EXCLUDED.note, recorded_at = now()
+RETURNING recorded_at
+`
+
+type UpsertOutcomeParams struct {
+	RunID  pgtype.UUID
+	Result string
+	Score  pgtype.Float8
+	Note   string
+}
+
+func (q *Queries) UpsertOutcome(ctx context.Context, db DBTX, arg UpsertOutcomeParams) (pgtype.Timestamptz, error) {
+	row := db.QueryRow(ctx, upsertOutcome,
+		arg.RunID,
+		arg.Result,
+		arg.Score,
+		arg.Note,
+	)
+	var recorded_at pgtype.Timestamptz
+	err := row.Scan(&recorded_at)
+	return recorded_at, err
 }
 
 const upsertResolution = `-- name: UpsertResolution :one

@@ -3,7 +3,8 @@
 -- ADR-20261218233807 §1: agent context packages. apid writes every row:
 -- a package, its immutable numbered versions, each version's files, the
 -- account's content-addressed file bytes (deduplicated across versions and
--- packages), and resolutions pinned to exact versions. New tables only, so
+-- packages), and resolutions pinned to exact versions; then context runs
+-- (§4–5, below). New tables only, so
 -- older binaries keep working while this lands.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -75,10 +76,88 @@ CREATE INDEX IF NOT EXISTS agent_context_resolutions_root_idx ON agent_context_r
 
 COMMENT ON TABLE agent_context_packages IS 'ADR-20261218233807 §1 agent context packages; apid only.';
 COMMENT ON TABLE agent_context_blobs IS 'ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.';
+
+-- ADR-20261218233807 §4–5: context runs and the inspector. outboundd
+-- upserts runs and appends turns when it settles a context-run call; apid
+-- upserts runs and appends events on context reads, and writes outcomes.
+-- Turns hold sizes, token shares and keyed digests, never text. The digest
+-- key is per account, so digests cannot be compared across accounts or
+-- guessed without it; it never leaves the database and the daemons.
+CREATE TABLE IF NOT EXISTS agent_context_digest_keys (
+    account_id uuid PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    key        bytea NOT NULL CHECK (octet_length(key) = 32),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS agent_context_runs (
+    id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id          uuid NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    run_key             text NOT NULL CHECK (run_key ~ '^[A-Za-z0-9._:@+=|-]{1,128}$'),
+    source              text NOT NULL CHECK (source IN ('header', 'agent_run', 'execution')),
+    resolution_id       uuid REFERENCES agent_context_resolutions(id) ON DELETE SET NULL,
+    turn_count          integer NOT NULL DEFAULT 0 CHECK (turn_count >= 0),
+    event_count         integer NOT NULL DEFAULT 0 CHECK (event_count >= 0),
+    input_tokens        bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+    cached_input_tokens bigint NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
+    output_tokens       bigint NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+    cost_millicents     bigint NOT NULL DEFAULT 0 CHECK (cost_millicents >= 0),
+    context_changes     integer NOT NULL DEFAULT 0 CHECK (context_changes >= 0),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    last_at             timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT agent_context_runs_key UNIQUE (account_id, run_key)
+);
+CREATE INDEX IF NOT EXISTS agent_context_runs_recent_idx ON agent_context_runs (account_id, last_at DESC, id);
+CREATE INDEX IF NOT EXISTS agent_context_runs_sweep_idx ON agent_context_runs (last_at);
+CREATE INDEX IF NOT EXISTS agent_context_runs_resolution_idx ON agent_context_runs (resolution_id) WHERE resolution_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS agent_context_turns (
+    run_id              uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    n                   integer NOT NULL CHECK (n >= 1),
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    integration_id      uuid,
+    call_id             text NOT NULL DEFAULT '' CHECK (octet_length(call_id) <= 128),
+    model               text NOT NULL DEFAULT '' CHECK (octet_length(model) <= 256),
+    usage_known         boolean NOT NULL,
+    input_tokens        bigint NOT NULL CHECK (input_tokens >= 0),
+    cached_input_tokens bigint NOT NULL CHECK (cached_input_tokens >= 0),
+    output_tokens       bigint NOT NULL CHECK (output_tokens >= 0),
+    cost_millicents     bigint NOT NULL CHECK (cost_millicents >= 0),
+    content_kept        boolean NOT NULL DEFAULT false,
+    segments            jsonb NOT NULL CHECK (jsonb_typeof(segments) = 'array' AND octet_length(segments::text) <= 262144),
+    PRIMARY KEY (run_id, n)
+);
+
+CREATE TABLE IF NOT EXISTS agent_context_run_events (
+    run_id        uuid NOT NULL REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    seq           integer NOT NULL CHECK (seq >= 1),
+    created_at    timestamptz NOT NULL DEFAULT now(),
+    kind          text NOT NULL CHECK (kind IN ('read', 'index', 'search', 'pin', 'context_change', 'inject', 'outcome')),
+    resolution_id uuid,
+    package       text NOT NULL DEFAULT '' CHECK (octet_length(package) <= 64),
+    version       integer NOT NULL DEFAULT 0 CHECK (version >= 0),
+    path          text NOT NULL DEFAULT '' CHECK (octet_length(path) <= 512),
+    PRIMARY KEY (run_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS agent_context_run_outcomes (
+    run_id      uuid PRIMARY KEY REFERENCES agent_context_runs(id) ON DELETE CASCADE,
+    result      text NOT NULL CHECK (result IN ('success', 'failure', 'abandoned')),
+    score       double precision CHECK (score IS NULL OR (score >= 0 AND score <= 1)),
+    note        text NOT NULL DEFAULT '' CHECK (octet_length(note) <= 280),
+    recorded_at timestamptz NOT NULL DEFAULT now()
+);
+
+COMMENT ON TABLE agent_context_turns IS 'ADR-20261218233807 §5 one model call of a context run: sizes, token shares and keyed digests, never text; outboundd only.';
+COMMENT ON TABLE agent_context_digest_keys IS 'ADR-20261218233807 §5 per-account HMAC key for segment digests; never returned by the API.';
 -- +goose StatementEnd
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
+DROP TABLE IF EXISTS agent_context_run_outcomes;
+DROP TABLE IF EXISTS agent_context_run_events;
+DROP TABLE IF EXISTS agent_context_turns;
+DROP TABLE IF EXISTS agent_context_runs;
+DROP TABLE IF EXISTS agent_context_digest_keys;
 DROP TABLE IF EXISTS agent_context_resolutions;
 DROP TABLE IF EXISTS agent_context_blobs;
 DROP TABLE IF EXISTS agent_context_version_files;

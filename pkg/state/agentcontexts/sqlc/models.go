@@ -21,6 +21,12 @@ type AgentContextBlob struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type AgentContextDigestKey struct {
+	AccountID pgtype.UUID
+	Key       []byte
+	CreatedAt pgtype.Timestamptz
+}
+
 type AgentContextPackage struct {
 	ID                  pgtype.UUID
 	AccountID           pgtype.UUID
@@ -55,6 +61,58 @@ type AgentContextResolution struct {
 	RootVersion   int32
 	Body          []byte
 	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentContextRun struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	RunKey            string
+	Source            string
+	ResolutionID      pgtype.UUID
+	TurnCount         int32
+	EventCount        int32
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContextChanges    int32
+	CreatedAt         pgtype.Timestamptz
+	LastAt            pgtype.Timestamptz
+}
+
+type AgentContextRunEvent struct {
+	RunID        pgtype.UUID
+	Seq          int32
+	CreatedAt    pgtype.Timestamptz
+	Kind         string
+	ResolutionID pgtype.UUID
+	Package      string
+	Version      int32
+	Path         string
+}
+
+type AgentContextRunOutcome struct {
+	RunID      pgtype.UUID
+	Result     string
+	Score      pgtype.Float8
+	Note       string
+	RecordedAt pgtype.Timestamptz
+}
+
+type AgentContextTurn struct {
+	RunID             pgtype.UUID
+	N                 int32
+	CreatedAt         pgtype.Timestamptz
+	IntegrationID     pgtype.UUID
+	CallID            string
+	Model             string
+	UsageKnown        bool
+	InputTokens       int64
+	CachedInputTokens int64
+	OutputTokens      int64
+	CostMillicents    int64
+	ContentKept       bool
+	Segments          []byte
 }
 
 type AgentContextVersionFile struct {

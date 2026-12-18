@@ -149,3 +149,189 @@ type AgentContextSearchResult struct {
 	// and some were not searched.
 	Truncated bool `json:"truncated,omitempty"`
 }
+
+// AgentContextRunHeader names a context run on gateway calls and context
+// reads (ADR-20261218233807 §4). The value is the caller's key.
+const AgentContextRunHeader = "X-Gregale-Context-Run"
+
+// Context run sources: a key a caller chose, a hosted agent run, or a
+// disposable Run (execution).
+const (
+	AgentContextRunSourceHeader    = "header"
+	AgentContextRunSourceAgentRun  = "agent_run"
+	AgentContextRunSourceExecution = "execution"
+)
+
+// Context run outcomes (ADR-20261218233807 §4).
+const (
+	AgentContextOutcomeSuccess   = "success"
+	AgentContextOutcomeFailure   = "failure"
+	AgentContextOutcomeAbandoned = "abandoned"
+)
+
+// Segment kinds the inspector records for one model call (§5).
+const (
+	AgentContextSegmentInjected   = "injected"
+	AgentContextSegmentSystem     = "system"
+	AgentContextSegmentTool       = "tool"
+	AgentContextSegmentMessage    = "message"
+	AgentContextSegmentToolResult = "tool_result"
+	AgentContextSegmentImage      = "image"
+	AgentContextSegmentDocument   = "document"
+	AgentContextSegmentOther      = "other"
+)
+
+// AgentContextSegment is one part of one model request: its kind, size,
+// share of the input tokens and a keyed digest. It never holds text.
+type AgentContextSegment struct {
+	Kind string `json:"kind"`
+	// Role is a message's role; Name a tool's name, for tool definitions
+	// and tool results.
+	Role  string `json:"role,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Bytes int64  `json:"bytes"`
+	// Tokens is the segment's share of the provider's input tokens.
+	// Estimate marks a share Gregale scaled from bytes, not counted.
+	Tokens   int64 `json:"tokens"`
+	Estimate bool  `json:"estimate,omitempty"`
+	// Cached marks a segment inside the provider's cached prefix.
+	Cached bool `json:"cached,omitempty"`
+	// Digest is an HMAC-SHA-256 of the segment, keyed per account: equal
+	// digests are equal segments.
+	Digest string `json:"digest"`
+	// Folded counts the segments folded into an "other" segment past the
+	// per-turn bound.
+	Folded int `json:"folded,omitempty"`
+	// Change is "added" or "unchanged" against the previous turn, and
+	// Duplicate marks a digest seen earlier in the same turn (turn view).
+	Change    string `json:"change,omitempty"`
+	Duplicate bool   `json:"duplicate,omitempty"`
+}
+
+// AgentContextOutcome is a run's recorded result.
+type AgentContextOutcome struct {
+	Result     string    `json:"result"`
+	Score      *float64  `json:"score,omitempty"`
+	Note       string    `json:"note,omitempty"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// AgentContextOutcomeRequest records a run's outcome.
+type AgentContextOutcomeRequest struct {
+	Result string   `json:"result"`
+	Score  *float64 `json:"score,omitempty"`
+	Note   string   `json:"note,omitempty"`
+}
+
+// AgentContextRun is one context run's summary.
+type AgentContextRun struct {
+	Key    string `json:"key"`
+	Source string `json:"source"`
+	// Resolution is the resolution the run pinned, when a call or read named
+	// one; Context its root as name@version.
+	Resolution        string               `json:"resolution,omitempty"`
+	Context           string               `json:"context,omitempty"`
+	Turns             int                  `json:"turns"`
+	InputTokens       int64                `json:"input_tokens"`
+	CachedInputTokens int64                `json:"cached_input_tokens"`
+	OutputTokens      int64                `json:"output_tokens"`
+	CostMillicents    int64                `json:"cost_millicents"`
+	ContextChanges    int                  `json:"context_changes"`
+	Outcome           *AgentContextOutcome `json:"outcome,omitempty"`
+	CreatedAt         time.Time            `json:"created_at"`
+	LastAt            time.Time            `json:"last_at"`
+}
+
+// AgentContextRunList is a page of runs, newest activity first.
+type AgentContextRunList struct {
+	Runs []AgentContextRun `json:"runs"`
+	// Next is the cursor for the next page: pass it as ?before=.
+	Next string `json:"next,omitempty"`
+}
+
+// AgentContextTurnSummary is one turn on a run's timeline.
+type AgentContextTurnSummary struct {
+	N                 int       `json:"n"`
+	At                time.Time `json:"at"`
+	Model             string    `json:"model,omitempty"`
+	CallID            string    `json:"call_id,omitempty"`
+	InputTokens       int64     `json:"input_tokens"`
+	CachedInputTokens int64     `json:"cached_input_tokens"`
+	OutputTokens      int64     `json:"output_tokens"`
+	CostMillicents    int64     `json:"cost_millicents"`
+	// UsageUnknown marks a call whose provider usage could not be read.
+	UsageUnknown bool `json:"usage_unknown,omitempty"`
+	Segments     int  `json:"segments"`
+	// Added and Removed count segments against the previous turn, by digest.
+	Added   int `json:"added"`
+	Removed int `json:"removed"`
+	// DuplicateTokens is what repeated segments cost in this turn.
+	DuplicateTokens int64 `json:"duplicate_tokens,omitempty"`
+	// OverBudget marks a turn over the pinned package's budget_tokens.
+	OverBudget bool `json:"over_budget,omitempty"`
+}
+
+// AgentContextRunEvent is a context read, search or change on a run.
+type AgentContextRunEvent struct {
+	At         time.Time `json:"at"`
+	Kind       string    `json:"kind"`
+	Resolution string    `json:"resolution,omitempty"`
+	Package    string    `json:"package,omitempty"`
+	Version    int       `json:"version,omitempty"`
+	Path       string    `json:"path,omitempty"`
+}
+
+// Context run event kinds.
+const (
+	AgentContextEventRead    = "read"
+	AgentContextEventIndex   = "index"
+	AgentContextEventSearch  = "search"
+	AgentContextEventPin     = "pin"
+	AgentContextEventChange  = "context_change"
+	AgentContextEventInject  = "inject"
+	AgentContextEventOutcome = "outcome"
+)
+
+// AgentContextRunDetail is a run's timeline: turns, events, outcome and the
+// warnings the inspector derives.
+type AgentContextRunDetail struct {
+	AgentContextRun
+	BudgetTokens int64                     `json:"budget_tokens,omitempty"`
+	TurnList     []AgentContextTurnSummary `json:"turn_list"`
+	Events       []AgentContextRunEvent    `json:"events"`
+	// CachedShare is the run's cached share of input tokens, 0 to 1.
+	CachedShare float64  `json:"cached_share"`
+	Warnings    []string `json:"warnings,omitempty"`
+	// Unread lists pinned resolution files the run never read.
+	Unread []string `json:"unread,omitempty"`
+	// TurnsTruncated and EventsTruncated mark lists cut at their bounds.
+	TurnsTruncated  bool `json:"turns_truncated,omitempty"`
+	EventsTruncated bool `json:"events_truncated,omitempty"`
+}
+
+// AgentContextTurn is one turn with its segments.
+type AgentContextTurn struct {
+	AgentContextTurnSummary
+	Run      string                `json:"run"`
+	Segments []AgentContextSegment `json:"segment_list"`
+	// RemovedSegments are the previous turn's segments this turn dropped.
+	RemovedSegments []AgentContextSegment `json:"removed_segments,omitempty"`
+	// ContentKept says whether a capture holds this call's text; the
+	// inspector never stores text itself.
+	ContentKept bool `json:"content_kept"`
+}
+
+// AgentContextRunDiff compares two runs: totals, and the last turn of each
+// by segment digest.
+type AgentContextRunDiff struct {
+	Run     AgentContextRun `json:"run"`
+	Against AgentContextRun `json:"against"`
+	// OnlyRun and OnlyAgainst are segments of one run's last turn the
+	// other's last turn lacks; Shared counts the rest.
+	OnlyRun     []AgentContextSegment `json:"only_run"`
+	OnlyAgainst []AgentContextSegment `json:"only_against"`
+	Shared      int                   `json:"shared"`
+	// TokensByKind sums each last turn's tokens per segment kind.
+	TokensByKind        map[string]int64 `json:"tokens_by_kind"`
+	AgainstTokensByKind map[string]int64 `json:"against_tokens_by_kind"`
+}
