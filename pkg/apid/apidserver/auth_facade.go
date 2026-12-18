@@ -391,8 +391,16 @@ func (s *server) requireAdminCredentialMutation(next accountHandler) accountHand
 	return s.requireAdminMutationPolicy(next)
 }
 
+// operatorStepUpTTL is how long an operator's step-up stays fresh for
+// provider-admin mutations, support-access writes and support staff
+// writes, from gregalectl or the browser console. Operators run sessions of
+// many commands, so the window is 2h rather than the 5m customer default
+// (ADR-077 amendment 1); the gate stays strict, MFA-bound and same-origin.
+// gregalectl mirrors this value in cmd/gregalectl/commands_auth.go.
+const operatorStepUpTTL = 2 * time.Hour
+
 func (s *server) requireAdminMutationPolicy(next accountHandler) accountHandler {
-	return s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireOperator(s.requireStepUpStrict(5 * time.Minute)(s.requireSameOrigin(next)))))
+	return s.requireMFA(s.requireScope(api.ScopesAdminOnly...)(s.requireOperator(s.requireStepUpStrict(operatorStepUpTTL)(s.requireSameOrigin(next)))))
 }
 
 // requireOperator admits only accounts in the operator allowlist. Use it on
