@@ -11137,6 +11137,21 @@ Manage versioned prompts that apps call by name
 
 Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
 
+### ai tokens
+
+Manage tokens that let dev, CI or notebooks call the AI gateway
+
+`gregale ai tokens [--app <SLUG>] [--name <NAME>] [--expires-in-hours <N>] [--integration <INTEGRATION>] <list|create|revoke> [<token-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the token acts as |  |
+| `--name <NAME>` | token name for create |  |
+| `--expires-in-hours <N>` | token lifetime for create, 1 to 2160 (default 168) |  |
+| `--integration <INTEGRATION>` | limit the token to this AI integration (repeat) |  |
+
+List, create or revoke tokens; a token acts as the app.
+
 ### ai logs
 
 Page the opt-in AI request log, or show one call&#39;s bodies
