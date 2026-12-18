@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os/exec"
 	"sort"
@@ -189,8 +190,17 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		r.mu.Unlock()
 		return nil
 	}
+	hostIndex := buildHostIndex(instances)
 	r.mu.Lock()
 	cacheFresh := !r.failed && !r.cacheAt.IsZero() && r.now().Sub(r.cacheAt) < r.ttl
+	if cacheFresh && r.cachedOut != nil && maps.Equal(hostIndex, r.hostIndex) {
+		// Same conntrack read, same warm list: the parsed counts are
+		// already these. vmmd's capacity publisher warms every second,
+		// and a public entry node's table can be large, so re-parsing
+		// only when the table or the instances change matters.
+		r.mu.Unlock()
+		return nil
+	}
 	var out []byte
 	reused := false
 	gen := r.readGen
@@ -225,7 +235,6 @@ func (r *Reader) Warm(ctx context.Context, instances []state.Instance) error {
 		}
 	}
 
-	hostIndex := buildHostIndex(instances)
 	counts := parseConntrack(out, hostIndex)
 	inbound := parseInboundFlows(out, hostIndex)
 	summaries := parseFlowSummaries(out, hostIndex, r.maxSummaries)
@@ -345,18 +354,17 @@ func buildHostIndex(instances []state.Instance) map[string]string {
 // tuple per line — an instance's outgoing flow matches as src in the
 // original tuple and dst in the reply tuple (count +2 per flow).
 //
-// Fully closed flows (TIME_WAIT, CLOSE) are skipped: conntrack keeps them
-// for up to two minutes after the last byte, and counting them would hold
-// an instance awake that long after every request. Every other state counts
-// — a half-closed WebSocket or a slow-starting TLS handshake is the exact
-// case where we want the instance to stay alive.
+// Only open flows count (openFlow): closed flows, unfinished handshakes and
+// unanswered probes are skipped. A half-closed WebSocket or a slow TLS
+// handshake (TCP already established) is the exact case where we want the
+// instance to stay alive.
 func parseConntrack(data []byte, hostIndex map[string]string) map[string]int64 {
 	counts := make(map[string]int64, len(hostIndex))
 	if len(hostIndex) == 0 || len(data) == 0 {
 		return counts
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if len(line) == 0 || flowClosed(line) {
+		if len(line) == 0 || !openFlow(line) {
 			continue
 		}
 		for _, addr := range extractAllAddrs(line, "src=") {
@@ -389,8 +397,11 @@ func parseInboundFlows(data []byte, hostIndex map[string]string) map[string]int6
 		return counts
 	}
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if !openFlow(line) {
+			continue
+		}
 		flow, ok := parseOriginalTuple(line)
-		if !ok || closedState(flow.state) {
+		if !ok {
 			continue
 		}
 		if id, ok := hostIndex[flow.dst]; ok {
@@ -426,7 +437,8 @@ type flowSummaryKey struct {
 }
 
 // parseFlowSummaries keeps at most maxPerInstance distinct keys per instance.
-// It only inspects the original-direction tuple before conntrack's reply
+// Like the counts it lists only open flows (openFlow), so a summary explains
+// exactly what keeps an instance running. It only inspects the original-direction tuple before conntrack's reply
 // marker, so a bidirectional flow produces one outbound or inbound summary,
 // not two mirrored entries.
 func parseFlowSummaries(data []byte, hostIndex map[string]string, maxPerInstance int) map[string][]FlowSummary {
@@ -437,6 +449,9 @@ func parseFlowSummaries(data []byte, hostIndex map[string]string, maxPerInstance
 
 	buckets := make(map[string]map[flowSummaryKey]int64, len(hostIndex))
 	for _, line := range bytes.Split(data, []byte{'\n'}) {
+		if !openFlow(line) {
+			continue
+		}
 		flow, ok := parseOriginalTuple(line)
 		if !ok {
 			continue
@@ -547,18 +562,49 @@ func parseOriginalTuple(line []byte) (originalTuple, bool) {
 	return tuple, true
 }
 
-// closedState reports a conntrack TCP state in which neither side can send
-// any more data. Such flows linger in the table (TIME_WAIT for 120 s by
-// default) but are not open connections.
-func closedState(state string) bool {
-	return state == "TIME_WAIT" || state == "CLOSE"
+// openFlow reports whether a conntrack -L line is a connection that is open
+// right now, so it can keep an instance awake. It skips, without parsing
+// the tuples or allocating:
+//   - fully closed flows (TIME_WAIT, CLOSE): conntrack keeps them up to
+//     120 s after the last byte, and counting them would hold an instance
+//     that long after every request;
+//   - handshakes that have not completed (SYN_SENT, SYN_RECV) and flows the
+//     other side never answered ([UNREPLIED]): a port scan or a SYN flood
+//     against a published port leaves one per probe, and a public entry
+//     node's table can hold a million of them (ADR-20261103163954 §4).
+//
+// Established and half-closed flows (CLOSE_WAIT, FIN_WAIT, LAST_ACK) count:
+// a half-closed WebSocket is exactly the case G7 keeps alive.
+func openFlow(line []byte) bool {
+	switch string(stateField(line)) {
+	case "", "TIME_WAIT", "CLOSE", "SYN_SENT", "SYN_RECV":
+		return false
+	}
+	return !bytes.Contains(line, []byte("[UNREPLIED]"))
 }
 
-// flowClosed reads the state column (the fourth field) of a conntrack -L
-// line and reports whether the flow is fully closed.
-func flowClosed(line []byte) bool {
-	fields := bytes.Fields(line)
-	return len(fields) >= 4 && closedState(string(fields[3]))
+// stateField returns the fourth whitespace-separated field of line (the TCP
+// state in "tcp 6 431999 ESTABLISHED src=…"), or nil.
+func stateField(line []byte) []byte {
+	field := 0
+	i := 0
+	for i < len(line) {
+		for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+			i++
+		}
+		start := i
+		for i < len(line) && line[i] != ' ' && line[i] != '\t' {
+			i++
+		}
+		if start == i {
+			return nil
+		}
+		if field == 3 {
+			return line[start:i]
+		}
+		field++
+	}
+	return nil
 }
 
 func parsePort(value string) (uint16, bool) {

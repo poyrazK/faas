@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -188,7 +189,6 @@ func TestParseFlowSummaries_AttributesOriginalDirection(t *testing.T) {
 	want := map[string][]FlowSummary{
 		"inst-A": {
 			{InstanceID: "inst-A", Protocol: "tcp", RemoteIP: "10.100.0.6", RemotePort: 7000, State: "ESTABLISHED", Direction: "outbound", Count: 1},
-			{InstanceID: "inst-A", Protocol: "tcp", RemoteIP: "93.184.216.34", RemotePort: 80, State: "TIME_WAIT", Direction: "outbound", Count: 1},
 			{InstanceID: "inst-A", Protocol: "tcp", RemoteIP: "93.184.216.34", RemotePort: 443, State: "ESTABLISHED", Direction: "outbound", Count: 2},
 		},
 		"inst-B": {
@@ -597,19 +597,28 @@ func TestReaderListsWholeTable(t *testing.T) {
 }
 
 // A request through the bridge (10.100.0.1 → guest) leaves a TIME_WAIT
-// entry for up to two minutes after it ends. Closed flows must not keep the
-// instance awake; open ones in any other state still do.
-func TestClosedFlowsDoNotCount(t *testing.T) {
+// entry for up to two minutes after it ends, and a port scan or SYN flood
+// against a published port leaves SYN_RECV / [UNREPLIED] entries. None of
+// them is an open connection: they must not keep the instance awake or show
+// in its flow summaries. A half-closed flow still does.
+func TestOnlyOpenFlowsCount(t *testing.T) {
 	idx := map[string]string{"10.100.0.12": "inst-A"}
 	closed := `tcp      6 118 TIME_WAIT src=10.100.0.1 dst=10.100.0.12 sport=51000 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51000 [ASSURED] mark=0 use=1
 tcp      6 8 CLOSE src=10.100.0.1 dst=10.100.0.12 sport=51001 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51001 [ASSURED] mark=0 use=1
 tcp      6 110 TIME_WAIT src=198.51.100.9 dst=203.0.113.5 sport=50000 dport=8080 src=10.100.0.12 dst=198.51.100.9 sport=8080 dport=50000 [ASSURED] mark=0 use=1
+tcp      6 9 SYN_RECV src=198.51.100.10 dst=203.0.113.5 sport=50001 dport=8080 src=10.100.0.12 dst=198.51.100.10 sport=8080 dport=50001 mark=0 use=1
+tcp      6 50 SYN_RECV src=198.51.100.11 dst=10.100.0.12 sport=50002 dport=8080 src=10.100.0.12 dst=198.51.100.11 sport=8080 dport=50002 mark=0 use=1
+tcp      6 110 SYN_SENT src=10.100.0.12 dst=93.184.216.34 sport=40000 dport=443 [UNREPLIED] src=93.184.216.34 dst=10.100.0.12 sport=443 dport=40000 mark=0 use=1
+tcp      6 50 ESTABLISHED src=198.51.100.12 dst=10.100.0.12 sport=50003 dport=8080 [UNREPLIED] src=10.100.0.12 dst=198.51.100.12 sport=8080 dport=50003 mark=0 use=1
 `
 	if got := parseConntrack([]byte(closed), idx); got["inst-A"] != 0 {
 		t.Fatalf("closed flows counted as open: %v", got)
 	}
 	if got := parseInboundFlows([]byte(closed), idx); got["inst-A"] != 0 || len(got) != 1 {
 		t.Fatalf("closed flows counted as inbound: %v", got)
+	}
+	if got := parseFlowSummaries([]byte(closed), idx, DefaultMaxSummaries); len(got) != 0 {
+		t.Fatalf("closed flows summarised: %v", got)
 	}
 	halfClosed := closed + `tcp      6 60 CLOSE_WAIT src=10.100.0.1 dst=10.100.0.12 sport=51002 dport=8080 src=10.100.0.12 dst=10.100.0.1 sport=8080 dport=51002 [ASSURED] mark=0 use=1
 `
@@ -618,5 +627,50 @@ tcp      6 110 TIME_WAIT src=198.51.100.9 dst=203.0.113.5 sport=50000 dport=8080
 	}
 	if got := parseConntrack([]byte(halfClosed), idx); got["inst-A"] != 2 {
 		t.Fatalf("half-closed open count = %v, want inst-A=2", got)
+	}
+}
+
+func TestStateField(t *testing.T) {
+	for line, want := range map[string]string{
+		"tcp      6 431999 ESTABLISHED src=10.100.0.5": "ESTABLISHED",
+		"tcp\t6\t120\tTIME_WAIT src=1":                 "TIME_WAIT",
+		"tcp 6 120":                                    "",
+		"":                                             "",
+	} {
+		if got := string(stateField([]byte(line))); got != want {
+			t.Errorf("stateField(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+// vmmd warms every second; between conntrack reads the parse must not run
+// again unless the warm list changed (a recycled IP gets a new owner).
+func TestWarmReparsesOnlyWhenWarmListChanges(t *testing.T) {
+	runner := &fakeRunner{out: []byte(cannedConntrack)}
+	r := NewReader(runner, WithTTL(time.Hour))
+	ctx := context.Background()
+	if err := r.Warm(ctx, makeInstances([2]string{"10.100.0.5", "inst-A"})); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	first := r.counts
+	r.mu.Unlock()
+	if err := r.Warm(ctx, makeInstances([2]string{"10.100.0.5", "inst-A"})); err != nil {
+		t.Fatal(err)
+	}
+	r.mu.Lock()
+	same := r.counts
+	r.mu.Unlock()
+	if reflect.ValueOf(first).Pointer() != reflect.ValueOf(same).Pointer() {
+		t.Fatal("unchanged warm list re-parsed the cached table")
+	}
+	if err := r.Warm(ctx, makeInstances([2]string{"10.100.0.5", "inst-Z"})); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Open(ctx, "inst-Z"); err != nil || got != 4 {
+		t.Fatalf("recycled IP: Open(inst-Z) = %d, %v; want 4", got, err)
+	}
+	if runner.calls.Load() != 1 {
+		t.Fatalf("conntrack ran %d times within the TTL, want 1", runner.calls.Load())
 	}
 }
