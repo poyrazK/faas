@@ -249,7 +249,8 @@ GET /v1/account/customers/{tenant-uuid}
 GET /v1/account/customers/ref:customer-42?month=2026-11
 ```
 
-- **Identity:** linked consumers and surfaces, and the tenant plan in effect.
+- **Identity:** linked consumers and surfaces, and the tenant plan in effect
+  (flag rules can target it as `gregale.tenant_plan`, see [flags](flags.md)).
 - **Billing:** the current revision of the month's statement; revenue sums
   the statements in the tenant's currency.
 - **Usage:** requests, errors, compute time and response bytes per app.
@@ -282,9 +283,12 @@ GET /v1/account/customers/ref:customer-42?month=2026-11
   at least 1% and at least twice the app's, `ok` otherwise, and `unknown`
   with fewer than 20 requests on either side.
 - **Flags:** every enabled flag in every project environment, evaluated for
-  the customer alone (no subject or request attributes), as
+  the customer and its tenant plan (`gregale.tenant_plan`), as
   `gregale flag inspect --customer-id` gives it. Variant flags that split
-  traffic are marked as experiments.
+  traffic are marked as experiments. A flag is marked `conditional` when a
+  rule up to the one that decided needs something only a request has (a
+  subject, a per-user rollout, or an attribute other than the tenant plan),
+  so the customer's users may see another value.
 - **Timeline:** issues first seen and resolved, deployments of the apps the
   customer used, plan changes and finalized statements, newest first, with
   at most 100 entries. It also shows the customer's own records (an entry's
