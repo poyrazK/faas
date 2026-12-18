@@ -147331,13 +147331,16 @@ components:
         environment: { type: string }
         kind:
           type: string
-          enum: [deploy]
-          description: deploy is a release staged with no traffic that starts once approved.
+          enum: [deploy, rollback, config, scaling, routing]
+          description: deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that applies when the requester repeats it once approved, while the release it replaces still serves; config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer repeats them once approved.
         state: { type: string, enum: [pending, approved, rejected, superseded, expired] }
         app: { type: string }
         deployment:
           type: string
           description: The staged release a held deploy starts.
+        rollback_to:
+          type: string
+          description: The earlier release a held rollback restores.
         summary:
           type: object
           additionalProperties: true
@@ -164553,6 +164556,11 @@ components:
           description: "release_frozen: the freezes refusing the release."
         release_approval:
           $ref: '#/components/schemas/ReleaseApprovalStatus'
+        environment_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+        environment_change_path:
+          type: string
+          description: With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
         type: { type: string, format: uri-reference, example: "https://gregale.dev/docs/errors/validation_failed"}
         title: { type: string , example: "Validation failed"}
         status: { type: integer , example: 422}

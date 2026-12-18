@@ -299,6 +299,32 @@ Request `read,write` user-actor consent; no admin permission is needed. Webhook
 registration remains separate. Supply its signing secret on team confirmation if
 callbacks should be enabled; omission disables callbacks on replacement.
 
+## Linear OAuth on production
+
+Gregale's Linear OAuth application is registered in Gregale's own Linear
+workspace (ADR-20261218081654). To turn it on:
+
+1. Register the application with `read,write` user-actor consent and the callback
+   `https://<public apid host>/oauth/linear/callback`.
+2. Add `FAAS_LINEAR_OAUTH_CLIENT_ID`, `FAAS_LINEAR_OAUTH_CLIENT_SECRET` and
+   `FAAS_LINEAR_OAUTH_REDIRECT_URI` to `/etc/faas/sealed.env` on every
+   control-plane node. The client secret stays in that file only.
+3. Reconverge the control plane. The converge counts the keys (never their
+   values) and fails before apid restarts when a Linear or Slack OAuth
+   application is only partly configured.
+4. Check that **Connect Linear** appears on an Issues app's tracker settings.
+
+## Slack is a separate capability
+
+Native Slack (workspace installation, Slack routing, response buttons, team and
+application Slack alerts) is the `issue-slack` capability, split from
+`issue-trackers` (ADR-20261218081654). While `issue-slack` is off for an account
+its Slack settings are hidden, Slack form actions answer
+`capability_not_released`, and queued Slack deliveries are canceled with
+`destination_unavailable`. Before shipping the split, store the `issue_slack`
+platform flag with the same value as `issue_trackers` so no account gains or
+loses Slack.
+
 ## Team Slack destinations: sealing keys and dashboard origin
 
 Team Slack destinations need the fleet age keys

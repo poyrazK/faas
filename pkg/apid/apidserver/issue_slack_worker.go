@@ -22,7 +22,7 @@ func (s *server) startIssueSlackDelivery(ctx context.Context) {
 	if !ok {
 		return
 	}
-	worker := issueslack.Worker{Store: store, OpenToken: openIssueSlackToken, DashboardBase: s.cliAuthURLBase}
+	worker := issueslack.Worker{Store: store, OpenToken: openIssueSlackToken, DashboardBase: s.cliAuthURLBase, Released: s.issueSlackDeliveryReleased}
 	go func() {
 		ticker := time.NewTicker(api.IssueSlackTick)
 		defer ticker.Stop()
