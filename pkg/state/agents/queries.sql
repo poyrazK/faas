@@ -734,7 +734,7 @@ SELECT sb.id::text AS id, sb.account_id::text AS account_id FROM sandbox_session
 -- credentials, so a change waits for its boot (ADR-20261210094342 §2).
 UPDATE sandbox_sessions SET state=CASE WHEN state='paused' THEN 'resuming' ELSE 'starting' END,
   resume_requested_at=CASE WHEN state='paused' THEN NULL ELSE resume_requested_at END, resume_not_before=NULL,
-  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false,
+  placed_node_id=NULL, placed_instance_id=NULL, network_live_update=false, network_credentials_update=false, network_ipv6=false,
   lease_token=sqlc.arg(lease_token)::text, lease_owner=sqlc.arg(lease_owner)::text,
   lease_expires_at=now()+make_interval(secs=>sqlc.arg(ttl_seconds)::double precision), updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid
@@ -2834,6 +2834,7 @@ RETURNING network_revision, state;
 SELECT state, network_revision, network_applied_revision,
   coalesce(network_live_update AND network_live_lease = lease_token, false)::boolean AS network_live_update,
   coalesce(network_credentials_update AND network_live_lease = lease_token, false)::boolean AS network_credentials_update,
+  coalesce(network_ipv6 AND network_live_lease = lease_token, false)::boolean AS network_ipv6,
   (egress_proxy_id IS NOT NULL)::boolean AS egress_proxied
  FROM sandbox_sessions WHERE id=sqlc.arg(session_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid;
 
@@ -2852,8 +2853,10 @@ UPDATE sandbox_sessions SET network_applied_revision=greatest(network_applied_re
 -- name: SetSandboxSessionNetworkLive :execrows
 -- ADR-20261210094342 §3: whether the VM's node applies live network updates.
 -- network_credentials_update: whether it can also take brokered credentials.
+-- network_ipv6: whether it has IPv6 egress (ADR-20261213134629).
 UPDATE sandbox_sessions SET network_live_update=sqlc.arg(live)::boolean,
-  network_credentials_update=sqlc.arg(credentials)::boolean, network_live_lease=lease_token, updated_at=now()
+  network_credentials_update=sqlc.arg(credentials)::boolean, network_ipv6=sqlc.arg(ipv6)::boolean,
+  network_live_lease=lease_token, updated_at=now()
  WHERE id=sqlc.arg(session_id)::text::uuid AND lease_token=sqlc.arg(lease_token)::text;
 
 -- name: UpdateSandboxSessionRequestRules :one
