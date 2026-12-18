@@ -2,6 +2,7 @@ package managedpostgres
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -225,6 +226,12 @@ func recordRecoveryAlertChanges(ctx context.Context, tx pgx.Tx, source Database,
 		schedule = &record
 	}
 	evidence, revision, err := recoveryAlertDrillEvidence(ctx, tx, source, *policy, schedule)
+	if errors.Is(err, ErrConflict) {
+		// Unreadable checks or mismatched verdicts are this database's
+		// problem: alert on missing checked evidence and save the evaluation,
+		// so the claim order does not retry this policy ahead of all others.
+		evidence, revision, err = restoreDrillSummaryEvidence{}, "", nil
+	}
 	if err != nil {
 		return err
 	}

@@ -239,7 +239,12 @@ func (w *BranchExpirySweeper) visit(ctx context.Context, database Database) (boo
 				b.Access == CredentialReadOnly
 		})
 		if errors.Is(err, ErrConflict) {
-			return false, nil
+			// The copy holds a binding outside the rehearsal shape. Its TTL
+			// has passed, so revoke every binding as for any other branch
+			// instead of keeping the copy and its allowance slot forever.
+			w.logger.Warn("managed postgres restore drill copy has unexpected bindings; revoking all",
+				"database", database.ID, "source", database.RestoreSourceDatabaseID, "expires_at", database.ExpiresAt)
+			pending, err = revokeDatabaseBindings(ctx, w.bindings, database)
 		}
 	} else {
 		pending, err = revokeDatabaseBindings(ctx, w.bindings, database)

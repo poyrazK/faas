@@ -42,6 +42,7 @@ type ReadOnlyQueryRequest struct {
 	MaxBytes           int
 	Arguments          []string
 	RestoreDrillTable  string // Require a local table and refuse row-security filtering.
+	RestoreDrillKey    string // With RestoreDrillTable: refuse a key type whose = is outside pg_catalog.
 }
 
 // QueryColumn is one result column: its name and PostgreSQL type name.

@@ -54,6 +54,9 @@ func RunReadOnlyStatement(ctx context.Context, conn *pgx.Conn, req ReadOnlyQuery
 		if err := validateRestoreDrillQueryTable(ctx, tx, req.RestoreDrillTable); err != nil {
 			return ReadOnlyQueryResult{}, err
 		}
+		if err := validateRestoreDrillKeyType(ctx, tx, req.RestoreDrillTable, req.RestoreDrillKey); err != nil {
+			return ReadOnlyQueryResult{}, err
+		}
 	}
 	// Describe-exec sends the statement with Parse/Bind/Execute: one
 	// statement only, no plan cache left behind, every column in text form.
@@ -138,6 +141,45 @@ SELECT EXISTS (SELECT 1 FROM tree WHERE oid IS NOT NULL)
 	}
 	if !local {
 		return ErrInvalid
+	}
+	return nil
+}
+
+// ErrRestoreDrillKeyTypeUnsupported means a row check's key column has a
+// type whose equality operator lives outside pg_catalog, such as citext.
+// Row checks run with search_path = pg_catalog, so PostgreSQL would compare
+// such a key through an implicit cast (citext as case-sensitive text) and
+// could return a wrong verdict.
+var ErrRestoreDrillKeyTypeUnsupported = errors.New("restore drill key column type is not supported")
+
+// validateRestoreDrillKeyType refuses a key column whose (domain base) type is
+// a non-array base type defined outside pg_catalog. Arrays, ranges, enums and
+// composites compare through pg_catalog operators or the type cache, which
+// uses the element type's default operator class and not the search_path.
+// A missing column is left to the row query, which reports it.
+func validateRestoreDrillKeyType(ctx context.Context, tx pgx.Tx, table, column string) error {
+	if column == "" {
+		return nil
+	}
+	var unsupported bool
+	err := tx.QueryRow(ctx, `
+WITH RECURSIVE base(oid, depth) AS (
+    SELECT a.atttypid, 0 FROM pg_catalog.pg_attribute a
+     WHERE a.attrelid = pg_catalog.to_regclass($1) AND a.attname = $2 AND a.attnum > 0 AND NOT a.attisdropped
+    UNION ALL
+    SELECT t.typbasetype, base.depth + 1 FROM base JOIN pg_catalog.pg_type t ON t.oid = base.oid
+     WHERE t.typtype = 'd' AND base.depth < 32
+)
+SELECT EXISTS (
+    SELECT 1 FROM base JOIN pg_catalog.pg_type t ON t.oid = base.oid
+     WHERE t.typtype = 'b' AND t.typcategory <> 'A'
+       AND t.typnamespace <> 'pg_catalog'::pg_catalog.regnamespace)
+`, table, column).Scan(&unsupported)
+	if err != nil {
+		return queryError(err)
+	}
+	if unsupported {
+		return ErrRestoreDrillKeyTypeUnsupported
 	}
 	return nil
 }

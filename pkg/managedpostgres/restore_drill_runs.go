@@ -468,13 +468,17 @@ func restoreDrillRowQuery(check api.ManagedPostgresRestoreDrillRowCheck) ReadOnl
 	column := pgx.Identifier{check.KeyColumn}.Sanitize()
 	return ReadOnlyQueryRequest{
 		SQL:       "SELECT EXISTS (SELECT 1 FROM " + table + " WHERE " + column + " = $1)",
-		Arguments: []string{check.KeyValue}, RestoreDrillTable: table,
+		Arguments: []string{check.KeyValue}, RestoreDrillTable: table, RestoreDrillKey: check.KeyColumn,
 		MaxRows: 1, MaxBytes: 16,
 	}
 }
 
 func restoreDrillRowVerdict(check api.ManagedPostgresRestoreDrillRowCheck, result ReadOnlyQueryResult, err error) api.ManagedPostgresRestoreDrillRowCheckResult {
 	verdict := api.ManagedPostgresRestoreDrillRowCheckResult{Name: check.Name, Status: "error", Code: "restore_drill_row_check_unavailable"}
+	if errors.Is(err, ErrRestoreDrillKeyTypeUnsupported) {
+		verdict.Code = "restore_drill_key_type_unsupported"
+		return verdict
+	}
 	if err != nil || result.Truncated || len(result.Rows) != 1 || len(result.Rows[0]) != 1 || result.Rows[0][0] == nil {
 		return verdict
 	}

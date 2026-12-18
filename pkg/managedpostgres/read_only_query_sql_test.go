@@ -208,6 +208,36 @@ func TestRestoreDrillQueriesUseBoundKeysAndRejectFilteredRows(t *testing.T) {
 		}
 	}
 
+	// A domain over a pg_catalog type keeps the pg_catalog operator; a base
+	// type from outside pg_catalog (citext) is refused, not compared as text.
+	if _, err := pool.Exec(ctx, `
+		CREATE DOMAIN public.drill_label AS text;
+		CREATE TABLE public.drill_domain (id public.drill_label PRIMARY KEY);
+		INSERT INTO public.drill_domain VALUES ('marker');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	keyChecks := []struct{ table, key, status, code string }{
+		{"public.drill_domain", "marker", "passed", "restore_drill_row_check_passed"},
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE EXTENSION IF NOT EXISTS citext WITH SCHEMA public;
+		CREATE TABLE public.drill_citext (id public.citext PRIMARY KEY);
+		INSERT INTO public.drill_citext VALUES ('alice@example.com');
+	`); err != nil {
+		t.Logf("citext unavailable, skipping its case: %v", err)
+	} else {
+		keyChecks = append(keyChecks, struct{ table, key, status, code string }{
+			"public.drill_citext", "Alice@example.com", "error", "restore_drill_key_type_unsupported"})
+	}
+	for _, test := range keyChecks {
+		check := api.ManagedPostgresRestoreDrillRowCheck{Name: "marker", Kind: api.RestoreDrillRowExists, Table: test.table, KeyColumn: "id", KeyValue: test.key}
+		result, err := RunReadOnlyStatement(ctx, conn, restoreDrillRowQuery(check))
+		if verdict := restoreDrillRowVerdict(check, result, err); verdict.Status != test.status || verdict.Code != test.code {
+			t.Errorf("%s: got %+v, want %s %s (%v)", test.table, verdict, test.status, test.code, err)
+		}
+	}
+
 	if _, err := conn.Exec(ctx, `ALTER TABLE public.drill_integers ENABLE ROW LEVEL SECURITY; SET ROLE pg_read_all_data`); err != nil {
 		t.Fatal(err)
 	}
