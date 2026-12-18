@@ -73,15 +73,17 @@ type backgroundCommand struct {
 }
 
 // retiredCommand is what a keyed command leaves when its handle is evicted:
-// the two digests and the replay answer, never its argv, env or output.
+// the two digests and a finished stub of the command, never its argv, env
+// or output. The handle stays readable, so a replayed start's handle answers
+// wait, output and stats with the final status and no output.
 type retiredCommand struct {
 	key         string
 	requestHash [sha256.Size]byte
-	result      api.SandboxCommandStartResult
+	cmd         *backgroundCommand
 }
 
-// sandboxRetiredKeys bounds the evicted keys a session remembers, about
-// 150 bytes each.
+// sandboxRetiredKeys bounds the evicted keys a session remembers, a few
+// hundred bytes each.
 const sandboxRetiredKeys = 256
 
 // sandboxInputWriteTimeout bounds one exec_input write, so a command that
@@ -127,7 +129,8 @@ func (c *sandboxCommands) start(spec sandboxCommandSpec, req sandboxproto.Reques
 			if previous.requestHash != fingerprint {
 				return nil, sandboxError(sandboxproto.CodeCommandConflict, "idempotency_key already used for a different background command")
 			}
-			return previous.result, nil
+			info := previous.cmd.info()
+			return api.SandboxCommandStartResult{Handle: info.Handle, Replayed: true, Running: info.Running, ExitCode: info.ExitCode, Signal: info.Signal}, nil
 		}
 	}
 	cmd, err := c.launchLocked(spec, req, fingerprint)
@@ -185,9 +188,11 @@ func (c *sandboxCommands) retireLocked(cmd *backgroundCommand) {
 	if cmd.key == "" {
 		return
 	}
-	info := cmd.info()
-	c.retired = append(c.retired, retiredCommand{key: cmd.key, requestHash: cmd.requestHash,
-		result: api.SandboxCommandStartResult{Handle: info.Handle, Replayed: true, Running: info.Running, ExitCode: info.ExitCode, Signal: info.Signal}})
+	stub := &backgroundCommand{key: cmd.key, requestHash: cmd.requestHash, handle: cmd.handle, limits: cmd.limits, tty: cmd.tty,
+		started: cmd.started, proc: cmd.proc, stdout: cmd.stdout.emptied(), stderr: cmd.stderr.emptied(),
+		exited: cmd.exited, done: cmd.done, exit: cmd.exit, timedOut: cmd.timedOut, inTurn: make(chan struct{}, 1)}
+	stub.inputEnded.Store(true)
+	c.retired = append(c.retired, retiredCommand{key: cmd.key, requestHash: cmd.requestHash, cmd: stub})
 	if n := len(c.retired) - sandboxRetiredKeys; n > 0 {
 		c.retired = append(c.retired[:0], c.retired[n:]...)
 	}
@@ -350,6 +355,11 @@ func (c *sandboxCommands) find(handle string) (*backgroundCommand, error) {
 	defer c.mu.Unlock()
 	cmd, ok := c.byID[handle]
 	if !ok {
+		for _, retired := range c.retired {
+			if retired.cmd.handle == handle {
+				return retired.cmd, nil
+			}
+		}
 		return nil, sandboxError(sandboxproto.CodeNotFound, "no background command %s", handle)
 	}
 	return cmd, nil
@@ -628,6 +638,13 @@ func (r *outputRing) Write(p []byte) (int, error) {
 		r.changed = nil
 	}
 	return len(p), nil
+}
+
+// emptied is a ring that kept none of r's bytes: reads report them skipped.
+func (r *outputRing) emptied() *outputRing {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return &outputRing{start: r.start + int64(len(r.buf))}
 }
 
 // read returns at most limit bytes from offset, the offset after them, and

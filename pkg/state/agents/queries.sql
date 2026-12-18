@@ -693,9 +693,12 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
 -- name: ListClaimableSandboxSessions :many
 -- One eligible head per account prevents a single backlog from filling
 -- the claim window. Rotate accounts, retaining FIFO within each account.
--- The list locks nothing: the account's advisory lock serializes its claims
--- and StartSandboxSession re-checks the state, so a replica claiming one
--- account never hides the other accounts' heads from another replica.
+-- The list locks nothing, so a replica claiming one account never hides
+-- the other accounts' heads from another replica. ClaimSandbox takes the
+-- account's advisory lock, which serializes its claims, then reads the
+-- account's head again with account_id set: that read sees every claim and
+-- refusal committed before the lock, so it applies the full eligibility
+-- below to current rows.
 -- A session from a seller image waits until the image-run runner job has
 -- its image ready, and one from a template until it has a finished build
 -- (ADR-20261027090013).
@@ -705,7 +708,8 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
 -- the shared store to hold the capture (§3, same-node forks).
 WITH heads AS (
 SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbox_sessions sb
- WHERE (sb.state='queued' AND sb.expires_at > now()
+ WHERE (sqlc.narg(account_id)::uuid IS NULL OR sb.account_id=sqlc.narg(account_id)::uuid)
+ AND ((sb.state='queued' AND sb.expires_at > now()
  AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
  AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
    OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
@@ -719,7 +723,7 @@ SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbo
  AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
-   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now()))
+   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
  ORDER BY sb.account_id,sb.created_at,sb.id
 )
 SELECT h.id::text AS id,h.account_id::text AS account_id FROM heads h

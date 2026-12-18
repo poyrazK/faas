@@ -159,6 +159,10 @@ func TestSandboxExecKeyConflictsAndEviction(t *testing.T) {
 	if got := keyedStart(t, f, req); !got.Replayed || got.Handle != orig.Handle {
 		t.Fatalf("second late retry %+v", got)
 	}
+	// The replayed handle still answers: final status, output gone.
+	if out := pollUntilExit(t, f, orig.Handle); !exitedZero(out.Command) || len(out.Stdout) != 0 {
+		t.Fatalf("evicted handle read %+v", out)
+	}
 	evicted := req
 	evicted.Argv = []string{"false"}
 	if result := f.call(t, evicted, nil, nil); result.code() != sandboxproto.CodeCommandConflict {

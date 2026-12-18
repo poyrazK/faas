@@ -922,7 +922,9 @@ command. The command registry holds up to 32 entries, evicting the oldest
 finished command when a replacement starts. An evicted keyed command leaves
 its two digests and final status behind, so a later retry still replays
 `{handle, replayed: true, running: false, exit_code}` (or conflicts) without
-launching it again; the handle's output is gone. The guest remembers the
+launching it again. The handle still answers wait, output and stats with
+the final status; its output is gone and reads report it as skipped. The
+handle leaves the command list. The guest remembers the
 256 most recently evicted keys per session. **Protection ends when that
 record is evicted too or the session state is lost.** A failed launch
 neither reserves its key nor evicts another command. After an uncertain delay,

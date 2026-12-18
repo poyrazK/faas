@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -208,7 +209,7 @@ type SandboxLease struct {
 func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.Duration, maxLive func(plan string) int) (claim SandboxClaim, found bool, err error) {
 	var id string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		candidates, err := s.q.ListClaimableSandboxSessions(ctx, tx, claimWindow)
+		candidates, err := s.q.ListClaimableSandboxSessions(ctx, tx, sqlc.ListClaimableSandboxSessionsParams{MaxRows: claimWindow})
 		if err != nil {
 			return fmt.Errorf("list claimable sessions: %w", err)
 		}
@@ -220,6 +221,21 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			if !ok {
 				continue
 			}
+			// The list read no locks and may be stale: under the account's
+			// lock, read its current head and start that one.
+			account, err := uuid.Parse(c.AccountID)
+			if err != nil {
+				return fmt.Errorf("claim session: account %q: %w", c.AccountID, err)
+			}
+			heads, err := s.q.ListClaimableSandboxSessions(ctx, tx, sqlc.ListClaimableSandboxSessionsParams{MaxRows: 1,
+				AccountID: pgtype.UUID{Bytes: account, Valid: true}})
+			if err != nil {
+				return fmt.Errorf("read account head: %w", err)
+			}
+			if len(heads) == 0 {
+				continue
+			}
+			c = heads[0]
 			n, err := s.q.StartSandboxSession(ctx, tx, sqlc.StartSandboxSessionParams{LeaseToken: token, LeaseOwner: owner,
 				TtlSeconds: ttl.Seconds(), SessionID: c.ID})
 			if err != nil {
