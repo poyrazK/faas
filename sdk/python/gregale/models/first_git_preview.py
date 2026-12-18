@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.deployment_response_check_result import DeploymentResponseCheckResult
+    from ..models.first_git_next_action import FirstGitNextAction
     from ..models.first_git_preview_quota import FirstGitPreviewQuota
     from ..models.first_git_preview_secret_entry import FirstGitPreviewSecretEntry
     from ..models.first_git_production_activation import FirstGitProductionActivation
@@ -63,6 +64,7 @@ class FirstGitPreview:
     """The response check recorded against a specific preview deployment and commit."""
     automatic_previews: bool | Unset = UNSET
     repository_previews: bool | Unset = UNSET
+    next_actions: list[FirstGitNextAction] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -144,6 +146,13 @@ class FirstGitPreview:
 
         repository_previews = self.repository_previews
 
+        next_actions: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.next_actions, Unset):
+            next_actions = []
+            for next_actions_item_data in self.next_actions:
+                next_actions_item = next_actions_item_data.to_dict()
+                next_actions.append(next_actions_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -202,12 +211,15 @@ class FirstGitPreview:
             field_dict["automatic_previews"] = automatic_previews
         if repository_previews is not UNSET:
             field_dict["repository_previews"] = repository_previews
+        if next_actions is not UNSET:
+            field_dict["next_actions"] = next_actions
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.deployment_response_check_result import DeploymentResponseCheckResult
+        from ..models.first_git_next_action import FirstGitNextAction
         from ..models.first_git_preview_quota import FirstGitPreviewQuota
         from ..models.first_git_preview_secret_entry import FirstGitPreviewSecretEntry
         from ..models.first_git_production_activation import FirstGitProductionActivation
@@ -312,6 +324,15 @@ class FirstGitPreview:
 
         repository_previews = d.pop("repository_previews", UNSET)
 
+        _next_actions = d.pop("next_actions", UNSET)
+        next_actions: list[FirstGitNextAction] | Unset = UNSET
+        if _next_actions is not UNSET:
+            next_actions = []
+            for next_actions_item_data in _next_actions:
+                next_actions_item = FirstGitNextAction.from_dict(next_actions_item_data)
+
+                next_actions.append(next_actions_item)
+
         first_git_preview = cls(
             status=status,
             commit_sha=commit_sha,
@@ -344,6 +365,7 @@ class FirstGitPreview:
             proof=proof,
             automatic_previews=automatic_previews,
             repository_previews=repository_previews,
+            next_actions=next_actions,
         )
 
         first_git_preview.additional_properties = d

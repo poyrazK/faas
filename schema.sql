@@ -54383,6 +54383,21 @@ CREATE TABLE public.first_git_preview_repositories (
 
 
 --
+-- Name: first_git_preview_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_reviews (
+    account_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    operation_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    submitted boolean DEFAULT false NOT NULL,
+    CONSTRAINT first_git_preview_reviews_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT first_git_preview_reviews_operation_id_check CHECK ((operation_id <> ''::text))
+);
+
+
+--
 -- Name: flag_conversion_daily; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -86836,6 +86851,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_pkey PRIMARY KEY (account_id, attempt_id);
 
 
 --
@@ -131262,6 +131285,14 @@ ALTER TABLE ONLY public.first_git_preview_repositories
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

@@ -193,6 +193,7 @@ var toolsetOf = map[string]string{
 	"gregale_plan_upload_deploy":   ToolsetCore,
 	"gregale_apply_upload_deploy":  ToolsetCore,
 	continueFirstDeployTool:        ToolsetCore,
+	listFirstGitPreviewsTool:       ToolsetCore,
 	planFirstGitPreviewTool:        ToolsetCore,
 	continueFirstGitPreviewTool:    ToolsetCore,
 	firstGitProductionTrackingTool: ToolsetCore,

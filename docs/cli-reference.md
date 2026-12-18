@@ -16,7 +16,9 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 | Command | What it does |
 |---|---|
-| [`start`](#start) | Get your first app live with a few guided prompts |
+| [`start`](#start) | Deploy a directory or review a private GitHub preview |
+| [`resume`](#resume) | Recover a GitHub preview, production stage or public activation |
+| [`promote`](#promote) | Stage and activate a verified GitHub repository preview |
 | [`menu`](#menu) | Choose a common task and open its guided command |
 | [`init`](#init) | Scaffold a project from a built-in template |
 | [`deploy`](#deploy) | Deploy an app, function, or project |
@@ -76,12 +78,13 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 ## start
 
-Get your first app live with a few guided prompts
+Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--source-root <DIR>` | FastAPI directory within the GitHub repository |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -92,8 +95,40 @@ Examples:
 ```sh
 gregale start
 gregale start ./my-api
+gregale start https://github.com/acme/api
+gregale start https://github.com/acme/api/pull/42 --source-root api
 gregale --non-interactive --json start ./my-api --name my-api
 gregale --non-interactive --json start --resume RUN_ID --yes
+```
+
+
+## resume
+
+Recover a GitHub preview, production stage or public activation
+
+`gregale resume [GITHUB_URL]`
+
+Examples:
+
+```sh
+gregale resume
+gregale resume https://github.com/acme/api
+gregale --json resume https://github.com/acme/api/pull/42
+```
+
+
+## promote
+
+Stage and activate a verified GitHub repository preview
+
+`gregale promote [URL]`
+
+Examples:
+
+```sh
+gregale promote
+gregale promote https://github.com/acme/api
+gregale --json promote
 ```
 
 
@@ -881,7 +916,7 @@ gregale release rollback --app my-api --from-comparison COMPARISON_ID
 
 ### rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -970,7 +1005,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 ### rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -1128,7 +1163,7 @@ Provision or attach object storage and inject sealed S3 settings
 
 ### add redis
 
-Declare a Redis-compatible cache in gregale.yaml and bind it to the app
+Declare a Redis-compatible cache in gregale.yaml and bind it
 
 `gregale add redis [--app <APP>] [--environment-key <KEY>] [--memory <MB>] [--eviction-policy <POLICY>] [--idle-timeout <SECONDS>] [--no-save] [--dry-run] [name]`
 
@@ -1513,7 +1548,7 @@ gregale release logs v42 --app my-api
 
 ### release wait
 
-Wait for deployment readiness, rollout, or exact production verification
+Wait for readiness, rollout, or exact production verification
 
 `gregale release wait [--app <SLUG>] [--for <CONDITION>] [--attempt <ID>] [--rollout] [--progress] [--timeout <SECONDS|DURATION>] <id|vN|latest>`
 
@@ -1699,7 +1734,7 @@ gregale release diagnose --app my-api --from-promotion ATTEMPT_ID
 
 ### release repair
 
-Reproduce a production failure locally or validate a hosted repair patch
+Reproduce a production failure locally or validate a repair patch
 
 `gregale release repair [--app <SLUG>] [--from-promotion <ATTEMPT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--path <PATH>] [--source <PATH>] [--fetch] [--env-file <PATH>] [--check-fix] [--patch <FILE>] [--patch-run <ID>] [--revalidate] [--propose] [--fixture <FILE>]`
 
@@ -2025,13 +2060,13 @@ With --operation UUID in place of a switch ID, it reads a rollback operation, as
 
 #### release rollback target
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target <list>`
 
 ##### release rollback target list
 
-List production rollback targets, health evidence, protection and blockers
+List rollback targets with health evidence, protection and blockers
 
 `gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
@@ -2050,7 +2085,7 @@ gregale release rollback target list my-api
 
 #### release rollback protect
 
-Retain a production revision and its signed layers for up to seven days
+Keep a production revision and its signed layers for up to 7 days
 
 `gregale release rollback protect [<slug>] [--app <SLUG>] --to <deployment_id|vN> [--ttl <duration>] [--json]`
 
@@ -2139,7 +2174,7 @@ For a code rollback, use --operation with the rollback UUID. For a database roll
 
 #### release rollback cancel
 
-Cancel a pending checked app rollback, including a partial traffic split
+Cancel a pending checked rollback, including a partial traffic split
 
 `gregale release rollback cancel <slug> --operation <UUID> [--json]`
 
@@ -2520,7 +2555,7 @@ gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
 
 ### release rebuild
 
-Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment
+Review, apply or resume a GitHub rebuild without routing traffic
 
 `gregale release rebuild [--cache <reuse|bypass>] [--rebuild <ID>] [--apply] [--follow] [--timeout <DURATION>] <deployment-id>`
 
@@ -2582,7 +2617,7 @@ Manage pull-request preview environments
 
 ### preview first
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
 `gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
@@ -2617,7 +2652,7 @@ gregale preview first run --resume OPERATION_ID --activate-production --activati
 
 #### preview first run
 
-Review and verify the first private preview of a GitHub repository or pull request
+Review and verify the first private preview of a GitHub repo or PR
 
 `gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
 
@@ -2756,7 +2791,7 @@ Register a pushed fix using its failed release link and --fix-commit. Open the t
 
 #### preview fix verify
 
-Compare recorded HTTP checks, browser checks, or builds for a failed preview and its fix
+Compare recorded checks or builds for a failed preview and its fix
 
 `gregale preview fix verify [--failed-deployment <UUID>] [--failed-browser-check <UUID>] [--fix-commit <SHA>] [--fix-deployment <UUID>] [--fix-browser-check <UUID>] [--wait] [--wait-for-fix] [--timeout <SECONDS|DURATION>] <preview-slug-or-review-url>`
 
@@ -3059,7 +3094,7 @@ Check an application response from the exact PR preview head
 
 ### preview checkout
 
-Prepare a repair checkout for a recorded PR preview release or browser run
+Prepare a repair checkout for a PR preview release or browser run
 
 `gregale preview checkout --path <PATH> [--source <PATH>] [--fetch] [--reproduce] [--env-file <PATH>] [--browser-check <UUID>] [--check-fix] [--workload <APP>] <release-url-or-preview-slug>`
 
@@ -3328,7 +3363,7 @@ Same as `app restart --project &lt;project&gt;`; takes the same flags.
 
 ### project move
 
-Move a project and its apps into another organization, in your signed-in browser
+Move a project and its apps to another organization, in a browser
 
 `gregale project move --to-org <ORG> [--from-org <ORG>] <project>`
 
@@ -4030,7 +4065,7 @@ Purging cannot be undone. Delete the app&#39;s object storage buckets first.
 
 ### app move
 
-Move an app that is not in a project into another organization, in your signed-in browser
+Move an app outside any project to another organization, in a browser
 
 `gregale app move --to-org <ORG> [--from-org <ORG>] <slug>`
 
@@ -4895,7 +4930,7 @@ Run code in disposable sandboxes and inspect past runs
 
 ### sandbox sdk
 
-List or download the sandbox SDK packages (E2B clients and framework adapters)
+List or download the sandbox SDK packages (E2B clients, adapters)
 
 #### sandbox sdk list
 
@@ -5442,7 +5477,7 @@ With --plain the pairs stay readable; a value that looks like a credential stops
 
 ### env import
 
-Import secrets from Doppler, 1Password, AWS Secrets Manager or Vault, sealed
+Import sealed secrets from Doppler, 1Password, AWS or Vault
 
 `gregale env import [--app <slug>] [--env <SCOPE>] [--project-env <PROJECT/ENV>] [--secret-group <NAME>] [--org <ORG>] [--overwrite] [--only <KEYS>] [--prefix <PREFIX>] [--skip-invalid] [--key <NAME>] [--restart] [--dry-run] <source>`
 
@@ -6144,7 +6179,7 @@ gregale edge rule emergency disable GM-0001 --app my-api
 
 ##### edge rule emergency enable
 
-Let an excluded Gregale WAF emergency rule check the app&#39;s requests again
+Let an excluded WAF emergency rule check the app&#39;s requests again
 
 `gregale edge rule emergency enable [--app <slug>] <GM-NNNN>`
 
@@ -7513,17 +7548,17 @@ Verify configured staged writer cases after backfill. Use --writer-case to rerun
 
 ### postgres backup
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 #### postgres backup schedule
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule <issues>`
 
 ##### postgres backup schedule issues
 
-List issues with the first backup for current reviewed project schedules
+List first-backup issues for reviewed project backup schedules
 
 `gregale postgres backup schedule issues --project <SLUG> [--limit <COUNT>] [--cursor <CURSOR>] [--diagnose]`
 
@@ -7592,7 +7627,7 @@ gregale postgres recovery ci create --record release-record.json --out recovery-
 
 ##### postgres recovery ci run
 
-Dispatch the verified recovery workflow and return its exact GitHub run
+Dispatch the verified recovery workflow and return its GitHub run
 
 `gregale postgres recovery ci run --record <FILE> [--job <ID>] [--mcp-url <URL>] [--token-env <ENV>] [--wait-for-run <DURATION>] [--receipt-out <FILE>] --yes <binding-id>`
 
@@ -7730,7 +7765,7 @@ gregale postgres recovery ci report --repo example-org/shop --run RUN_ID --recor
 
 #### postgres recovery export
 
-Build a CI release record for an admitted recovery and its original promotion
+Build a CI release record for an admitted recovery and its promotion
 
 `gregale postgres recovery export --promotion-file <FILE> --recovery-file <FILE> --commit <SHA>`
 
@@ -8085,7 +8120,7 @@ With --handoff-out, the JSON result includes the private directory and the check
 
 #### postgres schema verify
 
-Verify a release commit&#39;s PostgreSQL manifest against a baseline PR report
+Verify a release commit&#39;s PostgreSQL manifest against a baseline
 
 `gregale postgres schema verify --review-report <FILE> --release-commit <SHA> --manifest <PATH> --out <FILE>`
 
@@ -9774,7 +9809,7 @@ gregale data-api serve --port 0 --check --once
 
 ### data-api agents
 
-Per-agent scopes for MCP data tools: tables, functions, subject, read-only
+Per-agent MCP data scopes: tables, functions, subject, read-only
 
 #### data-api agents mode
 
@@ -14329,7 +14364,7 @@ create · revoke · list
 
 ##### debug issue token create
 
-Create a deployment-bound ingest credential (reporters outside Gregale; code on Gregale needs none)
+Create a deployment-bound ingest credential for outside reporters
 
 `gregale debug issue token create --app <SLUG> --release <UUID|vN> [--name <NAME>] [--expires-in <D>] [--env <ENV>]`
 
@@ -15092,7 +15127,7 @@ Runs offline. Verifies artifact fingerprints and report associations before rest
 
 #### debug incidents merge
 
-Merge a completed baseline and verification reports into a saved incident
+Merge a baseline and verification reports into a saved incident
 
 `gregale debug incidents merge <archive> --incident-dir <DIR> [--dry-run] [--expect-plan <SHA256>]`
 
@@ -16588,7 +16623,7 @@ gregale mcp server tasks status --app mcp-worker --json
 
 #### mcp server team
 
-Share one subscription with your team (consumer key in GREGALE_CONSUMER_KEY)
+Share one subscription with your team
 
 `gregale mcp server team <handoff|list|invite|delete|usage|update>`
 
@@ -18986,7 +19021,7 @@ The last owner adds another owner or transfers ownership first. Personal orgs ca
 
 ### org convert
 
-Move everything into your personal account and delete the org, in your signed-in browser
+Move everything to your personal account and delete the org
 
 `gregale org convert --org <SLUG>`
 
