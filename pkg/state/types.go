@@ -2831,6 +2831,7 @@ func (m AppManifest) MarshalJSON() ([]byte, error) {
 
 // Deployment is one attempt to ship a version of an app.
 type Deployment struct {
+	historySequence uint64 // MemStore insertion order, preserved on status changes.
 	// ProjectDeployGroupID is a server-assigned production fan-out identity used during creation only.
 	ProjectDeployGroupID   string `json:"-"`
 	projectDeployProjectID string

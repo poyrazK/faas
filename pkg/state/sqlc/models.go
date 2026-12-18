@@ -5961,6 +5961,7 @@ type Deployment struct {
 	CommitChangesAttemptAt     pgtype.Timestamptz
 	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 	ReleaseConfigCapture       bool
+	HistoryInsertXid           pgtype.Uint64
 }
 
 type DeploymentAlias struct {

@@ -962,6 +962,7 @@ export type { DebugRouteRecoveryEvidence } from './DebugRouteRecoveryEvidence.js
 export type { DebugRouteRecoveryExample } from './DebugRouteRecoveryExample.js';
 export type { DebugRouteRolloutComparison } from './DebugRouteRolloutComparison.js';
 export type { DebugRouteRolloutWindow } from './DebugRouteRolloutWindow.js';
+export type { DebugRouteRuntimeEvent } from './DebugRouteRuntimeEvent.js';
 export type { DebugRouteSelector } from './DebugRouteSelector.js';
 export type { DebugRouteStartupGroup } from './DebugRouteStartupGroup.js';
 export type { DebugRouteSuccessfulSample } from './DebugRouteSuccessfulSample.js';
