@@ -1,0 +1,891 @@
+"""Workspace sync's core, ported from Gregale's pkg/wsync (ADR-20261218140941
+slice 6): the ignore rules that pick a tree's files, the manifest that hashes
+them, the three-way plan, the apply stream (a PAX-annotated gzip tar) and the
+local side of a pull. It must select, hash and plan exactly as the Go package
+does; tests/wsync_vectors.json, which that package writes, checks it.
+
+Paths are str throughout; Python orders str by code point, which is the
+UTF-8 byte order Go sorts by.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import json
+import os
+import posixpath
+import re
+import shutil
+import stat
+import sys
+import tarfile
+import uuid
+import zlib
+from dataclasses import dataclass, field
+from typing import Dict, Iterable, List, Optional, Tuple
+
+STAGING_PREFIX = ".gregale-sync-"
+DEFAULT_IGNORE = ["node_modules/", ".venv/", "__pycache__/", ".pytest_cache/", ".mypy_cache/", ".DS_Store"]
+MAX_PATTERNS = 4096
+MAX_PATTERN_BYTES = 1024
+ABSENT = "-"
+CONFLICT_COPY_SUFFIX = ".remote-conflict"
+_ROOT_IGNORE_FILES = (".gitignore", ".gregaleignore")
+
+
+@dataclass
+class Entry:
+    """One file or link of a tree, as pkg/wsync's Entry."""
+
+    path: str
+    type: str  # "file" or "symlink"
+    hash: str
+    mode: int = 0
+    size: int = 0
+
+    def to_json(self) -> Dict[str, object]:
+        out: Dict[str, object] = {"path": self.path, "type": self.type}
+        if self.mode:
+            out["mode"] = self.mode
+        if self.size:
+            out["size"] = self.size
+        out["hash"] = self.hash
+        return out
+
+    @classmethod
+    def from_json(cls, d: Dict[str, object]) -> "Entry":
+        return cls(path=str(d["path"]), type=str(d["type"]), hash=str(d["hash"]), mode=int(d.get("mode") or 0), size=int(d.get("size") or 0))  # type: ignore[arg-type]
+
+
+Index = Dict[str, Entry]
+
+
+@dataclass
+class Conflict:
+    path: str
+    local: str
+    remote: str
+    base: str
+
+    def to_json(self) -> Dict[str, str]:
+        return {"path": self.path, "local": self.local, "remote": self.remote, "base": self.base}
+
+
+@dataclass
+class Op:
+    kind: str  # "put" or "delete"
+    path: str
+    base: str
+    entry: Optional[Entry] = None
+
+
+@dataclass
+class SyncPlan:
+    push: List[Op] = field(default_factory=list)
+    pull: List[Op] = field(default_factory=list)
+    keep_both: List[str] = field(default_factory=list)
+    conflicts: List[Conflict] = field(default_factory=list)
+    left_local: List[str] = field(default_factory=list)
+    left_remote: List[str] = field(default_factory=list)
+    in_sync: int = 0
+
+
+def conflict_copy(p: str) -> str:
+    return p + CONFLICT_COPY_SUFFIX
+
+
+def new_index(entries: Iterable[Entry]) -> Index:
+    return {e.path: e for e in entries}
+
+
+def version(e: Optional[Entry]) -> str:
+    """What a sync compares: type, contents and the executable bit."""
+    if e is None:
+        return ABSENT
+    v = f"{e.type[0]}:{e.hash}"
+    if e.type == "file" and e.mode & 0o111:
+        v += ":x"
+    return v
+
+
+_HASH = re.compile(r"[0-9a-f]{64}")
+_VERSION = re.compile(r"([fs]):([0-9a-f]{64})(?::(x))?")
+
+
+def valid_hash(h: str) -> bool:
+    return _HASH.fullmatch(h) is not None
+
+
+def valid_version(v: str) -> bool:
+    if v == ABSENT:
+        return True
+    m = _VERSION.fullmatch(v)
+    return m is not None and (m.group(3) is None or m.group(1) == "f")
+
+
+def valid_path(p: str) -> bool:
+    """A clean, slash-separated, relative path inside the sync root."""
+    if p in ("", ".") or "\\" in p or "\0" in p:
+        return False
+    return all(s not in ("", ".", "..") for s in p.split("/"))
+
+
+def hash_link(target: str) -> str:
+    return hashlib.sha256(os.fsencode(target)).hexdigest()
+
+
+# ---- Go's path.Match, exactly ----------------------------------------------
+
+
+class _BadPattern(ValueError):
+    pass
+
+
+def _scan_chunk(p: str) -> Tuple[bool, str, str]:
+    star = False
+    while p and p[0] == "*":
+        p = p[1:]
+        star = True
+    inrange = False
+    i = 0
+    while i < len(p):
+        c = p[i]
+        if c == "\\":
+            if i + 1 < len(p):
+                i += 1
+        elif c == "[":
+            inrange = True
+        elif c == "]":
+            inrange = False
+        elif c == "*" and not inrange:
+            return star, p[:i], p[i:]
+        i += 1
+    return star, p, ""
+
+
+def _get_esc(chunk: str) -> Tuple[str, str]:
+    if not chunk or chunk[0] in "-]":
+        raise _BadPattern()
+    if chunk[0] == "\\":
+        chunk = chunk[1:]
+        if not chunk:
+            raise _BadPattern()
+    r, rest = chunk[0], chunk[1:]
+    if not rest:
+        raise _BadPattern()
+    return r, rest
+
+
+def _match_chunk(chunk: str, s: str) -> Optional[str]:
+    failed = False
+    while chunk:
+        failed = failed or not s
+        c = chunk[0]
+        if c == "[":
+            r = ""
+            if not failed:
+                r, s = s[0], s[1:]
+            chunk = chunk[1:]
+            negated = False
+            if chunk and chunk[0] == "^":
+                negated, chunk = True, chunk[1:]
+            match = False
+            nrange = 0
+            while True:
+                if chunk and chunk[0] == "]" and nrange > 0:
+                    chunk = chunk[1:]
+                    break
+                lo, chunk = _get_esc(chunk)
+                hi = lo
+                if chunk and chunk[0] == "-":
+                    hi, chunk = _get_esc(chunk[1:])
+                match = match or (not failed and lo <= r <= hi)
+                nrange += 1
+            failed = failed or match == negated
+        elif c == "?":
+            if not failed:
+                failed = s[0] == "/"
+                s = s[1:]
+            chunk = chunk[1:]
+        else:
+            if c == "\\":
+                chunk = chunk[1:]
+                if not chunk:
+                    raise _BadPattern()
+            if not failed:
+                failed = chunk[0] != s[0]
+                s = s[1:]
+            chunk = chunk[1:]
+    return None if failed else s
+
+
+def path_match(pattern: str, name: str) -> bool:
+    """Go's path.Match: '*' and '?' never cross '/'; raises ValueError on a malformed pattern."""
+    p, n = pattern, name
+    while p:
+        star, chunk, p = _scan_chunk(p)
+        if star and not chunk:
+            return "/" not in n
+        err: Optional[BaseException] = None
+        t: Optional[str] = None
+        try:
+            t = _match_chunk(chunk, n)
+        except _BadPattern as e:
+            err = e
+        if t is not None and (not t or p):
+            n = t
+            continue
+        if err is not None:
+            raise err
+        if star:
+            found = False
+            i = 0
+            while i < len(n) and n[i] != "/":
+                u = _match_chunk(chunk, n[i + 1 :])
+                if u is not None:
+                    if not p and u:
+                        i += 1
+                        continue
+                    n = u
+                    found = True
+                    break
+                i += 1
+            if found:
+                continue
+        while p:
+            _, chunk, p = _scan_chunk(p)
+            _match_chunk(chunk, "")
+        return False
+    return not n
+
+
+def _valid_glob(segment: str) -> bool:
+    try:
+        path_match(segment, "")
+        return True
+    except _BadPattern:
+        return False
+
+
+# ---- Ignore rules -----------------------------------------------------------
+
+
+@dataclass
+class _Pattern:
+    segments: List[str]
+    anchored: bool = False
+    dir_only: bool = False
+    negate: bool = False
+
+
+def _parse_pattern(line: str) -> Optional[_Pattern]:
+    line = line.rstrip(" \t")
+    if line == "" or line.startswith("#"):
+        return None
+    p = _Pattern(segments=[])
+    if line.startswith("!"):
+        p.negate, line = True, line[1:]
+    elif line.startswith("\\") and len(line) > 1 and line[1] in "!#":
+        line = line[1:]
+    if line.endswith("/"):
+        p.dir_only, line = True, line.rstrip("/")
+    if line.startswith("/"):
+        p.anchored, line = True, line.lstrip("/")
+    if line == "":
+        return None
+    if "/" in line:
+        p.anchored = True
+    p.segments = line.split("/")
+    for s in p.segments:
+        if s == "":
+            raise ValueError(f"ignore pattern {json.dumps(line)} has an empty path segment")
+        if not _valid_glob(s):
+            raise ValueError(f"ignore pattern {json.dumps(line)}: syntax error in pattern")
+    return p
+
+
+def _glob_segments(parts: List[str], pat: List[str]) -> bool:
+    if not pat:
+        return not parts
+    if pat[0] == "**":
+        rest = pat[1:]
+        if not rest:
+            return len(parts) > 0
+        return any(_glob_segments(parts[skip:], rest) for skip in range(len(parts) + 1))
+    if not parts or not path_match(pat[0], parts[0]):
+        return False
+    return _glob_segments(parts[1:], pat[1:])
+
+
+class Matcher:
+    """Decides which paths a sync skips, with .gitignore grammar; the last matching pattern decides."""
+
+    def __init__(self, lines: Iterable[str] = ()) -> None:
+        self._patterns: List[_Pattern] = []
+        self._raw: List[str] = []
+        self.add(list(lines))
+
+    def add(self, lines: List[str]) -> None:
+        if len(self._raw) + len(lines) > MAX_PATTERNS:
+            raise ValueError(f"at most {MAX_PATTERNS} ignore patterns")
+        for line in lines:
+            if len(line.encode()) > MAX_PATTERN_BYTES or any(c in line for c in "\0\n\r"):
+                raise ValueError(f"an ignore pattern is at most {MAX_PATTERN_BYTES} bytes on one line")
+            p = _parse_pattern(line)
+            if p is not None:
+                self._patterns.append(p)
+                self._raw.append(line)
+
+    @property
+    def patterns(self) -> List[str]:
+        """The lines the sandbox is sent, so both sides skip the same paths."""
+        return list(self._raw)
+
+    def ignored(self, rel: str, is_dir: bool) -> bool:
+        parts = rel.split("/")
+        return any(self._ignored_one(parts[: i + 1], i < len(parts) - 1 or is_dir) for i in range(len(parts)))
+
+    def ignored_entry(self, rel: str, is_dir: bool) -> bool:
+        return self._ignored_one(rel.split("/"), is_dir)
+
+    def _ignored_one(self, parts: List[str], is_dir: bool) -> bool:
+        name = parts[-1]
+        if name == ".git" or (len(parts) == 1 and name.startswith(STAGING_PREFIX)):
+            return True
+        ignored = False
+        for p in self._patterns:
+            if p.dir_only and not is_dir:
+                continue
+            hit = _glob_segments(parts, p.segments) if p.anchored else path_match(p.segments[0], name)
+            if hit:
+                ignored = not p.negate
+        return ignored
+
+
+def _rebase(d: str, p: _Pattern) -> str:
+    body = "/".join(p.segments)
+    if d == "." and p.anchored:
+        body = "/" + body
+    elif d != "." and p.anchored:
+        body = f"/{d}/{body}"
+    elif d != ".":
+        body = f"/{d}/**/{body}"
+    if p.dir_only:
+        body += "/"
+    if p.negate:
+        body = "!" + body
+    elif body.startswith(("!", "#")):
+        body = "\\" + body
+    return body
+
+
+def parse_ignore_file(d: str, data: str) -> List[str]:
+    """An ignore file found in d (root-relative, "." for the root), as root-relative lines."""
+    out: List[str] = []
+    lines = data.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    for line in lines:
+        if line.endswith("\r"):
+            line = line[:-1]
+        if len(line.encode()) > MAX_PATTERN_BYTES:
+            raise ValueError(f"{posixpath.join(d, '.gitignore')}: an ignore line is over {MAX_PATTERN_BYTES} bytes")
+        try:
+            p = _parse_pattern(line)
+        except ValueError:
+            continue  # git skips a line it cannot read; so does sync
+        if p is not None:
+            out.append(_rebase(d, p))
+    return out
+
+
+def _read_text(path: str) -> Optional[str]:
+    try:
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        return None
+
+
+def root_ignore(root: str) -> List[str]:
+    """The defaults, then the root's .gitignore and .gregaleignore."""
+    lines = list(DEFAULT_IGNORE)
+    for name in _ROOT_IGNORE_FILES:
+        data = _read_text(os.path.join(root, name))
+        if data is not None:
+            lines.extend(parse_ignore_file(".", data))
+    return lines
+
+
+# ---- Manifests --------------------------------------------------------------
+
+
+def _hash_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def scan(root: str, matcher: Matcher, max_entries: int = 0, max_bytes: int = 0) -> Tuple[List[Entry], int]:
+    """The manifest of root: every file and link the matcher keeps, links not
+    followed, sorted by path. Each directory's .gitignore joins the matcher as
+    the walk reaches it (the root's own come from root_ignore)."""
+    entries: List[Entry] = []
+    total = 0
+
+    def walk(rel: str) -> None:
+        nonlocal total
+        d = root if rel == "" else os.path.join(root, *rel.split("/"))
+        try:
+            items = sorted(os.scandir(d), key=lambda x: x.name)
+        except FileNotFoundError:
+            if rel == "":
+                raise
+            return
+        for it in items:
+            r = it.name if rel == "" else f"{rel}/{it.name}"
+            is_dir = it.is_dir(follow_symlinks=False)
+            if matcher.ignored_entry(r, is_dir):
+                continue
+            if is_dir:
+                try:
+                    data = _read_text(os.path.join(it.path, ".gitignore"))
+                except OSError:
+                    data = None  # unreadable: skipped, as git does
+                if data is not None:
+                    matcher.add(parse_ignore_file(r, data))
+                walk(r)
+                continue
+            if max_entries and len(entries) >= max_entries:
+                raise ValueError(f"the tree is over the sync limits: more than {max_entries} files")
+            if it.is_symlink():
+                entries.append(Entry(path=r, type="symlink", hash=hash_link(os.readlink(it.path))))
+            elif it.is_file(follow_symlinks=False):
+                try:
+                    st = os.lstat(it.path)
+                except FileNotFoundError:
+                    continue  # removed while walking
+                total += st.st_size
+                if max_bytes and total > max_bytes:
+                    raise ValueError(f"the tree is over the sync limits: more than {max_bytes} bytes")
+                entries.append(Entry(path=r, type="file", mode=stat.S_IMODE(st.st_mode) & 0o777, size=st.st_size, hash=_hash_file(it.path)))
+
+    walk("")
+    entries.sort(key=lambda e: e.path)
+    return entries, total
+
+
+# ---- The plan ---------------------------------------------------------------
+
+
+def valid_policy(direction: str, policy: str) -> None:
+    if direction not in ("push", "pull", "both"):
+        raise ValueError("direction must be push, pull or both")
+    if policy == "keep-both":
+        if direction != "both":
+            raise ValueError("on_conflict keep-both needs direction both")
+    elif policy not in ("fail", "local", "remote"):
+        raise ValueError("on_conflict must be fail, local, remote or keep-both")
+
+
+def _union(*indexes: Index) -> List[str]:
+    seen: set = set()
+    for idx in indexes:
+        seen.update(idx.keys())
+    return sorted(seen)
+
+
+def plan_sync(base: Index, local: Index, remote: Index, direction: str, policy: str) -> SyncPlan:
+    """pkg/wsync's PlanSync: three-way against base, the last agreed manifest."""
+    plan = SyncPlan()
+    can_push, can_pull = direction != "pull", direction != "push"
+
+    def push(p: str, l: Optional[Entry], rv: str) -> None:
+        plan.push.append(Op("put", p, rv, l) if l else Op("delete", p, rv))
+
+    def pull(p: str, r: Optional[Entry], lv: str) -> None:
+        plan.pull.append(Op("put", p, lv, r) if r else Op("delete", p, lv))
+
+    for p in _union(base, local, remote):
+        l, r, b = local.get(p), remote.get(p), base.get(p)
+        lv, rv, bv = version(l), version(r), version(b)
+        if lv == rv:
+            if l is not None:
+                plan.in_sync += 1
+            continue
+        local_changed, remote_changed = lv != bv, rv != bv
+        if not local_changed and can_pull:
+            pull(p, r, lv)
+        elif not local_changed:
+            plan.left_remote.append(p)
+        elif not remote_changed and can_push:
+            push(p, l, rv)
+        elif not remote_changed:
+            plan.left_local.append(p)
+        elif policy == "local" and can_push:
+            push(p, l, rv)
+        elif policy == "local":
+            plan.left_local.append(p)
+        elif policy == "remote" and can_pull:
+            pull(p, r, lv)
+        elif policy == "remote":
+            plan.left_remote.append(p)
+        elif policy == "keep-both" and l is None:
+            pull(p, r, lv)
+        elif policy == "keep-both" and r is None:
+            push(p, l, rv)
+        elif policy == "keep-both" and conflict_copy(p) not in local and conflict_copy(p) not in remote:
+            push(p, l, rv)
+            plan.keep_both.append(p)
+            assert r is not None
+            copy = Entry(path=conflict_copy(p), type=r.type, hash=r.hash, mode=r.mode, size=r.size)
+            plan.push.append(Op("put", copy.path, ABSENT, copy))
+        else:
+            plan.conflicts.append(Conflict(p, lv, rv, bv))
+    return plan
+
+
+def next_base(plan: SyncPlan, base: Index, local: Index, remote: Index) -> Index:
+    """pkg/wsync's NextBase: what both sides agree on once the plan applied."""
+    pushed = {op.path for op in plan.push}
+    pulled = {op.path for op in plan.pull}
+    nxt: Index = {}
+    for p in _union(base, local, remote):
+        l, r = local.get(p), remote.get(p)
+        if p in pushed or version(l) == version(r):
+            now = l
+        elif p in pulled:
+            now = r
+        else:
+            now = base.get(p)
+        if now is not None:
+            nxt[p] = now
+    for op in plan.push:
+        if op.kind == "put" and op.entry is not None:
+            nxt[op.path] = op.entry
+    return nxt
+
+
+# ---- The apply stream -------------------------------------------------------
+
+_PAX_OP = "GREGALE.sync.op"
+_PAX_BASE = "GREGALE.sync.base"
+_PAX_HASH = "GREGALE.sync.hash"
+
+
+def write_stream(root: str, ops: List[Op]) -> bytes:
+    """The push's ops as an apply stream, reading put files and links under
+    root. Each op carries its base, so the sandbox refuses a change over a
+    newer one."""
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT, encoding="utf-8") as tw:
+        for op in ops:
+            records = {_PAX_OP: op.kind, _PAX_BASE: op.base}
+            ti = tarfile.TarInfo(op.path)
+            ti.mtime = 0
+            ti.uname = ti.gname = ""
+            if op.kind == "delete":
+                ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, 0o644, 0, records
+                tw.addfile(ti)
+                continue
+            e = op.entry
+            assert e is not None
+            full = os.path.join(root, *op.path.split("/"))
+            if e.type == "symlink":
+                target = os.readlink(full)
+                if hash_link(target) != e.hash:
+                    raise ValueError(f"{op.path} changed while syncing; run the sync again")
+                ti.type, ti.mode, ti.linkname, ti.pax_headers = tarfile.SYMTYPE, 0o777, target, records
+                tw.addfile(ti)
+                continue
+            with open(full, "rb") as f:
+                data = f.read()
+            if len(data) != e.size or hashlib.sha256(data).hexdigest() != e.hash:
+                raise ValueError(f"{op.path} changed while syncing; run the sync again")
+            records[_PAX_HASH] = e.hash
+            ti.type, ti.mode, ti.size, ti.pax_headers = tarfile.REGTYPE, (e.mode or 0o644) & 0o777, len(data), records
+            tw.addfile(ti, io.BytesIO(data))
+    return gzip.compress(raw.getvalue(), compresslevel=1, mtime=0)
+
+
+@dataclass
+class StreamOp:
+    """One op of an apply stream."""
+
+    kind: str
+    path: str
+    mode: int = 0
+    size: int = 0
+    type: str = ""
+    hash: str = ""
+    target: str = ""
+    base: Optional[str] = None
+    force: bool = False
+    data: bytes = b""
+
+
+def stream_op_version(op: StreamOp) -> str:
+    """The version an op leaves at its path."""
+    if op.kind == "delete":
+        return ABSENT
+    return version(Entry(path=op.path, type=op.type, mode=op.mode, hash=hash_link(op.target) if op.type == "symlink" else op.hash))
+
+
+def _gunzip(data: bytes, max_bytes: int) -> bytes:
+    d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    limit = max_bytes + (64 << 20)
+    try:
+        out = d.decompress(data, limit + 1)
+    except zlib.error as err:
+        raise ValueError("not a valid sync stream: not gzip") from err
+    if len(out) > limit or d.unconsumed_tail:
+        raise ValueError("not a valid sync stream: over the transfer limit")
+    return out
+
+
+def read_stream(data: bytes, max_bytes: int = sys.maxsize >> 8) -> List[StreamOp]:
+    """Reads an apply stream (gzip tar) as pkg/wsync's StreamReader does."""
+
+    def bad(msg: str) -> ValueError:
+        return ValueError(f"not a valid sync stream: {msg}")
+
+    tar = _gunzip(data, max_bytes)
+    ops: List[StreamOp] = []
+    try:
+        tr = tarfile.open(fileobj=io.BytesIO(tar), mode="r:", encoding="utf-8", errors="strict")
+    except tarfile.TarError as err:
+        raise bad("not a tar stream") from err
+    with tr:
+        try:
+            members = list(tr)
+        except tarfile.TarError as err:
+            raise bad(str(err)) from err
+        for m in members:
+            name = m.pax_headers.get("path", m.name)
+            if name.startswith("./"):
+                name = name[2:]
+            if not valid_path(name):
+                raise bad(f"entry {json.dumps(name)} leaves the sync root")
+            kind = m.pax_headers.get(_PAX_OP)
+            base = m.pax_headers.get(_PAX_BASE)
+            if base is not None and not valid_version(base):
+                raise bad(f"{name}: base {json.dumps(base)} is not a version")
+            op = StreamOp(kind=kind or "", path=name, base=base, force=base is None)
+            if kind == "delete":
+                if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or m.size != 0:
+                    raise bad(f"{name}: a delete carries no contents")
+            elif kind == "put":
+                if m.type in (tarfile.REGTYPE, tarfile.AREGTYPE):
+                    op.type, op.size, op.mode = "file", m.size, m.mode & 0o777
+                    op.hash = m.pax_headers.get(_PAX_HASH, "")
+                    if not valid_hash(op.hash):
+                        raise bad(f"{name}: a file needs its content hash")
+                    if m.pax_headers.get("GREGALE.sync.chunked") == "1":
+                        raise bad(f"{name}: chunked files are not read here")
+                    f = tr.extractfile(m)
+                    op.data = f.read() if f else b""
+                    if len(op.data) != m.size:
+                        raise bad("cut short")
+                elif m.type == tarfile.SYMTYPE:
+                    op.type, op.target = "symlink", m.linkname
+                    if op.target == "" or "\0" in op.target or len(op.target.encode()) > 4096:
+                        raise bad(f"{name}: a link needs a target")
+                else:
+                    raise bad(f"{name}: only files and links are synced")
+            else:
+                raise bad(f"{name}: unknown op {json.dumps(kind)}")
+            ops.append(op)
+    return ops
+
+
+# ---- The local side of a pull -----------------------------------------------
+
+
+def _current_version(full: str) -> str:
+    try:
+        st = os.lstat(full)
+    except (FileNotFoundError, NotADirectoryError):
+        return ABSENT
+    if stat.S_ISLNK(st.st_mode):
+        return version(Entry(path="", type="symlink", hash=hash_link(os.readlink(full))))
+    if stat.S_ISREG(st.st_mode):
+        return version(Entry(path="", type="file", mode=st.st_mode & 0o777, hash=_hash_file(full)))
+    return "dir"
+
+
+def _refuse_linked_parents(root: str, rel: str) -> None:
+    """Refuses a path whose parent directories include a link: a write must not leave root."""
+    at = root
+    for part in rel.split("/")[:-1]:
+        at = os.path.join(at, part)
+        try:
+            if stat.S_ISLNK(os.lstat(at).st_mode):
+                raise ValueError(f"{rel} is outside the synced directory: {part} is a link")
+        except FileNotFoundError:
+            return
+
+
+def _link_stays_inside(rel: str, target: str) -> bool:
+    if target.startswith("/") or re.match(r"^([A-Za-z]:|\\\\)", target):
+        return False
+    joined = posixpath.normpath(posixpath.join(posixpath.dirname(rel), target))
+    return joined != ".." and not joined.startswith("../")
+
+
+@dataclass
+class ApplyResult:
+    applied: bool = False
+    written: int = 0
+    deleted: int = 0
+    bytes: int = 0
+    conflicts: List[Conflict] = field(default_factory=list)
+
+
+def apply_pull(root: str, ops: List[StreamOp], want: Dict[str, str], expect: Dict[str, str], rename: Dict[str, str]) -> ApplyResult:
+    """Applies a fetched stream to root the way the sandbox applies a push:
+    everything staged first, every destination checked against the version
+    the plan saw (expect), then one rename per file. want are the versions the
+    plan expects from the sandbox; anything else means it changed."""
+    want = dict(want)
+    staging = os.path.join(root, STAGING_PREFIX + str(uuid.uuid4()))
+    staged: List[Tuple[str, str, StreamOp]] = []
+    res = ApplyResult()
+    os.mkdir(staging, 0o700)
+    try:
+        for i, op in enumerate(ops):
+            v = want.pop(op.path, None)
+            if v is None:
+                raise ValueError(f"the sandbox sent {op.path}, which was not asked for")
+            if stream_op_version(op) != v:
+                raise ValueError(f"{op.path}: the sandbox changed while syncing; run the sync again")
+            dest = rename.get(op.path, op.path)
+            tmp = os.path.join(staging, str(i))
+            if op.type == "symlink":
+                if not _link_stays_inside(dest, op.target):
+                    raise ValueError(f"{dest}: the link points outside the synced directory")
+                os.symlink(op.target, tmp)
+            else:
+                if hashlib.sha256(op.data).hexdigest() != op.hash:
+                    raise ValueError(f"{op.path} did not arrive as sent; run the sync again")
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, op.mode)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(op.data)
+                os.chmod(tmp, op.mode)
+                res.bytes += len(op.data)
+            staged.append((dest, tmp, op))
+        if want:
+            raise ValueError("the sandbox did not send every file asked for: the sandbox changed while syncing; run the sync again")
+        for dest, _, op in staged:
+            _refuse_linked_parents(root, dest)
+            cur = _current_version(os.path.join(root, *dest.split("/")))
+            exp = expect.get(dest, ABSENT)
+            if cur != exp:
+                res.conflicts.append(Conflict(dest, "directory" if cur == "dir" else cur, stream_op_version(op), exp))
+        if res.conflicts:
+            return res
+        for dest, tmp, _ in staged:
+            full = os.path.join(root, *dest.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            os.replace(tmp, full)
+            res.written += 1
+        res.applied = True
+        return res
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+def apply_deletes(root: str, ops: List[Op]) -> ApplyResult:
+    """Deletes the plan's pulled deletes, each only if the path still holds the version the plan saw."""
+    res = ApplyResult()
+    for op in ops:
+        _refuse_linked_parents(root, op.path)
+        cur = _current_version(os.path.join(root, *op.path.split("/")))
+        if cur != op.base:
+            res.conflicts.append(Conflict(op.path, "directory" if cur == "dir" else cur, ABSENT, op.base))
+    if res.conflicts:
+        return res
+    for op in ops:
+        full = os.path.join(root, *op.path.split("/"))
+        try:
+            os.remove(full)
+        except FileNotFoundError:
+            pass
+        res.deleted += 1
+        # Prune the directories the delete emptied, as git leaves none.
+        d = os.path.dirname(full)
+        while len(d) > len(root) and d.startswith(root):
+            try:
+                os.rmdir(d)
+            except OSError:
+                break
+            d = os.path.dirname(d)
+    res.applied = True
+    return res
+
+
+# ---- The base both sides agreed on ------------------------------------------
+
+
+def user_cache_dir() -> str:
+    """Go's os.UserCacheDir."""
+    if sys.platform == "darwin":
+        return os.path.join(os.path.expanduser("~"), "Library", "Caches")
+    if sys.platform == "win32":
+        d = os.environ.get("LocalAppData")
+        if not d:
+            raise OSError("%LocalAppData% is not set")
+        return d
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    return xdg if xdg and os.path.isabs(xdg) else os.path.join(os.path.expanduser("~"), ".cache")
+
+
+def base_path(state_dir: str, sandbox_id: str, local: str, rel: str) -> str:
+    """The base file of one local directory and one sandbox directory, shared with the gregale CLI."""
+    s = hashlib.sha256(f"{sandbox_id}\0{local}\0{rel}".encode()).hexdigest()
+    return os.path.join(state_dir, s[:32] + ".json")
+
+
+def load_base(file: str, sandbox_id: str, local: str, rel: str) -> Tuple[Index, Optional[str]]:
+    try:
+        with open(file, "rb") as f:
+            b = json.loads(f.read())
+        if b.get("version") != 1 or b.get("sandbox_id") != sandbox_id or b.get("local") != local or b.get("remote") != rel:
+            return {}, None
+        return new_index(Entry.from_json(e) for e in b.get("entries") or []), b.get("git_head") or None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}, None
+
+
+def save_base(file: str, sandbox_id: str, local: str, rel: str, entries: List[Entry], git_head: Optional[str]) -> None:
+    d = os.path.dirname(file)
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    body: Dict[str, object] = {"version": 1, "sandbox_id": sandbox_id, "local": local, "remote": rel, "entries": [e.to_json() for e in entries]}
+    if git_head:
+        body["git_head"] = git_head
+    tmp = os.path.join(d, f".sync-{uuid.uuid4()}")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(json.dumps(body, separators=(",", ":")))
+    os.replace(tmp, file)
+
+
+def workspace_rel(to: Optional[str]) -> str:
+    """A sandbox path as a /workspace-relative directory, as the CLI's --to reads it."""
+    if not to:
+        return "."
+    p = to
+    if p.startswith("/"):
+        clean = posixpath.normpath(p).rstrip("/") or "/"
+        if clean != "/workspace" and not clean.startswith("/workspace/"):
+            raise ValueError("choose a directory inside /workspace")
+        p = clean[len("/workspace") :].lstrip("/")
+        if p == "":
+            return "."
+    clean = posixpath.normpath(p).rstrip("/")
+    if clean == ".." or clean.startswith("../"):
+        raise ValueError("choose a directory inside /workspace")
+    return "." if clean in ("", ".") else clean
