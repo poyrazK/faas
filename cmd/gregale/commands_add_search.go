@@ -155,6 +155,12 @@ func (s searchSetup) apply(ctx context.Context, c *api.Client, req api.CreateOut
 	if !offer.CredentialConfigured && key == "" && s.provider != agentsearch.SearXNG {
 		return b, errors.New("a search key is required, set the provider key or pass --key-env, --key-stdin or --key-file")
 	}
+	// Agent versions bind a keyless SearXNG integration as anonymous. A key
+	// added later fails that binding, so every such version silently loses
+	// web_search. Keep the anonymous integration and make a new one instead.
+	if offer.ID != "" && s.provider == agentsearch.SearXNG && !offer.CredentialConfigured && key != "" {
+		return b, fmt.Errorf("integration %q has no key and agent versions may use it anonymously; adding a key would stop web_search for them. Use a different --name for a keyed integration", req.Name)
+	}
 	if offer.ID == "" {
 		offer, err = c.CreateOutboundIntegration(ctx, req)
 		if err != nil {

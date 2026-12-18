@@ -237,3 +237,22 @@ func TestCmdAddSearchConcurrentInstall(t *testing.T) {
 		t.Fatalf("expected one conditional write and no policy, puts=%d", puts.Load())
 	}
 }
+
+// Versions bind a keyless SearXNG integration as anonymous; adding a key to
+// it would silently break them, so setup refuses and asks for a new name.
+func TestCmdAddSearchRefusesKeyOnAnonymousSearXNG(t *testing.T) {
+	const id = "11111111-1111-1111-1111-111111111111"
+	limit := int64(api.AgentSearchDefaultDailyLimit)
+	f := &fakeAddAIAPI{offers: []api.OutboundIntegrationOffer{{
+		ID: id, Name: "search-searxng", Origin: "https://search.example.org", DailyRequestLimit: &limit,
+		AllowedMethods: []string{"POST"}, AllowedPathPrefixes: []string{"/search"},
+		OwnerKind: "customer", CredentialSource: "customer_sealed", Enabled: true,
+	}}}
+	f.serve(t)
+	t.Setenv("GREGALE_EXPERIMENTAL_WEB_SEARCH", "1")
+	t.Setenv("SEARX_TEST_KEY", "test-only-key")
+	args := []string{"add", "search", "--provider", "searxng", "--endpoint", "https://search.example.org", "--key-env", "SEARX_TEST_KEY", "--json"}
+	if main.Run(args) == 0 || len(f.calls) != 0 {
+		t.Fatalf("added a key to an anonymous integration: %v", f.calls)
+	}
+}
