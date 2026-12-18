@@ -55559,18 +55559,28 @@ func (q *Queries) ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, 
 }
 
 const listFirstGitReviews = `-- name: ListFirstGitReviews :many
-SELECT operation_id FROM first_git_preview_reviews
-WHERE account_id = $1 AND expires_at > now()
-ORDER BY submitted DESC, expires_at DESC, attempt_id DESC LIMIT $2::int
+SELECT listed.operation_id FROM (
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = $1 AND r.expires_at > now() AND NOT r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT $2::int)
+    UNION ALL
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = $1 AND r.expires_at > now() AND r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT $3::int)
+) listed
+ORDER BY listed.expires_at DESC, listed.attempt_id DESC
 `
 
 type ListFirstGitReviewsParams struct {
-	AccountID pgtype.UUID
-	MaxCount  int32
+	AccountID        pgtype.UUID
+	UnsubmittedCount int32
+	SubmittedCount   int32
 }
 
+// The newest unsubmitted and newest submitted reviews are capped separately,
+// so neither kind can push the other out of discovery.
 func (q *Queries) ListFirstGitReviews(ctx context.Context, db DBTX, arg ListFirstGitReviewsParams) ([]string, error) {
-	rows, err := db.Query(ctx, listFirstGitReviews, arg.AccountID, arg.MaxCount)
+	rows, err := db.Query(ctx, listFirstGitReviews, arg.AccountID, arg.UnsubmittedCount, arg.SubmittedCount)
 	if err != nil {
 		return nil, err
 	}
@@ -122830,7 +122840,7 @@ func (q *Queries) TrimCompletedQueuePayloads(ctx context.Context, db DBTX, arg T
 
 const trimFirstGitReviews = `-- name: TrimFirstGitReviews :exec
 DELETE FROM first_git_preview_reviews
-WHERE first_git_preview_reviews.account_id = $1 AND (expires_at <= now() OR attempt_id IN (
+WHERE first_git_preview_reviews.account_id = $1 AND (expires_at <= now() OR NOT submitted AND attempt_id IN (
     SELECT older.attempt_id FROM first_git_preview_reviews older
     WHERE older.account_id = $1 AND NOT older.submitted
     ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET $2::int

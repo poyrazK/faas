@@ -5287,6 +5287,8 @@ type Querier interface {
 	// ADR-20261016110803: the finished step attempts an Operation's execution budget counts.
 	ListFinishedWorkflowRunAttempts(ctx context.Context, db DBTX, runID pgtype.UUID) ([]ListFinishedWorkflowRunAttemptsRow, error)
 	ListFirstGitPreviewRepositories(ctx context.Context, db DBTX, arg ListFirstGitPreviewRepositoriesParams) ([]FirstGitPreviewRepository, error)
+	// The newest unsubmitted and newest submitted reviews are capped separately,
+	// so neither kind can push the other out of discovery.
 	ListFirstGitReviews(ctx context.Context, db DBTX, arg ListFirstGitReviewsParams) ([]string, error)
 	// Operator beta funnel: one bounded aggregate read replaces an N+1
 	// ListInstancesForAccount loop. last_request_at is stamped only after a

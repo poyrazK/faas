@@ -2,6 +2,7 @@ package state_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -67,7 +68,19 @@ func firstGitReviewsSuite(t *testing.T, store state.Store) {
 		save(first, n)
 	}
 	ids, err := reviews.ListFirstGitReviews(ctx, first)
-	if err != nil || len(ids) != 22 || ids[0] != "review-3" || ids[1] != "review-2" || ids[2] != "review-50" || ids[21] != "review-31" {
+	if err != nil || len(ids) != 22 || ids[0] != "review-50" || ids[19] != "review-31" || ids[20] != "review-3" || ids[21] != "review-2" {
 		t.Fatalf("submitted reviews were trimmed or misordered: %v %v", ids, err)
+	}
+
+	// Many submitted reviews never hide the newest plans: each kind is
+	// capped on its own.
+	for n := 100; n < 160; n++ {
+		submit(n)
+	}
+	save(first, 200)
+	ids, err = reviews.ListFirstGitReviews(ctx, first)
+	if err != nil || len(ids) != 70 || ids[0] != "review-200" || !slices.Contains(ids, "review-50") || !slices.Contains(ids, "review-32") ||
+		slices.Contains(ids, "review-31") || !slices.Contains(ids, "review-159") || slices.Contains(ids, "review-109") || !slices.Contains(ids, "review-110") {
+		t.Fatalf("submitted reviews crowded out new plans: %d %v %v", len(ids), ids, err)
 	}
 }

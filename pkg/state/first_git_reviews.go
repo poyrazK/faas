@@ -10,11 +10,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-// Unsubmitted reviews kept per account. Submitted reviews are not capped by
-// count, only by expiry, so the list reads a little further.
+// Unsubmitted reviews kept per account. Submitted reviews are trimmed only by
+// expiry; discovery lists the newest of each kind, capped separately.
 const (
-	firstGitReviewLimit     = 20
-	firstGitReviewListLimit = 50
+	firstGitReviewLimit          = 20
+	firstGitSubmittedReviewLimit = 50
 )
 
 // FirstGitReviewRecord indexes signed operations for discovery. Submission
@@ -52,14 +52,24 @@ func (s *PgStore) SaveFirstGitReview(ctx context.Context, account string, review
 }
 
 func (s *PgStore) SubmitFirstGitReview(ctx context.Context, account string, review FirstGitReviewRecord) error {
-	return sqlc.New().SubmitFirstGitReview(ctx, s.pool, sqlc.SubmitFirstGitReviewParams{
-		AccountID: mustPgUUID(account), AttemptID: review.AttemptID, OperationID: review.OperationID,
-		ExpiresAt: pgTimestamptzUTC(review.ExpiresAt),
+	id := mustPgUUID(account)
+	q := sqlc.New()
+	// Same account lock as SaveFirstGitReview: a trim never races a submit.
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := q.LockFirstGitReviewAccount(ctx, tx, id); err != nil {
+			return err
+		}
+		return q.SubmitFirstGitReview(ctx, tx, sqlc.SubmitFirstGitReviewParams{
+			AccountID: id, AttemptID: review.AttemptID, OperationID: review.OperationID,
+			ExpiresAt: pgTimestamptzUTC(review.ExpiresAt),
+		})
 	})
 }
 
 func (s *PgStore) ListFirstGitReviews(ctx context.Context, account string) ([]string, error) {
-	return sqlc.New().ListFirstGitReviews(ctx, s.pool, sqlc.ListFirstGitReviewsParams{AccountID: mustPgUUID(account), MaxCount: firstGitReviewListLimit})
+	return sqlc.New().ListFirstGitReviews(ctx, s.pool, sqlc.ListFirstGitReviewsParams{
+		AccountID: mustPgUUID(account), UnsubmittedCount: firstGitReviewLimit, SubmittedCount: firstGitSubmittedReviewLimit,
+	})
 }
 
 func (m *MemStore) SaveFirstGitReview(_ context.Context, account string, review FirstGitReviewRecord) error {
@@ -90,16 +100,10 @@ func (m *MemStore) SubmitFirstGitReview(_ context.Context, account string, revie
 	return nil
 }
 
-// Mirrors TrimFirstGitReviews + ListFirstGitReviews ordering: submitted first,
-// then newest expiry; only unsubmitted reviews count toward the cap.
+// Mirrors TrimFirstGitReviews: newest expiry first; only unsubmitted reviews
+// count toward the cap.
 func trimMemFirstGitReviews(records []FirstGitReviewRecord) []FirstGitReviewRecord {
 	slices.SortFunc(records, func(a, b FirstGitReviewRecord) int {
-		if a.Submitted != b.Submitted {
-			if a.Submitted {
-				return -1
-			}
-			return 1
-		}
 		if c := b.ExpiresAt.Compare(a.ExpiresAt); c != 0 {
 			return c
 		}
@@ -123,10 +127,23 @@ func (m *MemStore) ListFirstGitReviews(_ context.Context, account string) ([]str
 	defer m.mu.Unlock()
 	now := time.Now()
 	var ids []string
+	unsubmitted, submitted := 0, 0
 	for _, review := range m.firstGitPreviewReviews[account] {
-		if now.Before(review.ExpiresAt) {
-			ids = append(ids, review.OperationID)
+		if !now.Before(review.ExpiresAt) {
+			continue
 		}
+		if review.Submitted {
+			if submitted == firstGitSubmittedReviewLimit {
+				continue
+			}
+			submitted++
+		} else {
+			if unsubmitted == firstGitReviewLimit {
+				continue
+			}
+			unsubmitted++
+		}
+		ids = append(ids, review.OperationID)
 	}
 	return ids, nil
 }

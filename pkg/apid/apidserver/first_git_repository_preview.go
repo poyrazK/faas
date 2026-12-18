@@ -2,6 +2,7 @@ package apidserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -67,7 +68,18 @@ func (s *server) repositoryPreviewResponseProof(ctx context.Context, acct state.
 		}
 		return api.ErrCapacity("could not save the exact repository preview response check")
 	}
-	out.Proof = &proof
+	// A verified proof is kept once saved, so a later fresh probe is not
+	// stored. Return what was saved: the fresh result stays in Verification.
+	saved, err := s.store.DeploymentByID(ctx, dep.ID)
+	if err != nil {
+		return api.ErrCapacity("could not read the saved repository preview response check")
+	}
+	var stages state.StageState
+	if json.Unmarshal(saved.StageState, &stages) != nil || stages.PreviewVerification == nil ||
+		!stages.PreviewVerification.Matches(app.Slug, dep.CommitSHA, dep.ID) {
+		return api.ErrSourceRefStale("the selected repository preview changed before its check could be saved")
+	}
+	out.Proof = stages.PreviewVerification
 	return nil
 }
 

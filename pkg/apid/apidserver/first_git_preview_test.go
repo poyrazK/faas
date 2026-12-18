@@ -822,6 +822,9 @@ func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 	if !probed.HasExactPreviewProof() || probed.Verification == nil || probed.Verification.Body != firstPreviewFixtureBody || probed.DeploymentID != dep.ID || probes.Load() != 2 {
 		t.Fatal("fresh qualification reused saved evidence")
 	}
+	if !probed.Proof.CheckedAt.Equal(verified.Proof.CheckedAt) || probed.Proof.HTTPStatus != verified.Proof.HTTPStatus || probed.Proof.DeploymentID != verified.Proof.DeploymentID {
+		t.Fatal("a fresh probe returned a proof that was never saved")
+	}
 	wrongIdentity.Store(true)
 	failed, err := fresh.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_continue_first_git_preview", Arguments: force})
 	if err != nil || !failed.IsError || probes.Load() != 3 {

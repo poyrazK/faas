@@ -29417,16 +29417,25 @@ ON CONFLICT (account_id, attempt_id) DO UPDATE SET submitted = true;
 -- Only unsubmitted reviews count toward the per-account cap: a review with a
 -- deployment behind it stays listed until it expires.
 DELETE FROM first_git_preview_reviews
-WHERE first_git_preview_reviews.account_id = sqlc.arg(account_id) AND (expires_at <= now() OR attempt_id IN (
+WHERE first_git_preview_reviews.account_id = sqlc.arg(account_id) AND (expires_at <= now() OR NOT submitted AND attempt_id IN (
     SELECT older.attempt_id FROM first_git_preview_reviews older
     WHERE older.account_id = sqlc.arg(account_id) AND NOT older.submitted
     ORDER BY older.expires_at DESC, older.attempt_id DESC OFFSET sqlc.arg(keep_count)::int
 ));
 
 -- name: ListFirstGitReviews :many
-SELECT operation_id FROM first_git_preview_reviews
-WHERE account_id = sqlc.arg(account_id) AND expires_at > now()
-ORDER BY submitted DESC, expires_at DESC, attempt_id DESC LIMIT sqlc.arg(max_count)::int;
+-- The newest unsubmitted and newest submitted reviews are capped separately,
+-- so neither kind can push the other out of discovery.
+SELECT listed.operation_id FROM (
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = sqlc.arg(account_id) AND r.expires_at > now() AND NOT r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT sqlc.arg(unsubmitted_count)::int)
+    UNION ALL
+    (SELECT r.operation_id, r.expires_at, r.attempt_id FROM first_git_preview_reviews r
+     WHERE r.account_id = sqlc.arg(account_id) AND r.expires_at > now() AND r.submitted
+     ORDER BY r.expires_at DESC, r.attempt_id DESC LIMIT sqlc.arg(submitted_count)::int)
+) listed
+ORDER BY listed.expires_at DESC, listed.attempt_id DESC;
 
 -- name: ReadDeploymentSubmission :one
 SELECT r.attempt_id, r.deployment_id::text AS deployment_id, r.accepted_at
