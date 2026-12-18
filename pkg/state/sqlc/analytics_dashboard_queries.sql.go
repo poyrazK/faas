@@ -37,6 +37,24 @@ func (q *Queries) CreateAnalyticsDashboard(ctx context.Context, db DBTX, arg Cre
 	return i, err
 }
 
+const deleteAnalyticsDashboard = `-- name: DeleteAnalyticsDashboard :execrows
+DELETE FROM analytics_dashboards
+WHERE environment_id = $1::uuid AND id = $2::uuid
+`
+
+type DeleteAnalyticsDashboardParams struct {
+	EnvironmentID pgtype.UUID
+	ID            pgtype.UUID
+}
+
+func (q *Queries) DeleteAnalyticsDashboard(ctx context.Context, db DBTX, arg DeleteAnalyticsDashboardParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteAnalyticsDashboard, arg.EnvironmentID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAnalyticsDashboard = `-- name: GetAnalyticsDashboard :one
 SELECT id, environment_id, name, report_keys, revision FROM analytics_dashboards
 WHERE environment_id = $1::uuid AND id = $2::uuid
@@ -94,14 +112,15 @@ func (q *Queries) ListAnalyticsDashboards(ctx context.Context, db DBTX, environm
 
 const updateAnalyticsDashboard = `-- name: UpdateAnalyticsDashboard :one
 UPDATE analytics_dashboards
-SET report_keys = $1::text[], revision = revision + 1
-WHERE environment_id = $2::uuid
-  AND id = $3::uuid AND revision = $4::int
+SET report_keys = $1::text[], name = $2::text, revision = revision + 1
+WHERE environment_id = $3::uuid
+  AND id = $4::uuid AND revision = $5::int
 RETURNING id, environment_id, name, report_keys, revision
 `
 
 type UpdateAnalyticsDashboardParams struct {
 	ReportKeys    []string
+	Name          string
 	EnvironmentID pgtype.UUID
 	ID            pgtype.UUID
 	Revision      int32
@@ -110,6 +129,7 @@ type UpdateAnalyticsDashboardParams struct {
 func (q *Queries) UpdateAnalyticsDashboard(ctx context.Context, db DBTX, arg UpdateAnalyticsDashboardParams) (AnalyticsDashboard, error) {
 	row := db.QueryRow(ctx, updateAnalyticsDashboard,
 		arg.ReportKeys,
+		arg.Name,
 		arg.EnvironmentID,
 		arg.ID,
 		arg.Revision,

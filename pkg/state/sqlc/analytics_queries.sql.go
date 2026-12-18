@@ -1704,6 +1704,25 @@ func (q *Queries) DeleteExpiredAnalyticsEventsForPlan(ctx context.Context, db DB
 	return result.RowsAffected(), nil
 }
 
+const deleteSavedAccountCohort = `-- name: DeleteSavedAccountCohort :execrows
+DELETE FROM saved_account_cohorts
+WHERE environment_id = $1::uuid AND id = $2::uuid
+`
+
+type DeleteSavedAccountCohortParams struct {
+	EnvironmentID pgtype.UUID
+	ID            pgtype.UUID
+}
+
+// Members, closeouts, captures and queued notifications cascade.
+func (q *Queries) DeleteSavedAccountCohort(ctx context.Context, db DBTX, arg DeleteSavedAccountCohortParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteSavedAccountCohort, arg.EnvironmentID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getSavedAccountCohort = `-- name: GetSavedAccountCohort :one
 SELECT id, environment_id, name, source, captured_at, accounts FROM saved_account_cohorts WHERE environment_id = $1 AND id = $2
 `

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -138,5 +140,38 @@ func (s *server) writeSavedAccountCohortCreate(w http.ResponseWriter, r *http.Re
 			map[string]any{"environment_id": c.EnvironmentID, "cohort_id": c.ID, "accounts": c.Accounts})
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, cohort)
+	}
+}
+
+// deleteSavedAccountCohort removes a saved cohort with its members, pending
+// closeouts and queued notifications. Dashboard cards that pinned it show it
+// as unavailable.
+func (s *server) deleteSavedAccountCohort(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	sc, ok := s.insightsScope(w, r, acct)
+	if !ok {
+		return
+	}
+	store, ok := s.store.(state.SavedAccountCohortStore)
+	if !ok {
+		api.WriteProblem(w, api.ErrInternal("saved account cohorts unavailable"))
+		return
+	}
+	notFound := func() {
+		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Saved cohort not found", "no saved cohort has that ID in this environment"))
+	}
+	id, err := uuid.Parse(r.PathValue("cohort_id"))
+	if err != nil {
+		notFound()
+		return
+	}
+	err = store.DeleteSavedAccountCohort(r.Context(), sc.env.ID, id.String())
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		notFound()
+	case err != nil:
+		writeInsightsError(w, err)
+	default:
+		s.audit.Emit(r.Context(), "insights.saved_account_cohort_deleted", &acct.ID, map[string]any{"environment_id": sc.env.ID, "cohort_id": id.String()})
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

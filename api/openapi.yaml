@@ -92973,6 +92973,24 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}:
+    delete:
+      tags: [flags]
+      operationId: deleteSavedAccountCohort
+      summary: Delete a saved account cohort.
+      description: "Removes its members, pending follow-up and recovery closeouts, and queued notifications. Dashboard cards that pinned it show it as unavailable."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: cohort_id, in: path, required: true, description: ID of the saved cohort to delete., schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The saved cohort is deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}/retention-follow-up:
     get:
       tags: [flags]
@@ -93689,7 +93707,7 @@ paths:
     put:
       tags: [flags]
       operationId: updateProjectAnalyticsDashboard
-      summary: Replace the dashboard’s ordered report list.
+      summary: Replace the dashboard’s ordered report list or rename it.
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
@@ -93710,6 +93728,22 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [flags]
+      operationId: deleteProjectAnalyticsDashboard
+      summary: Delete a dashboard.
+      description: "Deletes the dashboard. Its pinned reports and saved cohorts are kept."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: dashboard, in: path, required: true, description: ID of the dashboard to delete., schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The analytics dashboard is deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -94455,6 +94489,25 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}:
+    delete:
+      tags: [flags]
+      operationId: orgDeleteSavedAccountCohort
+      summary: Delete a saved account cohort in an organization project.
+      description: "For an organization project. Removes its members, pending follow-up and recovery closeouts, and queued notifications. Dashboard cards that pinned it show it as unavailable."
+      parameters:
+        - { name: organization, in: path, required: true, description: Organization slug for the project., schema: { type: string } }
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: cohort_id, in: path, required: true, description: ID of the organization project saved cohort to delete., schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The organization project saved cohort is deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -95255,7 +95308,7 @@ paths:
     put:
       tags: [flags]
       operationId: orgUpdateProjectAnalyticsDashboard
-      summary: Replace the dashboard’s ordered report list.
+      summary: Replace the dashboard’s ordered report list or rename it.
       parameters:
         - { name: organization, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
@@ -95277,6 +95330,23 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      tags: [flags]
+      operationId: orgDeleteProjectAnalyticsDashboard
+      summary: Delete an organization project dashboard.
+      description: "Deletes a dashboard in an organization project. Its pinned reports and saved cohorts are kept."
+      parameters:
+        - { name: organization, in: path, required: true, description: Organization that owns the project., schema: { type: string } }
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: dashboard, in: path, required: true, description: ID of the organization project dashboard to delete., schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: The organization project dashboard is deleted. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
@@ -186921,12 +186991,16 @@ components:
     AnalyticsDashboardUpdateRequest:
       type: object
       additionalProperties: false
+      description: Replaces the dashboard's cards, renames it, or both. A rename alone may leave out report_keys and cards.
       required: [revision]
-      oneOf:
+      anyOf:
         - required: [report_keys]
         - required: [cards]
+        - required: [name]
+      not: { required: [report_keys, cards] }
       properties:
         revision: { type: integer, minimum: 1, description: Latest dashboard revision used to guard against concurrent edits. }
+        name: { type: string, minLength: 1, maxLength: 128, description: New dashboard name, unique in the environment. }
         report_keys: { type: array, maxItems: 12, uniqueItems: true, items: { type: string, pattern: '^[a-z][a-z0-9_-]{0,63}$' }, description: Replacement report order. Keeps pinned comparisons. }
         cards:
           type: array

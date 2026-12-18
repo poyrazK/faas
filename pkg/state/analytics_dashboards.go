@@ -13,7 +13,11 @@ import (
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
-var ErrAnalyticsDashboardLimit = errors.New("state: analytics dashboard limit reached")
+var (
+	ErrAnalyticsDashboardLimit = errors.New("state: analytics dashboard limit reached")
+	// ErrAnalyticsDashboardNameTaken is a rename to another dashboard's name.
+	ErrAnalyticsDashboardNameTaken = errors.New("state: analytics dashboard name already used")
+)
 
 type AnalyticsDashboard struct {
 	ID, EnvironmentID, Name string
@@ -25,8 +29,10 @@ type AnalyticsDashboardStore interface {
 	CreateAnalyticsDashboard(ctx context.Context, environmentID, name string, limit int) (AnalyticsDashboard, error)
 	ListAnalyticsDashboards(ctx context.Context, environmentID string) ([]AnalyticsDashboard, error)
 	GetAnalyticsDashboard(ctx context.Context, environmentID, id string) (AnalyticsDashboard, error)
-	// UpdateAnalyticsDashboard replaces an ordered list if the expected revision still matches.
+	// UpdateAnalyticsDashboard replaces the name and ordered list if the
+	// expected revision still matches.
 	UpdateAnalyticsDashboard(ctx context.Context, dashboard AnalyticsDashboard) (AnalyticsDashboard, error)
+	DeleteAnalyticsDashboard(ctx context.Context, environmentID, id string) error
 }
 
 func analyticsDashboardFromRow(row sqlc.AnalyticsDashboard) AnalyticsDashboard {
@@ -91,10 +97,13 @@ func (s *PgStore) GetAnalyticsDashboard(ctx context.Context, environmentID, id s
 func (s *PgStore) UpdateAnalyticsDashboard(ctx context.Context, board AnalyticsDashboard) (AnalyticsDashboard, error) {
 	row, err := sqlc.New().UpdateAnalyticsDashboard(ctx, s.pool, sqlc.UpdateAnalyticsDashboardParams{
 		EnvironmentID: uuidToPgtype(board.EnvironmentID), ID: uuidToPgtype(board.ID),
-		ReportKeys: board.ReportKeys, Revision: int32(board.Revision),
+		ReportKeys: board.ReportKeys, Name: board.Name, Revision: int32(board.Revision),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AnalyticsDashboard{}, ErrConflict
+	}
+	if isUniqueViolation(err) {
+		return AnalyticsDashboard{}, ErrAnalyticsDashboardNameTaken
 	}
 	if err != nil {
 		return AnalyticsDashboard{}, fmt.Errorf("update analytics dashboard: %w", err)
@@ -159,9 +168,39 @@ func (m *MemStore) UpdateAnalyticsDashboard(_ context.Context, board AnalyticsDa
 	if !ok || current.EnvironmentID != board.EnvironmentID || current.Revision != board.Revision {
 		return AnalyticsDashboard{}, ErrConflict
 	}
+	for id, other := range m.analyticsDashboards {
+		if id != board.ID && other.EnvironmentID == board.EnvironmentID && other.Name == board.Name {
+			return AnalyticsDashboard{}, ErrAnalyticsDashboardNameTaken
+		}
+	}
+	current.Name = board.Name
 	current.ReportKeys = slices.Clone(board.ReportKeys)
 	current.Revision++
 	m.analyticsDashboards[board.ID] = current
 	current.ReportKeys = slices.Clone(current.ReportKeys)
 	return current, nil
+}
+
+func (s *PgStore) DeleteAnalyticsDashboard(ctx context.Context, environmentID, id string) error {
+	n, err := sqlc.New().DeleteAnalyticsDashboard(ctx, s.pool, sqlc.DeleteAnalyticsDashboardParams{
+		EnvironmentID: uuidToPgtype(environmentID), ID: uuidToPgtype(id),
+	})
+	if err != nil {
+		return fmt.Errorf("delete analytics dashboard: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *MemStore) DeleteAnalyticsDashboard(_ context.Context, environmentID, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	board, ok := m.analyticsDashboards[id]
+	if !ok || board.EnvironmentID != environmentID {
+		return ErrNotFound
+	}
+	delete(m.analyticsDashboards, id)
+	return nil
 }

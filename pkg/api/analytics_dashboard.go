@@ -50,7 +50,10 @@ type AnalyticsDashboardCreateRequest struct {
 	Name string `json:"name"`
 }
 
+// AnalyticsDashboardUpdateRequest replaces a dashboard's cards, renames it,
+// or both. A rename alone may leave out report_keys and cards.
 type AnalyticsDashboardUpdateRequest struct {
+	Name       *string                   `json:"name,omitempty"`
 	ReportKeys []string                  `json:"report_keys"`
 	Cards      *[]AnalyticsDashboardCard `json:"cards,omitempty"`
 	Revision   int                       `json:"revision"`

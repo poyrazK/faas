@@ -275,6 +275,11 @@ ORDER BY captured_at DESC, id DESC;
 -- name: GetSavedAccountCohort :one
 SELECT * FROM saved_account_cohorts WHERE environment_id = $1 AND id = $2;
 
+-- name: DeleteSavedAccountCohort :execrows
+-- Members, closeouts, captures and queued notifications cascade.
+DELETE FROM saved_account_cohorts
+WHERE environment_id = sqlc.arg(environment_id)::uuid AND id = sqlc.arg(id)::uuid;
+
 -- name: CountSavedRetentionFollowUpReturns :one
 SELECT count(*)::bigint AS available, count(*) FILTER (WHERE EXISTS (
     SELECT 1 FROM analytics_events e

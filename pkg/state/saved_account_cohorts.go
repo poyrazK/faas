@@ -31,6 +31,9 @@ type SavedAccountCohort struct {
 type SavedAccountCohortStore interface {
 	CreateSavedAccountCohort(ctx context.Context, accountID string, cohort SavedAccountCohort, customers []string, maxCohorts int) (SavedAccountCohort, error)
 	ListSavedAccountCohorts(ctx context.Context, environmentID string) ([]SavedAccountCohort, error)
+	// DeleteSavedAccountCohort removes a cohort with its members, closeouts
+	// and queued notifications.
+	DeleteSavedAccountCohort(ctx context.Context, environmentID, id string) error
 }
 
 type SavedAccountCohortCloseoutLister interface {
@@ -277,4 +280,39 @@ func (m *MemStore) AnalyticsEntriesFromSavedCohort(_ context.Context, match Anal
 		return nil, ErrNotFound
 	}
 	return m.analyticsEntriesLocked(match, AnalyticsUnitCustomer, maxUnits, entry.members), nil
+}
+
+func (s *PgStore) DeleteSavedAccountCohort(ctx context.Context, environmentID, id string) error {
+	n, err := sqlc.New().DeleteSavedAccountCohort(ctx, s.pool, sqlc.DeleteSavedAccountCohortParams{
+		EnvironmentID: uuidToPgtype(environmentID), ID: uuidToPgtype(id),
+	})
+	if err != nil {
+		return fmt.Errorf("delete saved account cohort: %w", err)
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *MemStore) DeleteSavedAccountCohort(_ context.Context, environmentID, id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	fe := m.flagEventsLocked()
+	entry, ok := fe.savedAccountCohorts[id]
+	if !ok || entry.cohort.EnvironmentID != environmentID {
+		return ErrNotFound
+	}
+	delete(fe.savedAccountCohorts, id)
+	for key := range fe.recoveryCloseouts {
+		if key.cohortID == id {
+			delete(fe.recoveryCloseouts, key)
+		}
+	}
+	for key := range fe.retentionCaptures {
+		if key.cohortID == id {
+			delete(fe.retentionCaptures, key)
+		}
+	}
+	return nil
 }

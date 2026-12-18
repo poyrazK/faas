@@ -76,15 +76,15 @@ func (s *server) createAnalyticsDashboard(w http.ResponseWriter, r *http.Request
 	if !decodeJSONLimit(w, r, &req, 4<<10) {
 		return
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || len(name) > 128 || strings.ContainsRune(name, 0) {
-		writeInsightsError(w, fmt.Errorf("%w: use a dashboard name of 1 to 128 bytes", insights.ErrInvalid))
+	name, err := dashboardName(req.Name)
+	if err != nil {
+		writeInsightsError(w, err)
 		return
 	}
 	out, err := store.CreateAnalyticsDashboard(r.Context(), scope.env.ID, name, api.AnalyticsDashboardsMaxPerEnvironment)
 	switch {
 	case errors.Is(err, state.ErrConflict):
-		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Dashboard name already used", "choose a different name in this environment"))
+		writeDashboardNameTaken(w)
 	case errors.Is(err, state.ErrAnalyticsDashboardLimit):
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, "analytics_dashboard_limit", "Dashboard limit reached",
 			"this environment already has the maximum number of dashboards").WithLimit(api.AnalyticsDashboardsMaxPerEnvironment, api.AnalyticsDashboardsMaxPerEnvironment))
@@ -95,6 +95,22 @@ func (s *server) createAnalyticsDashboard(w http.ResponseWriter, r *http.Request
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusCreated, dashboardResponse(out))
 	}
+}
+
+func dashboardName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || len(name) > 128 || strings.ContainsRune(name, 0) {
+		return "", fmt.Errorf("%w: use a dashboard name of 1 to 128 bytes", insights.ErrInvalid)
+	}
+	return name, nil
+}
+
+func writeDashboardNameTaken(w http.ResponseWriter) {
+	api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Dashboard name already used", "choose a different name in this environment"))
+}
+
+func writeDashboardNotFound(w http.ResponseWriter) {
+	api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Dashboard not found", "no dashboard has that ID in this environment"))
 }
 
 func writeDashboardChanged(w http.ResponseWriter) {
@@ -123,7 +139,7 @@ func (s *server) updateAnalyticsDashboard(w http.ResponseWriter, r *http.Request
 	board, err := store.GetAnalyticsDashboard(r.Context(), scope.env.ID, id.String())
 	switch {
 	case errors.Is(err, state.ErrNotFound):
-		api.WriteProblem(w, api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Dashboard not found", "no dashboard has that ID in this environment"))
+		writeDashboardNotFound(w)
 		return
 	case err != nil:
 		writeInsightsError(w, err)
@@ -132,10 +148,21 @@ func (s *server) updateAnalyticsDashboard(w http.ResponseWriter, r *http.Request
 		writeDashboardChanged(w)
 		return
 	}
-	keys, err := dashboardKeysForUpdate(req, board.ReportKeys)
-	if err != nil {
-		writeInsightsError(w, err)
-		return
+	if req.Name != nil {
+		name, err := dashboardName(*req.Name)
+		if err != nil {
+			writeInsightsError(w, err)
+			return
+		}
+		board.Name = name
+	}
+	keys := board.ReportKeys
+	if req.Name == nil || req.ReportKeys != nil || req.Cards != nil {
+		keys, err = dashboardKeysForUpdate(req, board.ReportKeys)
+		if err != nil {
+			writeInsightsError(w, err)
+			return
+		}
 	}
 	for _, key := range keys {
 		if slices.Contains(board.ReportKeys, key) {
@@ -176,6 +203,8 @@ func (s *server) updateAnalyticsDashboard(w http.ResponseWriter, r *http.Request
 	board.ReportKeys = keys
 	updated, err := store.UpdateAnalyticsDashboard(r.Context(), board)
 	switch {
+	case errors.Is(err, state.ErrAnalyticsDashboardNameTaken):
+		writeDashboardNameTaken(w)
 	case errors.Is(err, state.ErrConflict):
 		writeDashboardChanged(w)
 	case err != nil:
@@ -195,4 +224,28 @@ func canPinAnalyticsReport(report state.SavedInsight) bool {
 		return insights.SavedRequest(report).Events.Trend != nil
 	}
 	return false
+}
+
+// deleteAnalyticsDashboard removes a dashboard. Its pinned reports and
+// cohorts stay.
+func (s *server) deleteAnalyticsDashboard(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	scope, _, store, ok := s.analyticsDashboardScope(w, r, acct)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(r.PathValue("dashboard"))
+	if err != nil {
+		writeDashboardNotFound(w)
+		return
+	}
+	err = store.DeleteAnalyticsDashboard(r.Context(), scope.env.ID, id.String())
+	switch {
+	case errors.Is(err, state.ErrNotFound):
+		writeDashboardNotFound(w)
+	case err != nil:
+		writeInsightsError(w, err)
+	default:
+		s.audit.Emit(r.Context(), "insights.dashboard_deleted", &acct.ID, map[string]any{"environment_id": scope.env.ID, "dashboard_id": id.String()})
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
