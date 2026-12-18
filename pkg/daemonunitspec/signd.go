@@ -30,6 +30,8 @@ func UnitSignd() daemonunit.Unit {
 		// storage.env names the artifact store the signatures go to.
 		EnvironmentFile: "-/etc/faas/storage.env -/etc/faas/otel.env",
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -37,6 +39,7 @@ func UnitSignd() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

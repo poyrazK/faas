@@ -10423,3 +10423,29 @@ admission and `clone_fence_rejected` in the coordinator.
 
 Verification: `TestPGDatabaseFullCloneNamesUnsupportedLogin`,
 `TestCloneCoordinatorNamesBindingRefusals` (pkg/apid/apidserver).
+
+## Amendment 2026-12-17: a clone copies session and replica-only logins
+
+`session` and `replica_only` logins are routing variants of `read_write` and
+`read_only` (ADR-20261109180000): the same privileges, reached through the
+direct endpoint or the standby's endpoint. A full clone now captures them like
+the others, and the stage gets its own login of the same access on its
+restored copy, issued through the provider.
+
+- Only the restore path copies them. The checkpoint path hands each stage
+  login the one endpoint the provider assigned, so it refuses a session login
+  (direct-only, as migration logins are) and a replica-only login before
+  capturing anything.
+- A replica-only login exists only on a production-class database of a
+  backend with standbys. The restored copy keeps the source's spec, so it is
+  issued once the copy's standby is up; until then the provider refuses it and
+  the clone retries the login on its next pass, within the clone's deadline.
+- `data_api` and `auth` logins are still refused at admission
+  (`postgres_access_unsupported`): their privilege contracts belong to the
+  environment's Data API and Auth configuration, which a clone does not copy.
+- During a rollout an apid of the previous release that picks up such a clone
+  fails it closed: it cannot capture the binding and the clone compensates.
+
+Verification: `TestPGDatabaseFullCloneCopiesSessionLogins`,
+`TestPGCheckpointCloneRefusesMigrationLogins` (now also session logins),
+`TestPGDatabaseFullCloneNamesUnsupportedLogin` (pkg/apid/apidserver).

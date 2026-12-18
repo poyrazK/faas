@@ -30,6 +30,8 @@ func UnitNeond() daemonunit.Unit {
 
 		EnvironmentFile: "-/etc/faas/otel.env",
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -37,6 +39,7 @@ func UnitNeond() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

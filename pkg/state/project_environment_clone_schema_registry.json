@@ -9733,7 +9733,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -23921,6 +23922,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
+      "strategy": "production_only",
       "via": [
         [
           "endpoint_id",
@@ -24121,7 +24123,8 @@
     "kind": "configuration",
     "capabilities": [],
     "clone": {
-      "owner": "app"
+      "owner": "app",
+      "strategy": "production_only"
     }
   },
   {
@@ -24333,6 +24336,7 @@
     "capabilities": [],
     "clone": {
       "owner": "app",
+      "strategy": "production_only",
       "via": [
         [
           "endpoint_id",
@@ -27318,6 +27322,7 @@
       "decided_at",
       "decided_by_account_id",
       "decided_by_principal",
+      "applied_at",
       "decision_comment",
       "deployment_id",
       "environment_id",
@@ -27327,7 +27332,9 @@
       "kind",
       "project_id",
       "requested_by_account_id",
+      "request_fingerprint",
       "requested_by_principal",
+      "rollback_deployment_id",
       "state",
       "summary"
     ],
