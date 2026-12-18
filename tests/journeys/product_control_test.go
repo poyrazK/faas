@@ -30,6 +30,9 @@ const (
 // usage phase then prices the rows each export reports (ADR-20261216100339):
 // a start declares its most rows, one beyond the month's ceiling is refused,
 // and the review bills the rows the run reported beyond the included one.
+// The owner's webhook on the product app names Product Control events
+// (ADR-20261217075549) and receives the customer's creation and the run's
+// finish with its charge.
 // Closing a month (finalize, credit notes, handoff and provider export)
 // needs a month to end, so the journey stops at the review.
 //
@@ -54,6 +57,7 @@ func TestProductControl(t *testing.T) {
 		tg.ok(t, 5*time.Minute, "env", "set", "--app", r.ops.slug, "GREGALE_API_URL="+tg.api, "GREGALE_EXPORT_SCOPE=default", "HOST=0.0.0.0")
 	})
 	s.step("publish_catalog", r.publishCatalog)
+	s.step("owner_webhook", r.ownerWebhook)
 	s.step("deploy_operation", r.deployOperation)
 	s.step("assign_customer", r.assignCustomer)
 	s.step("quote_and_start", r.quoteAndStart)
@@ -62,6 +66,7 @@ func TestProductControl(t *testing.T) {
 	s.check("explain_run", r.explainRun)
 	s.check("idempotent_retry", r.idempotentRetry)
 	s.check("owner_lists_customer_keys", r.ownerListsCustomerKeys)
+	s.check("owner_webhook_events", r.ownerWebhookEvents)
 	s.step("publish_usage_catalog", r.publishUsageCatalog)
 	s.step("usage_quote_and_start", r.usageQuoteAndStart)
 	s.check("usage_billed", r.usageBilled)
@@ -71,6 +76,7 @@ type productControlRun struct {
 	ops                       *customerOperationRun
 	dir, tenantID, revision   string
 	operationID, quote, input string
+	webhookID                 string
 	// usage is set once the usage catalog is published; its steps skip
 	// otherwise.
 	usage      bool

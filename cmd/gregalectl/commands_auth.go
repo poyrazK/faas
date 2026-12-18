@@ -30,7 +30,7 @@ const (
 	operatorUserAgent    = "faas-cli/gregalectl"
 	// operatorStepUpTTL is apid's freshness window for an operator
 	// step-up (ADR-077, requireAdminMutationPolicy).
-	operatorStepUpTTL = 5 * time.Minute
+	operatorStepUpTTL = 2 * time.Hour
 	// operatorStepUpFresh is how long after a step-up 'auth step-up'
 	// skips asking again: the code on screen may still be the one just
 	// used, which apid refuses a second time.
@@ -164,7 +164,7 @@ func cmdOperatorAuthLogin(args []string) int {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl auth login: save session:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintf(osStdout, "operator session ready for %s; step-up valid for 5 minutes\n", sess.Email)
+	_, _ = fmt.Fprintf(osStdout, "operator session ready for %s; step-up valid for 2 hours\n", sess.Email)
 	return 0
 }
 
@@ -202,7 +202,7 @@ func cmdOperatorAuthStepUp(args []string) int {
 		_, _ = fmt.Fprintln(osStderr, "gregalectl auth step-up: save session:", err)
 		return 1
 	}
-	_, _ = fmt.Fprintln(osStdout, "operator step-up valid for 5 minutes")
+	_, _ = fmt.Fprintln(osStdout, "operator step-up valid for 2 hours")
 	return 0
 }
 

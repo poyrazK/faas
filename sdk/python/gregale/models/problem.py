@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
     from ..models.binding_check_report import BindingCheckReport
+    from ..models.environment_change import EnvironmentChange
     from ..models.event_loss_promotion_report import EventLossPromotionReport
     from ..models.field_error import FieldError
     from ..models.log_excerpt import LogExcerpt
@@ -100,6 +101,11 @@ class Problem:
     """release_frozen: the freezes refusing the release."""
     release_approval: ReleaseApprovalStatus | Unset = UNSET
     """A release's approval state."""
+    environment_change: EnvironmentChange | Unset = UNSET
+    """A change held in a protected project environment until an owner or admin of the organization decides it."""
+    environment_change_path: str | Unset = UNSET
+    """With environment_change_approval_required, the path to poll for the held change's state; repeat the request
+    once it is approved."""
     type_: str | Unset = UNSET
     instance: str | Unset = UNSET
     """URI reference identifying this problem occurrence when supplied by the caller."""
@@ -301,6 +307,12 @@ class Problem:
         if not isinstance(self.release_approval, Unset):
             release_approval = self.release_approval.to_dict()
 
+        environment_change: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.environment_change, Unset):
+            environment_change = self.environment_change.to_dict()
+
+        environment_change_path = self.environment_change_path
+
         type_ = self.type_
 
         instance = self.instance
@@ -446,6 +458,10 @@ class Problem:
             field_dict["freezes"] = freezes
         if release_approval is not UNSET:
             field_dict["release_approval"] = release_approval
+        if environment_change is not UNSET:
+            field_dict["environment_change"] = environment_change
+        if environment_change_path is not UNSET:
+            field_dict["environment_change_path"] = environment_change_path
         if type_ is not UNSET:
             field_dict["type"] = type_
         if instance is not UNSET:
@@ -507,6 +523,7 @@ class Problem:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_approval_pending_info import AgentApprovalPendingInfo
         from ..models.binding_check_report import BindingCheckReport
+        from ..models.environment_change import EnvironmentChange
         from ..models.event_loss_promotion_report import EventLossPromotionReport
         from ..models.field_error import FieldError
         from ..models.log_excerpt import LogExcerpt
@@ -631,6 +648,15 @@ class Problem:
             release_approval = UNSET
         else:
             release_approval = ReleaseApprovalStatus.from_dict(_release_approval)
+
+        _environment_change = d.pop("environment_change", UNSET)
+        environment_change: EnvironmentChange | Unset
+        if isinstance(_environment_change, Unset):
+            environment_change = UNSET
+        else:
+            environment_change = EnvironmentChange.from_dict(_environment_change)
+
+        environment_change_path = d.pop("environment_change_path", UNSET)
 
         type_ = d.pop("type", UNSET)
 
@@ -768,6 +794,8 @@ class Problem:
             restore_plan_hash=restore_plan_hash,
             freezes=freezes,
             release_approval=release_approval,
+            environment_change=environment_change,
+            environment_change_path=environment_change_path,
             type_=type_,
             instance=instance,
             detail=detail,

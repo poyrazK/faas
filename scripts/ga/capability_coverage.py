@@ -448,7 +448,10 @@ PRIORITY_RULES = [
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     # ADR-20261207194149: tracker integrations stay preview while the rest of
     # Issues is beta, so they have their own inventory row.
-    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
+    # ADR-20261218081654: native Slack split from the tracker integrations
+    # into its own preview capability (issue-slack) and inventory row.
+    (r"slack-routing|^/integrations/slack|^/oauth/slack|issueslack|issue-slack", "Issue Slack alerts"),
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|^/oauth/linear|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
     # ADR-20261031193635: environment branches are beta while environments
     # stay preview, so they have their own inventory row.
