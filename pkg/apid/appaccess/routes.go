@@ -219,6 +219,8 @@ var routeActions = map[string]authz.OrgAction{
 	// Binding a callback's webhook verification secret manages a secret. Run
 	// URLs name no app, so indirectlyAddressedApp resolves the run's app.
 	"POST /v1/apps/{slug}/workflows/{name}/runs":                             authz.OrgActionDeployApp,
+	"POST /v1/apps/{slug}/workflows/{name}/agent-sessions":                   authz.OrgActionDeployApp,
+	"GET /v1/apps/{slug}/session-agents":                                     authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/workflows/run-starts/{name}":                        authz.OrgActionReadApp,
 	"GET /v1/apps/{slug}/workflows/runs":                                     authz.OrgActionReadApp,
 	"POST /v1/apps/{slug}/workflows/runs:cancel-preview":                     authz.OrgActionReadApp,
