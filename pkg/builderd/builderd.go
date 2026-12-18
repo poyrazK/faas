@@ -1464,6 +1464,16 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			b.emitBuildLog(ctx, build.ID, "borrowed builder slot unavailable on this node — requeued\n")
 			return BuildResult{}, ErrNoSlot
 		}
+		// vmmd went away (a release restart or a crash) as the builder VM
+		// started: the build waits in the queue, it did not fail.
+		if vmmdWentAway(err) && ctx.Err() == nil {
+			cancel()
+			if b.requeueAfterVMMInterruption(ctx, build, "spawn", err) {
+				return BuildResult{}, nil
+			}
+			b.markFailed(ctx, build, state.FailureInfra, "vm spawn: "+err.Error(), buildStart)
+			return BuildResult{}, err
+		}
 		// Translate a context-deadline to timeout-class; everything else is infra.
 		fc := state.FailureInfra
 		if errors.Is(err, context.DeadlineExceeded) {
@@ -1551,6 +1561,10 @@ func (b *Builderd) processClaimedBuild(ctx context.Context, build state.Build) (
 			if cancelErr != nil && !errors.Is(cancelErr, context.Canceled) {
 				b.log.Warn("builderd: cancel build after wait context", "build", build.ID, "err", cancelErr)
 			}
+		} else if vmmdWentAway(err) && b.requeueAfterVMMInterruption(ctx, build, "wait", err) {
+			// vmmd went away (a release restart or a crash) while the build
+			// ran: the builder VM stopped with it, so the build retries.
+			return BuildResult{}, nil
 		}
 		// Translate a context-deadline to timeout-class; everything else is infra.
 		fc := state.FailureInfra
@@ -2334,28 +2348,41 @@ func (b *Builderd) requeueClaimAfterCancellation(ctx context.Context, claim stat
 	if current.Status != state.BuildRunning || !current.StartedAt.Equal(claim.StartedAt) {
 		return
 	}
-	const notice = "Gregale: The builder was interrupted. Gregale returned this build to the queue for an automatic retry. No manual redeploy is needed for this interruption.\n"
-	atomicStore, supportsNotice := b.store.(state.BuildInterruptionRecoveryStore)
-	if supportsNotice {
-		err = retryStateMutation(recoveryCtx, func() error {
-			return atomicStore.RequeueInterruptedBuild(recoveryCtx, claim, notice)
-		})
-		b.pipeline.observeRequeue(recoveryCtx, requeueCancellation, err)
-	} else {
-		// Legacy store adapters can recover the claim, but cannot publish a
-		// notice without breaking the atomicity guarantee.
-		err = b.requeueClaim(recoveryCtx, claim, requeueCancellation)
-	}
-	if err != nil {
+	if err := b.requeueInterruptedClaim(recoveryCtx, claim, requeueCancellation); err != nil {
 		if !errors.Is(err, state.ErrNotFound) {
 			b.log.Warn("builderd: requeue cancelled claim", "build", claim.ID, "err", err)
 		}
 		return
 	}
+	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
+}
+
+// builderInterruptedNotice tells the customer that an interrupted build was
+// retried for them, so they do not redeploy.
+const builderInterruptedNotice = "Gregale: The builder was interrupted. Gregale returned this build to the queue for an automatic retry. No manual redeploy is needed for this interruption.\n"
+
+// requeueInterruptedClaim returns a claim the builder lost through no fault
+// of the build to the queue, with builderInterruptedNotice in the same
+// transaction, then projects the notice for current build-log readers.
+func (b *Builderd) requeueInterruptedClaim(ctx context.Context, claim state.Build, reason string) error {
+	var err error
+	if atomicStore, ok := b.store.(state.BuildInterruptionRecoveryStore); ok {
+		err = retryStateMutation(ctx, func() error {
+			return atomicStore.RequeueInterruptedBuild(ctx, claim, builderInterruptedNotice)
+		})
+		b.pipeline.observeRequeue(ctx, reason, err)
+	} else {
+		// Legacy store adapters can recover the claim, but cannot publish a
+		// notice without breaking the atomicity guarantee.
+		err = b.requeueClaim(ctx, claim, reason)
+	}
+	if err != nil {
+		return err
+	}
 	// Try projection immediately for the existing log readers. A different
 	// builder can finish it during a later reaper pass if this one is stopped.
-	projectBuildInterruptionNotices(recoveryCtx, b.store, claim.DeploymentID, b.log)
-	b.log.Info("builderd: requeued build after context cancellation", "build", claim.ID)
+	projectBuildInterruptionNotices(ctx, b.store, claim.DeploymentID, b.log)
+	return nil
 }
 
 // recoverClaimAfterLookupFailure prevents a build claimed by builderd from

@@ -312,6 +312,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"insight cohort list", "insights cohorts list"},
 	{"insight cohort create", "insights cohorts create"},
 	{"insight cohort get", "insights cohorts get"},
+	{"insight cohort update", "insights cohorts update"},
 	{"insight cohort delete", "insights cohorts delete"},
 	{"insight cohort refresh", "insights cohorts refresh"},
 	{"insight saved list", "insights saved list"},
