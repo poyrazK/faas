@@ -32,6 +32,11 @@ func (w Worker) processDeleteMarker(ctx context.Context, work Work) Outcome {
 		outcome.RequireUnadmittedDelete = resuming && outcome.State == "blocked"
 		return outcome
 	}
+	if work.Prior.TargetVersion == "null" {
+		// An object written before versioning has no public version the
+		// destination can guard on; a guarded marker request always fails.
+		return Outcome{State: "blocked", Code: "destination_unversioned_head", RequireUnadmittedDelete: resuming}
+	}
 	if !resuming {
 		work.DeleteReceiptID = uuid.NewString()
 		if err := w.Store.SaveDeleteAttempt(ctx, work, work.DeleteReceiptID); err != nil {
@@ -40,6 +45,11 @@ func (w Worker) processDeleteMarker(ctx context.Context, work Work) Outcome {
 	}
 
 	receipt, err := w.Placement.DeleteMarker(ctx, work)
+	if deleteMarkerRefused(err) {
+		// The destination refused before admitting a journal, so the same
+		// request can never succeed. The store re-checks admission first.
+		return Outcome{State: "blocked", Code: "destination_deletion_rejected", RequireUnadmittedDelete: true}
+	}
 	if err != nil {
 		return retry("destination_deletion_unavailable")
 	}
@@ -128,4 +138,20 @@ func (p APIPlacement) hasDeleteMarker(ctx context.Context, app, bucket, key, ver
 		req.KeyMarker, req.VersionIDMarker = key, page.NextVersionIDMarker
 	}
 	return false, errors.New("replication marker history exceeded the page limit")
+}
+
+// deleteMarkerRefused reports a definitive refusal of the guarded marker
+// request. Conflicts (409) stay retryable: versioning may still be
+// propagating; busy keys and outages answer 5xx.
+func deleteMarkerRefused(err error) bool {
+	var problem *api.APIError
+	if !errors.As(err, &problem) {
+		return false
+	}
+	switch problem.Problem.Status {
+	case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed,
+		http.StatusPreconditionFailed, http.StatusUnprocessableEntity, http.StatusNotImplemented:
+		return true
+	}
+	return false
 }
