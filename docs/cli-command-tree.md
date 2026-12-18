@@ -146,6 +146,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
+| `gregale sandbox-tools` | `gregale sandbox tool` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |
 | `gregale scan` | `gregale deploy --plan` |
 | `gregale scheduled-releases` | `gregale release schedule` |

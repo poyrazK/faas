@@ -6053,7 +6053,7 @@ var cliCommands = []cliCommand{
 		DocSlug: "sandbox-tools",
 		Short:   "Publish a session's disk as a versioned tool other agents call",
 		Subcommands: []cliSub{
-			{Name: "publish", Short: "Publish a session as the tool's next version and wait until its examples pass", Positionals: []string{"<session-id>"},
+			{Name: "publish", Short: "Publish a session as a tool version; waits for its examples", Positionals: []string{"<session-id>"},
 				Notes: []string{"The version keeps the session's disk, never its memory: a call boots it clean, writes the input to stdin and reads one JSON object from stdout or /workspace/.gregale/output.json."},
 				Flags: []cliFlag{
 					{Name: "name", Short: "the tool's name: a lowercase letter, then lowercase letters, digits, '-' or '_'", Value: "NAME", Req: true},
