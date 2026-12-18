@@ -79543,6 +79543,32 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      tags: [flags]
+      operationId: updateProjectInsightCohort
+      summary: Change a cohort's settings.
+      description: "Turns membership events on or off. Requires deploy write scope and MFA."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: Key of the cohort to change., schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InsightCohortUpdate' }
+      responses:
+        '200':
+          description: The changed cohort.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsightCohort' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
     delete:
       tags: [flags]
       operationId: deleteProjectInsightCohort
@@ -111659,6 +111685,14 @@ components:
         min_count: { type: integer, minimum: 1, maximum: 1000, description: "did: minimum events (default 1)." }
         steps: { type: array, minItems: 2, maxItems: 6, items: { $ref: '#/components/schemas/InsightStepRequest' }, description: The funnel's steps. }
         window: { type: string, description: "funnel: Go duration from the first step to the last, 1h to 720h." }
+        events: { type: boolean, description: "Publish gregale.analytics cohort.entered and cohort.left to the event bus when refreshes change the members (default false). The first computation is a silent baseline; past 1,000 changes in one refresh, one cohort.changed summary carries the counts." }
+    InsightCohortUpdate:
+      description: "Settings to change on a saved cohort."
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events: { type: boolean, description: "Turn membership events on or off. Turning them on takes the current members as the baseline." }
     InsightCohort:
       description: "A saved cohort and its last refresh."
       allOf:
