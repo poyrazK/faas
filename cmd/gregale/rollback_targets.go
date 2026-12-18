@@ -124,9 +124,9 @@ func cmdRollbackTargets(action string, args []string) int {
 		}
 	}
 	if list.NextCursor != "" {
-		_, _ = fmt.Fprintf(osStdout, "More targets: gregale rollback targets %s --cursor %s\n", slug, list.NextCursor)
+		_, _ = fmt.Fprintf(osStdout, "More targets: gregale release rollback target list %s --cursor %s\n", slug, list.NextCursor)
 	} else if list.NextBeforeRevision != 0 {
-		_, _ = fmt.Fprintf(osStdout, "More targets: gregale rollback targets %s --before-revision %d\n", slug, list.NextBeforeRevision)
+		_, _ = fmt.Fprintf(osStdout, "More targets: gregale release rollback target list %s --before-revision %d\n", slug, list.NextBeforeRevision)
 	}
 	return 0
 }
@@ -141,7 +141,7 @@ func lastHealthyPair(ctx context.Context, client *api.Client, slug, appID, expec
 		return "", "", errors.New("server did not confirm the requested app")
 	}
 	if list.LastHealthyDeploymentID == "" {
-		return "", "", errors.New("no previous production revision has fresh verified health. Inspect gregale rollback targets " + slug)
+		return "", "", errors.New("no previous production revision has fresh verified health. Inspect gregale release rollback target list " + slug)
 	}
 	target, e1 := uuid.Parse(list.LastHealthyDeploymentID)
 	current, e2 := uuid.Parse(list.CurrentDeploymentID)

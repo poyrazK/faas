@@ -1,0 +1,107 @@
+{
+  "core": [
+    "gregale_sleep",
+    "gregale_run",
+    "gregale_github_subscribe",
+    "gregale_browse",
+    "gregale_browser"
+  ],
+  "desktop": [
+    "gregale_desktop"
+  ],
+  "sandbox": [
+    "gregale_sandbox"
+  ],
+  "pipeline": [
+    "gregale_pipeline"
+  ],
+  "task": [
+    "gregale_task"
+  ],
+  "events": [
+    "gregale_create_webhook",
+    "gregale_subscribe_event",
+    "gregale_list_subscriptions",
+    "gregale_get_events",
+    "gregale_cancel_subscription"
+  ],
+  "schedules": [
+    "gregale_create_schedule",
+    "gregale_list_schedules",
+    "gregale_get_schedule",
+    "gregale_cancel_schedule"
+  ],
+  "memory": [
+    "gregale_remember",
+    "gregale_recall",
+    "gregale_search_memory",
+    "gregale_list_memories",
+    "gregale_forget"
+  ],
+  "handoffs": [
+    "gregale_handoff",
+    "gregale_get_handoff",
+    "gregale_accept_handoff",
+    "gregale_complete_handoff",
+    "gregale_cancel_handoff"
+  ],
+  "locks": [
+    "gregale_acquire_lock",
+    "gregale_renew_lock",
+    "gregale_release_lock",
+    "gregale_get_lock"
+  ],
+  "input": [
+    "gregale_ask_human",
+    "gregale_get_input",
+    "gregale_cancel_input"
+  ],
+  "artifacts": [
+    "gregale_save_artifact",
+    "gregale_get_artifact",
+    "gregale_list_artifacts",
+    "gregale_share_artifact",
+    "gregale_delete_artifact"
+  ],
+  "queues": [
+    "gregale_enqueue",
+    "gregale_claim_work",
+    "gregale_extend_work",
+    "gregale_complete_work",
+    "gregale_retry_work",
+    "gregale_queue_status",
+    "gregale_get_work_contract",
+    "gregale_validate_work_output",
+    "gregale_get_work_validation_errors",
+    "gregale_enqueue_batch",
+    "gregale_get_work_result",
+    "gregale_get_batch",
+    "gregale_wait_for_results",
+    "gregale_cancel_batch",
+    "gregale_list_failed_work",
+    "gregale_get_work_failure",
+    "gregale_replay_work",
+    "gregale_replay_failed_batch",
+    "gregale_checkpoint_work",
+    "gregale_get_work_checkpoint",
+    "gregale_get_work_progress",
+    "gregale_clear_work_checkpoint",
+    "gregale_enqueue_after",
+    "gregale_get_work_dependencies",
+    "gregale_get_dependency_results",
+    "gregale_cancel_work"
+  ],
+  "publications": [
+    "gregale_publish_work_artifact",
+    "gregale_list_dependency_artifacts",
+    "gregale_import_dependency_artifact",
+    "gregale_get_artifact_lineage"
+  ],
+  "pools": [
+    "gregale_create_worker_pool",
+    "gregale_get_worker_pool",
+    "gregale_scale_worker_pool",
+    "gregale_pause_worker_pool",
+    "gregale_delete_worker_pool"
+  ]
+}
