@@ -123180,7 +123180,7 @@ components:
         pending_reason:
           type: string
           description: What still holds the app while purged is false; the grace sweep retries.
-          enum: [environment_clone, exclusive_work, foreign_key, managed_postgres_binding, multipart_write, object_bucket, retained_resources, retry_pending]
+          enum: [environment_clone, exclusive_work, foreign_key, managed_postgres_binding, multipart_write, object_bucket, restore_switch_rehearsal, retained_resources, retry_pending]
 
     AppScalingSettings:
       description: Stored RAM, CPU, concurrency and instance-floor settings.

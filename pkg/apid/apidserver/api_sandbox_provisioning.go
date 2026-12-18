@@ -184,6 +184,8 @@ func (s *server) stageAPISandboxRelease(ctx context.Context, app state.App, op *
 		return err
 	}
 	if state.IsPostgresAppRehearsal(app) {
+		// Not ready is a wait: processAPISandboxOperation retries every
+		// unfinished operation and fails it after apiSandboxSetupTimeout.
 		ready, err := s.stagePostgresAppRehearsal(ctx, app, op)
 		if err != nil || !ready {
 			return err
