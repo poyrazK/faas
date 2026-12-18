@@ -292,6 +292,11 @@ func (s DeletionService) verifyExpectedDeletionHead(ctx context.Context, b state
 		return ErrUnsupported
 	}
 	expected, err := refs.ResolveObjectVersion(ctx, b.AccountID, b.ID, j.Key, j.ExpectedCurrentVersionID)
+	if errors.Is(err, state.ErrNotFound) {
+		// An unknown expected version cannot be current: report the failed
+		// precondition, never that the key is absent.
+		return ErrConflict
+	}
 	if err != nil {
 		return err
 	}

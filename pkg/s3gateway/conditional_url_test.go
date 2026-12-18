@@ -283,3 +283,31 @@ func TestPostgresBackupArchiveUsesLongerGatewayBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayConditionalReadRefusesClientRange(t *testing.T) {
+	const etag = `"selected"`
+	calls := 0
+	h, store, _ := newGatewayTestHandler(t, state.ObjectBucketPermissionRead, func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusPartialContent, Header: http.Header{"Etag": {etag}, "Content-Range": {"bytes 0-3/10"}},
+			ContentLength: 4, Body: io.NopCloser(strings.NewReader("abcd")), Request: r}, nil
+	})
+	req := api.ObjectSignRequest{Method: http.MethodGet, Key: "data.json", IfMatch: etag, ExpiresIn: 60}
+	store.credential.URL = &state.ObjectURLCapability{Request: req, ExpiresAt: h.now().Add(time.Minute)}
+	signed, err := objectstorage.PresignPublicObject(t.Context(), "https://s3.gregale.dev", "us-east-1", "assets", testAccess, testSecret, objectstorage.SignRequest(req), h.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(signed.Method, signed.URL, nil)
+	for name, value := range signed.Headers {
+		r.Header.Set(name, value)
+	}
+	r.Header.Set("Range", "bytes=0-3")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	// The conditional read binds whole-object bytes; an unsigned client range
+	// is refused before dispatch rather than surfacing a provider 206 as 502.
+	if w.Code != http.StatusForbidden || calls != 0 {
+		t.Fatalf("unsigned client range on a conditional read: %d after %d provider calls", w.Code, calls)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -31,5 +32,15 @@ func TestExpectAbsentDeletionHead(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+func TestExpectedDeletionHeadUnknownVersionConflicts(t *testing.T) {
+	err := DeletionService{Store: state.NewMemStore()}.verifyExpectedDeletionHead(t.Context(), state.ObjectBucket{},
+		state.ObjectDeletion{ExpectedCurrentVersionID: uuid.NewString()}, []ListedObjectVersion{
+			{Object: Object{Key: "key"}, ProviderVersionID: "live", IsLatest: true},
+		})
+	if !errors.Is(err, ErrConflict) || errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("an unknown expected version must fail the precondition, got %v", err)
 	}
 }
