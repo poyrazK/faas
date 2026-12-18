@@ -659,6 +659,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp server tasks deploy", "mcp tasks release"},
 	// #7335's Task release intent (prepare/get/approve/reject/revoke a
 	// pinned review) and guarded execution take their action as an argument.
+	// Consumer teams (ADR-20261209184216): handing the owner role over.
+	{"mcp server team handoff", "mcp team transfer"},
 	{"mcp server tasks review", "mcp tasks intent"},
 	{"mcp server tasks run", "mcp tasks execution"},
 	// Retained hosted Task source review takes its action as an argument too.
