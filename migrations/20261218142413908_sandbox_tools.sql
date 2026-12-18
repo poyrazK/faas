@@ -57,6 +57,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS sandbox_tool_versions_n ON sandbox_tool_versio
 CREATE INDEX IF NOT EXISTS sandbox_tool_versions_work ON sandbox_tool_versions (next_at)
  WHERE step <> 'done';
 ALTER TABLE sandbox_checkpoints ADD COLUMN IF NOT EXISTS tool_version_id uuid;
+-- migration-lint: allow index-build sandbox_checkpoints: checkpoints are dark (FAAS_SANDBOX_CHECKPOINTS off), so the table holds no rows on production
 CREATE INDEX IF NOT EXISTS sandbox_checkpoints_tool_version ON sandbox_checkpoints (tool_version_id)
  WHERE tool_version_id IS NOT NULL;
 ALTER TABLE sandbox_sessions ADD COLUMN IF NOT EXISTS checkpoint_disk_only boolean NOT NULL DEFAULT false;

@@ -20250,6 +20250,8 @@ type SandboxCheckpoint struct {
 	UpdatedAt       pgtype.Timestamptz
 	ReadyAt         pgtype.Timestamptz
 	DeletedAt       pgtype.Timestamptz
+	// ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account's own.
+	ToolVersionID pgtype.UUID
 }
 
 // ADR-20261209094558 §2.5: the read-only named volume versions a checkpoint's sessions attach.
@@ -20575,6 +20577,8 @@ type SandboxSession struct {
 	BrowserRequestRulesApplied  int64
 	// ADR-20261213183141 §2: the keyless CI run token that created the session; NULL otherwise. apid writes it at insert.
 	CreatedByRunTokenID pgtype.UUID
+	// ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.
+	CheckpointDiskOnly bool
 }
 
 // ADR-20261214155209 amendment 1: billable sandbox use already metered per session, split by the billing mode it was metered under; apid is the only writer.
@@ -20720,6 +20724,43 @@ type SandboxTemplate struct {
 	ReadyTimeoutS int32
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.
+type SandboxTool struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	Name      string
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.
+type SandboxToolVersion struct {
+	ID              pgtype.UUID
+	ToolID          pgtype.UUID
+	AccountID       pgtype.UUID
+	N               int32
+	State           string
+	Step            string
+	SourceSessionID pgtype.UUID
+	Command         []string
+	Description     string
+	InputSchema     []byte
+	OutputSchema    []byte
+	Examples        []byte
+	TimeoutSec      int32
+	Progress        []byte
+	ErrorCode       pgtype.Text
+	ErrorMessage    pgtype.Text
+	LeaseToken      pgtype.Text
+	LeaseUntil      pgtype.Timestamptz
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	ReadyAt         pgtype.Timestamptz
+	DeletedAt       pgtype.Timestamptz
 }
 
 type SandboxVolume struct {

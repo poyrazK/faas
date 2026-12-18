@@ -75236,6 +75236,7 @@ CREATE TABLE public.sandbox_checkpoints (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     ready_at timestamp with time zone,
     deleted_at timestamp with time zone,
+    tool_version_id uuid,
     CONSTRAINT sandbox_checkpoints_check CHECK (((state <> 'failed'::text) OR (outcome_code IS NOT NULL))),
     CONSTRAINT sandbox_checkpoints_check1 CHECK (((state <> 'ready'::text) OR ((capture_id IS NOT NULL) AND (ready_at IS NOT NULL)))),
     CONSTRAINT sandbox_checkpoints_kind_check CHECK ((kind = ANY (ARRAY['ephemeral'::text, 'persistent'::text]))),
@@ -75254,6 +75255,13 @@ CREATE TABLE public.sandbox_checkpoints (
 --
 
 COMMENT ON TABLE public.sandbox_checkpoints IS 'ADR-20261209094558 §1: a running session captured (memory and disk) for many sessions to start from, until deleted.';
+
+
+--
+-- Name: COLUMN sandbox_checkpoints.tool_version_id; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_checkpoints.tool_version_id IS 'ADR-20261218142233 §4: the tool version that owns this checkpoint; NULL for the account''s own.';
 
 
 --
@@ -75941,6 +75949,7 @@ CREATE TABLE public.sandbox_sessions (
     browser_request_rules_revision bigint DEFAULT 0 NOT NULL,
     browser_request_rules_applied bigint DEFAULT 0 NOT NULL,
     created_by_run_token_id uuid,
+    checkpoint_disk_only boolean DEFAULT false NOT NULL,
     CONSTRAINT sandbox_sessions_browser_dialogs_check CHECK (((browser_dialogs IS NULL) OR (browser_dialogs = ANY (ARRAY['accept'::text, 'dismiss'::text, 'leave'::text])))),
     CONSTRAINT sandbox_sessions_browser_profile_mode_check CHECK (((browser_profile_mode IS NULL) OR (browser_profile_mode = ANY (ARRAY['read_write'::text, 'read_only'::text])))),
     CONSTRAINT sandbox_sessions_browser_request_rules_check CHECK ((((browser_request_rules IS NULL) OR (jsonb_typeof(browser_request_rules) = 'object'::text)) AND (browser_request_rules_applied >= 0) AND (browser_request_rules_revision >= browser_request_rules_applied))),
@@ -76135,6 +76144,13 @@ COMMENT ON COLUMN public.sandbox_sessions.created_by_run_token_id IS 'ADR-202612
 
 
 --
+-- Name: COLUMN sandbox_sessions.checkpoint_disk_only; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON COLUMN public.sandbox_sessions.checkpoint_disk_only IS 'ADR-20261218142233 §5: this session from a checkpoint boots its captured disk without its memory.';
+
+
+--
 -- Name: sandbox_storage_billing_periods; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -76242,6 +76258,76 @@ CREATE TABLE public.sandbox_templates (
 --
 
 COMMENT ON TABLE public.sandbox_templates IS 'ADR-20261027090013: named sandbox templates; each owns one apps row with sandbox_template = true that builds its image.';
+
+
+--
+-- Name: sandbox_tool_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tool_versions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tool_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    n integer NOT NULL,
+    state text DEFAULT 'publishing'::text NOT NULL,
+    step text DEFAULT 'source_checkpoint'::text NOT NULL,
+    source_session_id uuid NOT NULL,
+    command text[] NOT NULL,
+    description text NOT NULL,
+    input_schema jsonb NOT NULL,
+    output_schema jsonb,
+    examples jsonb NOT NULL,
+    timeout_sec integer NOT NULL,
+    progress jsonb DEFAULT '{}'::jsonb NOT NULL,
+    error_code text,
+    error_message text,
+    lease_token text,
+    lease_until timestamp with time zone,
+    next_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    ready_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_tool_versions_check CHECK (((state <> 'failed'::text) OR (error_code IS NOT NULL))),
+    CONSTRAINT sandbox_tool_versions_check1 CHECK (((state <> 'ready'::text) OR (ready_at IS NOT NULL))),
+    CONSTRAINT sandbox_tool_versions_command_check CHECK (((cardinality(command) >= 1) AND (cardinality(command) <= 64))),
+    CONSTRAINT sandbox_tool_versions_description_check CHECK (((char_length(description) >= 1) AND (char_length(description) <= 4096))),
+    CONSTRAINT sandbox_tool_versions_error_code_check CHECK (((error_code IS NULL) OR ((char_length(error_code) >= 1) AND (char_length(error_code) <= 64)))),
+    CONSTRAINT sandbox_tool_versions_error_message_check CHECK (((error_message IS NULL) OR (char_length(error_message) <= 4096))),
+    CONSTRAINT sandbox_tool_versions_n_check CHECK ((n > 0)),
+    CONSTRAINT sandbox_tool_versions_state_check CHECK ((state = ANY (ARRAY['publishing'::text, 'ready'::text, 'failed'::text]))),
+    CONSTRAINT sandbox_tool_versions_step_check CHECK ((step = ANY (ARRAY['source_checkpoint'::text, 'clean_boot'::text, 'ready_checkpoint'::text, 'examples'::text, 'cleanup'::text, 'done'::text]))),
+    CONSTRAINT sandbox_tool_versions_timeout_sec_check CHECK ((timeout_sec > 0))
+);
+
+
+--
+-- Name: TABLE sandbox_tool_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tool_versions IS 'ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.';
+
+
+--
+-- Name: sandbox_tools; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.sandbox_tools (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    CONSTRAINT sandbox_tools_name_check CHECK ((name ~ '^[a-z][a-z0-9_-]{0,62}$'::text))
+);
+
+
+--
+-- Name: TABLE sandbox_tools; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.sandbox_tools IS 'ADR-20261218142233 §1: an account-owned tool name whose versions are frozen sandbox sessions.';
 
 
 --
@@ -96273,6 +96359,22 @@ ALTER TABLE ONLY public.sandbox_templates
 
 
 --
+-- Name: sandbox_tool_versions sandbox_tool_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sandbox_tools sandbox_tools_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tools
+    ADD CONSTRAINT sandbox_tools_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: sandbox_volume_backups sandbox_volume_backups_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -111251,6 +111353,13 @@ CREATE INDEX sandbox_checkpoints_source ON public.sandbox_checkpoints USING btre
 
 
 --
+-- Name: sandbox_checkpoints_tool_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_checkpoints_tool_version ON public.sandbox_checkpoints USING btree (tool_version_id) WHERE (tool_version_id IS NOT NULL);
+
+
+--
 -- Name: sandbox_cli_apps_app_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -111458,6 +111567,27 @@ CREATE INDEX sandbox_sessions_queue_idx ON public.sandbox_sessions USING btree (
 --
 
 CREATE INDEX sandbox_storage_billing_progress_account_period_idx ON public.sandbox_storage_billing_progress USING btree (account_id, period_start);
+
+
+--
+-- Name: sandbox_tool_versions_n; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tool_versions_n ON public.sandbox_tool_versions USING btree (tool_id, n);
+
+
+--
+-- Name: sandbox_tool_versions_work; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_tool_versions_work ON public.sandbox_tool_versions USING btree (next_at) WHERE (step <> 'done'::text);
+
+
+--
+-- Name: sandbox_tools_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX sandbox_tools_name ON public.sandbox_tools USING btree (account_id, name) WHERE (deleted_at IS NULL);
 
 
 --
@@ -141695,6 +141825,30 @@ ALTER TABLE ONLY public.sandbox_templates
 
 ALTER TABLE ONLY public.sandbox_templates
     ADD CONSTRAINT sandbox_templates_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_versions sandbox_tool_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tool_versions sandbox_tool_versions_tool_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tool_versions
+    ADD CONSTRAINT sandbox_tool_versions_tool_id_fkey FOREIGN KEY (tool_id) REFERENCES public.sandbox_tools(id) ON DELETE CASCADE;
+
+
+--
+-- Name: sandbox_tools sandbox_tools_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sandbox_tools
+    ADD CONSTRAINT sandbox_tools_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
