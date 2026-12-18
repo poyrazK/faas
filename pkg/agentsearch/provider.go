@@ -57,7 +57,7 @@ func (p Policy) Decode(raw []byte) (Query, error) {
 		return Query{}, fmt.Errorf("web_search accepts at most %d characters", maxChars)
 	}
 	q := Query{Query: strings.TrimSpace(input.Query), Limit: api.AgentSearchDefaultResults}
-	if input.Limit != nil {
+	if input.Limit != nil && string(input.Limit) != "null" {
 		var limit int
 		if json.Unmarshal(input.Limit, &limit) != nil || limit < 1 || limit > api.AgentSearchMaxResults {
 			return Query{}, errors.New("invalid web_search limit")
@@ -188,7 +188,7 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		Error               json.RawMessage   `json:"error"`
 	}
 	invalid := errors.New("unusable search response")
-	if len(data) > api.AgentSearchMaxResponseBytes || !utf8.Valid(data) || json.Unmarshal(data, &wire) != nil || len(wire.Error) != 0 {
+	if len(data) > api.AgentSearchMaxResponseBytes || !utf8.Valid(data) || json.Unmarshal(data, &wire) != nil || (len(wire.Error) != 0 && string(wire.Error) != "null") {
 		return Response{}, invalid
 	}
 	hits := wire.Results

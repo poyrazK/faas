@@ -125,6 +125,20 @@ func TestSearchSkipsHitWithMalformedQueryEscape(t *testing.T) {
 	}
 }
 
+func TestSearchAcceptsJSONNulls(t *testing.T) {
+	p := Policy{MaxResults: 5}
+	if q, err := p.Decode([]byte(`{"query":"golang generics","limit":null}`)); err != nil || q.Limit != min(5, api.AgentSearchDefaultResults) {
+		t.Fatalf("null limit: %+v %v", q, err)
+	}
+	out, err := p.Normalize(Custom, 5, []byte(`{"results":[{"url":"https://example.org/a"}],"error":null}`), "")
+	if err != nil || out.ResultCount != 1 {
+		t.Fatalf("null error field: %+v %v", out, err)
+	}
+	if _, err := p.Normalize(Custom, 5, []byte(`{"results":[],"error":"quota"}`), ""); err == nil {
+		t.Fatal("accepted a provider error")
+	}
+}
+
 func TestSearchQueryContract(t *testing.T) {
 	p := Policy{Binding: Binding{Provider: Exa}, MaxResults: api.AgentSearchMaxResults}
 	decode := func(query string) error {
@@ -141,8 +155,9 @@ func TestSearchQueryContract(t *testing.T) {
 	if decode(strings.Repeat("界", 513)) == nil {
 		t.Fatal("accepted 513 Unicode characters")
 	}
-	if _, err := p.Decode([]byte(`{"query":"term","limit":null}`)); err == nil {
-		t.Fatal("accepted a null limit")
+	// MCP clients send null for omitted optional arguments.
+	if _, err := p.Decode([]byte(`{"query":"term","limit":null}`)); err != nil {
+		t.Fatalf("rejected a null limit: %v", err)
 	}
 	for _, primary := range []bool{true, false} {
 		p.Binding, p.Fallback = Binding{Provider: Tavily}, nil

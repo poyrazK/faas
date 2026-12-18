@@ -331,6 +331,15 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			var err error
 			call, err = preflight.prepare(reserveCtx, cr.run, req.Params.Arguments)
 			if err != nil {
+				// A failed preparation still counts against the run's budget,
+				// so a model retrying a broken integration cannot loop forever.
+				// Charge with a fresh deadline: preparation may have used it all.
+				charge, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+				ok, reserveErr := g.Store.ReserveToolCall(charge, cr.run, cr.caps.Policy.ToolCallBudget(cr.caps.Plan))
+				done()
+				if reserveErr == nil && !ok {
+					return g.budgetExhausted(ctx, cr.run, tool.Name(), cr.caps.Policy.ToolCallBudget(cr.caps.Plan), began), nil
+				}
 				g.Metrics.observe(CapabilityFailed, began)
 				return capabilityErrorResult(tool.Name(), err)
 			}

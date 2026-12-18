@@ -184,7 +184,13 @@ func TestWebSearchBindingChangedDuringAdmission(t *testing.T) {
 				}
 				tool.handler.Backend = backend
 				msg, failed, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`))
-				if err != nil || !failed || sent != wantSent || !strings.Contains(msg, "check the integration") {
+				// A changed primary is a configuration error. A changed fallback
+				// keeps the primary's transient retry guidance.
+				want := "check the integration"
+				if wantSent == 1 {
+					want = `"fallback_reason":"configuration"`
+				}
+				if err != nil || !failed || sent != wantSent || !strings.Contains(msg, want) {
 					t.Fatalf("failed=%v msg=%q err=%v dispatches=%d", failed, msg, err, sent)
 				}
 				if gate, err := backend.AllowProviderRequest(t.Context(), id, 0); err != nil || !gate.Allowed {

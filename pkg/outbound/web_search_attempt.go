@@ -207,6 +207,11 @@ func (w *WebSearch) finishAttempt(parent context.Context, run AgentRunIdentity, 
 	if sooner := now.Add(searchCleanup); sooner.Before(end) {
 		end = sooner
 	}
+	// An attempt that overran its window still needs time to release the
+	// lease and write the audit row; never start cleanup already expired.
+	if floor := now.Add(searchCleanup / 2); end.Before(floor) {
+		end = floor
+	}
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), end)
 	defer cancel()
 	i := r.integration

@@ -274,7 +274,7 @@ func TestWebSearchPreflightBeforeApprovalAndBudgets(t *testing.T) {
 	srv, _ := serveApprovals(t, approvals, tool)
 	cs := connect(t, srv)
 	for _, args := range []map[string]any{
-		{"query": "   "}, {"query": "valid", "limit": nil}, {"query": "test", "url": "invalid"},
+		{"query": "   "}, {"query": "test", "url": "invalid"},
 		{"query": strings.Repeat("x ", api.AgentSearchBraveMaxWords+1)}, {"query": "valid"},
 	} {
 		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: args})
@@ -282,7 +282,9 @@ func TestWebSearchPreflightBeforeApprovalAndBudgets(t *testing.T) {
 			t.Fatalf("preflight input %v: result %v err %v", args, res, err)
 		}
 	}
-	if len(approvals.requests) != 1 || approvals.calls != 0 || len(approvals.search.attempts) != 0 {
+	// Invalid input never reaches approval or the budget. The approved call
+	// fails preparation (key removed) and is still charged to the budget.
+	if len(approvals.requests) != 1 || approvals.calls != 1 || len(approvals.search.attempts) != 0 {
 		t.Fatalf("requests=%d calls=%d attempts=%v", len(approvals.requests), approvals.calls, approvals.search.attempts)
 	}
 }
@@ -308,7 +310,7 @@ func TestWebSearchDiscoveryFailures(t *testing.T) {
 				t.Fatalf("discovery = %v, want listed=%t", names, tc.listed)
 			}
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "web_search", Arguments: map[string]any{"query": "hello"}})
-			if err != nil || !res.IsError || store.calls != 0 || len(store.decisions) != 0 {
+			if err != nil || !res.IsError || store.calls != 1 || len(store.decisions) != 0 {
 				t.Fatalf("response %v err %v calls %d decisions %v", res, err, store.calls, store.decisions)
 			}
 			msg := res.Content[0].(*mcp.TextContent).Text
@@ -548,3 +550,4 @@ func TestWebSearchRefusedBeforeApproval(t *testing.T) {
 		})
 	}
 }
+

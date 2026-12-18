@@ -102,7 +102,13 @@ func searchSchema(p agentsearch.Policy) map[string]any {
 	}}
 }
 
+var errSearchPolicyChanging = errors.New("search integration policy is being updated")
+
 func (w *WebSearch) integration(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding) (Integration, SearchRevision, error) {
+	return w.resolveIntegration(ctx, run, b, false)
+}
+
+func (w *WebSearch) resolveIntegration(ctx context.Context, run AgentRunIdentity, b agentsearch.Binding, retried bool) (Integration, SearchRevision, error) {
 	i, err := w.handler.Resolver.Integration(ctx, b.IntegrationID)
 	if errors.Is(err, ErrIntegrationNotFound) || errors.Is(err, ErrIntegrationDisabled) || errors.Is(err, ErrInvalidIntegration) {
 		return Integration{}, SearchRevision{}, errCapabilityConfiguration
@@ -121,7 +127,12 @@ func (w *WebSearch) integration(ctx context.Context, run AgentRunIdentity, b age
 		return Integration{}, SearchRevision{}, err
 	}
 	if rev.Policy != i.PolicyRevision {
-		return Integration{}, SearchRevision{}, errCapabilityConfiguration
+		// The two reads raced a policy edit (or the resolver is behind).
+		// That is transient: tools/list must not hide the tool for the run.
+		if !retried {
+			return w.resolveIntegration(ctx, run, b, true)
+		}
+		return Integration{}, SearchRevision{}, errSearchPolicyChanging
 	}
 	return i, rev, nil
 }
@@ -199,12 +210,9 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 			switch secondary.outcome {
 			case "ok", "partial", "not_authorized", "audit_error":
 				result = secondary
-			case "configuration":
-				if !result.retryAt.After(time.Now()) {
-					return capabilityFailure(w.Name(), errCapabilityConfiguration), true, nil
-				}
-				return result.retryMessage(secondary.outcome), true, nil
 			default:
+				// The primary failed transiently; its retry guidance stands
+				// even when the fallback is misconfigured.
 				return result.retryMessage(secondary.outcome), true, nil
 			}
 		}
