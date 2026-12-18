@@ -37,6 +37,15 @@ native profile. The preview gate is release-mode `template-clones` evidence.
    boot per runtime on its own release base (`TestSourceRuntimeBasesMetal`)
    pass, both leakchecks are clean, and `report.json` names the release
    commit and has `release_binaries: true`.
+   The cohort also reruns vmmd's native snapshot opens (`pkg/openat2`,
+   `pkg/storage`, `pkg/fcvm`) inside a transient service carrying
+   `faas-vmmd.service`'s sandbox (`template-unit-sandbox-checks.jsonl`).
+   The rest of the matrix runs vmmd outside its unit, where
+   `RestrictSUIDSGID=yes` does not refuse `openat2`; rc.411 crash-looped
+   vmmd on bhs-2 on exactly that. If `TestWalkUnderVMMDUnit` logs that
+   openat2 passed through the unit's filter, the acceptance host's systemd
+   differs from the compute nodes' (255 on production-us) and the run did
+   not cover the path vmmd takes there.
 3. Check that the cohort ran the release bytes:
 
    ```sh
