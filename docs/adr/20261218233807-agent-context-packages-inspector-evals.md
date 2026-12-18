@@ -156,7 +156,7 @@ One resolution is served three ways, from the same bytes:
 - **Token counts.** Totals are the provider's reported input tokens and are exact. A per-segment count is exact only where Gregale can count the segment itself. Otherwise it is marked `approx` in the API (`"estimate": true`) and in the CLI and console (owner decision).
 - **Content.**
   - Capture stays opt-in per integration (owner decision). On an integration with capture on, context-run calls keep up to `AgentContextCaptureMaxBytes` (1 MiB) of each request and response body, at most `AgentContextCapturesPerDay` (100) such calls per integration per UTC day, for the same 3 days (owner decision).
-    - That is at most about 200 MiB a day per integration (1 MiB × 2 bodies × 100), about three times ADR-996's 64 MiB. The extra counts against the account's included object storage with the other captures, for 3 days.
+    - That is at most about 200 MiB a day per integration (1 MiB × 2 bodies × 100), about three times ADR-996's 64 MiB. Captures live in Postgres (ADR-996), so the control-plane database holds up to about 600 MiB per capturing integration across the 3 days. The usage audit before beta checks this against the database's headroom.
     - Redaction, truncation marking and replay rules are unchanged.
     - Once the context-run count is used, a call falls back to the ordinary 32 KiB capture within ADR-996's 1,000-call count.
   - The inspector links each segment to its text inside the capture.
