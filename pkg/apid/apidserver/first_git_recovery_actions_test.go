@@ -11,18 +11,19 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	"github.com/onebox-faas/faas/pkg/state/statetest"
 )
 
-type failingAppLookupStore struct{ *state.MemStore }
+type failingAppLookupStore struct{ MemStore *state.MemStore }
 
-func (failingAppLookupStore) AppByID(context.Context, string) (state.App, error) {
+func (*failingAppLookupStore) AppByID(context.Context, string) (state.App, error) {
 	return state.App{}, errors.New("database unavailable")
 }
 
 // A failed production lookup must not fail status or discovery, and must not
 // fall back to offering a fresh stage for an app that may already have one.
 func TestFirstGitRecoveryActionsWithholdProductionOnLookupFailure(t *testing.T) {
-	s := newServerWithDeps(failingAppLookupStore{state.NewMemStore()}, slog.New(slog.DiscardHandler), "gregale.dev",
+	s := newServerWithDeps(statetest.NewMem(&failingAppLookupStore{MemStore: state.NewMemStore()}), slog.New(slog.DiscardHandler), "gregale.dev",
 		noopNotifier{}, "", noopMailer{}, nil, nil, nil, time.Minute, "")
 	sha := strings.Repeat("c", 40)
 	const dep = "4a4800c9-42e8-4050-a58a-98f5bf49ebaa"
