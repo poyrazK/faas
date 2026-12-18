@@ -239,6 +239,9 @@ test('an approved edit, test and saved patch are replayable without repeating a 
     [{ index: 1, tool: 'exec', ok: true, exitCode: 0 }]);
   assert.equal(f.requests.filter(path => path.startsWith('PUT ')).length, 1);
   assert.equal(calls, 2);
+  // Only workspace commands are marked as sandbox work for session accounting.
+  assert.equal((result.journal.find(s => s.name === 'agent.repair.tool.1.1')?.output as { sandbox?: boolean }).sandbox, true);
+  assert.equal((result.journal.find(s => s.name === 'agent.repair.tool.1.0')?.output as { sandbox?: boolean }).sandbox, undefined);
   // Approval waits cannot outlive the 15-minute workspace: the loop ends with
   // time left to save the patch and persist.
   const limits = (result.journal.find(s => s.name === 'agent.repair.budget.start')?.output as

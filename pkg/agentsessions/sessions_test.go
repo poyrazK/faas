@@ -237,7 +237,8 @@ func TestMeteredSessionAccountsFailedTurnsFromJournal(t *testing.T) {
 	steps(first.RunID,
 		[3]string{"agent.review.budget.start", "succeeded", `{"limits":{"pricing":{"inputUSDPerMillionTokens":1000,"outputUSDPerMillionTokens":2000}}}`},
 		[3]string{"agent.review.turn.1", "succeeded", `{"tool_calls":[{"id":"a"},{"id":"b"}],"usage":{"input_tokens":100,"output_tokens":50}}`},
-		[3]string{"agent.review.tool.1.0", "succeeded", `{}`},
+		[3]string{"agent.review.tool.1.0", "succeeded", `{"content":"ok","isError":false,"sandbox":true}`},
+		[3]string{"agent.review.tool.2.0", "succeeded", `{"content":"plain tools are not sandbox jobs"}`},
 		[3]string{"agent.review.tool.1.1.submit", "succeeded", `{}`},
 		[3]string{"agent.review.tool.1.1.status", "succeeded", `{}`},
 		[3]string{"agent.review.turn.2", "succeeded", `{"tool_calls":[{"id":"c"}],"usage":{"input_tokens":10,"output_tokens":5}}`})
@@ -359,8 +360,15 @@ func TestCreateRequiresOptedInWorkflowAndCap(t *testing.T) {
 		t.Fatal("created with the runtime disabled")
 	}
 	h.RuntimeDisabled = false
-	var first Session
+	var first, replayed Session
 	check(t, call(h, s, "POST", "", "create", "{}"), 201, &first)
+	// A lost-response retry still gets its session after the runtime is off.
+	h.RuntimeDisabled = true
+	check(t, call(h, s, "POST", "", "create", "{}"), 201, &replayed)
+	if replayed.ID != first.ID {
+		t.Fatal(replayed)
+	}
+	h.RuntimeDisabled = false
 	if _, err := h.Sessions.Pool.Exec(ctx, `INSERT INTO workflow_agent_sessions(account_id,app_id,workflow_name,create_key,fingerprint,expires_at,data)
  SELECT $1,$2,$3,decode(lpad(to_hex(n),8,'0'),'hex'),'\x00',now()+interval '1 day','{}' FROM generate_series(1,$4::int-1) n`,
 		s.Account, s.App, s.Workflow, api.AgentSessionsLivePerApp); err != nil {

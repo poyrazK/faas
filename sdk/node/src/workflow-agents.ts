@@ -351,11 +351,14 @@ async function runToolCalls(wf: WorkflowContext, agent: Agent, prefix: string, t
         results[index] = { id: call.id, name: call.name, content: JSON.stringify(receipt), isError: receipt.state !== 'succeeded' };
       } else if (!isSandbox(tool)) {
         ops++;
-        const output = await wf.step(name, async context => {
+        const output = await wf.step<{ content: string; isError?: boolean; sandbox?: boolean } | null>(name, async context => {
           if (deadline !== undefined && Date.now() >= deadline) return null;
           const value = await tool.run(call.input, context);
           const content = truncate(asText(value), tool.maxResultBytes ?? DEFAULT_TOOL_MAX_RESULT_BYTES);
-          return workspace.has(index) ? { content, isError: (value as { ok: boolean }).ok !== true } : { content };
+          // `sandbox` lets the session charge a failed turn's workspace
+          // commands as sandbox jobs; plain tools and file reads are not.
+          return workspace.has(index) ? { content, isError: (value as { ok: boolean }).ok !== true,
+            ...((tool as WorkspaceTool).command && { sandbox: true }) } : { content };
         }, tool.retry ? { retry: tool.retry } : undefined);
         if (!output) return reject(index, 'not run: max_duration');
         results[index] = { id: call.id, name: call.name, content: String(output.content ?? ''), isError: !!output.isError };

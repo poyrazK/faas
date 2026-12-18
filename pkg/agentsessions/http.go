@@ -128,11 +128,19 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, acct state.Accoun
 				api.WriteProblem(w, api.ErrValidation("invalid session options"))
 				return
 			}
-			if problem := h.creatable(ctx, scope); problem != nil {
+			// A replay returns the existing session even if the workflow has
+			// since been redeployed away or disabled; only new sessions are gated.
+			result, replay, err = h.Sessions.Create(ctx, scope, keys[0], opts, func() error {
+				if problem := h.creatable(ctx, scope); problem != nil {
+					return problem
+				}
+				return nil
+			})
+			var problem *api.Problem
+			if errors.As(err, &problem) {
 				api.WriteProblem(w, problem)
 				return
 			}
-			result, replay, err = h.Sessions.Create(ctx, scope, keys[0], opts)
 			var limit *LimitError
 			if errors.As(err, &limit) {
 				api.WriteProblem(w, api.ErrAgentLimit(acct.Plan, "AgentSessionsLivePerApp", limit.Max, limit.Observed+1))

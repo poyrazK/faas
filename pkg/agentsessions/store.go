@@ -106,7 +106,9 @@ type Store struct{ Pool *pgxpool.Pool }
 
 func validKey(key string) bool { return len(key) <= 128 && strings.TrimSpace(key) != "" }
 
-func (s Store) Create(ctx context.Context, scope Scope, key string, opts Options) (Session, bool, error) {
+// admit, when set, runs only for a new session (never for a replay), before
+// the insert; its error is returned as is.
+func (s Store) Create(ctx context.Context, scope Scope, key string, opts Options, admit func() error) (Session, bool, error) {
 	if opts.LifetimeSeconds == 0 {
 		opts.LifetimeSeconds = 86400
 	}
@@ -152,6 +154,11 @@ func (s Store) Create(ctx context.Context, scope Scope, key string, opts Options
 			return nil
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if admit != nil {
+			if err = admit(); err != nil {
+				return err
+			}
 		}
 		if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('workflow_agent_sessions:'||$1::text,0))`, scope.App); err != nil {
 			return err

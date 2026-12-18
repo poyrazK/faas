@@ -16,8 +16,10 @@ import (
 // the turn stays unaccounted and the session stops admitting paid work.
 //
 // Tool calls count every call a settled model turn asked for, which bounds
-// the SDK's reservations. Sandbox jobs count every tool that started; each
-// started tool came from one of those calls.
+// the SDK's reservations. Sandbox jobs count every sandbox job submitted and
+// every workspace command, which the SDK marks with "sandbox" in its step
+// output. A tool step that never succeeded has no output to tell, so it
+// counts too. Each of these came from one of the counted calls.
 //
 // A workflow may run several agents, each with its own pricing, so each
 // agent's steps are tallied apart.
@@ -30,7 +32,8 @@ SELECT
  count(*) FILTER (WHERE rest ~ '^turn[.][0-9]+$' AND status<>'succeeded'),
  coalesce(sum(CASE WHEN jsonb_typeof(output->'tool_calls')='array' THEN jsonb_array_length(output->'tool_calls') ELSE 0 END)
   FILTER (WHERE rest ~ '^turn[.][0-9]+$' AND status='succeeded'),0),
- count(*) FILTER (WHERE rest ~ '^tool[.][0-9]+[.][0-9]+([.]submit)?$'),
+ count(*) FILTER (WHERE rest ~ '^tool[.][0-9]+[.][0-9]+[.]submit$' OR (rest ~ '^tool[.][0-9]+[.][0-9]+$'
+  AND (status<>'succeeded' OR output->>'sandbox'='true'))),
  coalesce(jsonb_agg(output->'usage') FILTER (WHERE rest ~ '^turn[.][0-9]+$'
   AND status='succeeded' AND jsonb_typeof(output)='object'),'[]'::jsonb),
  coalesce(jsonb_agg(output->'limits'->'pricing') FILTER (WHERE rest='budget.start'),'[]'::jsonb)
