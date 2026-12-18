@@ -8264,20 +8264,51 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	var created Deployment
 	var outboxID int64
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryDeploymentSerialization(ctx, func() error {
+		return s.createDeploymentAnalysisRetried(ctx, d, activity, promotionInput, &created, &outboxID, cloneInputs...)
+	})
+	return created, outboxID, err
+}
+
+// retryDeploymentSerialization reruns a deployment insert that Postgres
+// aborted with a serialization failure: a concurrent writer (a wake, a
+// rollout, layer GC) committed rows its snapshot read. The aborted attempt
+// committed nothing and its deferred rollback freed its locks, so the rerun
+// takes a fresh snapshot with the same guards. An environment branch reset
+// deletes the branch before it publishes again, so one such failure used to
+// leave the branch gone.
+func retryDeploymentSerialization(ctx context.Context, op func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := op()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != pgerrcode.SerializationFailure || attempt == deploymentSerializationAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * api.TrafficPolicyMutationLockRetry):
+		}
+	}
+}
+
+// deploymentSerializationAttempts bounds retryDeploymentSerialization.
+const deploymentSerializationAttempts = 4
+
+func (s *PgStore) createDeploymentAnalysisRetried(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, created *Deployment, outboxID *int64, cloneInputs ...*projectEnvironmentCloneDeploymentInput) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error {
 		var attemptActivity *OrgActivity
 		if activity != nil {
 			copied := *activity
 			attemptActivity = &copied
 		}
 		var err error
-		created, outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
+		*created, *outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
 		if err == nil && activity != nil {
 			*activity = *attemptActivity
 		}
 		return err
 	})
-	return created, outboxID, err
 }
 
 func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
