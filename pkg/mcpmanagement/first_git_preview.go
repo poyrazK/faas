@@ -14,22 +14,22 @@ const continueFirstGitPreviewTool = "gregale_continue_first_git_preview"
 const firstGitProductionTrackingTool = "gregale_track_first_git_production"
 
 type firstGitProductionTrackingArgs struct {
-	OperationID  string `json:"operation_id" jsonschema:"Verified activation operation ID"`
-	Apply        bool   `json:"apply,omitempty" jsonschema:"Enable approved production pushes"`
-	ReviewToken  string `json:"review_token,omitempty" jsonschema:"Tracking review token required with apply"`
-	CommitSHA    string `json:"commit_sha,omitempty" jsonschema:"Full SHA of a tracked push"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Pin a deployment from this push"`
+	OperationID  string `json:"operation_id"`
+	Apply        bool   `json:"apply,omitempty"`
+	ReviewToken  string `json:"review_token,omitempty"`
+	CommitSHA    string `json:"commit_sha,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty"`
 }
 
 type continueFirstGitPreviewArgs struct {
-	FreshProbe               bool   `json:"fresh_probe,omitempty" jsonschema:"Force a new private GET"`
-	ActivateProduction       bool   `json:"activate_production,omitempty" jsonschema:"Review or resume public activation"`
-	ActivationReview         string `json:"activation_review,omitempty" jsonschema:"Approved activation.review_token for apply"`
-	StageProduction          bool   `json:"stage_production,omitempty" jsonschema:"Review or resume zero-traffic staging"`
-	OperationID              string `json:"operation_id" jsonschema:"Original review ID"`
-	EnableRepositoryPreviews bool   `json:"enable_repository_previews,omitempty" jsonschema:"Enable private same-repo PR previews on the reviewed branch"`
-	EnablePreviews           bool   `json:"enable_previews,omitempty" jsonschema:"Enable this PR after verification"`
-	Apply                    bool   `json:"apply,omitempty" jsonschema:"Apply after explicit owner approval"`
+	FreshProbe               bool   `json:"fresh_probe,omitempty"`
+	ActivateProduction       bool   `json:"activate_production,omitempty"`
+	ActivationReview         string `json:"activation_review,omitempty"`
+	StageProduction          bool   `json:"stage_production,omitempty"`
+	OperationID              string `json:"operation_id"`
+	EnableRepositoryPreviews bool   `json:"enable_repository_previews,omitempty"`
+	EnablePreviews           bool   `json:"enable_previews,omitempty"`
+	Apply                    bool   `json:"apply,omitempty"`
 }
 
 func registerFirstGitPreview(s *mcp.Server, m *management) {
@@ -37,13 +37,13 @@ func registerFirstGitPreview(s *mcp.Server, m *management) {
 		return
 	}
 	register(s, m, listFirstGitPreviewsTool, "Recover by source, commit and deployment. Ask if ambiguous. Continue the original operation_id without apply.", m.listFirstGitPreviews)
-	register(s, m, planFirstGitPreviewTool, "Review a private GitHub preview, pinned commit, configuration and quota.", m.planFirstGitPreview)
-	registerTool(s, m, continueFirstGitPreviewTool, "Reuse operation_id with next_actions (GET may wake app). Report quota or owner-only secret_entry. Get separate approval per write. Show deployment, commit, hostname and 100% traffic before activation. Verify before tracking.", false, m.continueFirstGitPreview)
-	registerTool(s, m, firstGitProductionTrackingTool, "Review repo, branch, tip and activation. Enabling push deploys requires GitHub management and owner approval. Follow pushes by SHA.", false, m.firstGitProductionTracking)
+	register(s, m, planFirstGitPreviewTool, "Pin a private preview's commit, config and quota. Give one connected GitHub PR URL or a repository URL for its default branch.", m.planFirstGitPreview)
+	registerTool(s, m, continueFirstGitPreviewTool, "Resume by operation_id. Without flags, verify privately; fresh_probe forces a new GET. Retry apply with the same ID. Report quota blockers. Share secret_entry only with the owner. Get separate owner approval for apply, PR previews, repository previews, 0% staging and activation. Show deployment, commit, host and 100% traffic before activation. Set activation_review to activation.review_token with apply. Verify the response before tracking. GET may wake the app.", false, m.continueFirstGitPreview)
+	registerTool(s, m, firstGitProductionTrackingTool, "Review the verified activation, repo, branch and tip. Enabling push deploys needs GitHub management permission and owner approval. Apply with review_token or track by full SHA.", false, m.firstGitProductionTracking)
 }
 
 type listFirstGitPreviewsArgs struct {
-	Source string `json:"source,omitempty" jsonschema:"GitHub repository or PR URL"`
+	Source string `json:"source,omitempty"`
 }
 
 func (m *management) listFirstGitPreviews(ctx context.Context, args listFirstGitPreviewsArgs) (any, error) {

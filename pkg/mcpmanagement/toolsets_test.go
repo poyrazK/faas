@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -40,8 +42,38 @@ import (
 // top-level field. PR URL review fits this budget by serving full verification
 // and embedded problem schemas as shared resources.
 // Exact protected preview requests add a small schema to the core catalog.
-// A fully consented hosted catalog is about 58 KB with preview inspection.
-const coreCatalogBudget = 58 << 10
+// After sharing preview inputs, inlining single-use output definitions and
+// shortening field guidance, keep the same tools within 56 KiB.
+const coreCatalogBudget = 56 << 10
+
+// Clients that pass just names, descriptions and input schemas to a model
+// benefit from a separate limit, independent of result schema size.
+const coreFunctionBudget = 28 << 10
+
+// The client fixture must know about deferred writes even when the
+// read-only server correctly omits them from its initial listing.
+func TestManagementWriteToolInventory(t *testing.T) {
+	var writes []string
+	for _, tool := range toolsetCatalog(t, nil) {
+		if tool.Annotations == nil {
+			t.Fatalf("missing annotations: %s", tool.Name)
+		}
+		if !tool.Annotations.ReadOnlyHint {
+			writes = append(writes, tool.Name)
+		}
+	}
+	sort.Strings(writes)
+	path := filepath.Join("testdata", "write_tools.txt")
+	want := strings.Join(writes, "\n") + "\n"
+	if os.Getenv("UPDATE_GREGALE_WRITE_TOOLS") == "1" {
+		if err := os.WriteFile(path, []byte(want), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatalf("write inventory changed (%v). Run UPDATE_GREGALE_WRITE_TOOLS=1 go test ./pkg/mcpmanagement -run '^TestManagementWriteToolInventory$' -count=1", err)
+	}
+}
 
 func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	backend := httptest.NewServer(http.NotFoundHandler())
@@ -60,6 +92,34 @@ func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 	for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome", "gregale_get_request_evidence", previewReviewTool, incidentRepairStatusTool} {
 		if !slices.ContainsFunc(catalog.Tools, func(tool *mcp.Tool) bool { return tool.Name == name }) {
 			t.Errorf("default read-only core is missing %s", name)
+		}
+	}
+}
+
+func TestCoreDiscoveryOutputFields(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		tools := connectionCatalog(t, []string{ToolsetCore}, hosted)
+		for name, fields := range map[string][]string{
+			"gregale_context":         {"workflow_tools", "workflow_next", "access", "server_version"},
+			"gregale_get_health":      {"triage", "serving_deployment_ids", "routes"},
+			"gregale_get_logs":        {"source", "truncated", "items"},
+			"gregale_wait_deployment": {"pending", "terminal"},
+			"gregale_search_docs":     {"results"},
+			"gregale_get_docs_page":   {"markdown"},
+		} {
+			i := slices.IndexFunc(tools, func(tool *mcp.Tool) bool { return tool.Name == name })
+			if i < 0 {
+				t.Fatalf("hosted=%v: missing %s", hosted, name)
+			}
+			var schema struct{ Properties map[string]json.RawMessage }
+			if err := json.Unmarshal(mustJSON(t, tools[i].OutputSchema), &schema); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range fields {
+				if schema.Properties[field] == nil {
+					t.Errorf("hosted=%v: %s missing output field %q", hosted, name, field)
+				}
+			}
 		}
 	}
 }
@@ -107,21 +167,15 @@ func toolsetCatalog(t *testing.T, toolsets []string) []*mcp.Tool {
 
 func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool {
 	t.Helper()
+	return connectionCatalogWithLimit(t, toolsets, hosted, 0)
+}
+
+func connectionCatalogWithLimit(t *testing.T, toolsets []string, hosted bool, limit int) []*mcp.Tool {
+	t.Helper()
 	backend := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(backend.Close)
-	noCLI := func(context.Context, []string, []byte) (LocalCLIResult, error) { return LocalCLIResult{}, nil }
-	opts := Options{APIBase: backend.URL, Token: testToken, AllowWrites: true, LocalCLI: noCLI, Toolsets: toolsets}
-	if hosted {
-		opts.AllowToolPublishing = true
-		opts.AllowToolInvocation = true
-		opts.AllowPrivateToolInvocation = true
-		store, err := newUploadStore(filepath.Join(t.TempDir(), "uploads"), "https://api.gregale.test/mcp")
-		if err != nil {
-			t.Fatal(err)
-		}
-		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
-		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
-	}
+	opts := catalogOptions(t, backend.URL, toolsets, hosted)
+	opts.MaxListedTools = limit
 	cs, ctx := connectSelectedTestServer(t, backend, opts, "2026-07-28")
 	var tools []*mcp.Tool
 	params := &mcp.ListToolsParams{}
@@ -136,6 +190,24 @@ func connectionCatalog(t *testing.T, toolsets []string, hosted bool) []*mcp.Tool
 		}
 		params.Cursor = page.NextCursor
 	}
+}
+
+func catalogOptions(t *testing.T, apiBase string, toolsets []string, hosted bool) Options {
+	t.Helper()
+	noCLI := func(context.Context, []string, []byte) (LocalCLIResult, error) { return LocalCLIResult{}, nil }
+	opts := Options{APIBase: apiBase, Token: testToken, AllowWrites: true, LocalCLI: noCLI, Toolsets: toolsets}
+	if hosted {
+		opts.AllowToolPublishing = true
+		opts.AllowToolInvocation = true
+		opts.AllowPrivateToolInvocation = true
+		store, err := newUploadStore(filepath.Join(t.TempDir(), "uploads"), "https://api.gregale.test/mcp")
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts.Environments = &EnvironmentConsent{DefaultWrite: true, Named: map[string]EnvironmentGrant{}}
+		opts.Capabilities, opts.uploads = []string{api.ScopeSecretsRequest, api.ScopeStorageManage, api.ScopeManagedPostgresRead, api.ScopeManagedPostgresManage, api.ScopeEnvWrite, api.ScopeUsageRead}, store
+	}
+	return opts
 }
 
 func toolNamesOf(tools []*mcp.Tool) []string {
@@ -194,18 +266,41 @@ func TestToolsetsListOnlySelectedTools(t *testing.T) {
 
 func TestCoreCatalogStaysSmall(t *testing.T) {
 	for _, hosted := range []bool{false, true} {
-		core, err := json.Marshal(connectionCatalog(t, []string{ToolsetCore}, hosted))
-		if err != nil {
-			t.Fatal(err)
+		core := connectionCatalog(t, []string{ToolsetCore}, hosted)
+		checkCatalogBudget(t, hosted, "core", core)
+		all := connectionCatalog(t, []string{ToolsetAll}, hosted)
+		t.Logf("hosted=%v catalog bytes: core %d, all %d", hosted, len(mustJSON(t, core)), len(mustJSON(t, all)))
+
+		// The initial deferred catalog includes the search tool. Check the
+		// actual listing so dropping a pinned tool cannot buy back space.
+		initial := connectionCatalogWithLimit(t, []string{ToolsetAll}, hosted, DefaultMaxListedTools)
+		checkCatalogBudget(t, hosted, "deferred", initial)
+		want := append(toolNamesOf(core), findToolsName)
+		slices.Sort(want)
+		if got := toolNamesOf(initial); !slices.Equal(got, want) {
+			t.Errorf("hosted=%v deferred catalog = %v, want core plus search %v", hosted, got, want)
 		}
-		all, err := json.Marshal(connectionCatalog(t, []string{ToolsetAll}, hosted))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(core) > coreCatalogBudget {
-			t.Errorf("hosted=%v: core catalog is %d bytes, over the %d-byte budget", hosted, len(core), coreCatalogBudget)
-		}
-		t.Logf("hosted=%v catalog bytes: core %d, all %d", hosted, len(core), len(all))
+	}
+}
+
+func checkCatalogBudget(t *testing.T, hosted bool, label string, tools []*mcp.Tool) {
+	t.Helper()
+	type function struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		InputSchema any    `json:"inputSchema"`
+	}
+	functions := make([]function, 0, len(tools))
+	for _, tool := range tools {
+		functions = append(functions, function{tool.Name, tool.Description, tool.InputSchema})
+	}
+	catalogBytes, functionBytes := len(mustJSON(t, tools)), len(mustJSON(t, functions))
+	t.Logf("hosted=%v %s tools=%d function bytes=%d remaining catalog bytes=%d", hosted, label, len(tools), functionBytes, coreCatalogBudget-catalogBytes)
+	if catalogBytes > coreCatalogBudget {
+		t.Errorf("hosted=%v %s catalog is %d bytes, over the %d-byte budget", hosted, label, catalogBytes, coreCatalogBudget)
+	}
+	if functionBytes > coreFunctionBudget {
+		t.Errorf("hosted=%v %s functions are %d bytes, over the %d-byte budget", hosted, label, functionBytes, coreFunctionBudget)
 	}
 }
 

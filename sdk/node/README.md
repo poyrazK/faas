@@ -402,18 +402,26 @@ extra pages. Item limits reduce the requested page size to the remaining
 budget, so a page is never sliced while retaining a cursor past omitted rows.
 The API `limit` remains the page size (1–200, default 50).
 
-Cursors are opaque: pass a saved `next_before` as `before`, with the same
-filters. Empty pages with a cursor advance; an absent, null, or empty cursor
-ends traversal. `PaginationError` reports `repeated_cursor` for a cycle and
-`invalid_page` for an invalid envelope or an oversized server page. It excludes
-cursor values and response bodies. HTTP errors propagate without resetting the
-cursor or restarting the walk. Response observers run for each HTTP attempt;
-their attempt count restarts on each page.
+For deployments, save `page.next_cursor ?? page.next_before` after processing
+the entire page. Pass that exact string as `before` with the same filters.
+For builds, use `page.next_before`. An empty page can have a continuation.
+Stopping partway through a page leaves the remaining rows unprocessed.
 
-Lists are live retained reads, not a snapshot of the account. Limits can stop a
-walk before the server's end. Resume from a saved cursor only after its entire
-page has been processed; stopping partway through an item page does not create
-a resumable item checkpoint.
+Deployment history is live by default. To exclude new inserts, request
+`snapshot: 'start'` and save the returned `page.snapshot` alongside the cursor.
+The iterator sends it automatically on later pages. Pass both values when
+resuming. Status, visibility and deletions still reflect the latest state.
+
+App deployment iterators require server confirmation for `status`,
+`environment`, `since` and `until` on every page. Commit-only searches also
+work on older servers. The iterator checks each `commit_sha` locally and only
+matches count toward `maxItems`.
+
+`PaginationError` reports `repeated_cursor` for a cycle and `invalid_page` for
+an invalid or oversized page, unconfirmed filters, a changed snapshot or a
+timestamp-only continuation after keyset pagination begins. Discard incomplete
+results and restart a failed walk. HTTP errors propagate without restarting.
+Response observers run for each HTTP attempt and restart their count on each page.
 
 ### Build and deployment waiters
 

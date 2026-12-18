@@ -5444,15 +5444,14 @@ func (u UsageResponse) TotalEgressGB() float64 {
 
 // DeploymentListResponse is the page shape for GET /v1/deployments and
 // GET /v1/apps/{slug}/deployments.
-// Items is the page (in created_at DESC order); NextBefore is the
-// cursor the caller should pass on the next request to page BACKWARDS
-// (the dashboard's "older deploys" link). Empty NextBefore means the
-// page is the end of the list.
-//
-// Cursor format: RFC3339Nano (matches state.Deployment.CreatedAt).
+// Prefer NextCursor for (created_at, id) descending order. NextBefore
+// remains a bare RFC3339Nano timestamp for older clients.
 type DeploymentListResponse struct {
+	FiltersApplied                       bool                 `json:"filters_applied,omitempty"`
 	Items                                []DeploymentResponse `json:"items"`
 	NextBefore                           string               `json:"next_before,omitempty"`
+	NextCursor                           string               `json:"next_cursor,omitempty"`
+	Snapshot                             string               `json:"snapshot,omitempty"`
 	ProductionGraphDeploymentID          string               `json:"production_graph_deployment_id,omitempty"`
 	ProductionGraphCandidateDeploymentID string               `json:"production_graph_candidate_deployment_id,omitempty"`
 }

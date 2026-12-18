@@ -50,6 +50,9 @@ var routeFailureLabels = map[string]string{
 
 type routeFailureSample struct {
 	patterns              *RouteFailurePatterns
+	postgresCalls         []incidentPostgresCall
+	runtimeRequests       []incidentRuntimeRequest
+	runtimePrimary        *api.DebugRequestEvidenceResponse
 	representative        *Recovery
 	postgresTimeouts      RouteFailurePattern
 	postgresErrors        RouteFailurePattern
@@ -133,6 +136,12 @@ func (m *management) captureRouteFailurePatterns(ctx context.Context, target inc
 			continue
 		}
 		result.ExaminedCount++
+		if len(evidence.RuntimeEvents) != 0 {
+			capture.runtimeRequests = append(capture.runtimeRequests, runtimeRequest(ev.Request, target.executionMode))
+			if i == 0 && evidence.SuccessfulSample != nil {
+				capture.runtimePrimary = ev
+			}
+		}
 		if capture.representative == nil {
 			capture.representative = RequestEvidenceRecovery(target.app, sample.RequestID)
 		}
@@ -143,6 +152,9 @@ func (m *management) captureRouteFailurePatterns(ctx context.Context, target inc
 			capture.signalEvidenceMissing = true
 		}
 		signals, postgresSignal := requestFailureSignals(*ev)
+		if postgresSignal != "" && !ev.SpansTruncated && evidence.Coverage == "observed_only" && trackedSignal == "" {
+			capture.postgresCalls = appendPostgresCalls(capture.postgresCalls, *ev, i, postgresSignal, nil, target.executionMode)
+		}
 		if len(signals) == 0 {
 			result.UnclassifiedCount++
 		}
@@ -206,7 +218,7 @@ func requestFailureSignals(e api.DebugRequestEvidenceResponse) (map[string]strin
 			continue
 		}
 		signals[code] = routeFailureLabels[code]
-		if (span.DependencyKind == "postgres" || span.DependencyKind == "postgresql") &&
+		if routeDependencyGroup(span).postgres() &&
 			(code == "database_timeout" || postgresSignal == "") {
 			postgresSignal = code
 		}
@@ -260,7 +272,7 @@ func dependencyFailureSignal(span api.DebugTelemetrySpan) string {
 
 func isDatabaseDependencyKind(kind string) bool {
 	switch kind {
-	case "postgres", "postgresql", "mysql", "mariadb", "mssql", "sqlite", "mongodb", "oracle", "dynamodb":
+	case "postgres", "postgresql", "managed_postgres", "mysql", "mariadb", "mssql", "sqlite", "mongodb", "oracle", "dynamodb":
 		return true
 	}
 	return false
