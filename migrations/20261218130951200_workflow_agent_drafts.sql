@@ -1,4 +1,4 @@
--- filename: 20261217213259656_workflow_agent_drafts.sql
+-- filename: 20261218130951200_workflow_agent_drafts.sql
 -- migration-compat: expand
 
 -- +goose Up

@@ -303,8 +303,11 @@ func roundTrip(t *testing.T, c net.Conn, req string) string {
 func TestProxyCarriesARegisteredVMsHTTP(t *testing.T) {
 	public := netip.MustParseAddrPort("93.184.216.34:80")
 	dial, registry := proxyHarness(t, public, Caps{PerVM: 4, PerAccountDomain: 4, PerDomainFleet: 4}, "blocked.example\n")
-	if got := roundTrip(t, dial(), "GET / HTTP/1.1\r\nHost: www.example.com\r\n\r\n"); got != "upstream saw GET / HTTP/1.1\r\n" {
-		t.Fatalf("proxied = %q", got)
+	// httpbin.org and s3.amazonaws.com are themselves public suffixes.
+	for _, host := range []string{"www.example.com", "httpbin.org", "s3.amazonaws.com"} {
+		if got := roundTrip(t, dial(), "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); got != "upstream saw GET / HTTP/1.1\r\n" {
+			t.Fatalf("%s: proxied = %q", host, got)
+		}
 	}
 	for name, req := range map[string]string{
 		"blocklisted": "GET / HTTP/1.1\r\nHost: cdn.blocked.example\r\n\r\n",

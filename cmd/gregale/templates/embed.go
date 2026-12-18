@@ -42,6 +42,7 @@ import (
 //
 //go:embed hello-node hello-node-private hello-python hello-go cron-example function-node function-python function-go function-node24 function-python313 function-rust event-worker queue-worker s3-uploader object-storage-node slack-bot rest-api-postgres rest-api-postgres-python cron-worker webhook-receiver ai-chat secret-reload-node customer-platform mcp-node mcp-node-tasks mcp-go mcp-go-tasks mcp-python mcp-python-tasks customer-operation-export customer-operation-job-export customer-operation-workflow-export data-api data-api-starter durable-entity-node data-api-teams data-api-support-console auth coding-agent agent-stateless-node agent-infinity-rust flags-node
 //go:embed rest-api-postgres-python/runtime/*.py object-storage-python object-storage-python/runtime/*.py
+//go:embed web-watch
 var FS embed.FS
 
 // agentsGuide is the AGENTS.md every materialized project receives, so a
@@ -139,6 +140,7 @@ var Names = []string{
 	"agent-stateless-node",
 	"agent-infinity-rust",
 	"flags-node",
+	"web-watch",
 }
 
 // unlisted templates stay embedded and materializable by name but are left
@@ -177,6 +179,11 @@ var generatedDotfiles = map[string]map[string]string{
 	"coding-agent": {
 		".gitignore":     "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
 		".gregaleignore": "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
+	},
+	"web-watch": {
+		".gregale/env.json": "{\"optional\":[\"MIGRATION_DATABASE_URL\",\"WATCH_SEARCH_URL\",\"WATCH_SEARCH_TOKEN\",\"WATCH_WEBHOOK_URL\",\"WATCH_WEBHOOK_SECRET\"]}\n",
+		".gitignore":        "node_modules/\n.gregale/\n.env\n.env.*\n*.secrets\n",
+		".gregaleignore":    "/test/\n/node_modules/\n/.gregale/\n.env\n.env.*\n*.secrets\n",
 	},
 	"object-storage-python": {
 		".gitignore":     "__pycache__/\n*.pyc\n.venv/\n.gregale/\n.env\n.env.*\n*.secrets\n",
@@ -681,7 +688,7 @@ func CategoryFor(name string) string {
 		return "stateless-contract"
 	case "ai-chat", "coding-agent", "agent-stateless-node", "agent-infinity-rust":
 		return "ai"
-	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks":
+	case "mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch":
 		return "mcp"
 	case "durable-entity-node":
 		return "durable-entities"
@@ -722,6 +729,7 @@ var summaries = map[string]string{
 	"customer-platform":                  "Node.js and PostgreSQL starter for multi-tenant apps",
 	"mcp-node":                           "Node.js MCP server with sample tools and prompts",
 	"flags-node":                         "Node.js app with a feature flag and a tracked event",
+	"web-watch":                          "MCP tools for scheduled web and search checks with PostgreSQL change history",
 	"mcp-node-tasks":                     "Node.js MCP server with durable MCP Tasks on PostgreSQL",
 	"mcp-go":                             "Go MCP server with sample tools",
 	"mcp-go-tasks":                       "Go MCP server with durable MCP Tasks on PostgreSQL",

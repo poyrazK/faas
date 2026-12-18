@@ -465,6 +465,11 @@ func run(args []string) (status int) {
 	case "init":
 		return cmdInit(args[1:])
 	case "mcp":
+		// Both limit verbs share the legacy command and its help page.
+		// Preserve the explicit intent when dispatching the canonical path.
+		if len(typed) >= 4 && slices.Equal(typed[:3], []string{"mcp", "connection", "limit"}) && (typed[3] == "get" || typed[3] == "set") {
+			return cmdMCPConnectionLimits(typed[3], typed[4:])
+		}
 		return cmdMCP(args[1:])
 	case "connect":
 		return cmdConnect(args[1:])
@@ -703,6 +708,8 @@ func run(args []string) (status int) {
 		return cmdSandboxBrowser(args[1:])
 	case "sandbox-egress-policy":
 		return cmdSandboxEgressPolicy(args[1:])
+	case "sandbox-sdk":
+		return cmdSandboxSDK(args[1:])
 	case "sandbox-desktop":
 		return cmdSandboxDesktop(args[1:])
 	case "agents":
@@ -1121,7 +1128,7 @@ func printLocalCommandHelpDetail(w io.Writer, command cliCommand, showAll bool) 
 	case "rollback":
 		_, _ = fmt.Fprintf(w, "%s\n\nUsage:\n  %s\n", command.Short, strings.TrimPrefix(rollbackUsage, "usage: "))
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackCheckUsage, "usage: "))
-		_, _ = fmt.Fprintln(w, "  gregale rollback targets [<slug>|--app <slug>] [--json]")
+		_, _ = fmt.Fprintln(w, "  gregale release rollback target list [<slug>|--app <slug>] [--json]")
 		_, _ = fmt.Fprintln(w, "  gregale rollback protect [<slug>|--app <slug>] --to <deployment_id|vN> [--ttl 168h] [--json]")
 		_, _ = fmt.Fprintf(w, "  %s\n", strings.TrimPrefix(rollbackStatusUsage, "usage: "))
 		_, _ = fmt.Fprintln(w, "  gregale rollback cancel <slug> --operation UUID [--json]")

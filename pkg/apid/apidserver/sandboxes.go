@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +54,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		UbuntuBase:  strings.TrimSpace(getenv("FAAS_SANDBOX_UBUNTU_BASE")) == "1",
 		// Hosted repair runs in Ubuntu sessions, behind its own switch.
 		Repair: strings.TrimSpace(getenv("FAAS_SANDBOX_REPAIR")) == "1",
+		// ADR-20261027090013 §12 amendment 2026-12-17: the SDK package
+		// files the signed release carries beside apid.
+		SDKArchive: sandboxSDKArchive(),
 		// ADR-20261128180407 §3: ephemeral caps from hot runtime config.
 		EphemeralShape: s.sandboxEphemeralShape,
 		// ADR-20261124075005 amendment 2: desktops are on once agent-pool
@@ -331,4 +336,13 @@ func (s *server) sandboxEphemeralShape(plan api.Plan) api.SandboxEphemeralShape 
 		}
 	}
 	return policy.For(plan)
+}
+
+// sandboxSDKArchive is the release's sandbox-sdk.tar beside the running apid.
+func sandboxSDKArchive() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), sandboxes.SDKArchiveName)
 }

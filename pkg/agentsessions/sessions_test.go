@@ -43,7 +43,7 @@ func service(t *testing.T) (Handler, Scope) {
 	if _, err = pool.Exec(ctx, `WITH a AS (INSERT INTO accounts VALUES ($1)) INSERT INTO apps VALUES ($2)`, scope.Account, scope.App); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"20261217203930000_workflow_agent_sessions.sql", "20261217213259656_workflow_agent_drafts.sql"} {
+	for _, name := range []string{"20261218130951100_workflow_agent_sessions.sql", "20261218130951200_workflow_agent_drafts.sql"} {
 		migration, err := os.ReadFile("../../migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

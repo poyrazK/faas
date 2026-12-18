@@ -11,6 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const analyticsCohortsForAppEnvironmentCustomer = `-- name: AnalyticsCohortsForAppEnvironmentCustomer :many
+SELECT c.key
+FROM apps a
+JOIN project_environments e ON e.project_id = a.project_id
+ AND e.slug = CASE WHEN $1::text IN ('', 'default') THEN 'production' ELSE $1::text END
+JOIN analytics_cohorts c ON c.environment_id = e.id
+JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = $2::uuid
+WHERE a.id = $3::uuid AND a.project_id IS NOT NULL
+ORDER BY c.key
+`
+
+type AnalyticsCohortsForAppEnvironmentCustomerParams struct {
+	Environment string
+	CustomerID  pgtype.UUID
+	AppID       pgtype.UUID
+}
+
+// The keys of the cohorts of an app's project environment ("" or "default"
+// reads production) that contain the customer. Edge-routed flags decide
+// before a deployment is chosen (ADR 20261119102741 amendment 1).
+func (q *Queries) AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, db DBTX, arg AnalyticsCohortsForAppEnvironmentCustomerParams) ([]string, error) {
+	rows, err := db.Query(ctx, analyticsCohortsForAppEnvironmentCustomer, arg.Environment, arg.CustomerID, arg.AppID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, err
+		}
+		items = append(items, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const analyticsCohortsForDeploymentCustomer = `-- name: AnalyticsCohortsForDeploymentCustomer :many
 SELECT c.key
 FROM deployments d

@@ -1196,6 +1196,10 @@ HTTP 409 Conflict · Branch previews are unavailable; Contained environment bran
 
 See [Environment branches](environment-branches.md).
 
+### `environment_change_approval_required`
+
+HTTP 428 Precondition Required · Change waits for approval
+
 ### `environment_change_held`
 
 HTTP 409 Conflict · Release waits for approval; Release was not approved
@@ -1204,7 +1208,9 @@ Deploy it again to ask for approval, or ask an owner or admin to give it traffic
 
 ### `environment_change_not_pending`
 
-HTTP 409 Conflict · Change is not pending
+HTTP 409 Conflict · Change is not pending; Change was not approved
+
+Run the command again to ask for approval anew.
 
 ### `environment_change_self_approval`
 

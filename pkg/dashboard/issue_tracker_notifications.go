@@ -24,6 +24,7 @@ type IssueTrackerNotificationsView struct {
 	ApplicationSlackPolicy                                 state.IssueApplicationSlackPolicy
 	ApplicationSlackEvents                                 []IssueSlackEventChoice
 	ApplicationSlackMaxDeliveries                          int
+	SlackAvailable                                         bool // issue-slack released (ADR-20261218081654)
 	SlackTeams                                             []IssueSlackTeamSettings
 	SlackDeliveries                                        []state.IssueSlackDelivery
 	SlackSaved                                             bool

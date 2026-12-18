@@ -3604,26 +3604,29 @@ const (
 
 // Flags qualification safeguards, independent from billing allowances.
 const (
-	FlagsMaxPerEnvironment     = 100
-	FlagsMaxGroups             = 100
-	FlagsMaxRules              = 32
-	FlagsMaxVariants           = 16
-	FlagsMaxCustomers          = 1000
-	FlagsMaxCustomerIDBytes    = 128
-	FlagsMaxSubjects           = 1000
-	FlagsMaxSubjectIDBytes     = 128
-	FlagsMaxBundleBytes        = 256 << 10
-	FlagsMaxEvidencePerRequest = 32
-	FlagsMaxEvidenceBytes      = 16 << 10
-	FlagsMaxStaleSeconds       = 60
-	FlagsMaxDescriptionBytes   = 512
-	FlagsMaxSeedBytes          = 128
-	FlagsMaxActorBytes         = 256
-	FlagsMaxHistoryPage        = 100
-	FlagsMaxRequestPage        = 100
-	FlagsMaxOutcomeGroups      = 100
-	FlagsMaxCursorBytes        = 2048
-	FlagsMaxConfigVersion      = int64(9007199254740991)
+	FlagsMaxPerEnvironment = 100
+	FlagsMaxGroups         = 100
+	FlagsMaxRules          = 32
+	FlagsMaxVariants       = 16
+	FlagsMaxCustomers      = 1000
+	// FlagsMaxCustomerRefsPerUpdate bounds the ref:EXTERNAL_REF lookups one
+	// flags update makes (ADR-20261217171317 §2).
+	FlagsMaxCustomerRefsPerUpdate = 1000
+	FlagsMaxCustomerIDBytes       = 128
+	FlagsMaxSubjects              = 1000
+	FlagsMaxSubjectIDBytes        = 128
+	FlagsMaxBundleBytes           = 256 << 10
+	FlagsMaxEvidencePerRequest    = 32
+	FlagsMaxEvidenceBytes         = 16 << 10
+	FlagsMaxStaleSeconds          = 60
+	FlagsMaxDescriptionBytes      = 512
+	FlagsMaxSeedBytes             = 128
+	FlagsMaxActorBytes            = 256
+	FlagsMaxHistoryPage           = 100
+	FlagsMaxRequestPage           = 100
+	FlagsMaxOutcomeGroups         = 100
+	FlagsMaxCursorBytes           = 2048
+	FlagsMaxConfigVersion         = int64(9007199254740991)
 )
 
 // Flag notification bounds (ADR-20261125085913): experiment decisions and
@@ -13911,6 +13914,14 @@ const (
 	// at most 30 days ahead. A sleep also counts against the endpoint's
 	// realtime schedules (state.ManagedRealtimeScheduleLimit).
 	AgentSleepMaxSeconds = 2_592_000
+	// Hosted agent schedules share the endpoint's realtime schedule budget.
+	// Bound both frequency and lifetime even if the creating thread goes idle.
+	AgentScheduleMinSeconds  = 60
+	AgentScheduleMaxSeconds  = AgentSleepMaxSeconds
+	AgentScheduleDefaultRuns = 100
+	AgentScheduleMaxRuns     = 1000
+	AgentScheduleTaskBytes   = 512
+	AgentSchedulePageSize    = 5
 	// AgentGitHubSubscriptionMaxSeconds bounds a gregale_github_subscribe
 	// (ADR-20261030125501 §4): a thread receives a repository's events for
 	// at most 30 days, and subscribes again to keep them.
@@ -13919,6 +13930,106 @@ const (
 	// agent inbox endpoint in preview, as the realtime schedule limit bounds
 	// its sleeps; each forwarded event is published to every matching one.
 	AgentGitHubSubscriptionsPerEndpoint = 64
+	// ADR-20261213215500: finite signed sources, subscriptions and replay windows.
+	AgentEventWebhooksPerEndpoint     = 8
+	AgentEventSubscriptionsPerWebhook = 32
+	AgentEventWebhookMaxSeconds       = 30 * 24 * 3600
+	AgentEventHistorySeconds          = 24 * 3600
+	AgentEventReceiptsPerWebhook      = 1024
+	AgentEventBodyMaxBytes            = 2048
+	AgentEventDataMaxBytes            = 512
+	AgentEventListPageSize            = 8
+	AgentEventHistoryPageSize         = 3
+
+	// Agent handoffs (ADR-20261214085700). Each half is bounded after
+	// escaping so a complete record fits in one RAP tool result.
+	AgentHandoffBodyMaxBytes = 1280
+	AgentHandoffMaxArtifacts = 8
+	// Agent artifact transfers are bounded independently of inbox messages.
+	AgentArtifactMaxBytes            = 8 << 20
+	AgentArtifactMaxNameBytes        = 128
+	AgentArtifactsPerAccount         = 128
+	AgentArtifactRetentionSeconds    = 7 * 24 * 3600
+	AgentArtifactShareDefaultSeconds = 3600
+	AgentArtifactShareMaxSeconds     = 24 * 3600
+	AgentArtifactTransferSeconds     = 120
+	AgentArtifactPageSize            = 5
+	AgentHandoffMaxSeconds           = 24 * 3600
+	AgentHandoffDefaultSeconds       = 2 * 3600
+	AgentHandoffRetentionSeconds     = 24 * 3600
+	AgentHandoffsPerAccountPerDay    = 1024
+
+	// ADR-20261214104700. The question and response must fit together
+	// in a 4096-byte RAP envelope, including escaping and provider IDs.
+	AgentInputDefinitionMaxBytes = 1600
+	AgentInputAnswerMaxBytes     = 1120
+	AgentInputMaxChoices         = 8
+	AgentInputMaxFields          = 8
+	AgentInputMaxSeconds         = 24 * 3600
+	AgentInputRetentionSeconds   = 24 * 3600
+	AgentInputsPendingPerAccount = 32
+	AgentInputsPerAccountPerDay  = 512
+
+	// Cooperative resource locks for hosted agent threads (ADR-20261214124000).
+	AgentLockDefaultSeconds        = 15 * 60
+	AgentLockMaxSeconds            = 3600
+	AgentLockMaxHoldSeconds        = 24 * 3600
+	AgentLockDefaultWaitSeconds    = 3600
+	AgentLockMaxWaitSeconds        = 24 * 3600
+	AgentLockRetentionSeconds      = 24 * 3600
+	AgentLocksActivePerAccount     = 128
+	AgentLockCallsPerAccountPerDay = 4096
+
+	// Agent memory bounds apply across thread, agent and project scopes.
+	AgentMemoriesPerAccount  = 1024
+	AgentMemoryWritesPerDay  = 4096
+	AgentMemoryReplaySeconds = 24 * 3600
+	AgentMemoryKeyBytes      = 128
+	AgentMemoryValueBytes    = 1024
+	AgentMemoryQueryBytes    = 128
+	AgentMemoryMaxTTLSeconds = 365 * 24 * 3600
+	AgentMemoryPageSize      = 5
+
+	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
+	// replay storage and the escaped JSON carried by one RAP result.
+	AgentQueuePayloadBytes         = 1024
+	AgentQueueWaitMaxSeconds       = 3600
+	AgentQueueMaxWaitersPerAccount = 128
+	AgentQueueCallsPerDay          = 16384
+	AgentQueueReplaySeconds        = 48 * 3600
+	// Agent work results share the queue replay window (ADR-20261214201500).
+	AgentWorkBatchSize       = 16
+	AgentWorkBatchBytes      = 4096
+	AgentWorkResultBytes     = 1024
+	AgentWorkResultArtifacts = 4
+	AgentWorkInputArtifacts  = 4
+	AgentWorkFailurePageSize = 6
+	AgentWorkMaxReplays      = 3
+	AgentWorkCheckpointBytes = 1024
+	AgentWorkMaxDependencies = 16
+	AgentWorkMaxDependents   = 128
+	// Named files shared with direct dependents (ADR-20261215140800).
+	AgentWorkMaxPublications = 4
+	AgentWorkOutputNameBytes = 64
+	// Output contracts share the callback and queue receipt budgets.
+	AgentWorkSchemaBytes           = 1024
+	AgentWorkValidationDetailBytes = 160
+
+	// Hosted worker pools, ADR-20261215074800. Every attempt consumes budget.
+	AgentPoolsPerAccount              = 32
+	AgentPoolCallsPerDay              = 1024
+	AgentPoolMaxWorkers               = 32
+	AgentPoolMaxJobs                  = 10000
+	AgentPoolMaxTTLSeconds            = 86400
+	AgentPoolDefaultTTLSeconds        = 3600
+	AgentPoolMinTTLSeconds            = 60
+	AgentPoolDefaultVisibilitySeconds = 120
+	AgentPoolMaxVisibilitySeconds     = 3600
+
+	// Hosted production threads (ADR-20261214074800). Keep registrations
+	// until their receipt history expires, including cancelled calls.
+	AgentPlatformRegistrationsPerEndpoint = 32
+	AgentPlatformSubscriptionMaxSeconds   = 30 * 24 * 3600
 	// SandboxIdleFreezeSec freezes a sandbox session with no calls, and
 	// SandboxIdleExpirySec ends it (ADR-20261027090013 §5). The expiry equals
 	// FrozenTTLSeconds and bounds a session's idle timeout.
@@ -23469,12 +23580,14 @@ var (
 )
 
 const (
-	SandboxExecWriteMaxBytes   = 4 << 10
-	SandboxExecArgvMax         = 256
-	SandboxExecEnvMax          = 32
-	SandboxExecPathMaxBytes    = 1024
-	SandboxExecListDepthMax    = 5
-	SandboxExecListEntriesMax  = 500
+	SandboxExecWriteMaxBytes  = 4 << 10
+	SandboxExecArgvMax        = 256
+	SandboxExecEnvMax         = 32
+	SandboxExecPathMaxBytes   = 1024
+	SandboxExecListDepthMax   = 5
+	SandboxExecListEntriesMax = 500
+	// Eight checkpoint receipts plus a cursor fit one agent inbox message.
+	SandboxCheckpointPageSize  = 8
 	SandboxExecStreamHeadBytes = 16 << 10
 	// SandboxExecFileReadMaxBytes is the most of a file a file_read returns.
 	SandboxExecFileReadMaxBytes = 64 << 10
@@ -23527,6 +23640,15 @@ const (
 	CustomerMarginCheckInterval  = time.Hour
 	CustomerMarginChecksPerPass  = 500
 	CustomerMarginAlertMaxListed = 5
+)
+
+// A tenant plan rename is refused while an enabled flag rule names the plan
+// (ADR-20261217171317 §1): apid scans the latest configuration of at most
+// FlagsMaxEnvironmentsScanned environments of the account and names at most
+// FlagsTenantPlanRenameListed of the flags in the refusal.
+const (
+	FlagsMaxEnvironmentsScanned = 1000
+	FlagsTenantPlanRenameListed = 5
 )
 
 // AuthCustomerOrgsListed bounds the organizations GET

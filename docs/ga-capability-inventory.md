@@ -270,7 +270,8 @@ internal hosting service and Gregale Agents are already unreachable.
 | 125 | Alerts, notification channels, alert presets | `alerts`, `notification-channels`, `alert-presets` | **MISSING** | — | beta |
 | 126 | Anomaly (baseline) alerts | | `anomaly-alerts` internal | `pf: anomaly_alerts` | internal |
 | 127 | Issues: error grouping, SDK/REST/OTLP ingest, automatic HTTP 5xx issues, triage, alert policies, ownership, saved views, split rules, errors view (beta, ADR-20261207194149) | `issues`, `errors` | `issues`, `issue-ingest`, `issue-alert-policies`, `issue-ownership`, `issue-saved-views`, `issue-split-rules` beta | — | beta |
-| 180 | Issue tracker integrations: GitHub and Linear tickets and sync, Slack installation and native alerts (ADR-20261207194149) | `/integrations/slack`, `/oauth/linear`, `/oauth/slack`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
+| 180 | Issue tracker integrations: GitHub and Linear tickets and sync (ADR-20261207194149, ADR-20261218081654) | `/oauth/linear`, `/hooks/issue-trackers`, tracker links and native tickets | `issue-trackers` preview (child of `issues`) | — | preview |
+| 182 | Issue Slack alerts: Slack installation, routing, response buttons and native alerts (ADR-20261218081654) | `/integrations/slack`, `/oauth/slack`, `/dashboard/apps/{}/issues/slack-routing` | `issue-slack` preview (child of `issues`) | — | preview |
 | 128 | SLOs and error budgets | `slos` | `custom-slos` preview | — | preview |
 | 129 | Synthetic checks | `synthetics` | `synthetic-checks` preview | — | preview |
 | 130 | Traffic profiles: routes, request mix, attribution | `profiles`, dashboard `profile_*` | **MISSING** | — | internal |
@@ -333,5 +334,5 @@ internal hosting service and Gregale Agents are already unreachable.
 | 164 | Internal mail service | maild, mailctl | **MISSING** | `env: FAAS_INTERNAL_MAIL_*=0` | internal |
 | 165 | Operator admin, compute nodes, `gregalectl` | `/v1/admin`, `/v1/compute-nodes` | n/a | admin auth | internal |
 | 166 | Platform OCI registry: internal snapshot and image storage backend | `pkg/oci/registry.go` (`/v2/`) | n/a | internal | internal |
-| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-callbacks`, `/v1/agent-tools`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd | `agents` internal | `pf: agents` | internal |
+| 167 | Gregale Agents: agent runs, the stored workflow agent step, agent triggers | `/v1/agents`, `/v1/agent-runs`, `/v1/agent-callbacks`, `/v1/agent-tools`, `/v1/apps/{slug}/agent-artifacts/{id}`, `/v1/sandboxes`, `/v1/sandbox-snapshots`, `/v1/sandbox-templates`, agentd | `agents` internal | `pf: agents` | internal |
 | 172 | Sales workspace and lead management | `sales.gregale.dev`, `/v1/sales/*`; explicit staff lists, CRM, reports, activity, qualification and message templates | **MISSING** | `env: FAAS_SALES_ENABLED=0`; verified email and session MFA | internal |

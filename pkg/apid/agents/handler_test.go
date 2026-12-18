@@ -401,7 +401,8 @@ func TestIsAgentPath(t *testing.T) {
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
 		"/v1/apps/shop/session-agents": true, "/v1/apps/shop/session-agentsx": false,
-		"/v1/apps/shop/workflows/review/agent-sessions/id": true,
+		"/v1/apps/shop/workflows/review/agent-sessions/id": true, "/v1/apps/shop/workflows/review/runs": false,
+		"/v1/apps/reports/agent-artifacts/id": true, "/v1/apps/reports/agent-artifacts-other/id": false,
 	} {
 		if got := agents.IsAgentPath(path); got != want {
 			t.Errorf("IsAgentPath(%s) = %v", path, got)
