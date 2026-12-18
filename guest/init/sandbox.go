@@ -288,6 +288,8 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.fileManifest(ctx, req, call)
 	case sandboxproto.OpFileApply:
 		return s.fileApply(ctx, req, call)
+	case sandboxproto.OpFileFetch:
+		return s.fileFetch(req, call)
 	}
 	return s.fileOp(req, call)
 }

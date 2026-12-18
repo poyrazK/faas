@@ -1,13 +1,17 @@
 package main
 
-// `gregale sandbox session sync` (ADR-20261218140941 slice 1): push a local
-// directory to a sandbox workspace directory, sending only what changed. It
-// compares the local tree, the sandbox's manifest and the base both sides
-// agreed on after the last sync: a path changed only locally is sent, one
-// changed only in the sandbox is left (pull comes later), and one changed
-// on both sides stops the sync unless --on-conflict=local.
+// `gregale sandbox session sync` (ADR-20261218140941 slices 1–2): keep a
+// local directory and a sandbox workspace directory in step, sending only
+// what changed. It compares the local tree, the sandbox's manifest and the
+// base both sides agreed on after the last sync: a path changed on one side
+// goes to the other (both ways by default; --direction push or pull is one
+// way), and one changed on both sides follows --on-conflict (fail by
+// default: nothing changes). Pulls run first and write locally the way the
+// sandbox writes a push: staged, checked against the versions planned on,
+// one rename per file.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,12 +26,14 @@ import (
 	"sort"
 	"syscall"
 
+	"github.com/google/uuid"
+
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--on-conflict fail|local] [--dry-run]"
+const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--dry-run]"
 
 // sandboxSyncStateDir is where sync bases are kept; tests move it.
 var sandboxSyncStateDir = func() (string, error) {
@@ -48,40 +54,57 @@ type sandboxSyncBase struct {
 	Entries   []wsync.Entry `json:"entries"`
 }
 
+// sandboxSyncSide counts one side's changes.
+type sandboxSyncSide struct {
+	Written int   `json:"written"`
+	Deleted int   `json:"deleted"`
+	Bytes   int64 `json:"bytes"`
+}
+
 // sandboxSyncReport is the command's --json answer.
 type sandboxSyncReport struct {
-	SandboxID     string                    `json:"sandbox_id"`
-	Local         string                    `json:"local"`
-	Remote        string                    `json:"remote"`
-	DryRun        bool                      `json:"dry_run,omitempty"`
-	Applied       bool                      `json:"applied"`
-	Written       int                       `json:"written"`
-	Deleted       int                       `json:"deleted"`
-	Bytes         int64                     `json:"bytes"`
-	InSync        int                       `json:"in_sync"`
-	Planned       []sandboxSyncPlannedOp    `json:"planned,omitempty"`
-	Conflicts     []api.SandboxSyncConflict `json:"conflicts,omitempty"`
-	RemoteChanges []string                  `json:"remote_changes,omitempty"`
+	SandboxID  string                    `json:"sandbox_id"`
+	Local      string                    `json:"local"`
+	Remote     string                    `json:"remote"`
+	Direction  string                    `json:"direction"`
+	DryRun     bool                      `json:"dry_run,omitempty"`
+	Applied    bool                      `json:"applied"`
+	Pushed     sandboxSyncSide           `json:"pushed"`
+	Pulled     sandboxSyncSide           `json:"pulled"`
+	InSync     int                       `json:"in_sync"`
+	Planned    []sandboxSyncPlannedOp    `json:"planned,omitempty"`
+	KeptBoth   []string                  `json:"kept_both,omitempty"`
+	Conflicts  []api.SandboxSyncConflict `json:"conflicts,omitempty"`
+	LeftLocal  []string                  `json:"left_local,omitempty"`
+	LeftRemote []string                  `json:"left_remote,omitempty"`
 }
 
 type sandboxSyncPlannedOp struct {
+	Side string `json:"side"` // push or pull
 	Op   string `json:"op"`
 	Path string `json:"path"`
 }
 
+// errSandboxChangedWhileSyncing stops a pull that met a newer file than it
+// planned on.
+var errSandboxChangedWhileSyncing = errors.New("the sandbox changed while syncing; run the sync again")
+
 func cmdSandboxSessionSync(args []string) int {
 	fs := newFlagSet("sandbox session sync", flag.ContinueOnError)
-	to := fs.String("to", "/workspace", "directory inside the sandbox workspace to sync into")
-	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default) or local: overwrite the sandbox's version")
+	to := fs.String("to", "/workspace", "directory inside the sandbox workspace to sync with")
+	direction := fs.String("direction", wsync.DirectionBoth, "both (default), push or pull")
+	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
 	flags, positional := splitArgsForFlags(args, "dry-run")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
-	if rejectUnexpectedFlagArgs(fs) || len(positional) < 1 || len(positional) > 2 ||
-		(*onConflict != wsync.OnConflictFail && *onConflict != wsync.OnConflictLocal) {
+	if rejectUnexpectedFlagArgs(fs) || len(positional) < 1 || len(positional) > 2 {
 		PrintUsage(os.Stderr, sandboxSyncUsage, "sandbox-sessions")
 		return 1
+	}
+	if err := wsync.ValidPolicy(*direction, *onConflict); err != nil {
+		return printErr("Invalid sync options", err)
 	}
 	rel, inside := sandboxproto.WorkspacePath("/workspace", *to)
 	if !inside {
@@ -101,10 +124,10 @@ func cmdSandboxSessionSync(args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runSandboxSync(ctx, client, positional[0], localDir, rel, *onConflict, *dryRun)
+	return runSandboxSync(ctx, client, positional[0], localDir, rel, *direction, *onConflict, *dryRun)
 }
 
-func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, onConflict string, dryRun bool) int {
+func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, direction, onConflict string, dryRun bool) int {
 	root, err := os.OpenRoot(localDir)
 	if err != nil {
 		return printErr("Could not open the local directory", err)
@@ -144,17 +167,23 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, onCo
 	}
 	statePath, base := loadSandboxSyncBase(session.ID, localDir, rel)
 	local, remote := wsync.NewIndex(scanned.Entries), wsync.NewIndex(remoteEntries)
-	plan := wsync.PlanPush(base, local, remote, onConflict)
-	report := sandboxSyncReport{SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, DryRun: dryRun,
-		InSync: plan.InSync, RemoteChanges: plan.RemoteChanges}
+	plan := wsync.PlanSync(base, local, remote, direction, onConflict)
+	report := sandboxSyncReport{SandboxID: session.ID, Local: localDir, Remote: "/workspace/" + rel, Direction: direction,
+		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
 	if rel == "." {
 		report.Remote = "/workspace"
 	}
 	for _, c := range plan.Conflicts {
 		report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
 	}
-	for _, op := range plan.Ops {
-		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Op: op.Kind, Path: op.Path})
+	for _, op := range plan.Pull {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPull, Op: op.Kind, Path: op.Path})
+	}
+	for _, p := range plan.KeepBoth {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPull, Op: wsync.OpPut, Path: wsync.ConflictCopy(p)})
+	}
+	for _, op := range plan.Push {
+		report.Planned = append(report.Planned, sandboxSyncPlannedOp{Side: wsync.DirectionPush, Op: op.Kind, Path: op.Path})
 	}
 	if len(plan.Conflicts) > 0 {
 		return printSandboxSyncConflicts(report)
@@ -162,8 +191,21 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, onCo
 	if dryRun {
 		return printSandboxSyncReport(report)
 	}
-	if len(plan.Ops) > 0 {
-		res, err := sendSandboxSync(ctx, client, session, rel, root, plan.Ops, onConflict == wsync.OnConflictLocal)
+	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
+		pulled, err := pullSandboxSync(ctx, client, session, rel, root, plan, local, remote)
+		if err != nil {
+			return printErr("Could not sync the directory", err)
+		}
+		if !pulled.Applied {
+			for _, c := range pulled.Conflicts {
+				report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
+			}
+			return printSandboxSyncConflicts(report)
+		}
+		report.Pulled = sandboxSyncSide{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes}
+	}
+	if len(plan.Push) > 0 {
+		res, err := sendSandboxSync(ctx, client, session, rel, root, plan.Push)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			report.Conflicts = apiErr.Problem.SyncConflicts
@@ -172,10 +214,9 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, onCo
 		if err != nil {
 			return printErr("Could not sync the directory", err)
 		}
-		report.Applied, report.Written, report.Deleted, report.Bytes = res.Applied, res.Written, res.Deleted, res.Bytes
-	} else {
-		report.Applied = true
+		report.Pushed = sandboxSyncSide{Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes}
 	}
+	report.Applied = true
 	if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
 		Entries: sortedEntries(plan.NextBase(base, local, remote))}); err != nil {
 		_, _ = fmt.Fprintf(osStderr, "The sync finished, but its record could not be saved (%v); the next sync compares the trees afresh.\n", err)
@@ -183,11 +224,85 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, onCo
 	return printSandboxSyncReport(report)
 }
 
+// pullSandboxSync applies the plan's pulls to the local tree: the files and
+// links it fetches from the sandbox (keep-both copies renamed), then its
+// deletes. Every change expects the local version the plan saw, so a local
+// edit made meanwhile is a conflict, and every fetched file must be the
+// version the plan saw in the sandbox.
+func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
+	plan wsync.SyncPlan, local, remote wsync.Index) (wsync.ApplyResult, error) {
+	var fetch []string
+	var deletes []wsync.Op
+	want := map[string]string{}
+	expect := map[string]string{}
+	rename := map[string]string{}
+	for _, op := range plan.Pull {
+		expect[op.Path] = op.Base
+		if op.Kind == wsync.OpDelete {
+			deletes = append(deletes, op)
+			continue
+		}
+		fetch = append(fetch, op.Path)
+		want[op.Path] = op.Entry.Version()
+	}
+	for _, p := range plan.KeepBoth {
+		r := remote[p]
+		fetch = append(fetch, p)
+		want[p] = r.Version()
+		rename[p] = wsync.ConflictCopy(p)
+		expect[wsync.ConflictCopy(p)] = wsync.Absent
+	}
+	var total wsync.ApplyResult
+	if len(fetch) > 0 {
+		body, err := client.FetchSandboxFiles(ctx, session.ID, session.Token, rel, fetch)
+		if err != nil {
+			return total, err
+		}
+		defer func() { _ = body.Close() }()
+		res, err := wsync.Apply(ctx, root, ".", body, wsync.ApplyOptions{
+			StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch), MaxBytes: sandboxTransferMaxBytes(),
+			Rename: rename, Expect: expect, ConfineLinks: true,
+			OnOp: func(op wsync.StreamOp) error {
+				v, asked := want[op.Path]
+				if !asked {
+					return fmt.Errorf("the sandbox sent %s, which was not asked for", op.Path)
+				}
+				if op.Version() != v {
+					return fmt.Errorf("%s: %w", op.Path, errSandboxChangedWhileSyncing)
+				}
+				delete(want, op.Path)
+				return nil
+			},
+		})
+		if err != nil || !res.Applied {
+			return res, err
+		}
+		if len(want) > 0 {
+			return res, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
+		}
+		total = res
+	}
+	if len(deletes) > 0 {
+		var buf bytes.Buffer
+		if err := wsync.WriteStream(&buf, root, deletes, false); err != nil {
+			return total, err
+		}
+		res, err := wsync.Apply(ctx, root, ".", &buf, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(),
+			MaxEntries: len(deletes)})
+		if err != nil || !res.Applied {
+			return res, err
+		}
+		total.Deleted += res.Deleted
+	}
+	total.Applied = true
+	return total, nil
+}
+
 // sendSandboxSync streams the ops to the sandbox while they are read.
-func sendSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root, ops []wsync.Op, force bool) (api.SandboxSyncResult, error) {
+func sendSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root, ops []wsync.Op) (api.SandboxSyncResult, error) {
 	pr, pw := io.Pipe()
 	go func() {
-		_ = pw.CloseWithError(wsync.WriteStream(&sandboxArchiveWriter{ctx: ctx, w: pw, left: sandboxproto.MaxArchiveBytes}, root, ops, force))
+		_ = pw.CloseWithError(wsync.WriteStream(&sandboxArchiveWriter{ctx: ctx, w: pw, left: sandboxproto.MaxArchiveBytes}, root, ops, false))
 	}()
 	res, err := client.SyncSandboxFiles(ctx, session.ID, session.Token, rel, pr)
 	_ = pr.CloseWithError(errors.New("sync ended"))
@@ -278,7 +393,7 @@ func printSandboxSyncConflicts(report sandboxSyncReport) int {
 	for _, c := range report.Conflicts {
 		_, _ = fmt.Fprintf(osStderr, "  %s (%s)\n", c.Path, sandboxSyncConflictKind(c))
 	}
-	_, _ = fmt.Fprintln(osStderr, "Resolve them, or run again with --on-conflict=local to keep your local versions.")
+	_, _ = fmt.Fprintln(osStderr, "Resolve them, or run again with --on-conflict=local, remote or keep-both.")
 	return 1
 }
 
@@ -298,20 +413,33 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(report))
 	}
+	arrow := map[string]string{wsync.DirectionBoth: "↔", wsync.DirectionPush: "→", wsync.DirectionPull: "←"}[report.Direction]
+	pair := report.Local + " " + arrow + " " + report.Remote
 	switch {
 	case report.DryRun:
-		_, _ = fmt.Fprintf(osStdout, "Would sync %s → %s: %d change(s).\n", report.Local, report.Remote, len(report.Planned))
+		_, _ = fmt.Fprintf(osStdout, "Would sync %s: %d change(s).\n", pair, len(report.Planned))
 		for _, op := range report.Planned {
-			_, _ = fmt.Fprintf(osStdout, "  %-6s %s\n", op.Op, op.Path)
+			_, _ = fmt.Fprintf(osStdout, "  %-4s %-6s %s\n", op.Side, op.Op, op.Path)
 		}
 	case len(report.Planned) == 0:
-		_, _ = fmt.Fprintf(osStdout, "Already in sync: %s → %s (%d files).\n", report.Local, report.Remote, report.InSync)
+		_, _ = fmt.Fprintf(osStdout, "Already in sync: %s (%d files).\n", pair, report.InSync)
 	default:
-		_, _ = fmt.Fprintf(osStdout, "Synced %s → %s: %d written, %d deleted, %s sent.\n", report.Local, report.Remote,
-			report.Written, report.Deleted, sandboxSessionBytes(report.Bytes))
+		_, _ = fmt.Fprintf(osStdout, "Synced %s.\n", pair)
+		if p := report.Pushed; p.Written+p.Deleted > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  To the sandbox: %d written, %d deleted, %s sent.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+		}
+		if p := report.Pulled; p.Written+p.Deleted > 0 {
+			_, _ = fmt.Fprintf(osStdout, "  From the sandbox: %d written, %d deleted, %s received.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+		}
 	}
-	if n := len(report.RemoteChanges); n > 0 {
-		_, _ = fmt.Fprintf(osStdout, "%d path(s) changed only in the sandbox were left as they are.\n", n)
+	for _, p := range report.KeptBoth {
+		_, _ = fmt.Fprintf(osStdout, "Kept both versions of %s: the sandbox's is %s on both sides.\n", p, wsync.ConflictCopy(p))
+	}
+	if n := len(report.LeftRemote); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d path(s) changed only in the sandbox were left as they are (pull them with --direction both or pull).\n", n)
+	}
+	if n := len(report.LeftLocal); n > 0 {
+		_, _ = fmt.Fprintf(osStdout, "%d path(s) changed only here were left as they are (push them with --direction both or push).\n", n)
 	}
 	return 0
 }

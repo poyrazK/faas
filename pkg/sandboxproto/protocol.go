@@ -409,7 +409,7 @@ func (r Request) Validate() error {
 		err = r.validateWatch()
 	case OpFileManifest:
 		err = r.validateManifest()
-	case OpFileApply:
+	case OpFileApply, OpFileFetch:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpArchiveCreate:

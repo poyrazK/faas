@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
@@ -59,10 +60,10 @@ func localPush(t *testing.T, files map[string]string, base, remote wsync.Index) 
 	}
 	plan := wsync.PlanPush(base, wsync.NewIndex(scanned.Entries), remote, wsync.OnConflictFail)
 	var buf bytes.Buffer
-	if err := wsync.WriteStream(&buf, root, plan.Ops, false); err != nil {
+	if err := wsync.WriteStream(&buf, root, plan.Push, false); err != nil {
 		t.Fatal(err)
 	}
-	return plan.Ops, buf.Bytes()
+	return plan.Push, buf.Bytes()
 }
 
 func applyReq(path string) sandboxproto.Request {
@@ -156,5 +157,53 @@ func TestSandboxSyncRefusesLinksAndTemplateState(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(filepath.Join(f.workspace, state, "db")); string(got) != "live" {
 		t.Fatalf("template state changed: %q", got)
+	}
+}
+
+func TestSandboxSyncFetch(t *testing.T) {
+	f := newSandboxFixture(t)
+	const state = ".sandbox-services"
+	f.srv.workspaceArchiveExclude = state
+	for name, body := range map[string]string{"app/a.txt": "aaa", "app/src/b.go": "b", state + "/db": "live"} {
+		p := filepath.Join(f.workspace, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: "app", MaxBytes: 1 << 20, MaxEntries: 10}
+	got := f.call(t, req, bytes.NewReader([]byte("a.txt\nsrc/b.go\ngone.txt\n")), nil)
+	var res sandboxproto.FetchResult
+	got.decode(t, &res)
+	if res.Entries != 3 {
+		t.Fatalf("fetch result = %+v", res)
+	}
+	sr, err := wsync.NewStreamReader(&got.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ops []string
+	for {
+		op, _, err := sr.Next()
+		if err != nil {
+			break
+		}
+		ops = append(ops, op.Kind+":"+op.Path)
+		if !op.Force {
+			t.Errorf("%s carries a base", op.Path)
+		}
+	}
+	if strings.Join(ops, ",") != "put:a.txt,put:src/b.go,delete:gone.txt" {
+		t.Fatalf("fetched ops = %q", ops)
+	}
+	req.Path = "."
+	if got := f.call(t, req, bytes.NewReader([]byte(state+"/db\n")), nil); got.code() != sandboxproto.CodeOutsideWorkspace {
+		t.Fatalf("fetch of template state: %v", got.err)
+	}
+	req.MaxEntries = 1
+	if got := f.call(t, req, bytes.NewReader([]byte("app/a.txt\napp/src/b.go\n")), nil); got.code() != sandboxproto.CodeTooLarge {
+		t.Fatalf("fetch over max entries: %v", got.err)
 	}
 }

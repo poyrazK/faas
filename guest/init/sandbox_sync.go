@@ -8,12 +8,14 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -125,6 +127,29 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		return nil, syncApplyError(rel, err)
 	}
 	return res, nil
+}
+
+// fileFetch streams the current contents of the uploaded paths under rel.
+func (s *sandboxServer) fileFetch(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	root, rel, err := s.openSyncDir(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	var list bytes.Buffer
+	if _, err := call.ReadUpload(&list, sandboxproto.MaxFetchListBytes); err != nil {
+		return nil, err
+	}
+	paths := strings.FieldsFunc(list.String(), func(r rune) bool { return r == '\n' })
+	if len(paths) > req.MaxEntries {
+		return nil, sandboxError(sandboxproto.CodeTooLarge, "a fetch names at most %d paths", req.MaxEntries)
+	}
+	err = wsync.WriteFetchStream(call.Data(), root, rel, paths, wsync.FetchOptions{Reserved: s.syncReserved(rel),
+		Cache: s.syncCache, MaxBytes: req.MaxBytes})
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	return sandboxproto.FetchResult{Entries: len(paths)}, nil
 }
 
 // syncApplyError maps wsync's refusals to the codes the host shows.

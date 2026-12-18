@@ -217,19 +217,19 @@ func TestPlanPushThreeWay(t *testing.T) {
 	// del-vs-edit: remote deleted it, local left it alone → remote change.
 	plan := PlanPush(base, local, remote, OnConflictFail)
 	ops := map[string]Op{}
-	for _, op := range plan.Ops {
+	for _, op := range plan.Push {
 		ops[op.Path] = op
 	}
 	if len(ops) != 3 || ops["local-edit"].Kind != OpPut || ops["local-edit"].Base != remote.get("local-edit").Version() ||
 		ops["new"].Base != Absent || ops["local-del"].Kind != OpDelete {
-		t.Fatalf("ops = %+v", plan.Ops)
+		t.Fatalf("ops = %+v", plan.Push)
 	}
 	if len(plan.Conflicts) != 2 || plan.Conflicts[0].Path != "both" || plan.Conflicts[1].Path != "new-both" ||
 		plan.Conflicts[1].Base != Absent {
 		t.Fatalf("conflicts = %+v", plan.Conflicts)
 	}
-	if !reflect.DeepEqual(plan.RemoteChanges, []string{"del-vs-edit", "remote-edit"}) {
-		t.Fatalf("remote changes = %q", plan.RemoteChanges)
+	if !reflect.DeepEqual(plan.LeftRemote, []string{"del-vs-edit", "remote-edit"}) {
+		t.Fatalf("remote changes = %q", plan.LeftRemote)
 	}
 	if plan.InSync != 2 {
 		t.Fatalf("in sync = %d", plan.InSync)
@@ -245,7 +245,7 @@ func TestPlanPushThreeWay(t *testing.T) {
 		t.Fatal("an unresolved new conflict entered the base")
 	}
 	forced := PlanPush(base, local, remote, OnConflictLocal)
-	if len(forced.Conflicts) != 0 || len(forced.Ops) != 5 {
+	if len(forced.Conflicts) != 0 || len(forced.Push) != 5 {
 		t.Fatalf("forced plan = %+v", forced)
 	}
 }
@@ -254,7 +254,7 @@ func TestPlanPushModeChangeIsAChange(t *testing.T) {
 	x := e("run.sh", "1")
 	x.Mode = 0o755
 	plan := PlanPush(Index{}, NewIndex([]Entry{x}), NewIndex([]Entry{e("run.sh", "1")}), OnConflictLocal)
-	if len(plan.Ops) != 1 {
+	if len(plan.Push) != 1 {
 		t.Fatalf("chmod +x not sent: %+v", plan)
 	}
 }
@@ -275,7 +275,7 @@ func TestVersionAndHashValidation(t *testing.T) {
 }
 
 // push runs one push from local to remote dir with the given base.
-func push(t *testing.T, localDir, remoteDir string, base Index, force bool) (ApplyResult, PushPlan, Index, Index, error) {
+func push(t *testing.T, localDir, remoteDir string, base Index, force bool) (ApplyResult, SyncPlan, Index, Index, error) {
 	t.Helper()
 	lroot, rroot := openRoot(t, localDir), openRoot(t, remoteDir)
 	local, remote := scan(t, lroot, nil, nil), scan(t, rroot, nil, nil)
@@ -285,7 +285,7 @@ func push(t *testing.T, localDir, remoteDir string, base Index, force bool) (App
 	}
 	plan := PlanPush(base, local, remote, policy)
 	var buf bytes.Buffer
-	if err := WriteStream(&buf, lroot, plan.Ops, force); err != nil {
+	if err := WriteStream(&buf, lroot, plan.Push, force); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Apply(context.Background(), rroot, ".", &buf, ApplyOptions{StagingDir: StagingPrefix + "t", MaxEntries: 100, MaxBytes: 1 << 20})
@@ -358,7 +358,7 @@ func TestApplyDetectsRemoteWriteAfterManifest(t *testing.T) {
 	plan := PlanPush(base, scan(t, lroot, nil, nil), base, OnConflictFail)
 	writeTree(t, remoteDir, map[string]string{"a": "raced"}) // after the manifest was read
 	var buf bytes.Buffer
-	if err := WriteStream(&buf, lroot, plan.Ops, false); err != nil {
+	if err := WriteStream(&buf, lroot, plan.Push, false); err != nil {
 		t.Fatal(err)
 	}
 	res, err := Apply(context.Background(), rroot, ".", &buf, ApplyOptions{StagingDir: StagingPrefix + "r", MaxEntries: 10, MaxBytes: 100})
@@ -374,7 +374,7 @@ func TestApplyRefusals(t *testing.T) {
 	localDir := t.TempDir()
 	writeTree(t, localDir, map[string]string{"in/a": "aaaa"})
 	lroot := openRoot(t, localDir)
-	ops := PlanPush(Index{}, scan(t, lroot, nil, nil), Index{}, OnConflictFail).Ops
+	ops := PlanPush(Index{}, scan(t, lroot, nil, nil), Index{}, OnConflictFail).Push
 	stream := func() *bytes.Buffer {
 		var buf bytes.Buffer
 		if err := WriteStream(&buf, lroot, ops, false); err != nil {
@@ -418,5 +418,127 @@ func TestApplyRefusals(t *testing.T) {
 	_, err = Apply(context.Background(), openRoot(t, t.TempDir()), ".", stream(), ApplyOptions{StagingDir: "x", MaxEntries: 10, MaxBytes: 100})
 	if code(err) != ApplyCodeInvalid {
 		t.Fatalf("bad staging: %v", err)
+	}
+}
+
+func TestPlanSyncTwoWayAndPolicies(t *testing.T) {
+	base := NewIndex([]Entry{e("local-edit", "1"), e("remote-edit", "1"), e("both", "1"), e("remote-del", "1"), e("del-here", "1")})
+	local := NewIndex([]Entry{e("local-edit", "2"), e("remote-edit", "1"), e("both", "2"), e("remote-del", "1"), e("new-local", "5")})
+	remote := NewIndex([]Entry{e("local-edit", "1"), e("remote-edit", "3"), e("both", "3"), e("del-here", "4"), e("new-remote", "6")})
+	paths := func(ops []Op) []string {
+		var out []string
+		for _, op := range ops {
+			out = append(out, op.Kind+":"+op.Path)
+		}
+		return out
+	}
+	plan := PlanSync(base, local, remote, DirectionBoth, OnConflictFail)
+	if got := paths(plan.Push); !reflect.DeepEqual(got, []string{"put:local-edit", "put:new-local"}) {
+		t.Fatalf("push = %q", got)
+	}
+	// del-here: deleted here, changed there → both changed → conflict.
+	if got := paths(plan.Pull); !reflect.DeepEqual(got, []string{"put:new-remote", "delete:remote-del", "put:remote-edit"}) {
+		t.Fatalf("pull = %q", got)
+	}
+	if len(plan.Conflicts) != 2 || plan.Conflicts[0].Path != "both" || plan.Conflicts[1].Path != "del-here" {
+		t.Fatalf("conflicts = %+v", plan.Conflicts)
+	}
+	for _, op := range plan.Pull {
+		if want := local.get(op.Path).Version(); op.Base != want {
+			t.Errorf("pull %s base = %s, want the local version %s", op.Path, op.Base, want)
+		}
+	}
+	next := plan.NextBase(base, local, remote)
+	if next["remote-edit"].Hash != "3" || next["new-remote"].Hash != "6" || next["local-edit"].Hash != "2" || next["both"].Hash != "1" {
+		t.Fatalf("next base = %+v", next)
+	}
+	if _, ok := next["remote-del"]; ok {
+		t.Fatal("a pulled delete stays in the base")
+	}
+
+	pullOnly := PlanSync(base, local, remote, DirectionPull, OnConflictFail)
+	if len(pullOnly.Push) != 0 || !reflect.DeepEqual(pullOnly.LeftLocal, []string{"local-edit", "new-local"}) {
+		t.Fatalf("pull-only plan = %+v", pullOnly)
+	}
+	remoteWins := PlanSync(base, local, remote, DirectionBoth, OnConflictRemote)
+	if len(remoteWins.Conflicts) != 0 || len(remoteWins.Pull) != 5 {
+		t.Fatalf("remote policy = %+v", remoteWins)
+	}
+	keep := PlanSync(base, local, remote, DirectionBoth, OnConflictKeepBoth)
+	if len(keep.Conflicts) != 0 || !reflect.DeepEqual(keep.KeepBoth, []string{"both"}) {
+		t.Fatalf("keep-both = %+v", keep)
+	}
+	if got := paths(keep.Push); !reflect.DeepEqual(got, []string{"put:both", "put:both.remote-conflict", "put:local-edit", "put:new-local"}) {
+		t.Fatalf("keep-both push = %q", got)
+	}
+	if got := paths(keep.Pull); !reflect.DeepEqual(got, []string{"put:del-here", "put:new-remote", "delete:remote-del", "put:remote-edit"}) {
+		t.Fatalf("keep-both pull = %q (deleted here, changed there keeps the change)", got)
+	}
+	kb := keep.NextBase(base, local, remote)
+	if kb["both"].Hash != "2" || kb["both.remote-conflict"].Hash != "3" {
+		t.Fatalf("keep-both base = %+v", kb)
+	}
+	for _, tc := range [][2]string{{"sideways", OnConflictFail}, {DirectionPush, "merge"}, {DirectionPush, OnConflictKeepBoth}} {
+		if ValidPolicy(tc[0], tc[1]) == nil {
+			t.Errorf("ValidPolicy(%q, %q) accepted", tc[0], tc[1])
+		}
+	}
+}
+
+func TestFetchStreamAppliesLocallyWithChecks(t *testing.T) {
+	remoteDir, localDir := t.TempDir(), t.TempDir()
+	writeTree(t, remoteDir, map[string]string{"app/a.txt": "from sandbox", "app/b.txt": "b", "app/.svc/db": "state"})
+	if err := os.Symlink("a.txt", filepath.Join(remoteDir, "app/ok-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../etc/passwd", filepath.Join(remoteDir, "app/bad-link")); err != nil {
+		t.Fatal(err)
+	}
+	writeTree(t, localDir, map[string]string{"a.txt": "local", "b.txt": "b"})
+	rroot, lroot := openRoot(t, remoteDir), openRoot(t, localDir)
+	fetch := func(paths ...string) *bytes.Buffer {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := WriteFetchStream(&buf, rroot, "app", paths, FetchOptions{Reserved: ".svc", MaxBytes: 1 << 20}); err != nil {
+			t.Fatal(err)
+		}
+		return &buf
+	}
+	var buf bytes.Buffer
+	if err := WriteFetchStream(&buf, rroot, "app", []string{".svc/db"}, FetchOptions{Reserved: ".svc", MaxBytes: 100}); err == nil {
+		t.Fatal("fetched template state")
+	}
+	local := scan(t, lroot, nil, nil)
+	opts := func(n string) ApplyOptions {
+		return ApplyOptions{StagingDir: StagingPrefix + n, MaxEntries: 10, MaxBytes: 1 << 20, ConfineLinks: true,
+			Rename: map[string]string{"a.txt": ConflictCopy("a.txt")},
+			Expect: map[string]string{"gone.txt": Absent, "ok-link": Absent}}
+	}
+	res, err := Apply(context.Background(), lroot, ".", fetch("a.txt", "ok-link", "gone.txt"), opts("1"))
+	if err != nil || !res.Applied || res.Written != 2 || res.Deleted != 1 {
+		t.Fatalf("pull = %+v, %v", res, err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(localDir, "a.txt.remote-conflict")); string(got) != "from sandbox" {
+		t.Fatalf("conflict copy = %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(localDir, "a.txt")); string(got) != "local" {
+		t.Fatalf("renamed pull overwrote the local file: %q", got)
+	}
+	if _, err := Apply(context.Background(), lroot, ".", fetch("bad-link"), opts("2")); err == nil {
+		t.Fatal("a link out of the tree was written")
+	}
+	// A local edit since the plan: the pull meets it as a conflict.
+	o := opts("3")
+	o.Expect["b.txt"] = local.get("b.txt").Version()
+	writeTree(t, localDir, map[string]string{"b.txt": "edited locally meanwhile"})
+	res, err = Apply(context.Background(), lroot, ".", fetch("b.txt"), o)
+	if err != nil || res.Applied || len(res.Conflicts) != 1 {
+		t.Fatalf("raced pull = %+v, %v", res, err)
+	}
+	// OnOp refuses what was not asked for.
+	o = opts("4")
+	o.OnOp = func(op StreamOp) error { return errors.New("unexpected " + op.Path) }
+	if _, err := Apply(context.Background(), lroot, ".", fetch("b.txt"), o); err == nil {
+		t.Fatal("OnOp did not stop the pull")
 	}
 }

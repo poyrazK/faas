@@ -19,6 +19,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 )
 
@@ -40,14 +41,15 @@ func WriteStream(w io.Writer, root *os.Root, ops []Op, force bool) error {
 	}
 	tw := tar.NewWriter(gz)
 	for _, op := range ops {
-		if err := writeOp(tw, root, op, force); err != nil {
+		if err := writeOp(tw, root, op.Path, op, force); err != nil {
 			return err
 		}
 	}
 	return errors.Join(tw.Close(), gz.Close())
 }
 
-func writeOp(tw *tar.Writer, root *os.Root, op Op, force bool) error {
+// writeOp writes op, reading a put's file or link at name inside root.
+func writeOp(tw *tar.Writer, root *os.Root, name string, op Op, force bool) error {
 	hdr := &tar.Header{Name: op.Path, Format: tar.FormatPAX, PAXRecords: map[string]string{paxOp: op.Kind},
 		Typeflag: tar.TypeReg, Mode: 0o644}
 	if !force {
@@ -58,7 +60,7 @@ func writeOp(tw *tar.Writer, root *os.Root, op Op, force bool) error {
 	}
 	switch op.Entry.Type {
 	case TypeSymlink:
-		target, err := root.Readlink(op.Path)
+		target, err := root.Readlink(name)
 		if err != nil {
 			return fmt.Errorf("read link %s: %w", op.Path, err)
 		}
@@ -68,7 +70,7 @@ func writeOp(tw *tar.Writer, root *os.Root, op Op, force bool) error {
 		hdr.Typeflag, hdr.Linkname, hdr.Mode = tar.TypeSymlink, target, 0o777
 		return tw.WriteHeader(hdr)
 	case TypeFile:
-		f, err := root.Open(op.Path)
+		f, err := root.Open(name)
 		if err != nil {
 			return fmt.Errorf("open %s: %w", op.Path, err)
 		}
@@ -208,3 +210,58 @@ func parseStreamOp(hdr *tar.Header) (StreamOp, error) {
 
 // Close releases the reader.
 func (s *StreamReader) Close() error { return s.gz.Close() }
+
+// FetchOptions configure WriteFetchStream.
+type FetchOptions struct {
+	// Reserved is a top-level name of dir that is never read.
+	Reserved string
+	Cache    Cache
+	// MaxBytes bounds the files' total size.
+	MaxBytes int64
+}
+
+// WriteFetchStream writes the current contents of paths (relative to dir
+// inside root) as an apply stream without bases: a file or link as a put, a
+// path that does not exist as a delete. It reads nothing through a
+// symlinked directory. A path that is now a directory or a special file
+// fails the stream: the tree changed since its manifest was read.
+func WriteFetchStream(w io.Writer, root *os.Root, dir string, paths []string, opts FetchOptions) error {
+	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(gz)
+	var total int64
+	for _, p := range paths {
+		if !ValidPath(p) {
+			return applyErr(ApplyCodeInvalid, "%q is not a path inside the sync root", p)
+		}
+		if opts.Reserved != "" && (p == opts.Reserved || strings.HasPrefix(p, opts.Reserved+"/")) {
+			return applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", p)
+		}
+		name := path.Join(dir, p)
+		if err := refuseLinks(root, path.Dir(name)); err != nil {
+			return err
+		}
+		cur, err := currentEntry(root, name, opts.Cache)
+		if err != nil {
+			return err
+		}
+		op := Op{Kind: OpDelete, Path: p}
+		if cur != nil {
+			if cur.Type != TypeFile && cur.Type != TypeSymlink {
+				return applyErr(ApplyCodeNotADir, "%s is no longer a file; run the sync again", p)
+			}
+			total += cur.Size
+			if total > opts.MaxBytes {
+				return applyErr(ApplyCodeTooLarge, "the files to fetch are over %d bytes", opts.MaxBytes)
+			}
+			cur.Path = p
+			op.Kind, op.Entry = OpPut, *cur
+		}
+		if err := writeOp(tw, root, name, op, true); err != nil {
+			return err
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}

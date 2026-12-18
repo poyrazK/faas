@@ -109,6 +109,44 @@ func (h *Handler) fileSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, api.SandboxSyncResult{Applied: true, Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes})
 }
 
+// fileFetch streams the current contents of the paths the body lists, one
+// per line, relative to ?path=, as an apply stream (application/gzip). A
+// failure after the first byte aborts the response, so a cut-short stream
+// is never taken for a whole one (gzip and tar both end with a trailer).
+func (h *Handler) fileFetch(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok || !workspaceCaps(w, c) {
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		path = "."
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: path, MaxBytes: c.WorkspaceMaxBytes,
+		MaxEntries: api.SandboxArchiveEntriesMax}
+	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxFetchListBytes)
+	started := false
+	_, prob := h.call(r.Context(), c, req, body, func(_ uint32, chunk []byte) error {
+		if !started {
+			w.Header().Set("Content-Type", "application/gzip")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			started = true
+		}
+		_, err := w.Write(chunk)
+		return err
+	})
+	switch {
+	case prob != nil && started:
+		panic(http.ErrAbortHandler)
+	case prob != nil:
+		api.WriteProblem(w, syncProblem(prob))
+	case !started:
+		// The guest always writes a gzip stream; none at all is a broken answer.
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent no files"))
+	}
+}
+
 // syncProblem names a session image or vmmd from before workspace sync as
 // unsupported instead of a validation error.
 func syncProblem(p *api.Problem) *api.Problem {

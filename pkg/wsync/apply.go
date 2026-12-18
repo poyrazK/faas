@@ -35,6 +35,18 @@ type ApplyOptions struct {
 	MkdirAll func(root *os.Root, name string) error
 	// Chown gives a written file or link to the receiver's user; nil skips.
 	Chown func(root *os.Root, name string) error
+	// Rename writes a stream path to another path (keep-both copies).
+	Rename map[string]string
+	// Expect sets the base of the op at a (renamed) path, overriding the
+	// stream's: a pull checks the local tree against the versions it
+	// planned on. A path not in it keeps the stream's base, or none.
+	Expect map[string]string
+	// OnOp sees each op as read, before it is staged; an error stops the
+	// sync. A pull checks that the sandbox sent what was asked for.
+	OnOp func(StreamOp) error
+	// ConfineLinks refuses a link whose target is absolute or leaves the
+	// synced directory, for a tree written from an untrusted side.
+	ConfineLinks bool
 }
 
 // ApplyResult answers Apply.
@@ -154,6 +166,23 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		if err != nil {
 			return nil, applyErr(ApplyCodeInvalid, "%v", err)
 		}
+		if opts.OnOp != nil {
+			if err := opts.OnOp(op); err != nil {
+				return nil, err
+			}
+		}
+		if to, ok := opts.Rename[op.Path]; ok {
+			if !ValidPath(to) {
+				return nil, applyErr(ApplyCodeInvalid, "cannot write %s to %q", op.Path, to)
+			}
+			op.Path = to
+		}
+		if base, ok := opts.Expect[op.Path]; ok {
+			op.Base, op.Force = base, false
+		}
+		if opts.ConfineLinks && op.Type == TypeSymlink && !linkStaysInside(op.Path, op.Target) {
+			return nil, applyErr(ApplyCodeOutside, "%s links to %q, outside the synced directory", op.Path, op.Target)
+		}
 		if seen[op.Path] {
 			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", op.Path)
 		}
@@ -201,27 +230,39 @@ func stageFile(root *os.Root, op stagedOp, contents io.Reader) error {
 // currentVersion is what name holds now, as Entry.Version names it; a
 // directory or special file has a version no op expects.
 func currentVersion(root *os.Root, name string, cache Cache) (string, error) {
-	info, err := root.Lstat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Absent, nil
+	e, err := currentEntry(root, name, cache)
+	if err != nil || e == nil || e.Type == TypeFile || e.Type == TypeSymlink {
+		return e.Version(), err
 	}
-	if errors.Is(err, syscall.ENOTDIR) {
-		// A parent is a file: the path cannot exist.
-		return Absent, nil
+	return e.Type, nil
+}
+
+// typeDir and typeOther are what currentEntry reports for entries a sync
+// never writes; their versions match no op.
+const (
+	typeDir   = "d"
+	typeOther = "other"
+)
+
+// currentEntry is what name holds now, nil when nothing.
+func currentEntry(root *os.Root, name string, cache Cache) (*Entry, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		// Missing, or a parent is a file: the path cannot exist.
+		return nil, nil
 	}
 	if err != nil {
-		return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+		return nil, applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
 	}
 	switch mode := info.Mode(); {
 	case mode&fs.ModeSymlink != 0:
 		target, err := root.Readlink(name)
 		if err != nil {
-			return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+			return nil, applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
 		}
-		e := Entry{Type: TypeSymlink, Hash: HashLink(target)}
-		return e.Version(), nil
+		return &Entry{Path: name, Type: TypeSymlink, Hash: HashLink(target)}, nil
 	case mode.IsDir():
-		return "d", nil
+		return &Entry{Path: name, Type: typeDir}, nil
 	case mode.IsRegular():
 		key := statKey(name, info)
 		h, ok := "", false
@@ -230,16 +271,15 @@ func currentVersion(root *os.Root, name string, cache Cache) (string, error) {
 		}
 		if !ok {
 			if h, err = HashFile(root, name); err != nil {
-				return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+				return nil, applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
 			}
 			if cache != nil {
 				cache.Put(key, h)
 			}
 		}
-		e := Entry{Type: TypeFile, Mode: uint32(mode.Perm()), Hash: h}
-		return e.Version(), nil
+		return &Entry{Path: name, Type: TypeFile, Mode: uint32(mode.Perm()), Size: info.Size(), Hash: h}, nil
 	}
-	return "other", nil
+	return &Entry{Path: name, Type: typeOther}, nil
 }
 
 // refuseLinks refuses a directory path that passes through a symlink, so a
@@ -312,4 +352,13 @@ func pruneEmptyParents(root *os.Root, dir, name string) {
 		}
 		name = path.Dir(name)
 	}
+}
+
+// linkStaysInside reports whether a link at p with target resolves inside
+// the synced directory without leaving it.
+func linkStaysInside(p, target string) bool {
+	if path.IsAbs(target) {
+		return false
+	}
+	return fs.ValidPath(path.Join(path.Dir(p), target))
 }

@@ -1,6 +1,6 @@
 # ADR-20261218140941 · Sandbox workspace sync
 
-- **Status:** proposed (slice 1 built)
+- **Status:** proposed (slices 1–2 built)
 - **Date:** 2026-12-18
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
   and two routes).
@@ -22,8 +22,11 @@ push is about to overwrite.
    (FastCDC, ~64 KiB average chunks) later, so an edit in a large file
    sends only the chunks around it.
 2. **Conflicts.** A path changed on both sides since they last agreed stops
-   the sync and is reported; nothing is changed. `--on-conflict=local`
-   overwrites the sandbox's version; `remote` and `keep-both` come with pull.
+   the sync and is reported; nothing is changed. `--on-conflict=local` keeps
+   the local version, `remote` the sandbox's, and `keep-both` (two-way only)
+   keeps the local version at the path and the sandbox's beside it as
+   `<name>.remote-conflict` on both sides. A path deleted on one side and
+   changed on the other keeps the change under `keep-both`.
 3. **`.git`.** Never synced. History reaches a sandbox through the git fast
    path (slice 5): the sandbox checks out from the repository's origin, then
    sync carries the working tree's changes and local commits as a bundle.
@@ -88,19 +91,37 @@ files identically.
 |---|---|---|
 | `file_manifest` (`path`, `ignore`, `max_entries`) | `POST /v1/sandboxes/{id}/files:manifest` `{path, ignore}` | `application/x-ndjson`: one entry per line, then `{"end":{"entries","bytes"}}`. A manifest without its end line was cut short. |
 | `file_apply` (`path`, `max_bytes`, `max_entries`; upload = apply stream) | `POST /v1/sandboxes/{id}/files:sync?path=` (gzip body) | `200 {applied, written, deleted, bytes}`, or `409 sandbox_sync_conflict` with `sync_conflicts: [{path, local, remote, base}]`. |
+| `file_fetch` (`path`, `max_bytes`, `max_entries`; upload = newline-separated paths, at most 64 MiB) | `POST /v1/sandboxes/{id}/files:fetch?path=` (text body) | `application/gzip`: an apply stream without bases, a put per file or link, a delete per path that no longer exists. A failure after the first byte aborts the response. |
 
 Bounds: `SandboxArchiveEntriesMax` files per manifest and changes per push;
 a push unpacks to at most the token's `WorkspaceMaxBytes`; at most
 `wsync.MaxPatterns` (4,096) patterns of 1 KiB. Both routes are data-plane
 calls and resume a paused session like any other.
 
+### Pull (slice 2)
+
+The plan is three-way in both directions (`--direction both`, the default;
+`push` or `pull` is one way and reports the other side's changes as left).
+Pulls run before pushes, so a keep-both copy exists locally before the push
+sends it. The CLI fetches the files and links to pull with `file_fetch` and
+writes them with the same apply engine the sandbox uses for a push: staged,
+one rename per file, and each change expecting the local version the plan
+saw, so a local edit made during the sync is a conflict. Because the sandbox
+is not trusted, the pull also refuses any op it did not ask for, any file
+whose version differs from the manifest's ("the sandbox changed while
+syncing"), and any link whose target is absolute or leaves the directory.
+Local deletes go through the same engine. Pushes always carry bases, even
+for a conflict resolved as `local` (the base is the sandbox version the plan
+saw), so a sandbox write during the sync is never overwritten unseen.
+
 ### CLI
 
 `gregale sandbox session sync <id> [local-directory] [--to /workspace/DIR]
-[--on-conflict fail|local] [--dry-run]` (default: the current directory into
-`/workspace`). It prints what it wrote and deleted, says how many paths
-changed only in the sandbox, and lists conflicts on stderr (exit 1);
-`--json` prints a report, or the conflict problem.
+[--direction both|push|pull] [--on-conflict fail|local|remote|keep-both]
+[--dry-run]` (default: the current directory with `/workspace`, both ways).
+It prints what it wrote and deleted on each side, the paths it kept both
+versions of, and how many one-sided changes a one-way sync left; conflicts
+go to stderr (exit 1). `--json` prints a report, or the conflict problem.
 
 ## Compatibility
 
@@ -114,8 +135,8 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 
 1. **Built:** `pkg/wsync`, guest `file_manifest` + `file_apply`, the two
    routes, `sandbox session sync` (push).
-2. Pull, bidirectional sync, `--on-conflict=remote|keep-both`
-   (`keep-both` writes `<name>.remote-conflict`).
+2. **Built:** pull (`file_fetch`, `files:fetch`), two-way sync and
+   `--direction`, `--on-conflict=remote|keep-both`.
 3. Resumable transfer and deltas: `files:sync/chunks:missing`, a chunk
    upload, FastCDC.
 4. `--watch`: local fsnotify and remote `files:watch`, debounced, with echo

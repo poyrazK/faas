@@ -133,6 +133,21 @@ func (c *Client) SyncSandboxFiles(ctx context.Context, id, token, path string, s
 	return out, nil
 }
 
+// FetchSandboxFiles streams the current contents of paths, relative to a
+// workspace directory, as a workspace sync apply stream (pkg/wsync). The
+// caller closes the reader.
+func (c *Client) FetchSandboxFiles(ctx context.Context, id, token, path string, paths []string) (io.ReadCloser, error) {
+	client := *c
+	client.http = c.uploadHTTP()
+	list := strings.Join(paths, "\n") + "\n"
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:fetch", url.Values{"path": {path}},
+		strings.NewReader(list), "text/plain")
+	if err != nil {
+		return nil, err
+	}
+	return res.Body, nil
+}
+
 // HydrateSandboxWorkspace uploads a gzip tar archive directly to a sandbox
 // with its short-lived session token.
 func (c *Client) HydrateSandboxWorkspace(ctx context.Context, id, token, path string, archive io.Reader) error {

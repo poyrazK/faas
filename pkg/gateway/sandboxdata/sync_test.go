@@ -33,6 +33,17 @@ func syncGuest(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 		}
 		return sandboxproto.ManifestResult{Entries: 1, Bytes: 1}, nil
 	}
+	if req.Op == sandboxproto.OpFileFetch {
+		var list strings.Builder
+		if _, err := call.ReadUpload(&list, 1<<20); err != nil {
+			return nil, err
+		}
+		_, _ = call.Data().Write([]byte("stream-of:" + list.String()))
+		if req.Path == "broken" {
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeInternal, Message: "disk error"}
+		}
+		return sandboxproto.FetchResult{Entries: strings.Count(list.String(), "\n")}, nil
+	}
 	n, err := call.ReadUpload(io.Discard, 1<<20)
 	if err != nil {
 		return nil, err
@@ -126,4 +137,29 @@ func TestFileSyncNeedsWorkspaceCaps(t *testing.T) {
 	if rec.Code != http.StatusConflict || problemCode(t, rec) != api.CodeSandboxNotReady {
 		t.Fatalf("old token: %d %s", rec.Code, rec.Body)
 	}
+}
+
+func TestFileFetchStreamsFiles(t *testing.T) {
+	f := newFixture(t)
+	c := placed()
+	c.WorkspaceMaxBytes = 1 << 20
+	tok := f.token(t, c)
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=app", tok, strings.NewReader("a.txt\nsrc/b.go\n"))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/gzip" || rec.Body.String() != "stream-of:a.txt\nsrc/b.go\n" {
+		t.Fatalf("fetch = %d %q", rec.Code, rec.Body)
+	}
+	if req := f.vmmd.requests()[0]; req.Op != sandboxproto.OpFileFetch || req.Path != "app" || req.MaxBytes != 1<<20 {
+		t.Fatalf("guest request = %+v", req)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=old", tok, strings.NewReader("a\n"))
+	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != api.CodeSandboxUnsupported {
+		t.Fatalf("old image: %d %s", rec.Code, rec.Body)
+	}
+	defer func() {
+		if r := recover(); r != http.ErrAbortHandler {
+			t.Fatalf("recovered %v, want the handler aborted", r)
+		}
+	}()
+	f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=broken", tok, strings.NewReader("a\n"))
+	t.Fatal("a failed fetch after its first byte was not aborted")
 }

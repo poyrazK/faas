@@ -20,7 +20,21 @@ const (
 	// changes. The result is a wsync.ApplyResult; conflicts are a result
 	// with Applied false, not an error.
 	OpFileApply = "file_apply"
+	// OpFileFetch reads newline-separated paths, relative to Path, as the
+	// upload and streams their current contents back as data frames: an
+	// apply stream without bases (wsync.WriteFetchStream), within
+	// MaxBytes of files and MaxEntries paths. The result is a
+	// FetchResult.
+	OpFileFetch = "file_fetch"
 )
+
+// MaxFetchListBytes bounds a file_fetch's uploaded path list.
+const MaxFetchListBytes = 64 << 20
+
+// FetchResult ends a file_fetch.
+type FetchResult struct {
+	Entries int `json:"entries"`
+}
 
 // ManifestResult ends a file_manifest.
 type ManifestResult struct {
