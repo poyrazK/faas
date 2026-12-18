@@ -545,9 +545,50 @@ func TestSandboxSessionLogsBusyWaitFallback(t *testing.T) {
 		if q.Has("wait_for") || q.Has("wait_ms") {
 			t.Errorf("busy follow kept waiting: %v", q)
 		}
-		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, ExitCode: new(int)}, Stdout: []byte("done\n"), StdoutOffset: 5})
+		out := sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, ExitCode: new(int)}, StdoutOffset: 5}
+		if q.Get("stdout_offset") == "0" {
+			out.Stdout = []byte("done\n")
+		}
+		_ = json.NewEncoder(w).Encode(out)
 	})
 	if code := main.Run([]string{"sandbox", "session", "logs", commandSandboxID, commandHandle, "--follow"}); code != 0 || stdout.String() != "done\n" {
 		t.Fatalf("follow returned %d: %s %s", code, stdout, stderr)
+	}
+}
+
+// When other clients hold every event wait, events --follow polls instead
+// of failing.
+func TestSandboxSessionEventsBusyWaitFallback(t *testing.T) {
+	var calls int
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if sandboxCommandRoute(t, w, r, "events-busy") {
+			return
+		}
+		calls++
+		q := r.URL.Query()
+		switch calls {
+		case 1:
+			if q.Get("wait_ms") != "30000" {
+				t.Errorf("follow should start waiting: %s", r.URL)
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type":"about:blank","title":"Too Many Requests","status":429,"code":"sandbox_busy","detail":"the session already has 4 event waits"}`))
+		case 2:
+			if q.Has("wait_ms") {
+				t.Errorf("busy follow kept waiting: %s", r.URL)
+			}
+			_ = json.NewEncoder(w).Encode(api.SandboxEventPage{NextAfter: 5, Items: []api.SandboxEvent{{Sequence: 5, AtUnix: 1000, Type: api.EventServiceUnhealthy, Service: "api", Handle: commandHandle, HTTPStatus: 503, Reason: "unexpected_status"}}})
+		default:
+			if q.Has("wait_ms") || q.Get("after") != "5" {
+				t.Errorf("bad poll %s", r.URL)
+			}
+			// End the follow.
+			http.Error(w, "done", http.StatusBadRequest)
+		}
+	})
+	code := main.Run([]string{"sandbox", "session", "events", commandSandboxID, "--follow"})
+	if code == 0 || calls != 3 || !strings.Contains(stdout.String(), "HTTP 503") {
+		t.Fatal(code, calls, stdout, stderr)
 	}
 }

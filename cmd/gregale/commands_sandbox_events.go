@@ -57,6 +57,11 @@ func cmdSandboxSessionEvents(args []string) int {
 			if ctx.Err() != nil {
 				return 0
 			}
+			if *follow && q.WaitMillis > 0 && sandboxWaitsBusy(err) {
+				// Other clients hold every event wait: poll from here on.
+				q.WaitMillis = 0
+				continue
+			}
 			return printErr("Could not read sandbox events", err)
 		}
 		page, err := api.DecodeSandboxEvents(raw, q)
@@ -70,6 +75,13 @@ func cmdSandboxSessionEvents(args []string) int {
 			return 0
 		}
 		q.After = page.NextAfter
+		if q.WaitMillis == 0 && len(page.Items) == 0 && !page.HasMore {
+			select {
+			case <-ctx.Done():
+				return 0
+			case <-time.After(sandboxLogPollInterval):
+			}
+		}
 	}
 }
 

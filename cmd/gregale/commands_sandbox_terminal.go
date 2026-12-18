@@ -408,6 +408,11 @@ func followSandboxTerminal(ctx context.Context, terminal *sandboxTerminal, out s
 			}
 		}
 		next, err := terminal.read(ctx, out.StdoutOffset, out.StderrOffset, wait)
+		if err != nil && wait && sandboxWaitsBusy(err) {
+			// Other clients hold every command wait: poll from here on.
+			wait = false
+			next, err = terminal.read(ctx, out.StdoutOffset, out.StderrOffset, false)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return 1, ctx.Err()
