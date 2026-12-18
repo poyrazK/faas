@@ -2716,7 +2716,7 @@ HTTP 413 Request Entity Too Large · AI request body exceeds the size the gatewa
 
 The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
 
-See [AI gateway](ai-gateway.md).
+See [Track and cap AI spend per customer](ai-gateway-customer-spend.md), [AI gateway](ai-gateway.md).
 
 ### `outbound_ai_response_blocked`
 
