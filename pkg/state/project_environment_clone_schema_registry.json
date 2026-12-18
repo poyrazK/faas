@@ -24322,6 +24322,34 @@
     "kind": "operational"
   },
   {
+    "table": "workflow_agent_sessions",
+    "columns": [
+      "account_id",
+      "app_id",
+      "create_key",
+      "created_at",
+      "data",
+      "expires_at",
+      "fingerprint",
+      "id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "workflow_agent_drafts",
+    "columns": [
+      "chunks",
+      "first_slot",
+      "invocation",
+      "run_id",
+      "seq",
+      "session_id",
+      "turn"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "workflow_webhook_bindings",
     "columns": [
       "endpoint_id",
