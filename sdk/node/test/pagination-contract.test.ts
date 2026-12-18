@@ -9,7 +9,7 @@ interface Case {
   name: string; route: 'app' | 'account' | 'builds'; limit?: number; before?: string;
   app?: string; status?: 'running'; max_pages?: number; max_items?: number; timeout_ms?: number; max_attempts?: number;
   phase?: 'body' | 'headers' | 'retry' | 'not_found';
-  pages: { ids: string[]; next_before?: unknown }[];
+  pages: { ids: string[]; next_before?: unknown; next_cursor?: unknown }[];
   ids: string[]; calls: number; cursors?: (string | null)[]; limits?: number[]; closed?: number;
   outcome?: 'repeated_cursor' | 'invalid_page' | 'timeout' | 'cancelled' | 'not_found';
 }
@@ -42,7 +42,7 @@ for (const [surface, factory] of [['public', createClient], ['preview', createPr
           if (fixture.phase === 'retry') return Response.json({ code: 'capacity_unavailable' }, { status: 503, headers: { 'Retry-After': '60' } });
           if (fixture.phase === 'not_found') return Response.json({ code: 'not_found', tx_id: 'original-tx', status: 404 }, { status: 404 });
           const page = fixture.pages[urls.length - 1]!;
-          return Response.json({ items: page.ids.map(row), next_before: page.next_before });
+          return Response.json({ items: page.ids.map(row), next_before: page.next_before, next_cursor: page.next_cursor });
         } });
         const options: PaginationOptions = { timeoutMs: fixture.timeout_ms ?? 2000, maxPages: fixture.max_pages, maxItems: fixture.max_items,
           retry: fixture.max_attempts ? { maxAttempts: fixture.max_attempts, backoffMs: 1 } : false };

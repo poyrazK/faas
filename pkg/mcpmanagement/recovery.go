@@ -42,7 +42,7 @@ func recoveryForError(p ToolError) Recovery {
 	case p.Code == "writes_disabled" || p.Code == "tool_build_access_denied" || p.Code == "job_access_denied" || p.Code == "capability_required" || p.Code == "approval_required" || p.Code == "account_changed" ||
 		p.Code == "app_access_denied" || p.Code == "environment_access_denied" || p.Code == "request_access_denied":
 		action = "request_access"
-	case p.Code == api.CodeEnvBatchRevisionConflict || p.Code == "plan_stale" || p.Code == "plan_expired" ||
+	case p.Code == api.CodeEnvBatchRevisionConflict || p.Code == "plan_stale" || p.Code == "preflight_changed" || p.Code == "plan_expired" ||
 		p.Code == "invalid_plan" || p.Code == api.CodePromotionPostgresSchemaNeedsReview:
 		action = "replan"
 	}

@@ -7000,6 +7000,7 @@
       "github_installation_id",
       "github_source_ref",
       "handler",
+      "history_insert_xid",
       "id",
       "image_digest",
       "inferred_profile",

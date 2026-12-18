@@ -14,10 +14,12 @@ import (
 
 func TestHealthRouteDiscovery(t *testing.T) {
 	for _, tc := range []struct {
-		mode, status, reason string
-		findings             int
+		mode, status, reason, captureStatus string
+		findings                            int
 	}{
-		{mode: "healthy app with failing route", status: "failing_routes", findings: 2},
+		{mode: "healthy app with failing route", status: "failing_routes", findings: 2, captureStatus: "select_diagnose"},
+		{mode: "diagnose selected", status: "failing_routes", findings: 2, captureStatus: "available"},
+		{mode: "diagnose deferred", status: "failing_routes", findings: 2, captureStatus: "find_tool"},
 		{mode: "sparse", status: "insufficient_evidence", reason: "route_samples_insufficient", findings: 1},
 		{mode: "coverage gap", status: "insufficient_evidence", reason: "route_telemetry_incomplete"},
 		{mode: "other environment", status: "insufficient_evidence", reason: "route_scope_unconfirmed"},
@@ -59,7 +61,7 @@ func TestHealthRouteDiscovery(t *testing.T) {
 					n := api.DebugRouteDiscovery{AppID: health.AppID, Scope: health.Scope, ProjectID: health.ProjectID, EnvironmentID: health.EnvironmentID,
 						WindowStart: end.Add(-api.AppHealthMetricsWindow), WindowEnd: end, ServingDeploymentIDs: []string{release}, Coverage: "observed_only"}
 					switch tc.mode {
-					case "healthy app with failing route":
+					case "healthy app with failing route", "diagnose selected", "diagnose deferred":
 						n.Findings = []api.DebugRouteFinding{failing, sparse}
 					case "sparse":
 						n.Findings = []api.DebugRouteFinding{sparse}
@@ -89,8 +91,16 @@ func TestHealthRouteDiscovery(t *testing.T) {
 			if tc.mode != "permission denied" {
 				grants.RequestReadApps = map[string]string{slug: health.AppID}
 			}
-			cs, ctx := connectConfiguredTestServer(t, server, Options{APIBase: server.URL, Token: testToken,
-				Environments: grants, AllowedApps: map[string]string{slug: health.AppID}, Toolsets: []string{ToolsetCore}}, "2026-07-28")
+			opts := Options{APIBase: server.URL, Token: testToken, Environments: grants,
+				AllowedApps: map[string]string{slug: health.AppID}, Toolsets: []string{ToolsetCore}}
+			if strings.HasPrefix(tc.mode, "diagnose") {
+				opts.Toolsets = append(opts.Toolsets, ToolsetDiagnose)
+			}
+			if tc.mode == "diagnose deferred" {
+				// Leave room for all core tools but defer the diagnostic catalog.
+				opts.MaxListedTools = 64
+			}
+			cs, ctx := connectConfiguredTestServer(t, server, opts, "2026-07-28")
 			enabled := tc.mode != "opt out"
 			out := callTool(t, ctx, cs, "gregale_get_health", healthArgs{appArgs: appArgs{App: slug, Project: project, Environment: health.Scope}, Routes: enabled}, false)
 			if !enabled {
@@ -101,7 +111,7 @@ func TestHealthRouteDiscovery(t *testing.T) {
 			}
 			var routes DebugRouteFindings
 			if err := json.Unmarshal(out["routes"], &routes); err != nil || string(out["status"]) != `"healthy"` ||
-				routes.Status != tc.status || routes.Reason != tc.reason || len(routes.Findings) != tc.findings {
+				routes.Status != tc.status || routes.Reason != tc.reason || routes.CaptureStatus != tc.captureStatus || len(routes.Findings) != tc.findings {
 				t.Fatalf("wrong health and route findings: %v %s %s", err, out["status"], out["routes"])
 			}
 			if (tc.mode == "permission denied") != (routeReads.Load() == 0) {
@@ -112,6 +122,16 @@ func TestHealthRouteDiscovery(t *testing.T) {
 			}
 			if strings.Contains(string(out["routes"]), "fixture-secret") {
 				t.Fatalf("route result leaked a credential-like label: %s", out["routes"])
+			}
+			if tc.mode == "diagnose deferred" {
+				ref := docsPageArgs{Page: toolDocsPrefix + "gregale_get_scoped_incident_bundle"}
+				callTool(t, ctx, cs, "gregale_get_docs_page", ref, true)
+				callTool(t, ctx, cs, findToolsName, findToolsArgs{Query: "gregale_get_scoped_incident_bundle"}, false)
+				callTool(t, ctx, cs, "gregale_get_docs_page", ref, false)
+				again := callTool(t, ctx, cs, "gregale_get_health", healthArgs{appArgs: appArgs{App: slug, Project: project, Environment: health.Scope}, Routes: true}, false)
+				if got := decodeField[DebugRouteFindings](t, again, "routes").CaptureStatus; got != "available" {
+					t.Fatalf("capture status after discovery = %s", got)
+				}
 			}
 			for _, row := range routes.Findings {
 				if row.Status == "failing" {

@@ -13,12 +13,12 @@ const previewInspectionTool = "gregale_inspect_preview"
 
 type previewInspectionArgs struct {
 	App          string `json:"app,omitempty" jsonschema:"Root app slug"`
-	PRNumber     int    `json:"pr_number,omitempty" jsonschema:"Pull request number"`
-	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"Deployment UUID"`
+	PRNumber     int    `json:"pr_number,omitempty"`
+	DeploymentID string `json:"deployment_id,omitempty" jsonschema:"UUID"`
 	Method       string `json:"method,omitempty" jsonschema:"GET (default) or HEAD"`
-	Path         string `json:"path,omitempty" jsonschema:"Required with a dashboard deployment URL"`
-	Workload     string `json:"workload,omitempty" jsonschema:"Defaults to root"`
-	URL          string `json:"url,omitempty" jsonschema:"Preview route or dashboard deployment URL with path"`
+	Path         string `json:"path,omitempty" jsonschema:"Required for dashboard URL"`
+	Workload     string `json:"workload,omitempty" jsonschema:"Default root"`
+	URL          string `json:"url,omitempty" jsonschema:"Preview route or dashboard deployment URL"`
 	Trace        bool   `json:"trace,omitempty"`
 }
 
@@ -29,7 +29,7 @@ func (m *management) previewRequestGrant() bool {
 func registerPreviewInspection(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites || m.previewRequestGrant() {
 		registerTool(s, m, previewInspectionTool,
-			"Run GET or HEAD on a protected preview. Wakes the app and runs guest code. Uses deploy consent or previews:request.", m.previewRequestGrant(), m.inspectPreview)
+			"GET or HEAD a protected preview. Wakes the app and runs guest code. Needs deploy consent or previews:request.", m.previewRequestGrant(), m.inspectPreview)
 	}
 }
 
