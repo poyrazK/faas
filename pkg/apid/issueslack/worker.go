@@ -15,6 +15,10 @@ type Worker struct {
 	Client        *Client
 	OpenToken     func([]byte) (string, error)
 	DashboardBase string
+	// Released decides whether the delivery's account may still use native
+	// Slack (the issue-slack capability, ADR-20261218081654). Nil releases
+	// every delivery; false cancels it; an error retries it.
+	Released func(context.Context, state.IssueSlackClaim) (bool, error)
 }
 
 func (w Worker) Step(ctx context.Context) (bool, error) {
@@ -24,6 +28,15 @@ func (w Worker) Step(ctx context.Context) (bool, error) {
 	}
 	attempt, cancel := context.WithTimeout(ctx, api.IssueSlackAttemptTimeout)
 	defer cancel()
+	if w.Released != nil {
+		released, e := w.Released(attempt, c)
+		if e != nil {
+			return w.finishPreflight(ctx, c, e)
+		}
+		if !released {
+			return w.finish(ctx, c, state.IssueSlackResult{Status: "canceled", Error: "destination_unavailable"})
+		}
+	}
 	result := state.IssueSlackResult{Status: "failed", Error: "token_unavailable", RetryAt: time.Now().Add(time.Minute)}
 	if w.OpenToken != nil {
 		token, e := w.OpenToken(c.TokenSealed)
@@ -58,9 +71,13 @@ func (w Worker) Step(ctx context.Context) (bool, error) {
 			}
 		}
 	}
-	receipt, finish := context.WithTimeout(context.WithoutCancel(ctx), api.IssueSlackAttemptTimeout)
-	defer finish()
-	err = w.Store.FinishIssueSlackDelivery(receipt, c, result)
+	return w.finish(ctx, c, result)
+}
+
+func (w Worker) finish(ctx context.Context, c state.IssueSlackClaim, result state.IssueSlackResult) (bool, error) {
+	receipt, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.IssueSlackAttemptTimeout)
+	defer cancel()
+	err := w.Store.FinishIssueSlackDelivery(receipt, c, result)
 	if errors.Is(err, state.ErrIssueSlackClaimLost) {
 		err = nil
 	}

@@ -104,7 +104,7 @@ func TestIncidentRecoveryMetadataRetryAfter(t *testing.T) {
 			m := &management{client: api.NewClient(server.URL, testToken)}
 			var err error
 			if tc.rollback {
-				err = m.recoveryRollbackBoundary(t.Context(), out, health, "00000000-0000-4000-8000-000000000569")
+				err = m.recoveryRollbackBoundary(t.Context(), out, health, "00000000-0000-4000-8000-000000000569", nil)
 			} else {
 				out.Change = &recoveryChange{At: now.Add(-20 * time.Minute), Basis: "supplied_completion_time"}
 				err = m.confirmAppRecoveryServingPeriod(t.Context(), out, health, now)
@@ -445,7 +445,15 @@ func TestIncidentRecoveryScopedReadAndConsent(t *testing.T) {
 				if err := json.Unmarshal(encoded, &out); err != nil {
 					t.Fatalf("invalid MCP verification: %v %s", err, encoded)
 				}
+				e := out.Effectiveness
+				if e == nil || servingChanged && (e.Status != "inconclusive" || e.Measurement != nil || e.Investigate != nil) {
+					t.Fatalf("invalidated app observation: %s", encoded)
+				}
 				if !servingChanged {
+					if e.Status != "regressed" || e.Measurement == nil || e.Measurement.Before != 20 || e.Measurement.After != 24 ||
+						e.Measurement.Delta != 4 || (e.Investigate != nil) != (mode == "MCP allowed") {
+						t.Fatalf("incorrect change or unauthorized investigation: %s", encoded)
+					}
 					if out.Verdict != "still_failing" || out.Reason != "http_5xx_threshold_met" {
 						t.Fatalf("invalid MCP verification: %s", encoded)
 					}

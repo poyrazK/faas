@@ -25,6 +25,41 @@ func TestSchemaWiringPreservesToolContracts(t *testing.T) {
 	}
 }
 
+func TestCatalogInlinesOnlySingleUseResultDefinitions(t *testing.T) {
+	for _, name := range []string{"gregale_get_plan", "gregale_verify_plan", "gregale_apply_rollback", "gregale_apply_provision"} {
+		full := toolSuccessSchema(name, false)
+		props := full["properties"].(map[string]any)
+		got := toolResponseSchema(name, false)
+		defs, _ := got["$defs"].(map[string]any)
+		delete(got, "$defs")
+		for _, key := range []string{"verification", "recovery"} {
+			ref, _ := props[key].(map[string]any)
+			if ref["$ref"] != "#/$defs/"+key || defs[key] != nil {
+				continue
+			}
+			// Reconstruct the expected inline constraints independently of
+			// the catalog rewrite, then compare the entire result schema.
+			if key == "verification" {
+				props[key] = verificationSchema(false)
+			} else {
+				props[key] = map[string]any{"type": "object", "required": []string{"action"}}
+			}
+		}
+		if !reflect.DeepEqual(full, got) {
+			t.Fatalf("%s changed constraints when inlining result definitions", name)
+		}
+	}
+	for _, name := range []string{"gregale_get_plan", "gregale_verify_plan", "gregale_apply_rollback"} {
+		if toolOutputSchema(name)["$defs"] != nil {
+			t.Errorf("%s still lists single-use definitions", name)
+		}
+	}
+	// Provisioning has a nested recovery reference in an anyOf branch.
+	if registeredToolOutputSchema("gregale_apply_provision").Defs["recovery"] == nil {
+		t.Fatal("lost nested recovery definition")
+	}
+}
+
 func TestSchemaWiringIsStableAcrossConcurrentConnections(t *testing.T) {
 	const name = "gregale_get_saved_plan"
 	first := registeredToolOutputSchema(name)

@@ -248,6 +248,9 @@ func TestAgentWorkflowVerificationRequiresExplicitPromotion(t *testing.T) {
 	if v.Checks[0].Reason != "explicit_promotion_required" || v.Next != nil {
 		t.Fatal("staged release was treated as serving")
 	}
+	if p := v.Placement; p == nil || p.State != "staged" || p.DeploymentID != d.ID || p.TrafficPercent != 0 || p.Summary == "" {
+		t.Fatalf("missing zero-traffic placement for %s: %+v", d.ID, p)
+	}
 	f.mu.Lock()
 	if f.writes != writes {
 		t.Fatal("verification promoted a release")
@@ -255,7 +258,9 @@ func TestAgentWorkflowVerificationRequiresExplicitPromotion(t *testing.T) {
 	f.mu.Unlock()
 	agent.call("gregale_promote_deployment", map[string]any{"plan_id": id}, false)
 	result = agent.call("gregale_verify_plan", map[string]any{"plan_id": id}, false)
-	verificationOf(t, result, "verified")
+	if verificationOf(t, result, "verified").Placement != nil {
+		t.Fatal("observed staging state survived promotion")
+	}
 }
 
 func TestVerificationContractsRequireResultsAndPagination(t *testing.T) {

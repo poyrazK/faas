@@ -8264,20 +8264,51 @@ func (s *PgStore) CreateDeploymentWithActivity(ctx context.Context, d Deployment
 func (s *PgStore) createDeployment(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
 	var created Deployment
 	var outboxID int64
-	err := retryTrafficAnalysisTimeout(ctx, func() error {
+	err := retryDeploymentSerialization(ctx, func() error {
+		return s.createDeploymentAnalysisRetried(ctx, d, activity, promotionInput, &created, &outboxID, cloneInputs...)
+	})
+	return created, outboxID, err
+}
+
+// retryDeploymentSerialization reruns a deployment insert that Postgres
+// aborted with a serialization failure: a concurrent writer (a wake, a
+// rollout, layer GC) committed rows its snapshot read. The aborted attempt
+// committed nothing and its deferred rollback freed its locks, so the rerun
+// takes a fresh snapshot with the same guards. An environment branch reset
+// deletes the branch before it publishes again, so one such failure used to
+// leave the branch gone.
+func retryDeploymentSerialization(ctx context.Context, op func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := op()
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != pgerrcode.SerializationFailure || attempt == deploymentSerializationAttempts {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Duration(attempt) * api.TrafficPolicyMutationLockRetry):
+		}
+	}
+}
+
+// deploymentSerializationAttempts bounds retryDeploymentSerialization.
+const deploymentSerializationAttempts = 4
+
+func (s *PgStore) createDeploymentAnalysisRetried(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, created *Deployment, outboxID *int64, cloneInputs ...*projectEnvironmentCloneDeploymentInput) error {
+	return retryTrafficAnalysisTimeout(ctx, func() error {
 		var attemptActivity *OrgActivity
 		if activity != nil {
 			copied := *activity
 			attemptActivity = &copied
 		}
 		var err error
-		created, outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
+		*created, *outboxID, err = s.createDeploymentOnce(ctx, d, attemptActivity, promotionInput, cloneInputs...)
 		if err == nil && activity != nil {
 			*activity = *attemptActivity
 		}
 		return err
 	})
-	return created, outboxID, err
 }
 
 func (s *PgStore) createDeploymentOnce(ctx context.Context, d Deployment, activity *OrgActivity, promotionInput *ProjectEnvironmentPromotionWorkloadSpecInput, cloneInputs ...*projectEnvironmentCloneDeploymentInput) (Deployment, int64, error) {
@@ -10706,81 +10737,6 @@ func (s *PgStore) ListDeploymentsForApp(ctx context.Context, appID string, limit
 			`select `+deploymentSelectColumnsWithRootfs+`
 			 from deployments where app_id = $1 order by created_at desc offset $2`,
 			appID, offset)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
-// ListDeploymentsForAppBefore returns one cursor page of deployments for an
-// app, newest first. A non-zero before excludes rows at or newer than the
-// cursor; this mirrors ListDeploymentsForAccount and keeps the app-scoped
-// history endpoint on the (app_id, created_at) index. limit <= 0 returns the
-// full remaining tail for parity with ListDeploymentsForApp.
-func (s *PgStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		if limit > 0 {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc limit $2`,
-				appID, limit)
-		} else {
-			rows, err = s.pool.Query(ctx,
-				`select `+deploymentSelectColumnsWithRootfs+`
-				 from deployments where app_id = $1 order by created_at desc`, appID)
-		}
-	} else if limit > 0 {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc limit $3`, appID, before, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsWithRootfs+`
-			 from deployments where app_id = $1 and created_at < $2
-			 order by created_at desc`, appID, before)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	return scanDeployments(rows)
-}
-
-// ListDeploymentsForAccount returns every deployment whose app belongs
-// to the account, ordered DESC by created_at. Cursor pagination: pass
-// the previous response's last created_at as `before` to page
-// backwards. before.IsZero() = first page.
-//
-// LIMIT/OFFSET isn't quite right here (timestamps can collide); we
-// instead use a keyset filter `created_at < $2`. With an index on
-// (account_id, created_at desc) — added in slice 4's migration as a
-// forward-only addition so this stays cheap.
-func (s *PgStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	var (
-		rows pgx.Rows
-		err  error
-	)
-	if before.IsZero() {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted'
-			 order by d.created_at desc limit $2`,
-			accountID, limit)
-	} else {
-		rows, err = s.pool.Query(ctx,
-			`select `+deploymentSelectColumnsQualified+`
-			 from deployments d join apps a on a.id = d.app_id
-			 where a.account_id = $1 and a.status <> 'deleted' and d.created_at < $2
-			 order by d.created_at desc limit $3`,
-			accountID, before, limit)
 	}
 	if err != nil {
 		return nil, err

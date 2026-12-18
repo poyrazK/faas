@@ -8363,6 +8363,7 @@ export class AppsService {
     until,
     windowMinutes,
     compareRollout = false,
+    includeRuntime = false,
     compareSuccess = false,
     signal = 'errors',
     startupGroup,
@@ -8393,6 +8394,10 @@ export class AppsService {
      */
     compareRollout?: boolean,
     /**
+     * Include terminal runtime events for sampled instances when at least three failures belong to one serving release. Cannot be combined with the latency signal.
+     */
+    includeRuntime?: boolean,
+    /**
      * Include a retained 2xx sample from the release of the latest distinct 5xx. Prefers the same cold-boot flag, then the nearest recorded time.
      */
     compareSuccess?: boolean,
@@ -8421,6 +8426,7 @@ export class AppsService {
         'until': until,
         'window_minutes': windowMinutes,
         'compare_rollout': compareRollout,
+        'include_runtime': includeRuntime,
         'compare_success': compareSuccess,
         'signal': signal,
         'startup_group': startupGroup,
@@ -13500,7 +13506,7 @@ export class AppsService {
         401: `code: unauthorized`,
         403: `Write permission, MFA, capability or plan admission denied.`,
         404: `code: not_found`,
-        409: `Scaling revision changed, request ID reused, or environment protected.`,
+        409: `Scaling revision or serving deployment changed, request ID reused, or environment protected.`,
         429: `429 application/problem+json response. Authentication throttling uses
         \`auth_rate_limited\`; plan and usage limits use their specific stable
         codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
