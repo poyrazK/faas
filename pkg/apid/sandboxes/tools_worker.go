@@ -144,15 +144,18 @@ func checkpointFailure(k agentstore.SandboxCheckpoint) string {
 // only (§5) into the clean session.
 func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion) (time.Duration, error) {
 	k, ready, err := toolCheckpoint(ctx, store, v, v.Progress.SourceCheckpointID, api.SandboxToolErrSourceCheckpoint)
-	if err != nil || !ready {
-		return toolStepDelay, err
-	}
-	id, prob, err := h.startToolSession(ctx, store, acct, v, k, true)
 	if err != nil {
 		return 0, err
 	}
-	if prob != nil {
-		failTool(v, api.SandboxToolErrCleanBoot, prob.Detail)
+	if !ready {
+		return toolStepDelay, nil
+	}
+	id, refused, err := h.startToolSession(ctx, store, acct, v, k, true)
+	switch {
+	case err != nil:
+		return 0, err
+	case refused != "":
+		failTool(v, api.SandboxToolErrCleanBoot, refused)
 		return 0, nil
 	}
 	v.Progress.CleanSessionID = id
@@ -161,9 +164,10 @@ func (h *Handler) toolSourceCheckpoint(ctx context.Context, store ToolStore, acc
 }
 
 // startToolSession starts one ephemeral session from a checkpoint v owns,
-// labelled with the tool, expiring with the publish window.
+// labelled with the tool, expiring with the publish window. A plan limit
+// refuses it with the problem's detail.
 func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct state.Account, v *agentstore.SandboxToolVersion,
-	k agentstore.SandboxCheckpoint, diskOnly bool) (string, *api.Problem, error) {
+	k agentstore.SandboxCheckpoint, diskOnly bool) (string, string, error) {
 	idx := acct.Plan.PlanIndex()
 	sessions, err := store.StartSandboxCheckpoint(ctx, agentstore.SandboxCheckpointStart{AccountID: v.AccountID, Ref: k.ID, Count: 1,
 		Kind: api.SandboxKindEphemeral, ToolVersionID: v.ID, DiskOnly: diskOnly,
@@ -173,13 +177,13 @@ func (h *Handler) startToolSession(ctx context.Context, store ToolStore, acct st
 	var limit *agentstore.LimitError
 	switch {
 	case errors.As(err, &limit):
-		return "", h.problem(acct, "sandbox.tool.publish", err), nil
+		return "", h.problem(acct, "sandbox.tool.publish", err).Detail, nil
 	case err != nil:
-		return "", nil, err
+		return "", "", err
 	case len(sessions) != 1:
-		return "", nil, errors.New("sandbox tool: checkpoint start returned no session")
+		return "", "", errors.New("sandbox tool: checkpoint start returned no session")
 	}
-	return sessions[0].ID, nil, nil
+	return sessions[0].ID, "", nil
 }
 
 // toolSession reads a pipeline session; ok when it runs (ready or frozen).
@@ -286,12 +290,12 @@ func (h *Handler) toolExample(ctx context.Context, store ToolStore, acct state.A
 		if err != nil {
 			return 0, err
 		}
-		id, prob, err := h.startToolSession(ctx, store, acct, v, k, false)
+		id, refused, err := h.startToolSession(ctx, store, acct, v, k, false)
 		if err != nil {
 			return 0, err
 		}
-		if prob != nil {
-			return h.finishExample(ctx, store, v, exampleResult(v, nil, prob.Detail))
+		if refused != "" {
+			return h.finishExample(ctx, store, v, exampleResult(v, nil, refused))
 		}
 		now := h.now().UTC()
 		p.ExampleSessionID, p.ExampleStartedAt = id, &now
