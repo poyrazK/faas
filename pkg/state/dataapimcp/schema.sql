@@ -28,3 +28,34 @@ CREATE TABLE data_api_mcp_agent_scopes (
  PRIMARY KEY (app_id, connection_id),
  UNIQUE (app_id, name)
 );
+-- Migration 20261218101629100 (ADR-590 amendment 2026-12-18): stage keys.
+CREATE TABLE project_environments (
+ id uuid NOT NULL,
+ account_id uuid NOT NULL,
+ project_id uuid NOT NULL
+);
+ALTER TABLE apps ADD COLUMN project_id uuid;
+CREATE TABLE data_api_mcp_environment_keys (
+ app_id uuid NOT NULL,
+ environment_id uuid NOT NULL,
+ sealed_key bytea NOT NULL,
+ subject text NOT NULL DEFAULT '',
+ read_only boolean NOT NULL DEFAULT false,
+ agents_only_listed boolean NOT NULL DEFAULT false,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (app_id, environment_id)
+);
+CREATE TABLE data_api_mcp_environment_agent_scopes (
+ app_id uuid NOT NULL,
+ environment_id uuid NOT NULL,
+ connection_id uuid NOT NULL,
+ name text NOT NULL,
+ relations text[] NOT NULL DEFAULT '{}',
+ functions text[] NOT NULL DEFAULT '{}',
+ subject text NOT NULL DEFAULT '',
+ read_only boolean NOT NULL DEFAULT false,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (app_id, environment_id, connection_id),
+ UNIQUE (app_id, environment_id, name)
+);

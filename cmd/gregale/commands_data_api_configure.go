@@ -323,7 +323,7 @@ func cmdDataAPIConfigure(args []string) int {
 	if err = configureDataAPIScale(ctx, client, app, *scope, capacity, &receipt); err != nil {
 		return printErr("Could not configure capacity", err)
 	}
-	if err = configureDataAPIMCP(ctx, client, app, mcp, &receipt); err != nil {
+	if err = configureDataAPIMCP(ctx, client, app, *scope, mcp, &receipt); err != nil {
 		return printErr("Could not configure MCP data tools", err)
 	}
 	if !*noRestart {

@@ -1,6 +1,9 @@
 package state
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 )
@@ -168,4 +171,142 @@ func applyCloneValueOverride(appID, scope string, values projectCloneWorkloadVal
 func sealedCloneSecret(appID, scope string, value ProjectEnvironmentCloneSecretValue) projectCloneSecret {
 	return projectCloneSecret{AppID: appID, Scope: scope, Key: value.Key, Ciphertext: fmt.Sprintf("\\x%x", value.Ciphertext), Kid: value.Kid,
 		ValueHash: value.ValueHash, SecretClass: value.SecretClass, SecretVersion: value.SecretVersion}
+}
+
+// cloneValueTransformDigest is the digest of how target's customer values
+// differ from captured's, ignoring app and scope; "" when they match.
+// Managed credentials are left out: their preparations prove them. The
+// materialization transaction records it for each app it changed, and
+// publication accepts a stage whose values differ from the capture only by
+// exactly that digest (ADR-590 amendment 2026-12-18).
+func cloneValueTransformDigest(captured, target projectCloneWorkloadValues) (string, error) {
+	type secret struct {
+		Ciphertext    string `json:"ciphertext"`
+		Kid           string `json:"kid"`
+		ValueHash     string `json:"value_hash"`
+		SecretClass   string `json:"secret_class"`
+		SecretVersion int64  `json:"secret_version"`
+	}
+	type entry struct {
+		Kind   string  `json:"kind"`
+		Key    string  `json:"key"`
+		Value  *string `json:"value"`
+		Secret *secret `json:"secret"`
+	}
+	variables := func(values projectCloneWorkloadValues) (map[string]string, error) {
+		out := make(map[string]string, len(values.Variables))
+		for _, v := range values.Variables {
+			if _, dup := out[v.Key]; dup {
+				return nil, ErrConflict
+			}
+			out[v.Key] = v.Value
+		}
+		return out, nil
+	}
+	secrets := func(values projectCloneWorkloadValues) (map[string]secret, error) {
+		out := make(map[string]secret, len(values.Secrets))
+		for _, s := range values.Secrets {
+			if cloneSecretManagedID(s) != "" {
+				continue
+			}
+			if _, dup := out[s.Key]; dup {
+				return nil, ErrConflict
+			}
+			out[s.Key] = secret{Ciphertext: s.Ciphertext, Kid: s.Kid, ValueHash: s.ValueHash, SecretClass: s.SecretClass, SecretVersion: s.SecretVersion}
+		}
+		return out, nil
+	}
+	beforeVars, err := variables(captured)
+	if err != nil {
+		return "", err
+	}
+	afterVars, err := variables(target)
+	if err != nil {
+		return "", err
+	}
+	beforeSecrets, err := secrets(captured)
+	if err != nil {
+		return "", err
+	}
+	afterSecrets, err := secrets(target)
+	if err != nil {
+		return "", err
+	}
+	var diff []entry
+	for key := range unionKeys(beforeVars, afterVars) {
+		before, had := beforeVars[key]
+		after, has := afterVars[key]
+		if had == has && before == after {
+			continue
+		}
+		e := entry{Kind: "variable", Key: key}
+		if has {
+			e.Value = &after
+		}
+		diff = append(diff, e)
+	}
+	for key := range unionKeys(beforeSecrets, afterSecrets) {
+		before, had := beforeSecrets[key]
+		after, has := afterSecrets[key]
+		if had == has && before == after {
+			continue
+		}
+		e := entry{Kind: "secret", Key: key}
+		if has {
+			e.Secret = &after
+		}
+		diff = append(diff, e)
+	}
+	if len(diff) == 0 {
+		return "", nil
+	}
+	sort.Slice(diff, func(i, j int) bool {
+		if diff[i].Kind != diff[j].Kind {
+			return diff[i].Kind < diff[j].Kind
+		}
+		return diff[i].Key < diff[j].Key
+	})
+	raw, err := json.Marshal(diff)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func unionKeys[V any](a, b map[string]V) map[string]struct{} {
+	out := make(map[string]struct{}, len(a)+len(b))
+	for k := range a {
+		out[k] = struct{}{}
+	}
+	for k := range b {
+		out[k] = struct{}{}
+	}
+	return out
+}
+
+// transformedCloneTargetValues is expected with its customer values taken
+// from target, when target's differ from the capture by exactly the recorded
+// digest. Managed credentials stay expected's, so they are still proven by
+// their preparations.
+func transformedCloneTargetValues(expected, target projectCloneWorkloadValues, digest string) (projectCloneWorkloadValues, bool) {
+	if digest == "" {
+		return expected, false
+	}
+	got, err := cloneValueTransformDigest(expected, target)
+	if err != nil || got != digest {
+		return expected, false
+	}
+	out := projectCloneWorkloadValues{Variables: append([]projectCloneVariable{}, target.Variables...)}
+	for _, secret := range expected.Secrets {
+		if cloneSecretManagedID(secret) != "" {
+			out.Secrets = append(out.Secrets, secret)
+		}
+	}
+	for _, secret := range target.Secrets {
+		if cloneSecretManagedID(secret) == "" {
+			out.Secrets = append(out.Secrets, secret)
+		}
+	}
+	return out, true
 }

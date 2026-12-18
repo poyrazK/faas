@@ -40862,6 +40862,24 @@ func (q *Queries) InsertProjectEnvironmentCloneSidecarSignal(ctx context.Context
 	return err
 }
 
+const insertProjectEnvironmentCloneValueTransform = `-- name: InsertProjectEnvironmentCloneValueTransform :exec
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES($1::uuid,$2::uuid,$3::text)
+`
+
+type InsertProjectEnvironmentCloneValueTransformParams struct {
+	OperationID pgtype.UUID
+	AppID       pgtype.UUID
+	DiffSha256  string
+}
+
+// ADR-590 amendment 2026-12-18: written once, by the materialization
+// transaction that changed the app's stage values.
+func (q *Queries) InsertProjectEnvironmentCloneValueTransform(ctx context.Context, db DBTX, arg InsertProjectEnvironmentCloneValueTransformParams) error {
+	_, err := db.Exec(ctx, insertProjectEnvironmentCloneValueTransform, arg.OperationID, arg.AppID, arg.DiffSha256)
+	return err
+}
+
 const insertProjectEnvironmentCloneWorkload = `-- name: InsertProjectEnvironmentCloneWorkload :exec
 INSERT INTO project_environment_clone_workloads (operation_id, app_id, source_deployment_id, source_hash, snapshot)
 VALUES ($1::uuid, $2::uuid, $3::uuid,
@@ -99531,6 +99549,38 @@ func (q *Queries) ReadProjectEnvironmentCloneValueQuota(ctx context.Context, db 
 			&i.SecretCount,
 			&i.VariableCount,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const readProjectEnvironmentCloneValueTransforms = `-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=$1::uuid
+ORDER BY app_id
+`
+
+type ReadProjectEnvironmentCloneValueTransformsRow struct {
+	AppID      string
+	DiffSha256 string
+}
+
+func (q *Queries) ReadProjectEnvironmentCloneValueTransforms(ctx context.Context, db DBTX, operationID pgtype.UUID) ([]ReadProjectEnvironmentCloneValueTransformsRow, error) {
+	rows, err := db.Query(ctx, readProjectEnvironmentCloneValueTransforms, operationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReadProjectEnvironmentCloneValueTransformsRow{}
+	for rows.Next() {
+		var i ReadProjectEnvironmentCloneValueTransformsRow
+		if err := rows.Scan(&i.AppID, &i.DiffSha256); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

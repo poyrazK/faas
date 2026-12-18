@@ -336,8 +336,11 @@ type server struct {
 	dataAPIBudget *budgetstore.Store
 	// dataAPIMCPKeys holds ADR-20261129150000 sealed MCP data tool keys;
 	// dataAPIMCPClient, when set, replaces the outbound client (tests).
-	dataAPIMCPKeys   dataapimcp.KeyStore
-	dataAPIMCPClient *http.Client
+	// dataAPIMCPEnvironmentKeys is the view of one stage environment's keys
+	// (ADR-590 amendment 2026-12-18).
+	dataAPIMCPKeys            dataapimcp.KeyStore
+	dataAPIMCPEnvironmentKeys func(environmentID string) dataapimcp.KeyStore
+	dataAPIMCPClient          *http.Client
 	// candidatePostgresVerifier checks one enforced candidate's sealed
 	// PostgreSQL credential (ADR-20261019072523); nil uses the host identities.
 	candidatePostgresVerifier func(context.Context, state.EnvironmentQualificationPostgresCheck) error

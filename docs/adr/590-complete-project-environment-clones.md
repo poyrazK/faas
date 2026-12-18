@@ -10501,12 +10501,23 @@ Slices:
   JWKS document under either, the forms the CLI writes. Any other URL secret
   is copied unchanged. URL *variables* are rewritten by parsing them. The new
   key is the only plaintext apid creates, as `gregale auth keys rotate` does on
-  the client. No schema change. Production's SAML key is still copied: a new
-  one would make each identity provider distrust the stage's copy of the SSO
+  the client. Publication checks that a stage's values are the captured ones,
+  so the same transaction records, per changed app, the SHA-256 of how the
+  stage's customer values differ from the capture
+  (`project_environment_clone_value_transforms`); publication accepts a stage
+  whose difference has exactly that digest and whose managed credentials still
+  match their preparations. Production's SAML key is still copied: a new one
+  would make each identity provider distrust the stage's copy of the SSO
   configuration.
-- **4B, per-environment MCP keys:** expand `data_api_mcp_keys` and
-  `data_api_mcp_agent_scopes` with an environment, add routes and the CLI. The
-  app-wide uniqueness is contracted in the following release.
+- **4B, per-environment MCP keys:** a stage's key and agent scopes live in
+  `data_api_mcp_environment_keys` and `data_api_mcp_environment_agent_scopes`,
+  keyed by app and environment; production's stay where they are. Side tables
+  rather than a new column, because `data_api_mcp_keys` is keyed by `app_id`
+  alone and release N-1 upserts on it, so no contract step follows. The MCP
+  routes take `?environment=<stage>`: the key's seal namespace names the
+  environment, and requests go to the stage's host. The CLI takes
+  `--scope <stage>` on `data-api configure --mcp` and `data-api agents`,
+  storing the key's hash in the stage's scope.
 - **4C, admission:** `data_api` and `auth` logins become cloneable, and the
   clone issues the stage's MCP key. Until 4C ships, both are still refused, so
   4A and 4B alone change nothing a customer can reach.

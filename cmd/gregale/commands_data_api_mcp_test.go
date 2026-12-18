@@ -16,6 +16,7 @@ import (
 type mcpSettingsAPI struct {
 	mu        sync.Mutex
 	calls     []string
+	queries   []string
 	bodies    map[string]string
 	refusePut bool
 }
@@ -28,6 +29,7 @@ func newMCPSettingsAPI(t *testing.T) *mcpSettingsAPI {
 		s.mu.Lock()
 		call := r.Method + " " + r.URL.Path
 		s.calls = append(s.calls, call)
+		s.queries = append(s.queries, call+"?"+r.URL.RawQuery)
 		s.bodies[call] = string(body)
 		refuse := s.refusePut
 		s.mu.Unlock()
@@ -140,5 +142,25 @@ func TestDataAPIConfigureMCPRejectsInvalidCombinations(t *testing.T) {
 	}
 	if got := s.joined(); got != "" {
 		t.Fatalf("invalid settings reached the API: %s", got)
+	}
+}
+
+// A stage keeps its own key (ADR-590 amendment 2026-12-18): the hash goes to
+// the stage's scope and apid holds the key for that environment.
+func TestDataAPIConfigureMCPOnInAStage(t *testing.T) {
+	main.ResetJSONOut(t)
+	s := newMCPSettingsAPI(t)
+	out, restore := main.CaptureStdout(t)
+	defer restore()
+	if code := main.CmdDataAPI([]string{"configure", "shop-data", "--scope", "staging", "--mcp", "on", "--no-restart"}); code != 0 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	s.mu.Lock()
+	got := strings.Join(s.queries, "|")
+	s.mu.Unlock()
+	want := "DELETE /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_PERMISSIONS?scope=staging|" +
+		"PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256?scope=staging|PUT /v1/apps/shop-data/data-api/mcp?environment=staging"
+	if got != want {
+		t.Fatalf("calls = %s", got)
 	}
 }

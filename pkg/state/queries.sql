@@ -33985,3 +33985,15 @@ WITH completed AS (
 )
 SELECT EXISTS (SELECT 1 FROM completed) AS completed,
        EXISTS (SELECT 1 FROM queued) AS webhook_queued;
+
+-- name: InsertProjectEnvironmentCloneValueTransform :exec
+-- ADR-590 amendment 2026-12-18: written once, by the materialization
+-- transaction that changed the app's stage values.
+INSERT INTO project_environment_clone_value_transforms(operation_id,app_id,diff_sha256)
+VALUES(sqlc.arg(operation_id)::uuid,sqlc.arg(app_id)::uuid,sqlc.arg(diff_sha256)::text);
+
+-- name: ReadProjectEnvironmentCloneValueTransforms :many
+SELECT app_id::text AS app_id, diff_sha256
+FROM project_environment_clone_value_transforms
+WHERE operation_id=sqlc.arg(operation_id)::uuid
+ORDER BY app_id;

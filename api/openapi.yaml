@@ -13064,6 +13064,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     get:
       operationId: getAppDataAPIMCP
       summary: Read whether MCP data tools are on
@@ -13122,6 +13123,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/read:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     post:
       operationId: readAppDataAPIMCP
       summary: Read data through MCP data tools
@@ -13146,6 +13148,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/write:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     post:
       operationId: writeAppDataAPIMCP
       summary: Write data through MCP data tools
@@ -13170,6 +13173,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/delete:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     post:
       operationId: deleteAppDataAPIMCP
       summary: Delete rows through MCP data tools
@@ -13194,6 +13198,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/agents:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     get:
       operationId: listAppDataAPIMCPAgents
       summary: List per-agent MCP data scopes
@@ -13213,6 +13218,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/agents/{name}:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
       - name: name
         in: path
         required: true
@@ -13262,6 +13268,7 @@ paths:
   /v1/apps/{slug}/data-api/mcp/agents-mode:
     parameters:
       - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/DataAPIMCPEnvironment'
     put:
       operationId: setAppDataAPIMCPAgentsMode
       summary: Let unlisted agents use MCP data tools, or refuse them
@@ -92747,6 +92754,12 @@ components:
       required: true
       schema: { type: integer, minimum: 0 }
       description: Byte offset of this chunk in the staged image archive; it must equal the server's current offset.
+    DataAPIMCPEnvironment:
+      name: environment
+      in: query
+      required: false
+      description: A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+      schema: { type: string, maxLength: 40 }
     StoredWorkflowEnvironment:
       name: environment
       in: query
@@ -115966,6 +115979,7 @@ components:
       required: [app, enabled]
       properties:
         app: { type: string }
+        environment: { type: string, description: The stage environment the settings belong to; absent for production. }
         enabled: { type: boolean }
         subject: { type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none. }
         read_only: { type: boolean }
