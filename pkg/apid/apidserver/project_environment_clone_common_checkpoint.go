@@ -321,11 +321,13 @@ func validCloneCheckpointSHA(value string) bool {
 	return err == nil && len(decoded) == sha256.Size && strings.ToLower(value) == value
 }
 
-// refuseCheckpointDirectOnlyPostgresLogins keeps migration logins off the
-// checkpoint path: it gives each stage login the one endpoint the provider
-// assigned, with no direct-endpoint guarantee, and a migration login must
-// bypass the transaction pooler (ADR-590 amendment 2026-12-15). The restore
-// path issues them through the provider, which honours that.
+// refuseCheckpointDirectOnlyPostgresLogins keeps migration and session logins
+// off the checkpoint path: it gives each stage login the one endpoint the
+// provider assigned, with no direct-endpoint guarantee, and those logins must
+// bypass the transaction pooler (ADR-590 amendments 2026-12-15, 2026-12-17).
+// A replica-only login needs the replica endpoint, which that path cannot
+// promise either. The restore path issues them through the provider, which
+// honours both.
 func (s *server) refuseCheckpointDirectOnlyPostgresLogins(ctx context.Context, op state.ProjectEnvironmentCloneOperation) error {
 	bindings, ok := s.store.(state.ProjectEnvironmentCloneBindingCaptureStore)
 	if !ok {
@@ -337,7 +339,7 @@ func (s *server) refuseCheckpointDirectOnlyPostgresLogins(ctx context.Context, o
 	}
 	for _, definitions := range catalogue {
 		for _, binding := range definitions.Postgres {
-			if managedpostgres.CredentialAccess(binding.Access).DirectOnly() {
+			if access := managedpostgres.CredentialAccess(binding.Access); access.DirectOnly() || access == managedpostgres.CredentialReplicaOnly {
 				return fmt.Errorf("checkpoint clone of %s access binding %s: %w", binding.Access, binding.ID, errCloneCheckpointUnavailable)
 			}
 		}

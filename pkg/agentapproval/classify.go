@@ -351,6 +351,8 @@ func RecordedRead(pattern string) bool {
 // is gated by its handler with UploadCommitRule. Widening this set needs
 // the owner's decision and an amendment of that ADR.
 var connectRoutes = map[string]bool{
+	"POST /v1/first-git-previews/apply":                    true,
+	"POST /v1/first-git-previews/enable-previews":          true,
 	"POST /v1/apps/{}/deployments":                         true,
 	"POST /v1/apps/{}/deployments/source-ref":              true,
 	"POST /v1/apps/{}/deployments/source-tarball":          true,

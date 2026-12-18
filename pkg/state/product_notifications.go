@@ -112,6 +112,28 @@ func notificationTrialSource(tenantID string, startsAt, endsAt time.Time, resolv
 	return productNotificationSource{}, false
 }
 
+// notificationKeySource reminds a workspace that a live key with no
+// replacement expires: from 7 days and from 1 day before (ADR-20261216185411;
+// the key branch of ProductNotificationList is the Postgres twin).
+func notificationKeySource(key api.ProductCustomerKey, replaced bool, now time.Time) (productNotificationSource, bool) {
+	if replaced || key.StateAt(now) != api.ProductCustomerKeyActive {
+		return productNotificationSource{}, false
+	}
+	for _, phase := range []struct {
+		kind, name string
+		before     time.Duration
+	}{{api.ProductKeyExpiresTomorrow, "1d", api.ProductControlKeyFinalReminder}, {api.ProductKeyExpiresSoon, "7d", api.ProductControlKeyFirstReminder}} {
+		if at := key.ExpiresAt.Add(-phase.before); !now.Before(at) {
+			if at.Before(key.CreatedAt) {
+				at = key.CreatedAt
+			}
+			return productNotificationSource{value: api.ProductNotification{ID: "key/" + key.ID, ReferenceID: key.ID, Kind: phase.kind, OccurredAt: at.UTC().Truncate(time.Microsecond)},
+				version: "key:" + phase.name + ":" + strconv.FormatInt(key.ExpiresAt.UnixMicro(), 10)}, true
+		}
+	}
+	return productNotificationSource{}, false
+}
+
 func notificationWorkVersion(state string, at time.Time) string {
 	return "work:" + state + ":" + strconv.FormatInt(at.UnixMicro(), 10)
 }

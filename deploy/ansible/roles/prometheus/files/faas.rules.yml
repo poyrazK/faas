@@ -5991,6 +5991,56 @@ groups:
           description: "Gateways or apid lost request telemetry rows in the last 15m. Analytics for the affected apps read incomplete, and canaries and 5xx rollbacks hold over windows that lost rows. Drill-down: `sum by (instance) (increase(gateway_request_telemetry_platform_dropped_total[15m]))` (publisher gave up: apid unreachable or slow), `increase(gateway_request_telemetry_overwritten_total[15m])` (ring full: publisher behind), `sum by (outcome) (increase(apid_request_telemetry_recorded_total[15m]))` (db_error: insert failures; invalid: rows apid will never take, logged as `request telemetry row refused`)."
           runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryLoss.md"
 
+      # Requests the gateways meant to send apid as telemetry over the last
+      # hour: rows handed to the recorder, plus requests counted for an app
+      # that recorded no row. Both counters are unlabelled and live as long
+      # as the process, so increase() is exact for them. gateway_requests_total
+      # is not: its per-app series are born in bursts, deleted with their app
+      # and extrapolated to the window's edges (a 20-minute load run on two
+      # new apps read 9,695 404s where the counter held 8,631, prod
+      # 2026-12-17). Absent until the gateways export the counters.
+      - record: faas_request_telemetry_expected_requests_1h
+        expr: |
+          sum(increase(gateway_request_telemetry_recorded_total[1h]))
+          + on () (sum(increase(gateway_request_telemetry_unrecorded_total[1h])) or vector(0))
+
+      # Expected requests neither received by apid nor counted as dropped or
+      # evicted by the gateway: the loss no drop counter explains. Dropped
+      # rows (including those apid refused) and ring evictions are
+      # FaasRequestTelemetryLoss's.
+      - record: faas_request_telemetry_unaccounted_requests_1h
+        expr: |
+          faas_request_telemetry_expected_requests_1h
+          - on () sum(increase(apid_request_telemetry_received_requests_total[1h]))
+          - on () (sum(increase(gateway_request_telemetry_dropped_total[1h])) or vector(0))
+          - on () (sum(increase(gateway_request_telemetry_overwritten_total[1h])) or vector(0))
+
+      - alert: FaasRequestTelemetryUnaccounted
+        # Requests a gateway meant to send as telemetry that never reached
+        # apid and that no drop counter accounts for: a gateway killed before
+        # its final drain, a publisher that stopped, a request counted for an
+        # app that recorded no row. FaasRequestTelemetryLoss reads the drops
+        # the pipeline counts itself. Totals, not per node: apid's node_id is
+        # the serving instance's node, not the shipping gateway's. Healthy
+        # reads at or below zero: a final drain ships after the gateway's
+        # last scrape, and a row resent after a lost answer counts twice at
+        # apid. The minute collapse lags received by about a minute, well
+        # under 5% of the hour. No apid series (apid unscraped) or no gateway
+        # counters (an older gateway) means no result here.
+        expr: |
+          faas_request_telemetry_unaccounted_requests_1h > 100
+          and
+          faas_request_telemetry_unaccounted_requests_1h > 0.05 * faas_request_telemetry_expected_requests_1h
+        for: 30m
+        labels:
+          severity: warn
+          component: gatewayd-internal
+          family: request_telemetry
+        annotations:
+          summary: "Gateways counted requests that never reached apid as telemetry"
+          description: "Over the last hour {{ $value | humanize }} requests the gateways meant to send as telemetry neither reached apid nor counted as dropped (more than 100 and more than 5%). Analytics totals for the affected apps read low. Break it down: `sum(increase(gateway_request_telemetry_unrecorded_total[1h]))` (counted for an app, no row recorded), `sum by (instance) (increase(gateway_request_telemetry_recorded_total[1h]))` against `sum by (instance) (increase(gateway_request_telemetry_shipped_total[1h]))` (recorded, not shipped: check restarts without a clean `request telemetry final drain`)."
+          runbook_url: "https://github.com/poyrazK/faas/blob/main/docs/runbooks/FaasRequestTelemetryUnaccounted.md"
+
       # request_telemetry is range-partitioned by received_at. meterd
       # reconciles the current month and two future months at startup and
       # hourly so normal writes never accumulate in the catch-all default.

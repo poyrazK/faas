@@ -107,3 +107,10 @@ under app ownership. Authenticate the customer and check their report ownership
 before issuing a URL; keep the URL out of model history. See the
 [delivery guide](../../../../docs/run-artifact-delivery.md) and
 [report Agent example](../../../../examples/gregale-run/README.md).
+
+## Private inbox delivery
+
+The runtime resolves private tool replies through the configured Gregale API
+with the app's workload token. Keep the new runtime in place while private
+messages are pending. The control plane retains encrypted bodies for 48
+hours. Your app still owns the conversation data it saves in Postgres.

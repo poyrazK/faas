@@ -176,7 +176,7 @@ See [Deploy a multi-service app](multi-service-apps.md).
 
 HTTP 409 Conflict · Conflict
 
-See [Managed PostgreSQL](postgres.md).
+See [Managed PostgreSQL](postgres.md), [Data API reference](data-api-reference.md).
 
 ### `app_health_unavailable`
 
@@ -246,13 +246,13 @@ See [Deployment overrides](deploy-overrides.md), [Errors](errors.md), [Deploy a 
 
 HTTP 409 Conflict · App not purgeable
 
-See [Apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
+See [Manage apps](apps.md#purge-a-deleted-app-to-reuse-its-name).
 
 ### `app_not_restorable`
 
 HTTP 409 Conflict · App not restorable
 
-See [Apps](apps.md#retained-deleted-apps).
+See [Manage apps](apps.md#retained-deleted-apps).
 
 ### `app_protocol_invalid`
 
@@ -262,7 +262,7 @@ HTTP 400 Bad Request · Invalid app_protocol; Invalid app protocol
 
 HTTP 409 Conflict · Slug taken
 
-See [Apps](apps.md).
+See [Manage apps](apps.md).
 
 ### `app_runtime_oom`
 
@@ -270,7 +270,7 @@ HTTP 422 Unprocessable Entity or 503 Service Unavailable · Container out of mem
 
 Your app used more than its RAM limit and was killed
 
-See [Size an app: RAM, CPU and instances](app-sizing.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
+See [Size an app: RAM, CPU and instances](app-sizing.md), [Check an app and explain a rollback](debug-status.md), [Errors](errors.md), [Troubleshooting](troubleshooting.md).
 
 ### `app_startup_crash`
 
@@ -708,6 +708,12 @@ HTTP 422 Unprocessable Entity · Custom metric limit reached
 
 ## D
 
+### `data_api_mcp_agent_not_listed`
+
+HTTP 403 Forbidden · This agent has no scope on this Data API
+
+See [Data API reference](data-api-reference.md).
+
 ### `data_upstreams_disabled`
 
 HTTP 503 Service Unavailable · Data placement is disabled
@@ -731,6 +737,10 @@ HTTP 409 Conflict · Database switch cannot be cancelled
 HTTP 409 Conflict · Database switch unavailable
 
 See [Safe releases](releases.md#rollbacks-that-restore-the-database).
+
+### `database_switch_verification_conflict`
+
+HTTP 409 Conflict · Cannot recheck this switch
 
 ### `database_switches_active`
 
@@ -1146,6 +1156,46 @@ HTTP 400 Bad Request · Env var not set
 
 See [Environment variables](env.md).
 
+### `environment_branch_contained_objects_unsupported`
+
+HTTP 409 Conflict · Contained environment branch cannot use object storage
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_data_pending`
+
+HTTP 409 Conflict · Environment branch data is still being copied
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_depth_exceeded`
+
+HTTP 409 Conflict · Environment branch is too deep
+
+See [Environment branches](environment-branches.md).
+
+### `environment_branch_lifetime_exceeded`
+
+HTTP 409 Conflict · Environment branch lifetime exceeded
+
+Reset the branch (`gregale environment branch <project> <branch> --reset`) to start a new lifetime.
+
+See [Environment branches](environment-branches.md#status-extend-and-reset).
+
+### `environment_branch_managed_data_unsupported`
+
+HTTP 409 Conflict · Environment branch cannot copy the parent's managed data
+
+### `environment_branch_not_simulated`
+
+HTTP 409 Conflict · Environment branch is not simulated
+
+### `environment_branch_unavailable`
+
+HTTP 409 Conflict · Branch previews are unavailable; Contained environment branches are unavailable; Environment branches are unavailable
+
+See [Environment branches](environment-branches.md).
+
 ### `environment_change_held`
 
 HTTP 409 Conflict · Release waits for approval; Release was not approved
@@ -1177,6 +1227,12 @@ HTTP 409 Conflict · Field ownership conflict
 ### `environment_full_clone_unavailable`
 
 HTTP 409 Conflict · Full environment clone unavailable
+
+### `environment_has_branches`
+
+HTTP 409 Conflict · Environment branch has branches; Environment has branches
+
+See [Environment branches](environment-branches.md).
 
 ### `environment_promotion_attempt_accepted`
 
@@ -1291,6 +1347,30 @@ HTTP 422 Unprocessable Entity · Strict compute activation unavailable; Job comp
 ### `financial_compute_unavailable`
 
 HTTP 503 Service Unavailable · Compute admission unavailable
+
+### `first_preview_configuration_changed`
+
+HTTP 409 Conflict · Preview configuration changed
+
+### `first_preview_expired`
+
+HTTP 410 Gone · First preview expired
+
+### `first_preview_quota_blocked`
+
+HTTP 409 Conflict · Repository preview quota reached
+
+### `first_preview_review_expired`
+
+HTTP 410 Gone · First preview review expired
+
+### `first_preview_scope_required`
+
+HTTP 403 Forbidden · Account deploy consent required; Personal workspace required
+
+### `first_preview_verification_required`
+
+HTTP 409 Conflict · Verified private preview required
 
 ### `first_run_webhook_unavailable`
 
@@ -1508,6 +1588,8 @@ The response's `title` and `detail` describe the failure.
 
 HTTP 409 Conflict · Idempotency key conflict
 
+See [Data API reference](data-api-reference.md).
+
 ### `idempotency_key_reused`
 
 HTTP 422 Unprocessable Entity · Idempotency-Key reused; Idempotency key reused
@@ -1549,6 +1631,8 @@ HTTP 400 Bad Request · Image digest required
 ### `image_secret_detected`
 
 The response's `title` and `detail` describe the failure.
+
+See [Read a deployment's vulnerability and secret scans](deploy-scans.md).
 
 ### `inbound_webhook_backlog_full`
 
@@ -2136,9 +2220,11 @@ HTTP 422 Unprocessable Entity · Managed PostgreSQL plan unknown
 
 HTTP 403 Forbidden · Managed PostgreSQL quota exceeded; Database class not in plan; Database limit reached
 
+Check for a pending restore or replacement and free capacity before retrying.
+
 Delete a database you no longer need or upgrade the plan, then try again; or restore the database with gregale postgres restore and attach the copy yourself.
 
-See [Plans and pricing](plans.md), [Managed PostgreSQL](postgres.md#usage-and-limits), [Safe releases](releases.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
+See [Plans and pricing](plans.md), [Managed PostgreSQL](postgres.md#usage-and-limits), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `managed_postgres_unavailable`
 
@@ -2420,7 +2506,7 @@ HTTP 403 Forbidden · Application standards mutation forbidden; Approver not all
 
 Ask a teammate the policy lets approve to approve this promotion, then promote with their approval.
 
-See [Account and organization management](account.md#roles), [Release approvals, freezes and schedules](release-controls.md#release-approvals).
+See [Account and organization management](account.md#roles), [Release approvals, freezes and schedules](release-controls.md#release-approvals), [Environment branches](environment-branches.md).
 
 ### `org_slug_invalid`
 
@@ -2896,6 +2982,12 @@ HTTP 402 Payment Required · Alert rules unavailable on this plan
 
 See [Plans and pricing](plans.md).
 
+### `plan_api_consumer_quota_reached`
+
+HTTP 403 Forbidden · API consumer limit reached
+
+See [Plans and pricing](plans.md).
+
 ### `plan_app_errors_not_allowed`
 
 HTTP 402 Payment Required · App error grouping unavailable on this plan
@@ -2916,7 +3008,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 429 Too Many Requests · Per-app async backlog full
 
-See [Event-driven workloads](event-driven.md#async-backlog).
+See [Event-driven workloads](event-driven.md#async-backlog), [Run a request in the background (async invocations)](async-invocations.md).
 
 ### `plan_autoscale_not_allowed`
 
@@ -2964,7 +3056,7 @@ See [Plans and pricing](plans.md).
 
 HTTP 403 Forbidden · Per-app delayed-task cap exceeded
 
-See [Event-driven workloads](event-driven.md#delayed-tasks).
+See [Event-driven workloads](event-driven.md#delayed-tasks), [Run a request later (delayed tasks)](delayed-tasks.md).
 
 ### `plan_edge_rule_kind_not_allowed`
 
@@ -3064,13 +3156,13 @@ See [Registry credentials](registry-credentials.md).
 
 HTTP 429 Too Many Requests · App task limit reached
 
-See [Apps](apps.md#task-history).
+See [Manage apps](apps.md#task-history).
 
 ### `plan_limit_apps`
 
 HTTP 403 Forbidden · App limit reached; Environment branch limit reached; PR preview environment too large
 
-See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md).
+See [Plans and pricing](plans.md#at-a-glance), [Use Gregale from coding agents](agents.md), [Environment branches](environment-branches.md).
 
 ### `plan_limit_build_minutes`
 
@@ -3136,7 +3228,7 @@ See [Secrets](secrets.md#project-environment-secrets).
 
 HTTP 403 Forbidden · RAM over plan limit
 
-See [Plans and pricing](plans.md#at-a-glance).
+See [Plans and pricing](plans.md#at-a-glance), [Route resource peaks and route splits](route-splits.md).
 
 ### `plan_limit_secret_group_keys`
 
@@ -4016,7 +4108,7 @@ HTTP 503 Service Unavailable · Request admission unavailable
 
 HTTP 429 Too Many Requests · Rate limit exceeded; Pre-auth rate limit exceeded
 
-See [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
+See [Data API reference](data-api-reference.md), [Rate limit an API without changing code](edge-rate-limits.md), [Edge rules](edge-rules.md), [Limit failed login attempts](login-rate-limits.md).
 
 ### `realtime_connection_limit`
 
@@ -4362,9 +4454,19 @@ See [Account and organization management](account.md#profile-sign-in-and-session
 
 HTTP 413 Request Entity Too Large · Response exceeded plan cap
 
+See [Data API reference](data-api-reference.md).
+
 ### `restore_drill_schedule_requires_regular_credential`
 
 HTTP 403 Forbidden · A regular credential is required
+
+### `restore_plan_changed`
+
+HTTP 409 Conflict · Database restore plan changed
+
+Review the current restore plan and confirm it again.
+
+See [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
 ### `restored_object_policy_expired`
 
@@ -4388,6 +4490,10 @@ HTTP 409 Conflict · Reviewed environment changed
 
 See [Environment promotion](environment-promotion.md).
 
+### `rollback_artifacts_changed`
+
+HTTP 409 Conflict · Deployment changed
+
 ### `rollback_attempt_accepted`
 
 HTTP 409 Conflict · Rollback already accepted
@@ -4396,21 +4502,55 @@ HTTP 409 Conflict · Rollback already accepted
 
 HTTP 409 Conflict · Rollback attempt conflict
 
+### `rollback_cancelled`
+
+The response's `title` and `detail` describe the failure.
+
+See [Roll back to an earlier revision](rollback-to-revision.md).
+
 ### `rollback_crosses_release`
 
-HTTP 409 Conflict · Rollback crosses release commands
+HTTP 409 Conflict · Rollback crosses release commands; Confirm database restore
 
 If the target is compatible with those changes, retry with acknowledge_releases (CLI: --acknowledge-releases). To undo database changes first, restore each listed database to its restore point.
 
 See [Safe releases](releases.md#releases-that-change-the-database), [Fix a failed release command](release-command-failures.md), [Roll back to an earlier revision](rollback-to-revision.md), [Undo a bad migration: roll back the app and its database](rollback-with-database.md).
 
+### `rollback_cutover_expired`
+
+The response's `title` and `detail` describe the failure.
+
+See [Roll back to an earlier revision](rollback-to-revision.md).
+
 ### `rollback_deployment_changed`
 
 HTTP 409 Conflict · Rollback selection changed; Serving release changed
 
+### `rollback_health_changed`
+
+HTTP 409 Conflict · Rollback target changed
+
+### `rollback_monitor_required`
+
+HTTP 409 Conflict · Production 5xx budget required; Production latency budget required; Progressive rollback requires route budgets
+
+### `rollback_not_cancellable`
+
+HTTP 409 Conflict · Cannot cancel rollback; Cannot restore the previous deployment
+
 ### `rollback_operation_required`
 
 HTTP 409 Conflict · Checked rollback in progress
+
+### `rollback_progressive_gateways_unavailable`
+
+The response's `title` and `detail` describe the failure.
+
+See [Roll back to an earlier revision](rollback-to-revision.md).
+
+### `rollback_progressive_scope_mismatch`
+
+HTTP 409 Conflict · Progressive rollback requires one routing scope
 
 ### `rollback_target_already_live`
 
@@ -4444,6 +4584,14 @@ HTTP 409 Conflict · Rollback target is unavailable
 
 See [Deploys](deploys.md#revisions).
 
+### `rollback_undo_unavailable`
+
+HTTP 409 Conflict · Cannot undo rollback
+
+### `rollback_verification_conflict`
+
+HTTP 409 Conflict · Cannot recheck rollback
+
 ### `rollout_not_stuck`
 
 HTTP 409 Conflict · Rollout is not stuck
@@ -4464,17 +4612,29 @@ HTTP 409 Conflict · Route health gate blocked
 
 HTTP 409 Conflict · Binding changed; Suggestion changed
 
+See [Route resource peaks and route splits](route-splits.md).
+
 ### `route_split_in_flight`
 
 HTTP 409 Conflict · Split in flight; Undo in progress
+
+See [Route resource peaks and route splits](route-splits.md).
+
+### `route_split_route_app`
+
+HTTP 409 Conflict · App serves a route of another app
 
 ### `route_split_rule_conflict`
 
 HTTP 409 Conflict · Rule conflicts with a route split
 
+See [Route resource peaks and route splits](route-splits.md).
+
 ### `route_split_unsupported`
 
 HTTP 409 Conflict or 422 Unprocessable Entity · Split not supported for this app; Binding not ready; No live build
+
+See [Route resource peaks and route splits](route-splits.md).
 
 ### `routing_receipt_watch_limit`
 
@@ -4505,6 +4665,18 @@ HTTP 404 Not Found · No retained runtime logs
 ### `safe_release_unavailable`
 
 HTTP 503 Service Unavailable · Safe release unavailable
+
+### `sandbox_docker_unavailable`
+
+HTTP 409 Conflict · Docker unavailable
+
+See [Run Docker in a sandbox](sandbox-docker.md).
+
+### `sandbox_previews_off`
+
+HTTP 503 Service Unavailable · Sandbox previews are off
+
+See [Run Docker in a sandbox](sandbox-docker.md).
 
 ### `saved_insight_limit`
 
@@ -5068,7 +5240,7 @@ HTTP 401 Unauthorized · Many operations send this code; the response's `title` 
 
 Migration unavailable
 
-See [Apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
+See [Manage apps](apps.md), [Billing](billing.md), [Read failed Job task logs](cli-jobs-failed-logs.md), [Secrets and required configuration](cli-secrets.md).
 
 ### `undo_plan_changed`
 

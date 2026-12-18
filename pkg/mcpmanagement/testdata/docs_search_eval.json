@@ -6,6 +6,8 @@
     "mrr": 0.99
   },
   "cases": [
+    {"query": "data api per-user request rate limit", "want": ["data-api-reference#per-user-request-rate-limits"]},
+    {"query": "make a Data API function public so anonymous visitors can call it", "want": ["data-api-reference#public-rpcs"]},
     {"query": "deploy a Dockerfile", "want": ["deploys#dockerfile-builds"]},
     {"query": "deploy from GitHub Actions", "want": ["deploys#github-actions", "source-ref#github-actions", "deploys#deploy-from-github"]},
     {"query": "deploy token for CI", "want": ["deploys#deploy-tokens", "github-deploy-tokens"]},
@@ -210,6 +212,28 @@
     {"query": "read Gregale's status from an API", "want": ["platform-status#over-the-api", "platform-status"]},
     {"query": "why is my log drain degraded", "want": ["logs-drains#check-a-drains-health", "logs-drains"]},
     {"query": "how does a log drain retry failed deliveries", "want": ["logs-drains#retries-and-dead-letters", "logs-drains"]},
-    {"query": "how many log drains each plan allows", "want": ["logs-drains#drains-per-plan", "logs-drains"]}
+    {"query": "how many log drains each plan allows", "want": ["logs-drains#drains-per-plan", "logs-drains"]},
+    {"query": "keep a client on the same instance with a sticky cookie", "want": ["session-affinity#turn-it-on", "session-affinity"]},
+    {"query": "what happens to session affinity when the instance is replaced", "want": ["session-affinity#when-a-client-moves-to-another-instance", "session-affinity"]},
+    {"query": "send deployment events to my own URL with a webhook", "want": ["webhooks#add-a-webhook", "webhooks"]},
+    {"query": "verify the signature of an outbound webhook delivery", "want": ["webhooks#verify-the-signature", "webhook-receiver-verification", "webhooks"]},
+    {"query": "how many times does an outbound webhook retry", "want": ["webhooks#retries", "webhooks"]},
+    {"query": "see a deployment's vulnerability scan results", "want": ["deploy-scans#read-the-scans", "deploy-scans#vulnerability-scan", "deploy-scans"]},
+    {"query": "which secrets in an image fail the deploy", "want": ["deploy-scans#secret-scan", "deploy-scans"]},
+    {"query": "run a request in the background and read the result later", "want": ["async-invocations#start-one", "async-invocations#read-the-result", "async-invocations"]},
+    {"query": "how many times is an async invocation retried", "want": ["async-invocations#how-many-times-gregale-retries", "async-invocations"]},
+    {"query": "schedule a request to my app in 30 minutes", "want": ["delayed-tasks#schedule-a-request", "delayed-tasks"]},
+    {"query": "cancel a delayed task", "want": ["delayed-tasks#list-read-and-cancel", "delayed-tasks"]},
+    {"query": "a route got slower after my last deploy", "want": ["debug-regressions"]},
+    {"query": "why is my app still running and not scaling to zero", "want": ["debug-regressions#find-out-why-an-app-is-still-running"]},
+    {"query": "deploy a Rust function", "want": ["runtimes/binary"]},
+    {"query": "keep a Go function handler alive between requests", "want": ["runtimes/go124#persistent-handlers"]},
+    {"query": "keep paused instances ready for faster wakes", "want": ["scale-to-zero-keep-warm#keep-paused-instances-ready-warm-pool"]},
+    {"query": "canary a new prompt version", "want": ["ai-gateway#managed-prompts"]},
+    {"query": "report exceptions from my node app to gregale issues", "want": ["issues-report-exceptions"]},
+    {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
+    {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
+    {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]}
   ]
 }

@@ -1223,6 +1223,8 @@ func (e *Evaluator) observe(ctx context.Context, rule state.AlertRule) (float64,
 		return e.observeRouteAlert(ctx, rule)
 	case state.AlertMetricAIBudgetAlerts:
 		return e.observeAIBudgetAlerts(ctx, rule)
+	case state.AlertMetricNegativeMarginCustomers:
+		return e.observeNegativeMargins(ctx, rule)
 	case state.AlertMetricFailedInvocs:
 		if rule.CronID != "" {
 			return e.observeCronFailures(ctx, rule)

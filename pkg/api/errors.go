@@ -111,6 +111,7 @@ type Problem struct {
 	// (ADR-1448).
 	CrossedReleases []RollbackCrossedRelease `json:"crossed_releases,omitempty"`
 	RestorePoints   []ReleaseRestorePoint    `json:"restore_points,omitempty"`
+	RestorePlanHash string                   `json:"restore_plan_hash,omitempty"`
 	// ActiveOperationID identifies the running project rollback behind a conflict.
 	ActiveOperationID string `json:"active_operation_id,omitempty"`
 	// AgentApproval is the request behind approval_required: the link a
@@ -861,6 +862,10 @@ const (
 	// edge-rule change would undo a live route split (change one of its
 	// rules, add an @app rule to its source, or decide its moved path).
 	CodeRouteSplitRuleConflict = "route_split_rule_conflict"
+	// CodeRouteSplitRouteApp (409, ADR-20261121170000 amendment 7): the
+	// app is a route split's route app, which serves only through its
+	// source app's route, so it cannot get a public TCP or UDP port.
+	CodeRouteSplitRouteApp = "route_split_route_app"
 	// CodeProjectServicesCallEachOther (409, ADR-20261104221217): deleting the
 	// project would detach services that still call each other by service
 	// name. Pass detach_services=true once they no longer do.
@@ -1116,11 +1121,12 @@ const (
 	// state, but its immutable cold-boot artifact or attestation cannot be
 	// verified. The current serving deployment is left untouched.
 	CodeRollbackTargetUnavailable = "rollback_target_unavailable"
-	// CodeRollbackCrossesRelease means release commands ran after the
-	// rollback target last served (ADR-1448). Rollback does not undo them,
-	// so the caller must acknowledge them; the problem lists them with
-	// restore points for managed PostgreSQL databases.
+	// CodeRollbackCrossesRelease lists release commands requiring approval.
+	// A code rollback leaves their changes in place. A database switch
+	// restores a copy from before them, including the replacing release.
 	CodeRollbackCrossesRelease = "rollback_crosses_release"
+	// CodeRestorePlanChanged means the reviewed database restore is stale.
+	CodeRestorePlanChanged = "restore_plan_changed"
 	// CodeProjectReleaseRollbackRequired means a graph still selects another
 	// deployment, so changing app weights cannot recover the environment.
 	CodeProjectReleaseRollbackRequired = "project_release_rollback_required"
@@ -3095,6 +3101,14 @@ func ErrPlanLimitRAM(l Limits, requestedMB int) *Problem {
 		WithDocs(docsBase + "/plans#at-a-glance")
 }
 
+// ErrRouteSplitRouteApp refuses a public TCP or UDP port on a route split's
+// route app (ADR-20261121170000 amendment 7). kind is "TCP" or "UDP".
+func ErrRouteSplitRouteApp(slug, kind string) *Problem {
+	return NewProblem(http.StatusConflict, CodeRouteSplitRouteApp, "App serves a route of another app",
+		fmt.Sprintf("%s serves one route of another app and answers only through that app's hostnames, so it cannot get a public %s port; "+
+			"add the port to the source app, or undo the split first", slug, kind))
+}
+
 // ErrBillingEmailInUse refuses a billing email that another Gregale account or
 // organization already pays with. organization is true when the refused
 // subject is an organization, which can move to its own billing email.
@@ -4312,10 +4326,16 @@ const CodePlanAlertPresetsNotAllowed = "plan_alert_presets_not_allowed"
 // prose body — same shape as CodePlanAlertRuleQuota.
 const CodePlanConsumerKeyQuotaReached = "plan_consumer_key_quota_reached"
 
+// CodePlanAPIConsumerQuotaReached is returned (403) when an account on a
+// plan without API products has created as many API consumers as its plan
+// allows (api.Limits.APIConsumersPerAccount; revoked ones count).
+const CodePlanAPIConsumerQuotaReached = "plan_api_consumer_quota_reached"
+
 // CodeConsumerKeysNotAllowed is the RFC 7807 stable code returned when
-// the customer's plan is gated off the consumer_keys feature entirely
-// (Free tier today; mirrors CronLimitPerApp posture). The apid handler
-// returns 402 plan_not_allowed with this code on POST attempts.
+// the customer's plan does not include the API products built on
+// consumers and platform tenants (Free today, Limits.APIProductsAllowed;
+// ADR-20261210122852 am. 3), or has no consumer key quota at all. The
+// apid handler answers 402 with this code.
 // Why stable: mirrors CodePlanAlertRulesNotAllowed shape so SDK
 // authors can write a single switch on plan-gated codes.
 const CodeConsumerKeysNotAllowed = "consumer_keys_not_allowed"

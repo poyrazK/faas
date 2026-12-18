@@ -127,16 +127,20 @@ func (m *MemStore) reviewProductBillingLocked(scope ProductBillingScope) (api.Pr
 			continue
 		}
 		r := row.receipt
-		key := r.Feature + "/" + r.Revision + "/" + r.Plan + "/" + strconv.FormatInt(r.UnitPriceMillicents, 10)
+		key := r.Feature + "/" + r.Revision + "/" + r.Plan + "/" + strconv.FormatInt(r.UnitPriceMillicents, 10) + "/" + r.Unit + "/" + strconv.FormatInt(r.UsagePriceMillicents, 10)
 		line := lines[key]
 		line.Feature, line.Revision, line.Plan, line.UnitPriceMillicents = r.Feature, r.Revision, r.Plan, r.UnitPriceMillicents
+		line.Unit, line.UsagePriceMillicents = r.Unit, r.UsagePriceMillicents
 		line.Starts++
 		switch {
 		case row.waivedAt != nil:
 			line.Waived++
 		case row.resolvedState == api.OperationSucceeded:
 			line.Succeeded++
-			line.AmountMillicents += r.UnitPriceMillicents
+			line.AmountMillicents += r.UnitPriceMillicents + r.UsageAmountMillicents
+			line.Units += r.Units
+			line.IncludedUnits += min(r.Units, r.IncludedUnits)
+			line.UsageAmountMillicents += r.UsageAmountMillicents
 		case row.resolvedState == api.OperationFailed:
 			line.Failed++
 		case row.resolvedState == api.OperationCancelled:
@@ -166,7 +170,13 @@ func (m *MemStore) reviewProductBillingLocked(scope ProductBillingScope) (api.Pr
 		if a.Plan != b.Plan {
 			return a.Plan < b.Plan
 		}
-		return a.UnitPriceMillicents < b.UnitPriceMillicents
+		if a.UnitPriceMillicents != b.UnitPriceMillicents {
+			return a.UnitPriceMillicents < b.UnitPriceMillicents
+		}
+		if a.Unit != b.Unit {
+			return a.Unit < b.Unit
+		}
+		return a.UsagePriceMillicents < b.UsagePriceMillicents
 	})
 	fee := productMonthFee(m.productMonthPlansLocked(scope), scope.Period, m.productTrialLocked(scope.AppID, scope.TenantID), func(revision string) (api.ProductCatalog, bool) {
 		c, ok := m.productLocked().revisions[scope.AppID+"/"+revision]
@@ -257,7 +267,7 @@ func (m *MemStore) FinalizeProductBilling(_ context.Context, scope ProductBillin
 		return *review.Finalized, nil
 	}
 	doc := productStatement(review, time.Now().UTC())
-	m.productLocked().documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, cloneProductBilling(doc)}
+	m.putProductDocumentLocked(scope, cloneProductBilling(doc))
 	return doc, nil
 }
 
@@ -326,11 +336,11 @@ func (m *MemStore) CreditProductReceipt(_ context.Context, scope ProductBillingS
 			credited -= row.document.AmountMillicents
 		}
 	}
-	if req.AmountMillicents > r.receipt.UnitPriceMillicents-credited {
+	if req.AmountMillicents > r.receipt.ChargeMillicents()-credited {
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())
-	d.documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, doc}
+	m.putProductDocumentLocked(scope, doc)
 	return doc, nil
 }
 
@@ -352,7 +362,7 @@ func (m *MemStore) creditProductFeeLocked(scope ProductBillingScope, req api.Pro
 		return api.ProductBillingDocument{}, ErrConflict
 	}
 	doc := newProductCredit(statement, req, time.Now().UTC())
-	d.documents[doc.ID] = productMemoryDocument{scope.AccountID, scope.AppID, doc}
+	m.putProductDocumentLocked(scope, doc)
 	return doc, nil
 }
 

@@ -165,3 +165,102 @@ as one step of the flip, and the check reads them afterwards:
 
 The exact commands go in `docs/ops/flags-operator-notes.md` with the flip.
 
+
+## Amendment 2 (2026-12-16): flag customers
+
+**Problem.** Flag rules, rollouts and experiments match only a verified
+customer: a request carrying a consumer key, whose consumer is linked to a
+platform tenant. Customers are registered through routes and app settings
+owned by `platform-tenants` and `api-consumers`. Both capabilities are
+`internal` and cover API monetization (tenant plans, rate cards, statements,
+credits, webhooks). After the flip, only the owner account could register
+a customer for a rule to match.
+
+**Decision.** A new capability, `flag-customers`, owns the customer basics
+that flags need. It is a sub-feature of `feature-flags` with `inherits_flag`,
+so it is released exactly when `feature-flags` is. It has no platform flag of
+its own and adds no stored operator value to the flip. It moves to `beta`
+with `feature-flags` in the flip. It owns:
+
+- exact routes: tenant list, create, get and status update
+  (`/v1/account/platform-tenants`, `/v1/account/platform-tenants/{}`),
+  linking a consumer to a tenant
+  (`/v1/account/platform-tenants/{}/consumers`), consumer list, create,
+  get and revoke (`/v1/apps/{}/consumers`, `/v1/apps/{}/consumers/{}`),
+  and consumer keys (`/v1/apps/{}/consumers/{}/keys`, `.../keys/{}`);
+- the app settings `app.consumer_auth_mode` and
+  `app.platform_tenant_required`, which move from `api-consumers` and
+  `platform-tenants`;
+- the CLI verbs `api tenant list|create|get|suspend|resume|consumer link` and
+  `api consumer list|create|get|revoke|key list|key create|key revoke`.
+  Help shows these verbs even while the rest of `api tenant` and
+  `api consumer` is hidden.
+
+Everything else under those paths, including tenant billing, plans, holds,
+credits, usage, statements, credentials, access tokens, webhooks and consumer
+usage, stays with `platform-tenants` and `api-consumers` and stays
+`internal`; bulk onboarding (`/v1/account/platform-tenants/apply`) is
+pinned to `platform-tenants` by its own exact route. Production release
+acceptance checks consumer auth when `flag-customers` is released, instead of
+`api-consumers`, and skips it when an apid of the previous release still
+refuses the setting with `capability_not_released`.
+
+**Free.** Tenant and consumer key creation are bounded by
+`ConsumerKeysPerAccount` and `ConsumerKeysPerApp`, which are 0 on Free. Free
+therefore still cannot register a customer, and its rules match no one,
+until the owner decides on a Free quota. Changing that quota is a plan limit
+change in `pkg/api/limits.go` and needs its own amendment (amendment 3 sets it).
+
+## Amendment 3 (2026-12-16): Free registers flag customers
+
+**Decision (owner, 2026-12-16).** Free gets a small consumer key quota:
+`ConsumerKeysPerApp` 10 and `ConsumerKeysPerAccount` 10 in
+`pkg/api/limits.go`. Platform tenant creation is bounded by the
+per-account number, so Free can also register up to 10 tenants. With this
+quota, a Free account can register the customers its flag rules target.
+
+**Plan predicate split.** Until now, `ConsumerKeysPerApp() > 0` meant "the
+plan includes everything built on consumers". A new plan limit,
+`APIProductsAllowed` (false on Free, true on Hobby, Pro and Scale), now
+gates the API products:
+
+- monetization: plans, rate cards, usage, statements, billing runs and
+  consumer trials;
+- API sandboxes and partners;
+- tenant credentials, policies, usage and the other tenant extras;
+- consumer signup and controls;
+- Gregale Auth organization sync and durable entities scoped to a tenant;
+- product onboarding.
+
+The flag-customer basics stay on the consumer key quota, so Free has them:
+
+- consumer and key CRUD;
+- tenant create, list, get and status update;
+- linking a consumer to a tenant;
+- the `consumer_auth_mode` and `platform_tenant_required` app settings,
+  including `platform_tenant_required` in a repo-scan plan.
+
+These are the routes and settings `flag-customers` owns (amendment 2).
+
+**Lifetime caps (owner, 2026-12-17).** Tenants and consumers are never
+hard-deleted. Suspending a tenant or revoking a consumer keeps its row, and
+Free cannot reach tenant offboarding, which is an API product. Free's caps
+therefore count every row, so they last the life of the account:
+
+- 10 tenants, as tenant creation already counts;
+- 50 API consumers, with revoked ones included, under a new limit
+  `APIConsumersPerAccount`. Plans with API products have no consumer cap.
+  Creating past the cap answers `403 plan_api_consumer_quota_reached` with
+  the limit and observed count.
+
+Upgrading lifts both caps. Hard delete of tenants and consumers is a
+separate follow-up.
+
+Tenant-scoped durable entity calls stay an API product: on Free, a call
+naming a tenant is refused even though the tenant exists.
+
+Refusals of API products on Free keep the stable code
+`consumer_keys_not_allowed` (402), so existing clients don't break. The
+title and detail now say the plan lacks API products rather than consumer
+keys. Exceeding the 10-key quota answers
+`403 plan_consumer_key_quota_reached`, as on the other plans.

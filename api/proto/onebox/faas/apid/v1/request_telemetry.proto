@@ -188,6 +188,18 @@ message ConsumerUsageEvent {
   // (ADR-20261209093623). An older apid ignores it, which loses only the
   // user count, so no receipt field holds the event for it.
   string subject_hash = 20;
+  // How the call ended for the app's status (ADR-20261209184217): "ok" and
+  // "app_error" (the guest answered, 5xx or not), "platform_error" (a 5xx
+  // the guest never began to answer) or "refused" (a gateway-authored
+  // refusal). Empty from older gateways.
+  string status_outcome = 21;
+  // Latency of a call the guest answered, in milliseconds; 0 otherwise.
+  int32 latency_ms = 22;
+  // Execution time of a tenant-attributed request with no billable units,
+  // measured as compute_ms is (ADR-20261209093623 amendment 1). Customer
+  // 360 shares app cost by it; billing never reads it. An older apid
+  // ignores it, which loses only that share.
+  int64 unbilled_compute_ms = 23;
 }
 
 message ConsumerUsageReceipt {

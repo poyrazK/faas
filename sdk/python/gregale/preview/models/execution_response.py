@@ -73,6 +73,9 @@ class ExecutionResponse:
     failure: ExecutionFailure | None | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
+    output_expired_at: datetime.datetime | None | Unset = UNSET
+    """When the result, stdout, stderr and inline artifacts were cleared at the end of the plan's output window.
+    Status, failure and usage remain."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -172,6 +175,14 @@ class ExecutionResponse:
         else:
             finished_at = self.finished_at
 
+        output_expired_at: None | str | Unset
+        if isinstance(self.output_expired_at, Unset):
+            output_expired_at = UNSET
+        elif isinstance(self.output_expired_at, datetime.datetime):
+            output_expired_at = self.output_expired_at.isoformat()
+        else:
+            output_expired_at = self.output_expired_at
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -220,6 +231,8 @@ class ExecutionResponse:
             field_dict["started_at"] = started_at
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
+        if output_expired_at is not UNSET:
+            field_dict["output_expired_at"] = output_expired_at
 
         return field_dict
 
@@ -387,6 +400,23 @@ class ExecutionResponse:
 
         finished_at = _parse_finished_at(d.pop("finished_at", UNSET))
 
+        def _parse_output_expired_at(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                output_expired_at_type_0 = datetime.datetime.fromisoformat(data)
+
+                return output_expired_at_type_0
+            except (TypeError, ValueError, AttributeError, KeyError):
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        output_expired_at = _parse_output_expired_at(d.pop("output_expired_at", UNSET))
+
         execution_response = cls(
             id=id,
             status=status,
@@ -412,6 +442,7 @@ class ExecutionResponse:
             failure=failure,
             started_at=started_at,
             finished_at=finished_at,
+            output_expired_at=output_expired_at,
         )
 
         execution_response.additional_properties = d

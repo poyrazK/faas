@@ -55,7 +55,7 @@ func ValidateDesktopAction(kind string, a SandboxActionArgs) string {
 		return "button must be left, middle or right"
 	}
 	switch kind {
-	case "desktop_screenshot", "desktop_windows":
+	case "desktop_screenshot", "desktop_windows", api.SandboxDesktopActionHelpStatus:
 	case "desktop_click":
 		if a.Text != "" {
 			// A click by text (amendment 25): the one place the text is.
@@ -252,6 +252,12 @@ func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kin
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox action: %w", err)
+		}
+		if args.Exec != nil && a.WorkspaceSnapshotID != "" {
+			// Account ownership alone cannot authorize an agent restore.
+			if _, err := s.workspaceCheckpoints(ctx, tx, a.AccountID, call, a.WorkspaceSnapshotID, ""); err != nil {
+				return err
+			}
 		}
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err

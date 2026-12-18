@@ -118,7 +118,7 @@ function wire(plan:ProjectPlan):unknown {return {...plan,projectRoot:'.',context
 function fingerprint(plan:ProjectPlan):string {const value=wire(plan) as Record<string,unknown>;delete value.fingerprint;return sum(stable(value));}
 export function projectDeployOptions(plan:ProjectPlan):UploadDeployOptions {return {source_root:plan.sourceRoot,...(plan.shape==='function'?{runtime:plan.runtime!,handler:plan.handler!}:{}),...(plan.dockerfile?{dockerfile:true}:{})};}
 export function projectBuildFiles(plan:ProjectPlan):Readonly<Record<string,string>>{
-  const files:Record<string,string>={};for(const entry of plan.generatedFiles)files[entry.path]=entry.purpose==='go_module'?'module gregale-function\n\ngo 1.26.11\n':JSON.stringify({function:{runtime:plan.runtime,handler:plan.handler}})+'\n';return files;
+  const files:Record<string,string>={};for(const entry of plan.generatedFiles)files[entry.path]=entry.purpose==='go_module'?'module gregale-function\n\ngo 1.26.12\n':JSON.stringify({function:{runtime:plan.runtime,handler:plan.handler}})+'\n';return files;
 }
 export function parseProjectPlan(value:unknown):ProjectPlan {
   const p=value as ProjectPlan;
@@ -190,7 +190,7 @@ export async function inspectProject(directory:string,options:ProjectInspectionO
     for(const key of Object.keys(manifest))if(!['schema_version','function','functions','build','project'].includes(key))issue('validation_deferred',manifestPath??'.','Section '+key+' requires server or CLI validation','warning');
     const files:Record<string,{data:string;purpose:ProjectGeneratedFile['purpose']}>={};
     if(fn&&runtime&&handler)files[posix.join(source,'gregale.yaml')]={data:JSON.stringify({function:{runtime,handler}})+'\n',purpose:'function_manifest'};
-    if(shape==='function'&&runtime?.startsWith('go')&&!await r.regular(posix.join(relative(root,appDir).split(sep).join('/'),'go.mod')))files[posix.join(source,'go.mod')]={data:'module gregale-function\n\ngo 1.26.11\n',purpose:'go_module'};
+    if(shape==='function'&&runtime?.startsWith('go')&&!await r.regular(posix.join(relative(root,appDir).split(sep).join('/'),'go.mod')))files[posix.join(source,'go.mod')]={data:'module gregale-function\n\ngo 1.26.12\n',purpose:'go_module'};
     for(const path of sorted(Object.keys(files))){const f=files[path]!;generated.push({path,size:Buffer.byteLength(f.data),sha256:sum(f.data),purpose:f.purpose});}
   }catch(error){if(error instanceof ProjectInspectionError||options.signal?.aborted)throw error;issue((error as Error).message.includes('leave')?'unsafe_path':'invalid_manifest','.', 'Project configuration is invalid; check selected paths and manifest fields');}
   const plan={version:1 as const,projectRoot:root,contextRoot:context,sourceRoot:source,appSlug,shape,framework,runtime,handler,dockerfile:docker,functionName,build,candidates,settings,issues,inputs:sorted(r.inputs.keys()).map(k=>r.inputs.get(k)!),generatedFiles:generated,fingerprint:''};

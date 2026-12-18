@@ -59,6 +59,9 @@ func Compile(spec api.ProductCatalogSpec) (api.ProductCatalog, error) {
 			}
 		}
 	}
+	if err := validateUsage(spec); err != nil {
+		return api.ProductCatalog{}, err
+	}
 	if err := ValidateTrialConversion(spec); err != nil {
 		return api.ProductCatalog{}, err
 	}
@@ -79,7 +82,8 @@ func Compile(spec api.ProductCatalogSpec) (api.ProductCatalog, error) {
 // starts, offers a trial or requires a payment method after it, which a
 // previous apid release would ignore: it would finalize statements without
 // fees, price every start and keep every trial's plan (ADR-20261021154511,
-// ADR-20261021195901, ADR-20261022180921).
+// ADR-20261021195901, ADR-20261022180921), or prices usage, which it would
+// not reserve or bill (ADR-20261216100339).
 func UsesPlanPricing(spec api.ProductCatalogSpec) bool {
 	for _, plan := range spec.Plans {
 		if plan.MonthlyFeeMillicents > 0 || plan.TrialDays > 0 || plan.RequiresPaymentMethod {
@@ -91,7 +95,7 @@ func UsesPlanPricing(spec api.ProductCatalogSpec) bool {
 			}
 		}
 	}
-	return false
+	return UsesUsagePricing(spec)
 }
 
 func featureBindingKey(feature api.ProductFeature) (string, error) {

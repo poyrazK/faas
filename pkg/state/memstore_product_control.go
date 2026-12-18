@@ -36,6 +36,11 @@ type productMemory struct {
 	// creditNoteExports are credit notes issued in Stripe by document
 	// (ADR-20261215162338).
 	creditNoteExports map[string]ProductCreditNoteExport
+	// customerKeys are customer API keys by ID (ADR-20261216185411).
+	customerKeys map[string]ProductCustomerKeyRecord
+	// capNotices are the product.cap_reached notices recorded, by ID
+	// (ADR-20261217075549).
+	capNotices map[string]ProductCapNotice
 }
 
 type productMemoryPlanEntry struct {
@@ -283,6 +288,7 @@ func (m *MemStore) GetProductUsage(_ context.Context, account, appID, tenantID, 
 	}
 	lines := map[string]api.ProductUsageLine{}
 	var trialStarts map[string]int64
+	var units productUnitsInUse
 	from, until, trial := productTrialInPeriod(d.customers[appID+"/"+tenantID], period)
 	for _, row := range d.receipts {
 		r := row.receipt
@@ -295,6 +301,9 @@ func (m *MemStore) GetProductUsage(_ context.Context, account, appID, tenantID, 
 			}
 			trialStarts[r.Feature]++
 		}
+		if r.MaxUnits > 0 {
+			units.add(r.Feature, productcontrol.UnitsInUse(r, row.resolvedState, row.waivedAt != nil), productcontrol.IncludedUnitsUsed(r, row.resolvedState, row.waivedAt != nil))
+		}
 		key := r.Feature + "/" + r.Revision + "/" + r.Plan
 		line := lines[key]
 		line.Feature, line.Revision, line.Plan = r.Feature, r.Revision, r.Plan
@@ -302,12 +311,15 @@ func (m *MemStore) GetProductUsage(_ context.Context, account, appID, tenantID, 
 		if row.succeededAt != nil {
 			line.Succeeded++
 			if row.waivedAt == nil {
-				line.AmountMillicents += r.UnitPriceMillicents
+				line.AmountMillicents += r.UnitPriceMillicents + r.UsageAmountMillicents
+				line.Units += r.Units
+				line.UsageAmountMillicents += r.UsageAmountMillicents
 			}
 		}
 		lines[key] = line
 	}
-	return api.ProductUsage{Period: period, Currency: catalog.Spec.Currency, Lines: productUsageLines(lines), Provisional: true, TrialStarts: trialStarts}, nil
+	return api.ProductUsage{Period: period, Currency: catalog.Spec.Currency, Lines: productUsageLines(lines), Provisional: true, TrialStarts: trialStarts,
+		UnitsInUse: units.inUse, IncludedUnitsUsed: units.included}, nil
 }
 
 // Called under the same lock as Operations admission, after duplicate lookup.
@@ -340,17 +352,32 @@ func (m *MemStore) prepareProductOperationLocked(op *Operation, def OperationDef
 			return ErrProductBindingUnavailable
 		}
 	}
-	var starts, trialStarts int64
+	var n productMonthCounts
 	from, until, trial := productTrialInMonth(customer, now)
 	for _, r := range d.receipts {
 		if r.app == op.AppID && r.tenant == op.PlatformTenantID && r.receipt.Feature == admission.ProductFeature && r.receipt.Period == productcontrol.Period(now) {
-			starts++
+			n.starts++
 			if trial && !r.receipt.AdmittedAt.Before(from) && r.receipt.AdmittedAt.Before(until) {
-				trialStarts++
+				n.trialStarts++
+			}
+			n.unitsInUse += productcontrol.UnitsInUse(r.receipt, r.resolvedState, r.waivedAt != nil)
+			n.includedUnitsUsed += productcontrol.IncludedUnitsUsed(r.receipt, r.resolvedState, r.waivedAt != nil)
+		}
+	}
+	if id := admission.ProductCustomerKeyID; id != "" {
+		rec := m.productKeysLocked()[id]
+		if err := productKeyAdmissible(rec, op, now); err != nil {
+			return err
+		}
+		n.key = productKeyMonth{id: id, monthlyStarts: rec.Key.MonthlyStarts, monthlyUnits: rec.Key.MonthlyUnits}
+		for _, r := range d.receipts {
+			if r.receipt.CustomerKeyID == id && r.receipt.Period == productcontrol.Period(now) {
+				n.key.starts++
+				n.key.unitsInUse += productcontrol.UnitsInUse(r.receipt, r.resolvedState, r.waivedAt != nil)
 			}
 		}
 	}
-	return prepareProductReceipt(op, admission, catalog, customer, grant, starts, trialStarts, now)
+	return prepareProductReceipt(op, admission, catalog, customer, grant, n, now)
 }
 
 func (m *MemStore) insertProductOperationLocked(op Operation) {
@@ -372,7 +399,9 @@ func (m *MemStore) settleProductOperationLocked(op Operation) {
 		if op.State == api.OperationSucceeded {
 			r.succeededAt = &completed
 		}
+		settleProductUnits(&r.receipt, op.State, op.Result)
 		d.receipts[op.ID] = r
+		m.publishProductRunFinishedLocked(op.ID, r)
 	}
 }
 

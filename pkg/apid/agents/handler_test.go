@@ -396,6 +396,7 @@ func TestIsAgentPath(t *testing.T) {
 	for path, want := range map[string]bool{
 		"/v1/agents": true, "/v1/agents/triage/runs": true, "/v1/agent-runs/" + runID: true,
 		"/v1/agentsx": false, "/v1/agent-runsy": false, "/v1/apps": false,
+		"/v1/apps/reports/agent-artifacts/id": true, "/v1/apps/reports/agent-artifacts-other/id": false,
 	} {
 		if got := agents.IsAgentPath(path); got != want {
 			t.Errorf("IsAgentPath(%s) = %v", path, got)

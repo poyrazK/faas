@@ -223,6 +223,8 @@ ROOT_WRAPPER_MODULES = (
     "async_secret_reload_runtime.py",
     "lifecycle_runtime.py",
     "workflows.py",
+    "workflow_agents.py",
+    "workflow_desktop.py",
     "functions.py",
     "functions_runtime.py",
     "_binding_client_runtime.py",
@@ -1216,7 +1218,7 @@ from .webhook import (
     verify_webhook,
 )
 
-__version__ = "0.1.3"
+__version__ = "0.1.6"
 
 # Generated model classes load on first use (PEP 562), so `import gregale`
 # does not import every generated model, and `gregale.preview` does not

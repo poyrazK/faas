@@ -11,7 +11,9 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off.
+desktops are still off. Desktops (with request_help) switched on with
+rc.409 and passed section 6 on 2026-12-18, still for the one internal
+account.
 
 ## 0. Prerequisites
 
@@ -145,7 +147,17 @@ way: `control_plane_service` renders `FAAS_SANDBOX_WEB_NETWORK` and the
 policies on) from `faas_sandbox_egress_address_rules`; and
 `FAAS_SANDBOX_NETWORK_UPDATE` (change a live session's network, needs web
 mode) from `faas_sandbox_network_update`
-(`group_vars/control_plane/sandbox_sessions.yml`).
+(`group_vars/control_plane/sandbox_sessions.yml`). With browser sessions on,
+`FAAS_SANDBOX_BROWSER_FORM_ACTIONS`, `FAAS_SANDBOX_BROWSER_REQUEST_RULES` and
+`FAAS_SANDBOX_BROWSER_EXTRACT` come from `faas_sandbox_browser_form_actions`,
+`faas_sandbox_browser_request_rules` and `faas_sandbox_browser_extract`; the
+last also turns on outboundd's extraction worker
+(`98-faas-outboundd-sandbox-extract.conf`, `FAAS_OUTBOUNDD_SANDBOX_EXTRACT`).
+Turn each on only once every compute node runs a release that carries it
+(its vmmd and the agent base image that release pins): the converge does not
+check, and control-plane roles converge before the nodes. Form actions and
+extract are in rc.406; request rules first ship in rc.408. `TestSandboxBrowserFeatures` (tests/journeys)
+checks form actions and request rules on the deployment.
 
 ### Previews
 
@@ -194,6 +206,93 @@ internal-maturity flag.
 - The black-box journey `TestSandboxes` (`tests/journeys`,
   `scripts/e2e-journeys.sh`) passes against the deployment.
 
+## 6. Desktops
+
+`faas_sandbox_desktop` in `group_vars/control_plane/sandbox_presets.yml` (Pro
+and Scale; needs `faas_sandbox_previews`, since the live view is a preview).
+Every compute node's imaged stages the desktop base from
+`imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
+at its next join. Before the switch, check each agent-run node:
+`journalctl -u faas-imaged` logs `imaged agent base ready` twice (the agent
+and the desktop base) after its last start, or `imaged: a sandbox base is
+staged` with `base=desktop` when a first attempt failed and a retry staged
+it. Then turn the switch on and converge the control plane: schedd gets
+`FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES` (the
+agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1`,
+`FAAS_AGENT_DESKTOP_HELP` and `FAAS_AGENT_DESKTOP_TYPE_SECRET`
+(`faas_agent_desktop_help`, `faas_agent_desktop_type_secret`; ADR-20261124075005
+amendment 27). Typed credentials are brokered credentials: apid refuses every
+`credentials` entry until `FAAS_SANDBOX_CREDENTIALS=1`, which needs agentproxyd
+on the agent-run nodes (ADR-20261208174206). Turn
+`faas_agent_desktop_type_secret` on only after that.
+
+Verify on the released account:
+
+- `{"preset":"desktop"}` reaches `ready` (about 7 s on 2026-12-18).
+  `gregale sandbox session exec <id> -- gregale-desktop screenshot` writes a
+  PNG. The HTTP actions API takes only `desktop_request_help` and
+  `desktop_type_secret` on a desktop session; other desktop actions come from
+  the agent tools (`gregale_desktop`, the MCP `act` tool) and hosted runs.
+- `GET /v1/sandboxes/{id}/ports/6080` (or `gregale sandbox session watch
+  <id>`) returns the private noVNC live view with a preview token. With the
+  token the page serves `Gregale desktop` and `/websockify` upgrades to an
+  RFB 003.00x stream; without it the preview answers 404. The desktop live
+  view is this preview, not `POST /v1/sandboxes/{id}/live`, which is the
+  browser's (`FAAS_SANDBOX_BROWSER_LIVE`).
+- `POST /v1/sandboxes/{id}/actions` with
+  `{"kind":"desktop_request_help","reason":"other"}` finishes `done` with
+  `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
+  goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
+  guest, `gregale-desktop help-status` prints the help state.
+- With brokered and typed credentials on: a typed credential (`use: "type"`,
+  bound to a site) on create, then `type_secret` into a field on that site,
+  types the value; the action result and the trace never carry it.
+
+Off: set `faas_agent_desktop_help` / `faas_agent_desktop_type_secret` false
+(or `faas_sandbox_desktop` false for all three) and converge the control
+plane. Turning help off turns desktop runs (section 7) off too, since a run
+asks a person through request_help. Open desktop sessions run to their idle timeout.
+
+## 7. Desktop runs
+
+Hosted computer-use runs (ADR-20261215080439): a desktop session works
+toward a goal with the account's Anthropic AI gateway integration choosing
+each step. They need section 6 done and the desktop image with help status
+(the `imaged_sandbox_desktop_base_ref` pin from main ea47699d38 or later, or
+the release's own `release.sandbox_desktop_digest`) staged on the agent-run
+nodes, and `faas_agent_desktop_help` on: a run asks a person through
+request_help, which agentd sends itself, so every runs switch renders off
+without it. The control-plane play converges apid before agentd, so turn them
+on in two converges:
+
+1. `faas_sandbox_desktop_run_workers: true`
+   (`group_vars/control_plane/sandbox_presets.yml`). agentd gets
+   `FAAS_AGENTD_SANDBOX_DESKTOP_RUNS=1` (tool calls and help waits) and
+   outboundd `FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS=1`
+   (`98-faas-outboundd-desktop-runs.conf`; the model turns). Converge, then
+   check both drop-ins and that agentd and outboundd are active.
+2. `faas_sandbox_desktop_runs: true`. apid gets `FAAS_SANDBOX_DESKTOP_RUNS=1`
+   and serves `POST/GET /v1/sandboxes/{id}/runs`; before that it answers
+   `sandbox_desktop_run_unavailable`.
+
+Verify on the released account, which needs an Anthropic integration:
+
+- On a ready desktop session, `POST /v1/sandboxes/{id}/runs` with `goal`,
+  `integration_id` and `model` returns a run in `queued`. `GET
+  /v1/sandboxes/{id}/runs/{run_id}?wait=30` moves it through `thinking` and
+  `acting` to `succeeded` with a text result. The steps carry actions with
+  screenshot links, and the usage counts calls and tokens.
+- A run whose goal needs a person (a sign-in) reaches `waiting_for_person`
+  and emails the account holder. Connecting to the live view and finishing
+  the step lets it go on.
+- `POST .../runs/{run_id}/cancel` ends a running one in `cancelled`, and a
+  second run on a session with an active one is refused with
+  `sandbox_desktop_run_active`.
+- agentd's `sandbox_desktop_run_actions_total` counts the actions.
+
+Off: `faas_sandbox_desktop_runs: false` closes the routes at the next
+converge; then `faas_sandbox_desktop_run_workers: false` stops the workers.
+
 ## Off switch
 
 Set `faas_agentd_sandboxes: false` and converge the role. Existing sessions
@@ -205,19 +304,6 @@ to refuse new placements.
 - **Persisted workspaces** (`faas_agentd_sandbox_workspaces`): need artifact
   store sizing and a billing decision.
 - **Public TCP ports:** need tcpd on the edge (`faas_sandbox_tcpd_enabled`).
-- **Desktops** (`faas_sandbox_desktop` in
-  `group_vars/control_plane/sandbox_presets.yml`, Pro and Scale): every
-  compute node's imaged stages the desktop base from
-  `imaged_sandbox_desktop_base_ref` (`group_vars/compute_nodes/agent_base.yml`)
-  at its next join. Once `journalctl -u faas-imaged` on each agent-run node
-  logs `imaged: a sandbox base is staged` with `base=desktop`, turn the switch
-  on and converge the control plane: schedd gets
-  `FAAS_SCHEDD_SANDBOX_BASES=desktop` and `FAAS_SCHEDD_SANDBOX_BASE_NODES`
-  (the agent-run nodes), and apid `FAAS_SANDBOX_DESKTOP_BASE=1` (only with
-  previews on, since the live view is a preview). Verify:
-  `{"preset":"desktop"}` on a Pro account (`SandboxDesktopEnabled`) reaches
-  `ready`, an action with `screenshot: true` keeps a JPEG, and
-  `POST /v1/sandboxes/{id}/live` returns a link that opens the noVNC view.
 - **Checkpoints and named volumes:** see
   [SandboxCheckpointsVolumesSwitchOn](SandboxCheckpointsVolumesSwitchOn.md).
 - **Code interpreter and Ubuntu presets** (`faas_sandbox_code_interpreter`,

@@ -80,7 +80,7 @@ within a few times their before value. Save the output as `postgres.md`.
 |---|---|
 | Runtime reads from many instances, no 5xx, SDKs fresh | `runtime_reads`: `status`, `instances_seen`, `slowest_instance_to_new_version`, `instances_stale_after_bound` = 0 |
 | Ingest and `track()` at the limit, no 5xx | `ingest_at_limit.status`, `runtime_reads.tracked` |
-| 429 with `Retry-After` above the limit | `ingest_above_limit`: `status[429]` equal to `429_with_retry_after` |
+| 429 with `Retry-After` above the limit | `ingest_above_limit`: `status[429]` equal to `429_with_retry_after` and to `429_ingest_limit` (the key's own limit, not the per-IP auth-failure limiter), no `401` |
 | Over-quota events dropped, counted, not stored | `quota` (Hobby run): `events_dropped_for_quota` = 100, `dropped_events_exported` = 0 |
 | Not billed | No billing or meter code reads flag events (`pkg/billing`, `pkg/meter`); events have no usage line |
 | Series and export match what was sent | `counts`: accepted, series and export equal per event |
