@@ -8867,12 +8867,11 @@ WITH RECURSIVE accounts AS (
  -- sandbox_sessions_claim_idx: one index probe per account.
  (SELECT q.account_id FROM sandbox_sessions q
   WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
-  AND ($2::uuid IS NULL OR q.account_id=$2::uuid)
   ORDER BY q.account_id LIMIT 1)
  UNION ALL
  SELECT (SELECT q.account_id FROM sandbox_sessions q
   WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
-  AND q.account_id > a.account_id AND $2::uuid IS NULL
+  AND q.account_id > a.account_id
   ORDER BY q.account_id LIMIT 1)
  FROM accounts a WHERE a.account_id IS NOT NULL
 ), heads AS (
@@ -8903,11 +8902,6 @@ ORDER BY t.session_at NULLS FIRST,h.created_at,h.id
 LIMIT $1::integer
 `
 
-type ListClaimableSandboxSessionsParams struct {
-	MaxRows   int32
-	AccountID pgtype.UUID
-}
-
 type ListClaimableSandboxSessionsRow struct {
 	ID        string
 	AccountID string
@@ -8921,9 +8915,9 @@ type ListClaimableSandboxSessionsRow struct {
 // The list locks nothing, so a replica claiming one account never hides
 // the other accounts' heads from another replica. ClaimSandbox takes the
 // account's advisory lock, which serializes its claims, then reads the
-// account's head again with account_id set: that read sees every claim and
-// refusal committed before the lock, so it applies the full eligibility
-// below to current rows.
+// account's head again with ReadClaimableSandboxHead: that read sees every
+// claim and refusal committed before the lock, so it applies the full
+// eligibility below to current rows.
 // A session from a seller image waits until the image-run runner job has
 // its image ready, and one from a template until it has a finished build
 // (ADR-20261027090013).
@@ -8931,8 +8925,8 @@ type ListClaimableSandboxSessionsRow struct {
 // (ADR-20261122132055 §1). A fork is claimable once its capture exists: it
 // starts on the capture's node until that node refuses it, then waits for
 // the shared store to hold the capture (§3, same-node forks).
-func (q *Queries) ListClaimableSandboxSessions(ctx context.Context, db DBTX, arg ListClaimableSandboxSessionsParams) ([]ListClaimableSandboxSessionsRow, error) {
-	rows, err := db.Query(ctx, listClaimableSandboxSessions, arg.MaxRows, arg.AccountID)
+func (q *Queries) ListClaimableSandboxSessions(ctx context.Context, db DBTX, maxRows int32) ([]ListClaimableSandboxSessionsRow, error) {
+	rows, err := db.Query(ctx, listClaimableSandboxSessions, maxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -12983,6 +12977,44 @@ func (q *Queries) ReadAgentMemories(ctx context.Context, db DBTX, arg ReadAgentM
 		return nil, err
 	}
 	return items, nil
+}
+
+const readClaimableSandboxHead = `-- name: ReadClaimableSandboxHead :one
+SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM sandbox_sessions sb
+ WHERE sb.account_id=$1::text::uuid
+ AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
+ AND ((sb.state='queued' AND sb.expires_at > now()
+ AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
+ AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
+   OR EXISTS (SELECT 1 FROM jobs j WHERE j.id=sb.image_job_id AND j.account_id=sb.account_id
+   AND NOT sb.requires_app_read AND j.status <> 'deleted' AND j.image_materialization_status='ready' AND j.image_storage_key IS NOT NULL)
+   OR EXISTS (SELECT 1 FROM sandbox_templates t JOIN deployments d ON d.app_id=t.app_id
+   WHERE t.id=sb.template_id AND t.account_id=sb.account_id AND NOT sb.requires_app_read AND d.deleted_at IS NULL AND d.rootfs_key <> ''
+   AND NOT EXISTS (SELECT 1 FROM layer_artifact_retention r WHERE r.storage_key=d.rootfs_key AND r.state<>'retained')
+   AND (
+     (sb.template_build_id IS NULL AND d.status='live') OR
+     (d.id=sb.template_build_id AND d.status IN ('live','superseded')))))
+ AND (sb.forked_from IS NULL OR EXISTS (SELECT 1 FROM sandbox_session_captures c
+   WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
+ OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
+   AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
+ ORDER BY sb.created_at,sb.id LIMIT 1
+`
+
+type ReadClaimableSandboxHeadRow struct {
+	ID        string
+	AccountID string
+}
+
+// An account's oldest claimable session, read under the account's advisory
+// lock (ListClaimableSandboxSessions). Its own statement keeps a plain
+// account_id index condition in a cached generic plan. The eligibility
+// must match ListClaimableSandboxSessions: TestClaimEligibilityMatches.
+func (q *Queries) ReadClaimableSandboxHead(ctx context.Context, db DBTX, accountID string) (ReadClaimableSandboxHeadRow, error) {
+	row := db.QueryRow(ctx, readClaimableSandboxHead, accountID)
+	var i ReadClaimableSandboxHeadRow
+	err := row.Scan(&i.ID, &i.AccountID)
+	return i, err
 }
 
 const readSandboxJob = `-- name: ReadSandboxJob :one
