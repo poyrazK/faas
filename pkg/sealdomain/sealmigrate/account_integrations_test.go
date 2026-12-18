@@ -147,3 +147,30 @@ func TestMigrateAccountRealtime(t *testing.T) {
 		t.Fatal("the fleet identity still opens the re-sealed auth token")
 	}
 }
+
+// TestMigrateAccountSecretSyncToken re-seals a secret sync's provider token
+// to the account domain (ADR-20261218082208); a blob under another
+// namespace is not re-sealed.
+func TestMigrateAccountSecretSyncToken(t *testing.T) {
+	domain, fleet := mustIdentity(t), mustIdentity(t)
+	blob := func(namespace string) []byte {
+		b, err := secretbox.SealBytesTo([]*age.X25519Recipient{fleet.Recipient()}, namespace, []byte("dp.st.prd.token"), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	f := &accountValues{rows: map[string]map[string]state.AccountSealedValue{}}
+	f.put(state.AccountSealedValue{Kind: state.AccountSealedSecretSyncToken, ID: "s1", Sealed: blob(api.SecretSyncTokenNamespace)})
+	f.put(state.AccountSealedValue{Kind: state.AccountSealedSecretSyncToken, ID: "s2", Sealed: blob(api.GitLabOAuthSecretNamespace)})
+	report, err := sealmigrate.MigrateAccount(context.Background(), f, domain, []*age.X25519Identity{fleet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Scanned != 2 || report.Resealed != 1 || report.Failed != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if ns, plain, err := secretbox.OpenBytes(domain, f.rows[state.AccountSealedSecretSyncToken]["s1"].Sealed); err != nil || ns != api.SecretSyncTokenNamespace || string(plain) != "dp.st.prd.token" {
+		t.Fatalf("domain open = %q, %v", ns, err)
+	}
+}

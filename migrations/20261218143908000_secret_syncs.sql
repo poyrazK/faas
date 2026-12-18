@@ -7,7 +7,9 @@
 -- secret group. secret_sync_keys records the keys a sync owns: only those
 -- are ever updated or removed by it, and a key has at most one owning sync
 -- per target. Nothing reads these tables until apid's secret_sync capability
--- is on.
+-- is on. The secret group target column and the one-target rule arrive in
+-- the next migration, so neither transaction locks more than three existing
+-- tables.
 -- migration-compat: expand
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
@@ -21,7 +23,6 @@ CREATE TABLE IF NOT EXISTS secret_syncs (
     app_id uuid REFERENCES apps(id) ON DELETE CASCADE,
     scope text,
     project_environment_id uuid REFERENCES project_environments(id) ON DELETE CASCADE,
-    secret_group_id uuid REFERENCES secret_groups(id) ON DELETE CASCADE,
     key_prefix text NOT NULL DEFAULT '',
     only_keys text[] NOT NULL DEFAULT '{}',
     restart_on_change boolean NOT NULL DEFAULT false,
@@ -44,11 +45,6 @@ CREATE TABLE IF NOT EXISTS secret_syncs (
     CONSTRAINT secret_syncs_provider_check CHECK (provider IN ('doppler', '1password')),
     CONSTRAINT secret_syncs_source_ref_shape CHECK (length(source_ref) BETWEEN 1 AND 512),
     CONSTRAINT secret_syncs_target_kind_check CHECK (target_kind IN ('app', 'project_environment', 'secret_group')),
-    CONSTRAINT secret_syncs_one_target CHECK (
-        (target_kind = 'app' AND app_id IS NOT NULL AND scope IS NOT NULL AND project_environment_id IS NULL AND secret_group_id IS NULL)
-        OR (target_kind = 'project_environment' AND project_environment_id IS NOT NULL AND app_id IS NULL AND scope IS NULL AND secret_group_id IS NULL)
-        OR (target_kind = 'secret_group' AND secret_group_id IS NOT NULL AND app_id IS NULL AND scope IS NULL AND project_environment_id IS NULL)
-    ),
     CONSTRAINT secret_syncs_scope_shape CHECK (scope IS NULL OR (length(scope) BETWEEN 1 AND 64)),
     CONSTRAINT secret_syncs_key_prefix_shape CHECK (key_prefix = '' OR (key_prefix ~ '^[A-Za-z][A-Za-z0-9_]*$' AND length(key_prefix) <= 64)),
     CONSTRAINT secret_syncs_only_keys_count CHECK (cardinality(only_keys) <= 200),

@@ -93,6 +93,7 @@
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
         "/v1/sandbox-jobs",
+        "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -2007,7 +2008,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/security#browser-challenge-preview",
+      "docs_url": "/docs/security#browser-challenge",
       "acceptance_test": "cmd/e2e/edge_rules_challenge_e2e_test.go::TestEdgeRulesChallenge_E2E"
     },
     {
@@ -3146,7 +3147,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-alerts",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_compound_alerts_test.go::TestIssueCompoundAlertsHTTPAndDashboardPostgres",
       "parent": "issues",
       "routes": [
@@ -3171,7 +3172,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-report-exceptions",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_security_test.go::TestIssueOTLPThroughProductionRouter",
       "parent": "issues",
       "routes": [
@@ -3190,7 +3191,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_teams_test.go::TestIssueTeamManagementRoutingAndInbox",
       "parent": "issues",
       "routes": [
@@ -3211,12 +3212,32 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-ownership#save-views-your-team-shares",
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_saved_views_test.go::TestIssueSavedViewsAndSymbolicatedOwnershipRoutes",
       "parent": "issues",
       "routes": [
         "/dashboard/apps/{}/issues/saved-views",
         "/v1/apps/{}/issue-saved-views"
+      ]
+    },
+    {
+      "id": "issue-slack",
+      "name": "Issue Slack alerts",
+      "category": "observability",
+      "description": "Connect Slack to send issue alerts and act on issues from Slack.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/issues",
+      "acceptance_test": "pkg/apid/apidserver/handlers_issue_slack_oauth_test.go::TestSlackOAuthDashboardAndSignedCallbacksPostgres",
+      "parent": "issues",
+      "routes": [
+        "/dashboard/apps/{}/issues/slack-routing",
+        "/integrations/slack",
+        "/oauth/slack"
       ]
     },
     {
@@ -3230,7 +3251,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/issues",
+      "docs_url": "/docs/issues-grouping#split-part-of-an-issue-into-its-own-issue",
       "acceptance_test": "pkg/apid/apidserver/handlers_issues_split_rules_test.go::TestIssueSplitRuleCreationSerializesWithCaptures",
       "parent": "issues",
       "routes": [
@@ -3242,7 +3263,7 @@
       "id": "issue-trackers",
       "name": "Issue tracker integrations",
       "category": "observability",
-      "description": "Link issues to Linear and Slack.",
+      "description": "Link issues to GitHub and Linear tickets and keep them in sync.",
       "maturity": "preview",
       "plans": [
         "hobby",
@@ -3253,13 +3274,10 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_tracker_native_test.go::TestNativeIssueLinearConnectionScopesSealsAndDisconnects",
       "parent": "issues",
       "routes": [
-        "/dashboard/apps/{}/issues/slack-routing",
         "/dashboard/apps/{}/issues/tracker-notifications",
         "/dashboard/apps/{}/issues/tracker-review",
         "/hooks/issue-trackers",
-        "/integrations/slack",
         "/oauth/linear",
-        "/oauth/slack",
         "/v1/apps/{}/issue-tracker-linear-connection",
         "/v1/apps/{}/issues/{}/native-linear-tickets",
         "/v1/apps/{}/issues/{}/native-tickets",

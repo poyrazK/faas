@@ -37,3 +37,12 @@ The acceptance workflow includes these checks. The [manual staging canary](../..
 also includes a hosted adapter for public-edge traffic, receipt reconciliation,
 managed restart and observed park/wake, with explicit unsupported coverage.
 Hosted capacity and native lifecycle qualification require live evidence.
+
+## Shared request budgets
+
+A runtime with `--shared-budget` needs the shared-budget migration and an
+updated control plane before it is deployed: the runtime finds the platform
+origin through usage reporting and spends credit through the control plane.
+The budget is an owner-selected guardrail, not a billing quota, and it is not
+enforced against an owner who modifies their runtime. For connection-budget
+observations, see [Data API connection capacity](../runbooks/DataAPIConnectionCapacity.md).

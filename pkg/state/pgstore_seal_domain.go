@@ -967,6 +967,8 @@ const (
 	AccountSealedRealtimeAuthPrevious = "realtime_auth_previous"
 	AccountSealedRealtimePushDevice   = "realtime_push_device"
 	AccountSealedRealtimePushProvider = "realtime_push_provider"
+	// Secret sync: a sync's provider token (ADR-20261218082208).
+	AccountSealedSecretSyncToken = "secret_sync_token"
 )
 
 // AccountSealedValue is one sealed account value, listed for the account
@@ -1064,6 +1066,9 @@ func (s *PgStore) ListAccountSealedValues(ctx context.Context, kind, afterID str
 		query, after = `SELECT k, signing_secret_sealed, '' FROM (
 		           SELECT rule_id::text || '/' || destination AS k, signing_secret_sealed FROM mcp_readiness_pagerduty_acknowledgements
 		         ) a WHERE k > $1 ORDER BY k LIMIT $2`, afterID
+	case AccountSealedSecretSyncToken:
+		query = `SELECT id::text, token_sealed, '' FROM secret_syncs
+		          WHERE id > $1::uuid ORDER BY id LIMIT $2`
 	default:
 		return nil, fmt.Errorf("state: list account sealed values: unknown kind %q", kind)
 	}
@@ -1181,6 +1186,9 @@ func (s *PgStore) ResealAccountValue(ctx context.Context, v AccountSealedValue, 
 		}
 		tag, err = s.pool.Exec(ctx, `UPDATE mcp_readiness_pagerduty_acknowledgements SET signing_secret_sealed = $4
 		                             WHERE rule_id = $1::uuid AND destination = $2 AND signing_secret_sealed = $3`, rule, destination, v.Sealed, sealed)
+	case AccountSealedSecretSyncToken:
+		tag, err = s.pool.Exec(ctx, `UPDATE secret_syncs SET token_sealed = $3
+		                             WHERE id = $1::uuid AND token_sealed = $2`, v.ID, v.Sealed, sealed)
 	default:
 		return false, fmt.Errorf("state: reseal account value: unknown kind %q", v.Kind)
 	}
