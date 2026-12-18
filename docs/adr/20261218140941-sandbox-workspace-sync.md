@@ -1,6 +1,6 @@
 # ADR-20261218140941 · Sandbox workspace sync
 
-- **Status:** proposed (slices 1–2 built)
+- **Status:** proposed (slices 1–3 built)
 - **Date:** 2026-12-18
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
   and two routes).
@@ -93,6 +93,11 @@ files identically.
 | `file_apply` (`path`, `max_bytes`, `max_entries`; upload = apply stream) | `POST /v1/sandboxes/{id}/files:sync?path=` (gzip body) | `200 {applied, written, deleted, bytes}`, or `409 sandbox_sync_conflict` with `sync_conflicts: [{path, local, remote, base}]`. |
 | `file_fetch` (`path`, `max_bytes`, `max_entries`; upload = newline-separated paths, at most 64 MiB) | `POST /v1/sandboxes/{id}/files:fetch?path=` (text body) | `application/gzip`: an apply stream without bases, a put per file or link, a delete per path that no longer exists. A failure after the first byte aborts the response. |
 
+| `file_fetch` with `chunked` | `POST files:fetch?path=&chunked=true` | as above, but a file of 256 KiB or more is a chunk list (PAX `chunked=1`, `size`) instead of its bytes. |
+| `chunks_missing` (`path`; upload = `{hashes, sources}`) | `POST files:chunks-missing?path=` (JSON) | `{missing: [...]}`: the hashes neither the guest's chunk store nor the source files (indexed first) hold. At most 20,000 hashes and 10,000 sources. |
+| `chunks_put` (`path`, `max_bytes`; upload = chunk tar) | `POST files:chunks-put?path=` (gzip body) | `{stored, bytes}`. Each chunk is checked and stored as it arrives, so a put cut short keeps what came. At most 4,096 chunks. |
+| `chunks_get` (`path`; upload = newline-separated hashes) | `POST files:chunks-get?path=` (text body) | `application/gzip`: a chunk tar, each entry named by its hash. |
+
 Bounds: `SandboxArchiveEntriesMax` files per manifest and changes per push;
 a push unpacks to at most the token's `WorkspaceMaxBytes`; at most
 `wsync.MaxPatterns` (4,096) patterns of 1 KiB. Both routes are data-plane
@@ -114,6 +119,33 @@ Local deletes go through the same engine. Pushes always carry bases, even
 for a conflict resolved as `local` (the base is the sandbox version the plan
 saw), so a sandbox write during the sync is never overwritten unseen.
 
+### Chunks (slice 3)
+
+A file of `wsync.ChunkThreshold` (256 KiB) or more travels as FastCDC
+content-defined chunks (min 16 KiB, average 64 KiB, max 256 KiB, normalized
+chunking), each named by its SHA-256, so an edit changes only the chunks
+around it. A push chunks the large files, asks `chunks_missing` (with the
+pushed paths the sandbox already has as sources, so its old copy supplies
+the unchanged chunks), uploads the missing ones in batches of at most 32 MiB,
+then sends the apply stream with chunk lists in place of those files. The
+guest assembles each file from its store and indexed files, checks the whole
+file's hash and removes the chunks it used. A chunk it no longer has fails
+the push with `409 sandbox_sync_missing_chunks` and nothing changes; the CLI
+re-sends the missing chunks once.
+
+A pull asks `file_fetch` for chunk lists, holds the stream in a temporary
+file, indexes the local files at those paths and fetches only the chunks
+neither they nor the local chunk store hold with `chunks_get`.
+
+Resumable: chunks persist where they land, in the guest's
+`/workspace/.gregale-sync-chunks` (reserved, never synced, unused chunks
+aged out after 24 hours and the store bounded by the token's
+`WorkspaceMaxBytes`) and the CLI's `<user cache>/gregale/sync/chunks` (7
+days). A transfer cut short is retried up to four times with backoff, each
+attempt asking again what is missing, and a later sync resumes the same way.
+A node from before slice 3 answers `sandbox_unsupported` to `chunks_missing`,
+and the CLI then sends whole files; an old guest ignores `chunked` on fetch.
+
 ### CLI
 
 `gregale sandbox session sync <id> [local-directory] [--to /workspace/DIR]
@@ -121,7 +153,10 @@ saw), so a sandbox write during the sync is never overwritten unseen.
 [--dry-run]` (default: the current directory with `/workspace`, both ways).
 It prints what it wrote and deleted on each side, the paths it kept both
 versions of, and how many one-sided changes a one-way sync left; conflicts
-go to stderr (exit 1). `--json` prints a report, or the conflict problem.
+go to stderr (exit 1). For large files it also prints how many chunks there
+were, how many the other side already had and how many travelled (`chunks`
+in each side of the `--json` report). `--json` prints a report, or the
+conflict problem.
 
 ## Compatibility
 
@@ -137,8 +172,9 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    routes, `sandbox session sync` (push).
 2. **Built:** pull (`file_fetch`, `files:fetch`), two-way sync and
    `--direction`, `--on-conflict=remote|keep-both`.
-3. Resumable transfer and deltas: `files:sync/chunks:missing`, a chunk
-   upload, FastCDC.
+3. **Built:** resumable transfer and deltas: FastCDC chunks, guest chunk
+   store, `chunks_missing` / `chunks_put` / `chunks_get` and their routes,
+   chunked fetch, CLI chunk store and retries.
 4. `--watch`: local fsnotify and remote `files:watch`, debounced, with echo
    suppression by hash; resumes a paused session on a local change.
 5. Git fast path; SDK (`sandbox.sync()`), MCP and `gregale_sandbox` tool

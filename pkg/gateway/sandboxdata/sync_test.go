@@ -33,6 +33,32 @@ func syncGuest(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
 		}
 		return sandboxproto.ManifestResult{Entries: 1, Bytes: 1}, nil
 	}
+	switch req.Op {
+	case sandboxproto.OpChunksMissing:
+		var in sandboxproto.ChunksMissingRequest
+		var body strings.Builder
+		if _, err := call.ReadUpload(&body, 1<<20); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(body.String()), &in); err != nil {
+			return nil, err
+		}
+		return sandboxproto.ChunksMissingResult{Missing: in.Hashes[1:]}, nil
+	case sandboxproto.OpChunksPut:
+		if req.Path == "full" {
+			_, _ = call.ReadUpload(io.Discard, 1<<20)
+			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeMissingChunks, Message: "missing"}
+		}
+		n, err := call.ReadUpload(io.Discard, 1<<20)
+		return sandboxproto.ChunksPutResult{Stored: 1, Bytes: n}, err
+	case sandboxproto.OpChunksGet:
+		var list strings.Builder
+		if _, err := call.ReadUpload(&list, 1<<20); err != nil {
+			return nil, err
+		}
+		_, _ = call.Data().Write([]byte("chunks-of:" + list.String()))
+		return sandboxproto.FetchResult{Entries: 1}, nil
+	}
 	if req.Op == sandboxproto.OpFileFetch {
 		var list strings.Builder
 		if _, err := call.ReadUpload(&list, 1<<20); err != nil {
@@ -162,4 +188,35 @@ func TestFileFetchStreamsFiles(t *testing.T) {
 	}()
 	f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=broken", tok, strings.NewReader("a\n"))
 	t.Fatal("a failed fetch after its first byte was not aborted")
+}
+
+func TestChunkRoutes(t *testing.T) {
+	f := newFixture(t)
+	c := placed()
+	c.WorkspaceMaxBytes = 1 << 20
+	tok := f.token(t, c)
+	rec := f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:chunks-missing?path=app", tok,
+		strings.NewReader(`{"hashes":["a","b"],"sources":["big.bin"]}`))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"missing":["b"]}` {
+		t.Fatalf("missing = %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:chunks-put?path=app", tok, strings.NewReader("tar"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put = %d %s", rec.Code, rec.Body)
+	}
+	if req := f.vmmd.requests()[1]; req.Op != sandboxproto.OpChunksPut || req.MaxBytes != 1<<20 {
+		t.Fatalf("put request = %+v", req)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:chunks-put?path=full", tok, strings.NewReader("tar"))
+	if rec.Code != http.StatusConflict || problemCode(t, rec) != api.CodeSandboxSyncMissingChunks {
+		t.Fatalf("missing chunks = %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:chunks-get?path=app", tok, strings.NewReader("h1\n"))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/gzip" || rec.Body.String() != "chunks-of:h1\n" {
+		t.Fatalf("get = %d %q", rec.Code, rec.Body)
+	}
+	rec = f.do(t, http.MethodPost, "/v1/sandboxes/sbx-1/files:fetch?path=app&chunked=true", tok, strings.NewReader("a\n"))
+	if req := f.vmmd.requests()[len(f.vmmd.requests())-1]; rec.Code != http.StatusOK || !req.Chunked {
+		t.Fatalf("chunked fetch = %d, request %+v", rec.Code, req)
+	}
 }

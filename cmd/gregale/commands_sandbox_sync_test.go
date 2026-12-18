@@ -6,7 +6,9 @@ package main_test
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,10 +29,94 @@ type syncSandbox struct {
 	root    *os.Root
 	pushes  int
 	fetches int
+	// chunks: what chunks-put stored and chunks-get sent; failPuts cuts
+	// that many puts short after their first chunk.
+	index      *wsync.ChunkIndex
+	chunkPuts  int
+	chunksPut  int
+	chunksSent int
+	failPuts   int
+	chunked    bool
+}
+
+func (s *syncSandbox) chunkSource(store *wsync.ChunkStore) wsync.ChunkSource {
+	return func(h string) ([]byte, bool) {
+		if data, ok := store.Get(h); ok {
+			return data, true
+		}
+		return s.index.Read(s.root, h)
+	}
+}
+
+func (s *syncSandbox) store() *wsync.ChunkStore {
+	if s.index == nil {
+		s.index = wsync.NewChunkIndex(1 << 16)
+	}
+	store, err := wsync.OpenChunkStore(s.root, wsync.ChunkStoreDir)
+	if err != nil {
+		s.t.Fatalf("chunk store: %v", err)
+	}
+	return store
+}
+
+func (s *syncSandbox) handleChunks(w http.ResponseWriter, r *http.Request) bool {
+	base := r.URL.Query().Get("path")
+	switch r.URL.Path {
+	case commandSandbox + "/files:chunks-missing":
+		store := s.store()
+		var in struct{ Hashes, Sources []string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			s.t.Errorf("chunks-missing: %v", err)
+		}
+		for _, src := range in.Sources {
+			_, _ = s.index.AddFile(s.root, base+"/"+src)
+		}
+		out := []string{}
+		for _, h := range in.Hashes {
+			if _, ok := s.chunkSource(store)(h); !ok {
+				out = append(out, h)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(map[string][]string{"missing": out})
+	case commandSandbox + "/files:chunks-put":
+		store := s.store()
+		s.chunkPuts++
+		cut := s.failPuts > 0
+		n, err := wsync.ReadChunks(r.Body, 4096, func(h string, data []byte) error {
+			if cut && s.chunksPut > 0 {
+				return errors.New("connection reset")
+			}
+			s.chunksPut++
+			return store.Put(h, data)
+		})
+		if cut {
+			s.failPuts--
+			http.Error(w, `{"status":503,"code":"unavailable"}`, http.StatusServiceUnavailable)
+			return true
+		}
+		if err != nil {
+			s.t.Errorf("chunks-put: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"stored": n})
+	case commandSandbox + "/files:chunks-get":
+		store := s.store()
+		data, _ := io.ReadAll(r.Body)
+		hashes := strings.Fields(string(data))
+		s.chunksSent += len(hashes)
+		if err := wsync.WriteChunks(w, hashes, s.chunkSource(store)); err != nil {
+			s.t.Errorf("chunks-get: %v", err)
+		}
+	default:
+		return false
+	}
+	return true
 }
 
 func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	if sandboxCommandRoute(s.t, w, r, "sandbox-sync-token") {
+		return
+	}
+	if r.Method == http.MethodPost && s.handleChunks(w, r) {
 		return
 	}
 	switch {
@@ -62,16 +148,29 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		paths := strings.Fields(string(data))
 		w.Header().Set("Content-Type", "application/gzip")
-		if err := wsync.WriteFetchStream(w, s.root, r.URL.Query().Get("path"), paths, wsync.FetchOptions{MaxBytes: 1 << 20}); err != nil {
+		opts := wsync.FetchOptions{MaxBytes: 1 << 30}
+		if r.URL.Query().Get("chunked") == "true" {
+			s.chunked = true
+			s.store()
+			opts.Index = s.index
+		}
+		if err := wsync.WriteFetchStream(w, s.root, r.URL.Query().Get("path"), paths, opts); err != nil {
 			s.t.Errorf("fetch: %v", err)
 		}
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:sync":
 		s.pushes++
 		res, err := wsync.Apply(r.Context(), s.root, r.URL.Query().Get("path"), r.Body,
-			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 100, MaxBytes: 1 << 20})
-		if err != nil {
+			wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: 100, MaxBytes: 1 << 30,
+				Chunks: s.chunkSource(s.store())})
+		if err != nil && !errors.As(err, new(*wsync.ApplyError)) {
 			s.t.Errorf("apply: %v", err)
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var missing *wsync.ApplyError
+		if errors.As(err, &missing) && missing.Code == wsync.ApplyCodeMissingChunk {
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(api.NewProblem(http.StatusConflict, api.CodeSandboxSyncMissingChunks, "Missing chunks", err.Error()))
 			return
 		}
 		if !res.Applied {
@@ -286,5 +385,72 @@ func TestSandboxSessionSyncBothWays(t *testing.T) {
 	}
 	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "Already in sync") {
 		t.Fatalf("after keep-both exited %d: %s %s", code, stdout, stderr)
+	}
+}
+
+// TestSandboxSessionSyncChunks: a large file travels as chunks; an edit in
+// its middle sends only the chunks around it, both ways, and an upload cut
+// short resumes without sending again what arrived.
+func TestSandboxSessionSyncChunks(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	main.SetSandboxSyncRetryDelayForTest(t, 0)
+	local, remote := t.TempDir(), t.TempDir()
+	big := make([]byte, 2<<20)
+	rng := rand.New(rand.NewPCG(1, 2))
+	for i := range big {
+		big[i] = byte(rng.Uint32())
+	}
+	writeFiles(t, local, map[string]string{"data.bin": string(big)})
+	if err := os.MkdirAll(filepath.Join(remote, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root, failPuts: 1}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	sync := func(extra ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}, extra...))
+	}
+	// First push: every chunk goes, the cut-short put resumes after its first chunk.
+	if code := sync(); code != 0 || !strings.Contains(stderr.String(), "retrying") || sb.chunkPuts < 2 {
+		t.Fatalf("first sync exited %d after %d puts: %s %s", code, sb.chunkPuts, stdout, stderr)
+	}
+	total := sb.chunksPut
+	if got, _ := os.ReadFile(filepath.Join(remote, "app/data.bin")); string(got) != string(big) {
+		t.Fatal("pushed file differs")
+	}
+	// A local edit in the middle sends a few chunks, not the file.
+	edited := append(append(append([]byte{}, big[:1<<20]...), []byte("local insert")...), big[1<<20:]...)
+	writeFiles(t, local, map[string]string{"data.bin": string(edited)})
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "already there") {
+		t.Fatalf("delta push exited %d: %s %s", code, stdout, stderr)
+	}
+	if sent := sb.chunksPut - total; sent == 0 || sent > 3 {
+		t.Fatalf("delta push sent %d of %d chunks", sent, total)
+	}
+	if got, _ := os.ReadFile(filepath.Join(remote, "app/data.bin")); string(got) != string(edited) {
+		t.Fatal("delta-pushed file differs")
+	}
+	// A sandbox edit comes back as a few chunks too.
+	pulled := append([]byte("sandbox header "), edited...)
+	writeFiles(t, remote, map[string]string{"app/data.bin": string(pulled)})
+	if code := sync(); code != 0 || !sb.chunked || !strings.Contains(stdout.String(), "From the sandbox: 1 written") {
+		t.Fatalf("delta pull exited %d: %s %s", code, stdout, stderr)
+	}
+	if sb.chunksSent == 0 || sb.chunksSent > 3 {
+		t.Fatalf("delta pull fetched %d chunks", sb.chunksSent)
+	}
+	if got, _ := os.ReadFile(filepath.Join(local, "data.bin")); string(got) != string(pulled) {
+		t.Fatal("pulled file differs")
+	}
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "Already in sync") {
+		t.Fatalf("final sync exited %d: %s %s", code, stdout, stderr)
 	}
 }

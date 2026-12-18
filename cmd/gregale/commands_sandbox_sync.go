@@ -1,6 +1,6 @@
 package main
 
-// `gregale sandbox session sync` (ADR-20261218140941 slices 1–2): keep a
+// `gregale sandbox session sync` (ADR-20261218140941 slices 1–3): keep a
 // local directory and a sandbox workspace directory in step, sending only
 // what changed. It compares the local tree, the sandbox's manifest and the
 // base both sides agreed on after the last sync: a path changed on one side
@@ -8,7 +8,8 @@ package main
 // way), and one changed on both sides follows --on-conflict (fail by
 // default: nothing changes). Pulls run first and write locally the way the
 // sandbox writes a push: staged, checked against the versions planned on,
-// one rename per file.
+// one rename per file. Large files travel as chunks, and only the chunks
+// the other side lacks (commands_sandbox_sync_chunks.go).
 
 import (
 	"bytes"
@@ -56,9 +57,10 @@ type sandboxSyncBase struct {
 
 // sandboxSyncSide counts one side's changes.
 type sandboxSyncSide struct {
-	Written int   `json:"written"`
-	Deleted int   `json:"deleted"`
-	Bytes   int64 `json:"bytes"`
+	Written int                    `json:"written"`
+	Deleted int                    `json:"deleted"`
+	Bytes   int64                  `json:"bytes"`
+	Chunks  *sandboxSyncChunkStats `json:"chunks,omitempty"`
 }
 
 // sandboxSyncReport is the command's --json answer.
@@ -192,7 +194,7 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 		return printSandboxSyncReport(report)
 	}
 	if len(plan.Pull) > 0 || len(plan.KeepBoth) > 0 {
-		pulled, err := pullSandboxSync(ctx, client, session, rel, root, plan, local, remote)
+		pulled, chunks, err := pullSandboxSync(ctx, client, session, rel, root, plan, remote)
 		if err != nil {
 			return printErr("Could not sync the directory", err)
 		}
@@ -202,10 +204,10 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 			}
 			return printSandboxSyncConflicts(report)
 		}
-		report.Pulled = sandboxSyncSide{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes}
+		report.Pulled = sandboxSyncSide{Written: pulled.Written, Deleted: pulled.Deleted, Bytes: pulled.Bytes, Chunks: chunks}
 	}
 	if len(plan.Push) > 0 {
-		res, err := sendSandboxSync(ctx, client, session, rel, root, plan.Push)
+		res, chunks, err := sendSandboxSync(ctx, client, session, rel, root, plan.Push, remote)
 		var apiErr *APIError
 		if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeSandboxSyncConflict {
 			report.Conflicts = apiErr.Problem.SyncConflicts
@@ -214,7 +216,7 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 		if err != nil {
 			return printErr("Could not sync the directory", err)
 		}
-		report.Pushed = sandboxSyncSide{Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes}
+		report.Pushed = sandboxSyncSide{Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes, Chunks: chunks}
 	}
 	report.Applied = true
 	if err := saveSandboxSyncBase(statePath, sandboxSyncBase{Version: 1, SandboxID: session.ID, Local: localDir, Remote: rel,
@@ -230,7 +232,7 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 // edit made meanwhile is a conflict, and every fetched file must be the
 // version the plan saw in the sandbox.
 func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
-	plan wsync.SyncPlan, local, remote wsync.Index) (wsync.ApplyResult, error) {
+	plan wsync.SyncPlan, remote wsync.Index) (wsync.ApplyResult, *sandboxSyncChunkStats, error) {
 	var fetch []string
 	var deletes []wsync.Op
 	want := map[string]string{}
@@ -253,15 +255,20 @@ func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, r
 		expect[wsync.ConflictCopy(p)] = wsync.Absent
 	}
 	var total wsync.ApplyResult
+	var stats *sandboxSyncChunkStats
 	if len(fetch) > 0 {
-		body, err := client.FetchSandboxFiles(ctx, session.ID, session.Token, rel, fetch)
+		fetched, err := fetchSandboxChunked(ctx, client, session, rel, root, fetch)
 		if err != nil {
-			return total, err
+			return total, nil, err
 		}
-		defer func() { _ = body.Close() }()
-		res, err := wsync.Apply(ctx, root, ".", body, wsync.ApplyOptions{
+		defer fetched.Close()
+		if fetched.stats.Files > 0 {
+			stats = &fetched.stats
+		}
+		var used []string
+		res, err := wsync.Apply(ctx, root, ".", fetched.file, wsync.ApplyOptions{
 			StagingDir: wsync.StagingPrefix + uuid.NewString(), MaxEntries: len(fetch), MaxBytes: sandboxTransferMaxBytes(),
-			Rename: rename, Expect: expect, ConfineLinks: true,
+			Rename: rename, Expect: expect, ConfineLinks: true, Chunks: fetched.source,
 			OnOp: func(op wsync.StreamOp) error {
 				v, asked := want[op.Path]
 				if !asked {
@@ -271,42 +278,79 @@ func pullSandboxSync(ctx context.Context, client *Client, session api.Sandbox, r
 					return fmt.Errorf("%s: %w", op.Path, errSandboxChangedWhileSyncing)
 				}
 				delete(want, op.Path)
+				for _, c := range op.Chunks {
+					used = append(used, c.Hash)
+				}
 				return nil
 			},
 		})
 		if err != nil || !res.Applied {
-			return res, err
+			return res, stats, err
 		}
 		if len(want) > 0 {
-			return res, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
+			return res, stats, fmt.Errorf("the sandbox did not send every file asked for: %w", errSandboxChangedWhileSyncing)
+		}
+		if fetched.store != nil {
+			fetched.store.Remove(used)
 		}
 		total = res
 	}
 	if len(deletes) > 0 {
 		var buf bytes.Buffer
 		if err := wsync.WriteStream(&buf, root, deletes, false); err != nil {
-			return total, err
+			return total, stats, err
 		}
 		res, err := wsync.Apply(ctx, root, ".", &buf, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + uuid.NewString(),
 			MaxEntries: len(deletes)})
 		if err != nil || !res.Applied {
-			return res, err
+			return res, stats, err
 		}
 		total.Deleted += res.Deleted
 	}
 	total.Applied = true
-	return total, nil
+	return total, stats, nil
 }
 
-// sendSandboxSync streams the ops to the sandbox while they are read.
-func sendSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root, ops []wsync.Op) (api.SandboxSyncResult, error) {
-	pr, pw := io.Pipe()
-	go func() {
-		_ = pw.CloseWithError(wsync.WriteStream(&sandboxArchiveWriter{ctx: ctx, w: pw, left: sandboxproto.MaxArchiveBytes}, root, ops, false))
-	}()
-	res, err := client.SyncSandboxFiles(ctx, session.ID, session.Token, rel, pr)
-	_ = pr.CloseWithError(errors.New("sync ended"))
-	return res, err
+// printSandboxSyncChunks reports how much of the large files travelled.
+func printSandboxSyncChunks(c *sandboxSyncChunkStats, verb string) {
+	if c == nil {
+		return
+	}
+	_, _ = fmt.Fprintf(osStdout, "    %d large file(s): %d chunk(s), %d already there, %d %s (%s).\n",
+		c.Files, c.Chunks, c.Reused, c.Moved, verb, sandboxSessionBytes(c.MovedBytes))
+}
+
+// sendSandboxSync sends the large files' missing chunks first, then
+// streams the ops to the sandbox while they are read. A chunk the sandbox
+// dropped meanwhile (its store ages chunks out) costs one more round.
+func sendSandboxSync(ctx context.Context, client *Client, session api.Sandbox, rel string, root *os.Root,
+	ops []wsync.Op, remote wsync.Index) (api.SandboxSyncResult, *sandboxSyncChunkStats, error) {
+	for attempt := 0; ; attempt++ {
+		stats, err := prepareSandboxChunkedPush(ctx, client, session, rel, root, ops, remote)
+		var out *sandboxSyncChunkStats
+		if stats.Files > 0 {
+			out = &stats
+		}
+		if apiErrorCode(err) == api.CodeSandboxUnsupported {
+			for i := range ops {
+				ops[i].Chunks = nil // a node from before chunks: send whole files
+			}
+			out, err = nil, nil
+		}
+		if err != nil {
+			return api.SandboxSyncResult{}, out, err
+		}
+		pr, pw := io.Pipe()
+		go func() {
+			_ = pw.CloseWithError(wsync.WriteStream(&sandboxArchiveWriter{ctx: ctx, w: pw, left: sandboxproto.MaxArchiveBytes}, root, ops, false))
+		}()
+		res, err := client.SyncSandboxFiles(ctx, session.ID, session.Token, rel, pr)
+		_ = pr.CloseWithError(errors.New("sync ended"))
+		if apiErrorCode(err) == api.CodeSandboxSyncMissingChunks && attempt == 0 {
+			continue
+		}
+		return res, out, err
+	}
 }
 
 func apiErrorCode(err error) string {
@@ -427,9 +471,11 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 		_, _ = fmt.Fprintf(osStdout, "Synced %s.\n", pair)
 		if p := report.Pushed; p.Written+p.Deleted > 0 {
 			_, _ = fmt.Fprintf(osStdout, "  To the sandbox: %d written, %d deleted, %s sent.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+			printSandboxSyncChunks(p.Chunks, "sent")
 		}
 		if p := report.Pulled; p.Written+p.Deleted > 0 {
 			_, _ = fmt.Fprintf(osStdout, "  From the sandbox: %d written, %d deleted, %s received.\n", p.Written, p.Deleted, sandboxSessionBytes(p.Bytes))
+			printSandboxSyncChunks(p.Chunks, "received")
 		}
 	}
 	for _, p := range report.KeptBoth {

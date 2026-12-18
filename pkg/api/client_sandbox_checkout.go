@@ -136,12 +136,69 @@ func (c *Client) SyncSandboxFiles(ctx context.Context, id, token, path string, s
 // FetchSandboxFiles streams the current contents of paths, relative to a
 // workspace directory, as a workspace sync apply stream (pkg/wsync). The
 // caller closes the reader.
-func (c *Client) FetchSandboxFiles(ctx context.Context, id, token, path string, paths []string) (io.ReadCloser, error) {
+func (c *Client) FetchSandboxFiles(ctx context.Context, id, token, path string, paths []string, chunked bool) (io.ReadCloser, error) {
 	client := *c
 	client.http = c.uploadHTTP()
 	list := strings.Join(paths, "\n") + "\n"
-	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:fetch", url.Values{"path": {path}},
+	q := url.Values{"path": {path}}
+	if chunked {
+		q.Set("chunked", "true")
+	}
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:fetch", q,
 		strings.NewReader(list), "text/plain")
+	if err != nil {
+		return nil, err
+	}
+	return res.Body, nil
+}
+
+// SandboxChunksMissing returns which of hashes the sandbox lacks, after it
+// indexes the chunks of sources (files under path a push replaces).
+func (c *Client) SandboxChunksMissing(ctx context.Context, id, token, path string, hashes, sources []string) ([]string, error) {
+	body, err := json.Marshal(map[string][]string{"hashes": hashes, "sources": sources})
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.sandboxRaw(ctx, id, token, http.MethodPost, "/files:chunks-missing", url.Values{"path": {path}}, bytes.NewReader(body), "application/json")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	data, err := readBoundedResponse(res, maxResponseBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	var out struct {
+		Missing []string `json:"missing"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("read the missing chunks: %w", err)
+	}
+	return out.Missing, nil
+}
+
+// PutSandboxChunks uploads chunks (pkg/wsync.WriteChunks) to the sandbox's
+// chunk store; each request that succeeds is kept, so an interrupted
+// transfer resumes from it.
+func (c *Client) PutSandboxChunks(ctx context.Context, id, token, path string, chunks io.Reader) error {
+	client := *c
+	client.http = c.uploadHTTP()
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:chunks-put", url.Values{"path": {path}}, chunks, "application/gzip")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = res.Body.Close() }()
+	_, err = readBoundedResponse(res, maxResponseBodyBytes)
+	return err
+}
+
+// GetSandboxChunks streams chunks by hash (pkg/wsync.ReadChunks reads
+// them). The caller closes the reader.
+func (c *Client) GetSandboxChunks(ctx context.Context, id, token, path string, hashes []string) (io.ReadCloser, error) {
+	client := *c
+	client.http = c.uploadHTTP()
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:chunks-get", url.Values{"path": {path}},
+		strings.NewReader(strings.Join(hashes, "\n")+"\n"), "text/plain")
 	if err != nil {
 		return nil, err
 	}

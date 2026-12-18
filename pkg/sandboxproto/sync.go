@@ -28,6 +28,54 @@ const (
 	OpFileFetch = "file_fetch"
 )
 
+// Chunked transfer (ADR-20261218140941 slice 3). A file of
+// wsync.ChunkThreshold bytes or more travels as content-defined chunks; the
+// guest keeps chunks it received in a store at the workspace root
+// (wsync.ChunkStoreDir), so an interrupted transfer resumes.
+const (
+	// OpChunksMissing reads a ChunksMissingRequest (JSON) as the upload:
+	// chunk hashes, and Sources, files under Path whose chunks the guest
+	// indexes first (the versions a push replaces). The result is a
+	// ChunksMissingResult: the hashes neither its store nor its index has.
+	OpChunksMissing = "chunks_missing"
+	// OpChunksPut reads chunks (wsync.WriteChunks) as the upload and keeps
+	// them in the store, within MaxBytes in the store. The result is a
+	// ChunksPutResult.
+	OpChunksPut = "chunks_put"
+	// OpChunksGet reads newline-separated chunk hashes as the upload and
+	// streams those chunks (wsync.WriteChunks) as data frames, from the
+	// store or from files a chunked file_fetch indexed.
+	OpChunksGet = "chunks_get"
+)
+
+// CodeMissingChunks: a chunked file_apply named chunks the guest cannot
+// find; the client sends them (chunks_put) and applies again.
+const CodeMissingChunks = "missing_chunks"
+
+// Limits of one chunk call.
+const (
+	MaxChunkHashes  = 20_000
+	MaxChunkSources = 10_000
+	MaxChunksPerPut = 4096
+)
+
+// ChunksMissingRequest is chunks_missing's upload.
+type ChunksMissingRequest struct {
+	Hashes  []string `json:"hashes"`
+	Sources []string `json:"sources,omitempty"`
+}
+
+// ChunksMissingResult answers chunks_missing.
+type ChunksMissingResult struct {
+	Missing []string `json:"missing"`
+}
+
+// ChunksPutResult answers chunks_put.
+type ChunksPutResult struct {
+	Stored int   `json:"stored"`
+	Bytes  int64 `json:"bytes"`
+}
+
 // MaxFetchListBytes bounds a file_fetch's uploaded path list.
 const MaxFetchListBytes = 64 << 20
 

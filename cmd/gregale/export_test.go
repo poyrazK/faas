@@ -3815,3 +3815,10 @@ var PrintSecretUpdateNextSteps = printSecretUpdateNextSteps
 
 // RenderIssueDetail is `debug issue get` without --json.
 var RenderIssueDetail = renderIssueDetail
+
+// SetSandboxSyncRetryDelayForTest makes sandbox sync chunk retries wait d.
+func SetSandboxSyncRetryDelayForTest(t interface{ Cleanup(func()) }, d time.Duration) {
+	prev := sandboxSyncRetryDelay
+	sandboxSyncRetryDelay = func(int) time.Duration { return d }
+	t.Cleanup(func() { sandboxSyncRetryDelay = prev })
+}

@@ -15,7 +15,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -27,6 +29,14 @@ import (
 // 200 bytes each), so a rescan of a large repository reads only what
 // changed without holding much of a small VM's memory.
 const sandboxSyncCacheEntries = 100_000
+
+// sandboxChunkIndexEntries bounds the chunk index (about 150 bytes each,
+// some 12 GB of indexed files).
+const sandboxChunkIndexEntries = 200_000
+
+// sandboxChunkMaxAge is how long a received chunk waits for the sync that
+// uses it; an abandoned transfer's chunks are dropped after it.
+const sandboxChunkMaxAge = 24 * time.Hour
 
 // syncReserved is the top-level name of rel a sync never reads or writes:
 // the image's template state, which stays out of workspace archives too.
@@ -109,7 +119,19 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 		_ = pw.CloseWithError(err)
 		uploaded <- err
 	}()
+	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	var used []string
 	res, err := wsync.Apply(ctx, root, rel, pr, wsync.ApplyOptions{
+		Chunks: s.chunkSource(root, store),
+		OnOp: func(op wsync.StreamOp) error {
+			for _, c := range op.Chunks {
+				used = append(used, c.Hash)
+			}
+			return nil
+		},
 		StagingDir: wsync.StagingPrefix + uuid.NewString(),
 		Reserved:   s.syncReserved(rel),
 		MaxEntries: req.MaxEntries,
@@ -126,7 +148,135 @@ func (s *sandboxServer) fileApply(ctx context.Context, req sandboxproto.Request,
 	if err != nil {
 		return nil, syncApplyError(rel, err)
 	}
+	if res.Applied {
+		store.Remove(used)
+	}
 	return res, nil
+}
+
+// chunkSource finds a chunk in the store, then in indexed workspace files.
+func (s *sandboxServer) chunkSource(root *os.Root, store *wsync.ChunkStore) wsync.ChunkSource {
+	return func(hash string) ([]byte, bool) {
+		if data, ok := store.Get(hash); ok {
+			return data, true
+		}
+		return s.chunkIndex.Read(root, hash)
+	}
+}
+
+// chunksMissing answers which of the uploaded hashes the guest lacks, after
+// indexing the source files under rel.
+func (s *sandboxServer) chunksMissing(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	root, rel, err := s.openSyncDir(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	var body bytes.Buffer
+	if _, err := call.ReadUpload(&body, sandboxproto.MaxChunkHashes*80+sandboxproto.MaxChunkSources*(sandboxproto.MaxPathBytes+4)); err != nil {
+		return nil, err
+	}
+	var in sandboxproto.ChunksMissingRequest
+	if err := json.Unmarshal(body.Bytes(), &in); err != nil || len(in.Hashes) > sandboxproto.MaxChunkHashes || len(in.Sources) > sandboxproto.MaxChunkSources {
+		return nil, sandboxError(sandboxproto.CodeInvalidRequest, "the body must be {hashes, sources} within %d hashes and %d sources",
+			sandboxproto.MaxChunkHashes, sandboxproto.MaxChunkSources)
+	}
+	reserved := s.syncReserved(rel)
+	for _, src := range in.Sources {
+		if !wsync.ValidPath(src) || (reserved != "" && (src == reserved || strings.HasPrefix(src, reserved+"/"))) {
+			continue
+		}
+		if _, err := s.chunkIndex.AddFile(root, path.Join(rel, src)); err != nil {
+			return nil, fileError(src, err)
+		}
+	}
+	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	source := s.chunkSource(root, store)
+	out := sandboxproto.ChunksMissingResult{Missing: []string{}}
+	for _, h := range in.Hashes {
+		if !wsync.ValidHash(h) {
+			return nil, sandboxError(sandboxproto.CodeInvalidRequest, "%q is not a chunk hash", h)
+		}
+		if !store.Has(h) {
+			if _, ok := source(h); !ok {
+				out.Missing = append(out.Missing, h)
+			}
+		}
+	}
+	return out, nil
+}
+
+// chunksPut keeps the uploaded chunks, within req.MaxBytes in the store.
+func (s *sandboxServer) chunksPut(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	root, rel, err := s.openSyncDir(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	total := store.Prune(sandboxChunkMaxAge, s.now())
+	pr, pw := io.Pipe()
+	uploaded := make(chan error, 1)
+	go func() {
+		_, err := call.ReadUpload(pw, sandboxproto.MaxArchiveBytes)
+		_ = pw.CloseWithError(err)
+		uploaded <- err
+	}()
+	var res sandboxproto.ChunksPutResult
+	_, err = wsync.ReadChunks(pr, sandboxproto.MaxChunksPerPut, func(hash string, data []byte) error {
+		if store.Has(hash) {
+			return nil
+		}
+		if total+int64(len(data)) > req.MaxBytes {
+			return sandboxError(sandboxproto.CodeTooLarge, "the sync's chunk store is full (%d bytes); finish the sync or wait a day for it to clear", req.MaxBytes)
+		}
+		if err := store.Put(hash, data); err != nil {
+			return err
+		}
+		total += int64(len(data))
+		res.Stored++
+		res.Bytes += int64(len(data))
+		return nil
+	})
+	_, _ = io.Copy(io.Discard, pr)
+	if uploadErr := <-uploaded; uploadErr != nil {
+		return nil, uploadErr
+	}
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	return res, nil
+}
+
+// chunksGet streams the uploaded hashes' chunks.
+func (s *sandboxServer) chunksGet(req sandboxproto.Request, call *sandboxproto.Call) (any, error) {
+	root, rel, err := s.openSyncDir(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	var list bytes.Buffer
+	if _, err := call.ReadUpload(&list, sandboxproto.MaxChunksPerPut*80); err != nil {
+		return nil, err
+	}
+	hashes := strings.Fields(list.String())
+	if len(hashes) > sandboxproto.MaxChunksPerPut {
+		return nil, sandboxError(sandboxproto.CodeTooLarge, "ask for at most %d chunks at once", sandboxproto.MaxChunksPerPut)
+	}
+	store, err := wsync.OpenChunkStore(root, wsync.ChunkStoreDir)
+	if err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	if err := wsync.WriteChunks(call.Data(), hashes, s.chunkSource(root, store)); err != nil {
+		return nil, syncApplyError(rel, err)
+	}
+	return sandboxproto.FetchResult{Entries: len(hashes)}, nil
 }
 
 // fileFetch streams the current contents of the uploaded paths under rel.
@@ -144,8 +294,11 @@ func (s *sandboxServer) fileFetch(req sandboxproto.Request, call *sandboxproto.C
 	if len(paths) > req.MaxEntries {
 		return nil, sandboxError(sandboxproto.CodeTooLarge, "a fetch names at most %d paths", req.MaxEntries)
 	}
-	err = wsync.WriteFetchStream(call.Data(), root, rel, paths, wsync.FetchOptions{Reserved: s.syncReserved(rel),
-		Cache: s.syncCache, MaxBytes: req.MaxBytes})
+	opts := wsync.FetchOptions{Reserved: s.syncReserved(rel), Cache: s.syncCache, MaxBytes: req.MaxBytes}
+	if req.Chunked {
+		opts.Index = s.chunkIndex
+	}
+	err = wsync.WriteFetchStream(call.Data(), root, rel, paths, opts)
 	if err != nil {
 		return nil, syncApplyError(rel, err)
 	}
@@ -166,12 +319,13 @@ func syncApplyError(rel string, err error) error {
 		return err
 	}
 	code := map[string]string{
-		wsync.ApplyCodeInvalid:  sandboxproto.CodeInvalidRequest,
-		wsync.ApplyCodeTooLarge: sandboxproto.CodeTooLarge,
-		wsync.ApplyCodeHash:     sandboxproto.CodeInvalidRequest,
-		wsync.ApplyCodeOutside:  sandboxproto.CodeOutsideWorkspace,
-		wsync.ApplyCodeIsADir:   sandboxproto.CodeIsADirectory,
-		wsync.ApplyCodeNotADir:  sandboxproto.CodeNotADirectory,
+		wsync.ApplyCodeInvalid:      sandboxproto.CodeInvalidRequest,
+		wsync.ApplyCodeTooLarge:     sandboxproto.CodeTooLarge,
+		wsync.ApplyCodeHash:         sandboxproto.CodeInvalidRequest,
+		wsync.ApplyCodeOutside:      sandboxproto.CodeOutsideWorkspace,
+		wsync.ApplyCodeIsADir:       sandboxproto.CodeIsADirectory,
+		wsync.ApplyCodeNotADir:      sandboxproto.CodeNotADirectory,
+		wsync.ApplyCodeMissingChunk: sandboxproto.CodeMissingChunks,
 	}[ae.Code]
 	if code == "" {
 		code = sandboxproto.CodeInternal

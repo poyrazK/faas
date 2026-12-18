@@ -15,6 +15,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
@@ -110,21 +111,62 @@ func (h *Handler) fileSync(w http.ResponseWriter, r *http.Request) {
 }
 
 // fileFetch streams the current contents of the paths the body lists, one
-// per line, relative to ?path=, as an apply stream (application/gzip). A
-// failure after the first byte aborts the response, so a cut-short stream
-// is never taken for a whole one (gzip and tar both end with a trailer).
+// per line, relative to ?path=, as an apply stream (application/gzip);
+// ?chunked=true sends large files as chunk lists (slice 3).
 func (h *Handler) fileFetch(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)
 	if !ok || !workspaceCaps(w, c) {
 		return
 	}
-	path := r.URL.Query().Get("path")
-	if path == "" {
-		path = "."
+	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: syncPath(r), MaxBytes: c.WorkspaceMaxBytes,
+		MaxEntries: api.SandboxArchiveEntriesMax, Chunked: r.URL.Query().Get("chunked") == "true"}
+	h.streamGzip(w, r, c, req, sandboxproto.MaxFetchListBytes)
+}
+
+// chunksGet streams the chunks the body lists, one hash per line.
+func (h *Handler) chunksGet(w http.ResponseWriter, r *http.Request) {
+	if c, ok := h.claims(w, r); ok {
+		h.streamGzip(w, r, c, sandboxproto.Request{Op: sandboxproto.OpChunksGet, Path: syncPath(r)}, sandboxproto.MaxChunksPerPut*80)
 	}
-	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: path, MaxBytes: c.WorkspaceMaxBytes,
-		MaxEntries: api.SandboxArchiveEntriesMax}
-	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxFetchListBytes)
+}
+
+// chunksMissing answers which chunks the sandbox lacks: body
+// {hashes, sources}, answer {missing}.
+func (h *Handler) chunksMissing(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxChunkHashes*80+sandboxproto.MaxChunkSources*(sandboxproto.MaxPathBytes+4))
+	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpChunksMissing, Path: syncPath(r)}, body, nil)
+	writeResult(w, http.StatusOK, raw, syncProblem(prob))
+}
+
+// chunksPut keeps the chunks the body carries (wsync.WriteChunks), within
+// the session's workspace size in the sandbox's chunk store.
+func (h *Handler) chunksPut(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok || !workspaceCaps(w, c) {
+		return
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpChunksPut, Path: syncPath(r), MaxBytes: c.WorkspaceMaxBytes}
+	raw, prob := h.call(r.Context(), c, req, http.MaxBytesReader(w, r.Body, sandboxproto.MaxArchiveBytes), nil)
+	writeResult(w, http.StatusOK, raw, syncProblem(prob))
+}
+
+func syncPath(r *http.Request) string {
+	if p := r.URL.Query().Get("path"); p != "" {
+		return p
+	}
+	return "."
+}
+
+// streamGzip runs req with the request body as its upload and relays the
+// guest's data frames as an application/gzip answer. A failure after the
+// first byte aborts the response, so a cut-short stream is never taken for
+// a whole one (gzip and tar both end with a trailer).
+func (h *Handler) streamGzip(w http.ResponseWriter, r *http.Request, c sandboxtoken.Claims, req sandboxproto.Request, maxUpload int64) {
+	body := http.MaxBytesReader(w, r.Body, maxUpload)
 	started := false
 	_, prob := h.call(r.Context(), c, req, body, func(_ uint32, chunk []byte) error {
 		if !started {
@@ -143,13 +185,16 @@ func (h *Handler) fileFetch(w http.ResponseWriter, r *http.Request) {
 		api.WriteProblem(w, syncProblem(prob))
 	case !started:
 		// The guest always writes a gzip stream; none at all is a broken answer.
-		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent no files"))
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent nothing"))
 	}
 }
 
 // syncProblem names a session image or vmmd from before workspace sync as
 // unsupported instead of a validation error.
 func syncProblem(p *api.Problem) *api.Problem {
+	if p == nil {
+		return nil
+	}
 	if p != nil && p.Code == api.CodeValidation && strings.Contains(p.Detail, "unknown op") {
 		return api.ErrSandboxUnsupported("workspace sync", "this session runs an image older than workspace sync; start a new session")
 	}

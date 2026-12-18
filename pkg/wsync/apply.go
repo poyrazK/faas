@@ -47,6 +47,8 @@ type ApplyOptions struct {
 	// ConfineLinks refuses a link whose target is absolute or leaves the
 	// synced directory, for a tree written from an untrusted side.
 	ConfineLinks bool
+	// Chunks finds the chunks of chunked files; nil refuses chunked files.
+	Chunks ChunkSource
 }
 
 // ApplyResult answers Apply.
@@ -76,6 +78,9 @@ const (
 	ApplyCodeIsADir     = "is_a_directory"
 	ApplyCodeNotADir    = "not_a_directory"
 	ApplyCodeFilesystem = "filesystem"
+	// ApplyCodeMissingChunk: a chunked file names a chunk the receiver
+	// cannot find; send the missing chunks and apply again.
+	ApplyCodeMissingChunk = "missing_chunk"
 )
 
 func applyErr(code, format string, args ...any) error {
@@ -194,7 +199,16 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 			return nil, applyErr(ApplyCodeTooLarge, "the sync has more than %d changes", opts.MaxEntries)
 		}
 		s := stagedOp{StreamOp: op}
-		if contents != nil {
+		if len(op.Chunks) > 0 {
+			if op.Size > opts.MaxBytes-res.Bytes {
+				return nil, applyErr(ApplyCodeTooLarge, "the sync writes more than %d bytes", opts.MaxBytes)
+			}
+			res.Bytes += op.Size
+			s.stage = path.Join(opts.StagingDir, strconv.Itoa(len(ops)))
+			if err := stageChunks(root, s, opts.Chunks); err != nil {
+				return nil, err
+			}
+		} else if contents != nil {
 			if op.Size > opts.MaxBytes-res.Bytes {
 				return nil, applyErr(ApplyCodeTooLarge, "the sync uploads more than %d bytes", opts.MaxBytes)
 			}
@@ -206,6 +220,39 @@ func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, r
 		}
 		ops = append(ops, s)
 	}
+}
+
+// stageChunks assembles a chunked file from its chunks.
+func stageChunks(root *os.Root, op stagedOp, chunks ChunkSource) error {
+	if chunks == nil {
+		return applyErr(ApplyCodeInvalid, "%s was sent as chunks, which this receiver does not take", op.Path)
+	}
+	var missing []string
+	for _, c := range op.Chunks {
+		if _, ok := chunks(c.Hash); !ok {
+			missing = append(missing, c.Hash)
+		}
+	}
+	if len(missing) > 0 {
+		return applyErr(ApplyCodeMissingChunk, "%s needs %d chunk(s) that have not arrived; run the sync again", op.Path, len(missing))
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		for _, c := range op.Chunks {
+			data, ok := chunks(c.Hash)
+			if !ok || int64(len(data)) != c.Size {
+				_ = pw.CloseWithError(applyErr(ApplyCodeMissingChunk, "%s: chunk %s went missing; run the sync again", op.Path, c.Hash))
+				return
+			}
+			if _, err := pw.Write(data); err != nil {
+				return
+			}
+		}
+		_ = pw.Close()
+	}()
+	err := stageFile(root, op, pr)
+	_ = pr.Close()
+	return err
 }
 
 func stageFile(root *os.Root, op stagedOp, contents io.Reader) error {

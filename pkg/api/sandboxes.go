@@ -249,6 +249,10 @@ const (
 	// changed since they last agreed (ADR-20261218140941); the problem's
 	// sync_conflicts lists them and nothing was changed.
 	CodeSandboxSyncConflict = "sandbox_sync_conflict"
+	// CodeSandboxSyncMissingChunks: a chunked sync named chunks the sandbox
+	// does not hold (dropped from its store, or a file they were in
+	// changed); send them again and retry.
+	CodeSandboxSyncMissingChunks = "sandbox_sync_missing_chunks"
 
 	// Persisted workspaces (ADR-20261027090013 step 7).
 	// CodeSandboxSnapshotNotFound: no such snapshot, or one not ready,

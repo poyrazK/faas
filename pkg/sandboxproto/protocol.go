@@ -274,6 +274,8 @@ type Request struct {
 	// RegistryMirror tells docker_start that vmmd serves the node's
 	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// Chunked asks file_fetch to send large files as chunk lists.
+	Chunked bool `json:"chunked,omitempty"`
 	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
 	// to Path (pkg/wsync), at most wsync.MaxPatterns.
 	Ignore []string `json:"ignore,omitempty"`
@@ -409,6 +411,10 @@ func (r Request) Validate() error {
 		err = r.validateWatch()
 	case OpFileManifest:
 		err = r.validateManifest()
+	case OpChunksMissing, OpChunksGet:
+		err = validPath("path", r.Path)
+	case OpChunksPut:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpFileApply, OpFileFetch:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
 			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
@@ -444,6 +450,9 @@ func (r Request) Validate() error {
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && r.Chunked && r.Op != OpFileFetch {
+		err = errors.New("only a files fetch is chunked")
 	}
 	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
 		err = errors.New("only a files manifest takes ignore patterns")

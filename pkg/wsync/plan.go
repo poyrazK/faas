@@ -18,6 +18,9 @@ type Op struct {
 	// Entry is what a put writes: the local entry for a push, the remote
 	// one for a pull.
 	Entry Entry
+	// Chunks, when set, send a put file as these chunks instead of whole
+	// (slice 3): the receiver finds each in its chunk store or its files.
+	Chunks []ChunkRef
 	// Base is the version the change expects to replace on the side it
 	// changes (Absent: the path must not exist). The receiver refuses the
 	// change when that side holds anything else, so a write since the

@@ -189,6 +189,8 @@ type sandboxServer struct {
 	// syncCache keeps workspace sync's file hashes between manifests
 	// (ADR-20261218140941).
 	syncCache *wsync.MemoryCache
+	// chunkIndex finds chunks inside workspace files for chunked transfers.
+	chunkIndex *wsync.ChunkIndex
 	// startLog is where the start command's output goes.
 	startLog string
 	// env is the session's environment (session_env), in memory only.
@@ -217,7 +219,7 @@ func newSandboxServer(workspace, home string, owner int, runner sandboxRunner, l
 		owner: owner, runner: runner, ops: make(chan struct{}, sandboxMaxOperations),
 		now: time.Now, log: log, startLog: sandboxStartLog,
 		code: &codeDriver{path: sandboxCodeDriver, runtimeDir: sandboxCodeRuntimeDir}, docker: newDockerEngine(),
-		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries)}
+		syncCache: wsync.NewMemoryCache(sandboxSyncCacheEntries), chunkIndex: wsync.NewChunkIndex(sandboxChunkIndexEntries)}
 	s.commands = newSandboxCommands(runner, sandboxproto.MaxBackgroundCommands, s.now)
 	return s
 }
@@ -290,6 +292,12 @@ func (s *sandboxServer) handle(ctx context.Context, req sandboxproto.Request, ca
 		return s.fileApply(ctx, req, call)
 	case sandboxproto.OpFileFetch:
 		return s.fileFetch(req, call)
+	case sandboxproto.OpChunksMissing:
+		return s.chunksMissing(req, call)
+	case sandboxproto.OpChunksPut:
+		return s.chunksPut(req, call)
+	case sandboxproto.OpChunksGet:
+		return s.chunksGet(req, call)
 	}
 	return s.fileOp(req, call)
 }

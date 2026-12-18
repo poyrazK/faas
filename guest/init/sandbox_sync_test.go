@@ -207,3 +207,141 @@ func TestSandboxSyncFetch(t *testing.T) {
 		t.Fatalf("fetch over max entries: %v", got.err)
 	}
 }
+
+func sandboxSyncRandom(n int, seed byte) []byte {
+	b := make([]byte, n)
+	x := uint32(seed) + 1
+	for i := range b {
+		x ^= x << 13
+		x ^= x >> 17
+		x ^= x << 5
+		b[i] = byte(x)
+	}
+	return b
+}
+
+// TestSandboxSyncChunks runs slice 3 through the guest ops: a delta push of
+// a large file whose old version the guest holds, a resumed chunk upload,
+// and a chunked fetch.
+func TestSandboxSyncChunks(t *testing.T) {
+	f := newSandboxFixture(t)
+	old := sandboxSyncRandom(2<<20, 1)
+	edited := append(append(append([]byte{}, old[:1<<20]...), []byte("EDIT")...), old[1<<20:]...)
+	if err := os.MkdirAll(filepath.Join(f.workspace, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.workspace, "app/big.bin"), old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(localDir, "big.bin"), edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lroot, err := os.OpenRoot(localDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lroot.Close() }()
+	lidx := wsync.NewChunkIndex(1000)
+	refs, err := lidx.AddFile(lroot, "big.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashes := make([]string, len(refs))
+	for i, r := range refs {
+		hashes[i] = r.Hash
+	}
+	missing := func() []string {
+		body, _ := json.Marshal(sandboxproto.ChunksMissingRequest{Hashes: hashes, Sources: []string{"big.bin"}})
+		var res sandboxproto.ChunksMissingResult
+		f.call(t, sandboxproto.Request{Op: sandboxproto.OpChunksMissing, Path: "app"}, bytes.NewReader(body), nil).decode(t, &res)
+		return res.Missing
+	}
+	need := missing()
+	if len(need) == 0 || len(need) > 3 {
+		t.Fatalf("%d of %d chunks missing", len(need), len(refs))
+	}
+	put := func(hs []string) sandboxproto.ChunksPutResult {
+		var buf bytes.Buffer
+		if err := wsync.WriteChunks(&buf, hs, func(h string) ([]byte, bool) { return lidx.Read(lroot, h) }); err != nil {
+			t.Fatal(err)
+		}
+		var res sandboxproto.ChunksPutResult
+		f.call(t, sandboxproto.Request{Op: sandboxproto.OpChunksPut, Path: "app", MaxBytes: 1 << 30}, &buf, nil).decode(t, &res)
+		return res
+	}
+	// Send the first chunk, as if the connection then dropped; asking again
+	// lists only the rest.
+	put(need[:1])
+	if rest := missing(); len(rest) != len(need)-1 {
+		t.Fatalf("after a partial upload %d missing, want %d", len(rest), len(need)-1)
+	}
+	if len(need) > 1 {
+		put(need[1:])
+	}
+	if rest := missing(); len(rest) != 0 {
+		t.Fatalf("still missing %d", len(rest))
+	}
+	remote := f.manifest(t, "app")
+	local, err := wsync.Scan(t.Context(), lroot, ".", wsync.ScanOptions{Limits: wsync.ScanLimits{MaxEntries: 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	push := wsync.PlanPush(remote, wsync.NewIndex(local.Entries), remote, wsync.OnConflictFail).Push
+	push[0].Chunks = refs
+	var stream bytes.Buffer
+	if err := wsync.WriteStream(&stream, lroot, push, false); err != nil {
+		t.Fatal(err)
+	}
+	if stream.Len() > 64<<10 {
+		t.Fatalf("the chunked apply stream is %d bytes", stream.Len())
+	}
+	bigApply := applyReq("app")
+	bigApply.MaxBytes = 1 << 30
+	var res wsync.ApplyResult
+	f.call(t, bigApply, &stream, nil).decode(t, &res)
+	if !res.Applied || res.Written != 1 {
+		t.Fatalf("chunked apply = %+v", res)
+	}
+	if got, _ := os.ReadFile(filepath.Join(f.workspace, "app/big.bin")); !bytes.Equal(got, edited) {
+		t.Fatal("assembled file differs")
+	}
+	if left, _ := os.ReadDir(filepath.Join(f.workspace, wsync.ChunkStoreDir)); len(left) != 0 {
+		t.Fatalf("%d used chunks left in the store", len(left))
+	}
+
+	// Chunked fetch: the large file comes as a chunk list, then its chunks.
+	req := sandboxproto.Request{Op: sandboxproto.OpFileFetch, Path: "app", MaxBytes: 1 << 30, MaxEntries: 10, Chunked: true}
+	got := f.call(t, req, bytes.NewReader([]byte("big.bin\n")), nil)
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	sr, err := wsync.NewStreamReader(&got.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op, _, err := sr.Next()
+	if err != nil || len(op.Chunks) == 0 {
+		t.Fatalf("chunked fetch op = %+v, %v", op, err)
+	}
+	list := op.Chunks[0].Hash + "\n" + op.Chunks[1].Hash + "\n"
+	chunks := f.call(t, sandboxproto.Request{Op: sandboxproto.OpChunksGet, Path: "app"}, bytes.NewReader([]byte(list)), nil)
+	if chunks.err != nil {
+		t.Fatal(chunks.err)
+	}
+	n, err := wsync.ReadChunks(&chunks.data, 10, func(string, []byte) error { return nil })
+	if err != nil || n != 2 {
+		t.Fatalf("chunks_get = %d, %v", n, err)
+	}
+	// A chunked apply naming unknown chunks is refused with the resend code.
+	fake := append([]wsync.ChunkRef{}, refs...)
+	fake[0].Hash = wsync.HashLink("nope")
+	push[0].Chunks = fake
+	stream.Reset()
+	if err := wsync.WriteStream(&stream, lroot, push, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.call(t, bigApply, &stream, nil); got.code() != sandboxproto.CodeMissingChunks {
+		t.Fatalf("apply with unknown chunks: %v", got.err)
+	}
+}

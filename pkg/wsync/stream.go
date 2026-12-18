@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -28,6 +29,10 @@ const (
 	paxOp   = "GREGALE.sync.op"
 	paxBase = "GREGALE.sync.base"
 	paxHash = "GREGALE.sync.hash"
+	// paxChunked marks a put file sent as chunks: the entry's body is the
+	// chunk list ("hash size" per line) and paxSize the file's size.
+	paxChunked = "GREGALE.sync.chunked"
+	paxSize    = "GREGALE.sync.size"
 )
 
 // WriteStream writes ops as an apply stream, reading put files and links
@@ -84,6 +89,17 @@ func writeOp(tw *tar.Writer, root *os.Root, name string, op Op, force bool) erro
 		}
 		hdr.Size, hdr.Mode = info.Size(), int64(op.Entry.Mode&0o777)
 		hdr.PAXRecords[paxHash] = op.Entry.Hash
+		if len(op.Chunks) > 0 {
+			list := encodeChunkList(op.Chunks)
+			hdr.PAXRecords[paxChunked] = "1"
+			hdr.PAXRecords[paxSize] = strconv.FormatInt(info.Size(), 10)
+			hdr.Size = int64(len(list))
+			if err := tw.WriteHeader(hdr); err != nil {
+				return err
+			}
+			_, err := tw.Write(list)
+			return err
+		}
 		if err := tw.WriteHeader(hdr); err != nil {
 			return err
 		}
@@ -110,6 +126,9 @@ type StreamOp struct {
 	// Base is the expected remote version; Force means none was given.
 	Base  string
 	Force bool
+	// Chunks list a chunked put file's chunks, which the receiver finds
+	// itself (ApplyOptions.Chunks); its entry carries no contents.
+	Chunks []ChunkRef
 }
 
 // Version is the version the op leaves at its path.
@@ -159,6 +178,21 @@ func (s *StreamReader) Next() (StreamOp, io.Reader, error) {
 		op, err := parseStreamOp(hdr)
 		if err != nil {
 			return StreamOp{}, nil, err
+		}
+		if hdr.PAXRecords[paxChunked] == "1" && op.Kind == OpPut && op.Type == TypeFile {
+			size, err := strconv.ParseInt(hdr.PAXRecords[paxSize], 10, 64)
+			if err != nil || size < 0 || hdr.Size > size/ChunkMin*80+80 {
+				return StreamOp{}, nil, fmt.Errorf("%w: %s: a bad chunk list", ErrBadStream, op.Path)
+			}
+			list, err := io.ReadAll(io.LimitReader(s.tr, hdr.Size))
+			if err != nil {
+				return StreamOp{}, nil, fmt.Errorf("%w: %v", ErrBadStream, err)
+			}
+			if op.Chunks, err = decodeChunkList(list, size); err != nil {
+				return StreamOp{}, nil, err
+			}
+			op.Size = size
+			return op, nil, nil
 		}
 		if op.Kind == OpPut && op.Type == TypeFile {
 			return op, s.tr, nil
@@ -213,6 +247,10 @@ func (s *StreamReader) Close() error { return s.gz.Close() }
 
 // FetchOptions configure WriteFetchStream.
 type FetchOptions struct {
+	// Index, when set, sends each file of ChunkThreshold bytes or more as
+	// a chunk list, indexing its chunks so the client can ask for those it
+	// lacks.
+	Index *ChunkIndex
 	// Reserved is a top-level name of dir that is never read.
 	Reserved string
 	Cache    Cache
@@ -258,6 +296,11 @@ func WriteFetchStream(w io.Writer, root *os.Root, dir string, paths []string, op
 			}
 			cur.Path = p
 			op.Kind, op.Entry = OpPut, *cur
+			if opts.Index != nil && cur.Type == TypeFile && cur.Size >= ChunkThreshold {
+				if op.Chunks, err = opts.Index.AddFile(root, name); err != nil {
+					return applyErr(ApplyCodeFilesystem, "read %s: %v", p, err)
+				}
+			}
 		}
 		if err := writeOp(tw, root, name, op, true); err != nil {
 			return err
