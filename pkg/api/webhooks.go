@@ -221,12 +221,13 @@ const AgentRunApprovalRequestedWebhookEvent = "agent_run.approval_requested"
 // AllowedAccountAgentWebhookEvents are the account events agent runs add.
 var AllowedAccountAgentWebhookEvents = []string{AgentRunFinishedWebhookEvent, AgentRunApprovalRequestedWebhookEvent}
 
-// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, job, action
+// AllowedAccountSandboxWebhookEvents are the sandbox lifecycle, pipeline, job, action
 // and recording events account receivers may name (ADR-20261210083328). The
 // same events reach the account's bus as source gregale.sandboxes.
 var AllowedAccountSandboxWebhookEvents = []string{
 	SandboxEventReady, SandboxEventPaused, SandboxEventResumed, SandboxEventEnded,
 	SandboxEventJobFinished, SandboxEventActionFinished, SandboxEventRecordingFinished,
+	SandboxEventPipelineFinished, SandboxEventPipelineSuperseded, SandboxEventStageRetryScheduled, SandboxEventPipelineBudgetExceeded,
 }
 
 // ReservedAppWebhookEvent reports whether typ names an event Gregale itself

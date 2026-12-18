@@ -112796,17 +112796,19 @@ func (q *Queries) ResetRuntimeUpgradePublicEdgeGuards(ctx context.Context, db DB
 
 const resetWorkflowResumeStep = `-- name: ResetWorkflowResumeStep :exec
 UPDATE workflow_steps SET status='pending',retry_base=attempt,output=NULL,error=NULL,finished_at=NULL,
+ started_at=CASE WHEN $1::boolean THEN NULL ELSE started_at END,
  next_retry_at=NULL,next_check_at=NULL,skip_reason=NULL,outbound_attempt_token=NULL
-WHERE run_id=$1 AND step_name=$2
+WHERE run_id=$2 AND step_name=$3
 `
 
 type ResetWorkflowResumeStepParams struct {
-	RunID    pgtype.UUID
-	StepName string
+	ResetWait bool
+	RunID     pgtype.UUID
+	StepName  string
 }
 
 func (q *Queries) ResetWorkflowResumeStep(ctx context.Context, db DBTX, arg ResetWorkflowResumeStepParams) error {
-	_, err := db.Exec(ctx, resetWorkflowResumeStep, arg.RunID, arg.StepName)
+	_, err := db.Exec(ctx, resetWorkflowResumeStep, arg.ResetWait, arg.RunID, arg.StepName)
 	return err
 }
 
@@ -126131,7 +126133,7 @@ func (q *Queries) WorkflowResumeHasRunningAttempts(ctx context.Context, db DBTX,
 }
 
 const workflowResumeSteps = `-- name: WorkflowResumeSteps :many
-SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base
+SELECT step_name,status,attempt,input,output,skip_reason,foreach_parent,foreach_index,foreach_count,retry_base,started_at
 FROM workflow_steps WHERE run_id=$1 ORDER BY step_name FOR UPDATE
 `
 
@@ -126146,6 +126148,7 @@ type WorkflowResumeStepsRow struct {
 	ForeachIndex  pgtype.Int4
 	ForeachCount  pgtype.Int4
 	RetryBase     int32
+	StartedAt     pgtype.Timestamptz
 }
 
 func (q *Queries) WorkflowResumeSteps(ctx context.Context, db DBTX, runID pgtype.UUID) ([]WorkflowResumeStepsRow, error) {
@@ -126168,6 +126171,7 @@ func (q *Queries) WorkflowResumeSteps(ctx context.Context, db DBTX, runID pgtype
 			&i.ForeachIndex,
 			&i.ForeachCount,
 			&i.RetryBase,
+			&i.StartedAt,
 		); err != nil {
 			return nil, err
 		}

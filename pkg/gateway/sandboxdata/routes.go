@@ -2,9 +2,11 @@ package sandboxdata
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -18,16 +20,18 @@ import (
 // execBody is POST /v1/sandboxes/{id}/exec. cmd is a shell command line or
 // an argument vector.
 type execBody struct {
-	Cmd            json.RawMessage   `json:"cmd"`
-	Workdir        string            `json:"workdir,omitempty"`
-	Env            map[string]string `json:"env,omitempty"`
-	TTY            bool              `json:"tty,omitempty"`
-	Rows           uint16            `json:"rows,omitempty"`
-	Cols           uint16            `json:"cols,omitempty"`
-	Background     bool              `json:"background,omitempty"`
-	TimeoutMillis  int64             `json:"timeout_ms,omitempty"`
-	MaxOutputBytes int64             `json:"max_output_bytes,omitempty"`
-	RunAs          string            `json:"run_as,omitempty"`
+	Cmd            json.RawMessage           `json:"cmd"`
+	Workdir        string                    `json:"workdir,omitempty"`
+	Env            map[string]string         `json:"env,omitempty"`
+	TTY            bool                      `json:"tty,omitempty"`
+	Rows           uint16                    `json:"rows,omitempty"`
+	Cols           uint16                    `json:"cols,omitempty"`
+	Background     bool                      `json:"background,omitempty"`
+	IdempotencyKey json.RawMessage           `json:"idempotency_key,omitempty"`
+	TimeoutMillis  int64                     `json:"timeout_ms,omitempty"`
+	MaxOutputBytes int64                     `json:"max_output_bytes,omitempty"`
+	Limits         *api.SandboxCommandLimits `json:"limits,omitempty"`
+	RunAs          string                    `json:"run_as,omitempty"`
 	// ReseedOnFork: the background command gets SIGUSR2 in each fork of the
 	// session, to reseed its own PRNG state (ADR-20261122132055 §3).
 	ReseedOnFork bool `json:"reseed_on_fork,omitempty"`
@@ -52,6 +56,22 @@ func (h *Handler) exec(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Background {
 		raw, prob := h.call(r.Context(), c, req, nil, nil)
+		if req.CommandKey != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			if unsupportedGuestOperation(prob) {
+				// Never downgrade a keyed start to a non-idempotent exec.
+				prob = api.ErrSandboxUnsupported("idempotent background exec", "this session does not support keyed commands. Start a session with an updated image")
+			}
+			if prob == nil {
+				started, err := api.DecodeSandboxCommandStart(raw, true)
+				if err != nil {
+					api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+					return
+				}
+				httpkit.WriteJSON(w, http.StatusAccepted, started)
+				return
+			}
+		}
 		writeResult(w, http.StatusAccepted, raw, prob)
 		return
 	}
@@ -126,6 +146,19 @@ func (h *Handler) streamCall(w http.ResponseWriter, r *http.Request, c sandboxto
 // execRequest is the guest request for a call, within the token's caps.
 func execRequest(c sandboxtoken.Claims, body execBody) (sandboxproto.Request, *api.Problem) {
 	req := sandboxproto.Request{Op: sandboxproto.OpExec, Workdir: body.Workdir, Env: body.Env, Background: body.Background, RunAs: body.RunAs}
+	req.Limits = body.Limits
+	if body.IdempotencyKey != nil {
+		var key string
+		if !body.Background {
+			return req, api.ErrValidation("idempotency_key requires background: true")
+		}
+		if json.Unmarshal(body.IdempotencyKey, &key) != nil || !api.ValidSandboxCommandKey(key) {
+			return req, api.ErrValidation("idempotency_key must contain 1 to 128 visible ASCII characters")
+		}
+		// A fork or a checkpoint restore can inherit the command table.
+		// Scope the digest to the authenticated session, never to its token.
+		req.CommandKey = fmt.Sprintf("%x", sha256.Sum256([]byte(c.SandboxID+"\x00"+key)))
+	}
 	var line string
 	if err := json.Unmarshal(body.Cmd, &line); err == nil {
 		req.Argv = []string{"/bin/sh", "-c", line}
@@ -166,7 +199,8 @@ func execResponse(raw json.RawMessage, stdout, stderr []byte) ExecResponse {
 	var res sandboxproto.ExecResult
 	_ = json.Unmarshal(raw, &res)
 	return ExecResponse{Stdout: text(stdout), Stderr: text(stderr), ExitCode: res.ExitCode, Signal: res.Signal, TimedOut: res.TimedOut,
-		Killed: res.Killed, OutputTruncated: res.OutputTruncated, WallTimeSeconds: float64(res.WallTimeMillis) / 1000}
+		SandboxCommandTermination: res.SandboxCommandTermination,
+		Killed:                    res.Killed, OutputTruncated: res.OutputTruncated, WallTimeSeconds: float64(res.WallTimeMillis) / 1000, Usage: res.Usage}
 }
 
 // text is output as JSON text; bytes that are not UTF-8 become U+FFFD.
@@ -184,14 +218,32 @@ func (h *Handler) execList(w http.ResponseWriter, r *http.Request) {
 }
 
 // execOutput answers a background command's output since the query's
-// stdout_offset and stderr_offset.
+// stdout_offset and stderr_offset. Reads are immediate unless both wait
+// parameters are present.
 func (h *Handler) execOutput(w http.ResponseWriter, r *http.Request) {
 	c, ok := h.claims(w, r)
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		api.WriteProblem(w, api.ErrValidation("invalid command output query"))
+		return
+	}
 	req := sandboxproto.Request{Op: sandboxproto.OpExecOutput, Handle: r.PathValue("handle")}
+	if q.Has("wait_for") || q.Has("wait_ms") {
+		if len(q["wait_for"]) != 1 || len(q["wait_ms"]) != 1 || q.Get("wait_for") == "" {
+			api.WriteProblem(w, api.ErrValidation("provide wait_for and wait_ms together, once each"))
+			return
+		}
+		req.WaitFor = q.Get("wait_for")
+		req.WaitMillis, err = strconv.ParseInt(q.Get("wait_ms"), 10, 64)
+		if err != nil {
+			api.WriteProblem(w, api.ErrValidation("wait_ms must be an integer"))
+			return
+		}
+	}
 	for _, f := range []struct {
 		name string
 		dst  *int64
@@ -205,7 +257,102 @@ func (h *Handler) execOutput(w http.ResponseWriter, r *http.Request) {
 			*f.dst = n
 		}
 	}
-	h.run(w, r, c, req)
+	raw, prob := h.call(r.Context(), c, req, nil, nil)
+	if req.WaitFor != "" && unsupportedGuestOperation(prob) {
+		// Old vmmd/guest decoders reject the new fields. A cursor read is
+		// safe to repeat and the missing waited_for signals legacy polling.
+		req.WaitFor, req.WaitMillis = "", 0
+		raw, prob = h.call(r.Context(), c, req, nil, nil)
+	}
+	writeResult(w, http.StatusOK, raw, prob)
+}
+
+// execStats never downloads output, even if the guest predates accounting.
+func (h *Handler) execStats(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	live := q.Get("live")
+	validLive := len(q) == 1 && len(q["live"]) == 1 && (live == "true" || live == "false")
+	if err != nil || len(q) > 0 && !validLive {
+		api.WriteProblem(w, api.ErrValidation("command stats accept only live=true or live=false, once"))
+		return
+	}
+	opts := api.SandboxCommandStatsOptions{Live: live == "true"}
+	handle := r.PathValue("handle")
+	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpExecStats, Handle: handle, Live: opts.Live}, nil, nil)
+	if unsupportedGuestOperation(prob) {
+		feature := "command statistics"
+		if opts.Live {
+			feature = "live command statistics"
+		}
+		prob = api.ErrSandboxUnsupported(feature, "this session does not support "+feature+". Start a session with an updated image")
+	}
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	stats, err := opts.Decode(raw, handle)
+	if err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+		return
+	}
+	httpkit.WriteJSON(w, http.StatusOK, stats)
+}
+
+// execReady bounds the wait by the session's command budget. The command
+// itself retains the deadline set when it started.
+func (h *Handler) execReady(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" {
+		api.WriteProblem(w, api.ErrValidation("provide readiness parameters in the JSON body"))
+		return
+	}
+	var body json.RawMessage
+	if !httpkit.DecodeJSONLimit(w, r, &body, 8<<10) {
+		return
+	}
+	var check api.SandboxCommandReadyRequest
+	if !utf8.Valid(body) || sandboxproto.DecodeStrict(body, &check) != nil {
+		api.WriteProblem(w, api.ErrValidation("invalid service readiness request"))
+		return
+	}
+	handle := r.PathValue("handle")
+	if prob := check.Validate(handle); prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	if check.TimeoutMillis == 0 && c.ExecTimeoutMaxMillis > 0 {
+		check.TimeoutMillis = min(api.SandboxReadyDefaultTimeoutMillis, c.ExecTimeoutMaxMillis)
+	}
+	check = check.WithDefaults()
+	if check.TimeoutMillis > c.ExecTimeoutMaxMillis {
+		api.WriteProblem(w, limitProblem("timeout_ms", c.ExecTimeoutMaxMillis, check.TimeoutMillis))
+		return
+	}
+	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpExecReady, Handle: handle, Ready: &check}, nil, nil)
+	if unsupportedGuestOperation(prob) {
+		prob = api.ErrSandboxUnsupported("service readiness", "this session does not support service readiness. Start a session with an updated image")
+	}
+	if prob != nil {
+		api.WriteProblem(w, prob)
+		return
+	}
+	out, err := api.DecodeSandboxCommandReady(raw, handle, check)
+	if err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+		return
+	}
+	// Only relay the typed diagnostics, even if the guest sent extra fields.
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // inputBody is POST /v1/sandboxes/{id}/exec/{handle}/input. data is
@@ -257,6 +404,126 @@ func (h *Handler) execKill(w http.ResponseWriter, r *http.Request) {
 	if c, ok := h.claims(w, r); ok {
 		h.run(w, r, c, sandboxproto.Request{Op: sandboxproto.OpExecKill, Handle: r.PathValue("handle"), Signal: r.URL.Query().Get("signal")})
 	}
+}
+
+// fileEdit forwards one conditional operation. A separate read and write
+// would leave a race between checking the old text and replacing it.
+func (h *Handler) fileEdit(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" {
+		api.WriteProblem(w, api.ErrValidation("provide file edit parameters in the JSON body"))
+		return
+	}
+	// Allow both text fields to be fully JSON escaped. Reject invalid UTF-8
+	// before decoding can silently replace bytes in the path or edit.
+	var body json.RawMessage
+	if !httpkit.DecodeJSONLimit(w, r, &body, 2*requestMaxBytes) {
+		return
+	}
+	var edit api.SandboxFileEditRequest
+	if !utf8.Valid(body) || sandboxproto.DecodeStrict(body, &edit) != nil {
+		api.WriteProblem(w, api.ErrValidation("invalid file edit request"))
+		return
+	}
+	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpFileEdit, Edit: &edit}, nil, nil)
+	if unsupportedGuestOperation(prob) {
+		prob = api.ErrSandboxUnsupported("file editing", "this session does not support atomic file edits. Start a session with an updated image")
+	}
+	writeResult(w, http.StatusOK, raw, prob)
+}
+
+// workspaceTracking binds guest baselines and retry receipts to the verified
+// session. The caller supplies only the workspace operation parameters.
+func (h *Handler) workspaceTracking(op string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, ok := h.claims(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.RawQuery != "" {
+			api.WriteProblem(w, api.ErrValidation("provide workspace tracking parameters in the JSON body"))
+			return
+		}
+		var body json.RawMessage
+		if !httpkit.DecodeJSONLimit(w, r, &body, requestMaxBytes) {
+			return
+		}
+		req := sandboxproto.Request{Op: op, WorkspaceSession: c.SandboxID}
+		var dst any
+		switch op {
+		case sandboxproto.OpWorkspaceBaseline:
+			dst = &req.Baseline
+		case sandboxproto.OpWorkspaceDiff:
+			dst = &req.Diff
+		case sandboxproto.OpWorkspaceRestore:
+			dst = &req.Restore
+		case sandboxproto.OpWorkspaceApply:
+			dst = &req.Apply
+		case sandboxproto.OpWorkspacePlan:
+			dst = &req.Plan
+		case sandboxproto.OpWorkspaceUndo:
+			dst = &req.Undo
+		}
+		if !utf8.Valid(body) || sandboxproto.DecodeStrict(body, dst) != nil {
+			api.WriteProblem(w, api.ErrValidation("invalid workspace tracking request"))
+			return
+		}
+		raw, prob := h.call(r.Context(), c, req, nil, nil)
+		if unsupportedGuestOperation(prob) {
+			prob = api.ErrSandboxUnsupported("workspace tracking", "this session does not support the requested workspace operation. Start a session with an updated image")
+		} else if len(raw) > api.SandboxWorkspaceMaxResponseBytes {
+			prob = api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the workspace tracking response exceeded its size limit")
+		}
+		if prob == nil && (op == sandboxproto.OpWorkspaceApply || op == sandboxproto.OpWorkspaceUndo || op == sandboxproto.OpWorkspacePlan) {
+			var out any
+			var err error
+			switch op {
+			case sandboxproto.OpWorkspacePlan:
+				out, err = api.DecodeSandboxWorkspacePlan(raw, c.SandboxID, *req.Plan)
+			case sandboxproto.OpWorkspaceUndo:
+				out, err = api.DecodeSandboxWorkspaceUndo(raw, *req.Undo)
+			case sandboxproto.OpWorkspaceApply:
+				out, err = api.DecodeSandboxWorkspaceApply(raw, *req.Apply)
+			}
+			if err != nil {
+				api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", err.Error()))
+				return
+			}
+			httpkit.WriteJSON(w, http.StatusOK, out)
+			return
+		}
+		writeResult(w, http.StatusOK, raw, prob)
+	}
+}
+
+// fileSearch keeps the search text out of URLs. Like other file operations
+// it validates the request before attempting to resume a session.
+func (h *Handler) fileSearch(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	if r.URL.RawQuery != "" {
+		api.WriteProblem(w, api.ErrValidation("provide file search parameters in the JSON body"))
+		return
+	}
+	var search api.SandboxFileSearchRequest
+	if !httpkit.DecodeJSONLimit(w, r, &search, requestMaxBytes) {
+		return
+	}
+	raw, prob := h.call(r.Context(), c, sandboxproto.Request{Op: sandboxproto.OpFileSearch, Search: &search}, nil, nil)
+	if unsupportedGuestOperation(prob) {
+		prob = api.ErrSandboxUnsupported("file search", "this session does not support file search. Start a session with an updated image")
+	} else if len(raw) > api.SandboxFileSearchMaxResponseBytes {
+		prob = api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the file search response exceeded its size limit")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeResult(w, http.StatusOK, raw, prob)
 }
 
 // fileRead streams a file's contents. A failure after the first byte aborts

@@ -90,17 +90,27 @@ const (
 	SandboxJobRetryNotRecommended   = "not_recommended"
 )
 
-// CreateSandboxJobRequest runs argv in a connected repository checkout or an
-// account-owned workspace snapshot. Artifact is relative to that source.
+// CreateSandboxJobRequest runs one command or ordered steps in the same checkout.
 type CreateSandboxJobRequest struct {
 	SandboxCheckoutRequest
-	Secrets        []SandboxJobSecretRef `json:"secrets,omitempty" jsonschema:"References to explicitly provisioned sandbox job credentials"`
-	Network        *SandboxNetwork       `json:"network,omitempty" jsonschema:"Requested egress mode and web domain rules. Defaults to registries and is subject to the account policy"`
-	Template       string                `json:"template,omitempty" jsonschema:"Name of a ready sandbox template whose build supplies the job runtime"`
-	SnapshotID     string                `json:"snapshot_id,omitempty" jsonschema:"An existing workspace snapshot ID to use instead of a GitHub repository"`
-	Command        []string              `json:"command" jsonschema:"Program and arguments to run directly in the checkout"`
-	Artifact       string                `json:"artifact,omitempty" jsonschema:"Result directory relative to the checkout"`
-	TimeoutSeconds int                   `json:"timeout_seconds,omitempty" jsonschema:"Command timeout in seconds; defaults to the plan's limit"`
+	JUnitFile      string                     `json:"junit_file,omitempty" jsonschema:"Source-relative JUnit XML report for saved definitions without secrets."`
+	TestGate       *SandboxJobTestGate        `json:"test_gate,omitempty" jsonschema:"Optional JUnit quality gate on a saved definition. Requires junit_file."`
+	Workflow       *SandboxJobWorkflowBinding `json:"workflow,omitempty" jsonschema:"Definition only. Allow one app to run this plan on an approved source."`
+	RAMMB          int                        `json:"ram_mb,omitempty" jsonschema:"Memory in MB, in 512 MB increments within the plan limit"`
+	Assertions     []SandboxJobAssertion      `json:"assertions,omitempty" jsonschema:"Optional checks against structured outputs. Requires output_file."`
+	Secrets        []SandboxJobSecretRef      `json:"secrets,omitempty" jsonschema:"References to explicitly provisioned sandbox job credentials"`
+	Network        *SandboxNetwork            `json:"network,omitempty" jsonschema:"Requested egress mode and web domain rules. Defaults to registries and is subject to the account policy"`
+	Template       string                     `json:"template,omitempty" jsonschema:"Name of a ready sandbox template whose build supplies the job runtime"`
+	SnapshotID     string                     `json:"snapshot_id,omitempty" jsonschema:"An existing workspace snapshot ID to use instead of a GitHub repository"`
+	Command        []string                   `json:"command,omitempty" jsonschema:"Program and arguments to run directly in the checkout instead of steps"`
+	Steps          []SandboxJobStep           `json:"steps,omitempty" jsonschema:"Ordered commands in one sandbox. By default, skip later steps after a failure. Supply steps or command."`
+	Cache          []SandboxJobCache          `json:"cache,omitempty" jsonschema:"Optional dependency directories relative to the source. Restore before commands and fill misses on success."`
+	Concurrency    *SandboxJobConcurrency     `json:"concurrency,omitempty" jsonschema:"Account-scoped group for mutually exclusive jobs."`
+	OutputFile     string                     `json:"output_file,omitempty" jsonschema:"Optional source-relative JSON file with named scalar results. Available on jobs without secrets."`
+	Artifact       string                     `json:"artifact,omitempty" jsonschema:"Result directory relative to the checkout"`
+	Artifacts      []string                   `json:"artifacts,omitempty" jsonschema:"Result directories relative to the checkout instead of artifact"`
+	OnFailure      string                     `json:"on_failure,omitempty" jsonschema:"save_workspace to archive the source directory instead of artifacts on command failure"`
+	TimeoutSeconds int                        `json:"timeout_seconds,omitempty" jsonschema:"Command time budget shared by all steps in seconds. Defaults to the plan limit."`
 	// Docker starts a Docker Engine in the job's session before the source
 	// is prepared (ADR-20261207161113 §8); the session needs
 	// SandboxDockerRAMMBMin.
@@ -108,6 +118,9 @@ type CreateSandboxJobRequest struct {
 }
 
 func (r CreateSandboxJobRequest) Validate() *Problem {
+	if r.Workflow != nil {
+		return ErrValidation("workflow bindings are only allowed on saved definitions")
+	}
 	if r.SnapshotID != "" {
 		if r.SandboxCheckoutRequest != (SandboxCheckoutRequest{}) {
 			return ErrValidation("supply either a workspace snapshot or a GitHub repository")
@@ -123,17 +136,33 @@ func (r CreateSandboxJobRequest) Validate() *Problem {
 
 // ValidateCommand checks job settings that do not depend on the source.
 func (r CreateSandboxJobRequest) ValidateCommand() *Problem {
+	if r.RAMMB < 0 || r.RAMMB > SandboxEphemeralRAMMBBound || r.RAMMB%AgentRunRAMMBMin != 0 || r.Docker && r.RAMMB != 0 && r.RAMMB < SandboxDockerRAMMBMin {
+		return ErrValidation("ram_mb must be an allowed sandbox memory size in 512 MB increments")
+	}
 	if prob := validateSandboxJobSecrets(r.Secrets); prob != nil {
 		return prob
 	}
 	if r.Template != "" && !ValidSandboxTemplateName(r.Template) {
 		return ErrValidation("template must be a name of 1 to 63 lowercase letters, digits, and inner hyphens")
 	}
-	if len(r.Command) == 0 || len(r.Command) > SandboxMCPCommandArgsMax || r.Command[0] == "" {
+	if r.TimeoutSeconds < 0 {
+		return ErrValidation("timeout_seconds must be positive or omitted")
+	}
+	if prob := r.validateJobSteps(); prob != nil {
+		return prob
+	}
+	if prob := r.validateJobArtifacts(); prob != nil {
+		return prob
+	}
+	return r.validateJobOptions()
+}
+
+func validateSandboxJobArgv(command []string) *Problem {
+	if len(command) == 0 || len(command) > SandboxMCPCommandArgsMax || command[0] == "" {
 		return ErrValidation("command must contain a program and at most 64 arguments including the program")
 	}
 	var bytes int
-	for _, arg := range r.Command {
+	for _, arg := range command {
 		bytes += len(arg)
 		if len(arg) > SandboxMCPCommandArgMaxBytes || strings.ContainsRune(arg, 0) {
 			return ErrValidation("command contains an invalid argument")
@@ -142,14 +171,11 @@ func (r CreateSandboxJobRequest) ValidateCommand() *Problem {
 	if bytes > SandboxMCPShellMaxBytes/2 {
 		return ErrValidation("the total command size exceeds the sandbox job limit")
 	}
-	if r.Artifact != "" && (r.Artifact == "." || !fs.ValidPath(r.Artifact) || len(r.Artifact) > 1024 ||
-		strings.ContainsFunc(r.Artifact, unicode.IsControl)) {
-		return ErrValidation("artifact must be a directory relative to the checkout")
-	}
-	if r.TimeoutSeconds < 0 {
-		return ErrValidation("timeout_seconds must be positive or omitted")
-	}
 	return nil
+}
+
+func validJobArtifact(dir string) bool {
+	return dir != "." && fs.ValidPath(dir) && len(dir) <= 1024 && !strings.ContainsFunc(dir, unicode.IsControl)
 }
 
 func validateSandboxJobSecrets(secrets []SandboxJobSecretRef) *Problem {
@@ -188,10 +214,21 @@ func ValidSandboxJobKey(key string) bool {
 // SandboxJob is durable after submission, including the result receipt once
 // the owned ephemeral sandbox closes.
 type SandboxJob struct {
-	ID             string `json:"id"`
-	RerunOf        string `json:"rerun_of,omitempty"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
-	Template       string `json:"template,omitempty"`
+	Diagnostic          *SandboxJobDiagnostic    `json:"diagnostic,omitempty"`
+	InfrastructureRetry int                      `json:"infrastructure_retry,omitempty"`
+	WorkflowRunID       string                   `json:"workflow_run_id,omitempty"`
+	WorkflowStep        string                   `json:"workflow_step,omitempty"`
+	RAMMB               int                      `json:"ram_mb,omitempty"`
+	Queue               *SandboxJobQueue         `json:"queue,omitempty"`
+	Quality             *SandboxJobQuality       `json:"quality,omitempty"`
+	Definition          *SandboxJobDefinitionRef `json:"definition,omitempty"`
+	Outputs             SandboxJobOutputs        `json:"outputs,omitempty"`
+	OutputError         string                   `json:"output_error,omitempty"`
+	Usage               *SandboxJobUsage         `json:"usage,omitempty"`
+	ID                  string                   `json:"id"`
+	RerunOf             string                   `json:"rerun_of,omitempty"`
+	TimeoutSeconds      int                      `json:"timeout_seconds,omitempty"`
+	Template            string                   `json:"template,omitempty"`
 	// Docker says the job's session runs a Docker Engine.
 	Docker bool `json:"docker,omitempty"`
 	// Network is the effective egress policy at admission.
@@ -202,6 +239,10 @@ type SandboxJob struct {
 	State           string                           `json:"state"`
 	Phase           string                           `json:"phase,omitempty"`
 	Timeline        []SandboxJobPhase                `json:"timeline,omitempty"`
+	Steps           []SandboxJobStepResult           `json:"steps,omitempty"`
+	Cache           []SandboxJobCacheResult          `json:"cache,omitempty"`
+	Concurrency     *SandboxJobConcurrency           `json:"concurrency,omitempty"`
+	Artifacts       []SandboxJobArtifact             `json:"artifacts,omitempty"`
 	CancelRequested bool                             `json:"cancel_requested,omitempty"`
 	Repository      string                           `json:"repository"`
 	SourceSnapshot  *SandboxSnapshot                 `json:"source_snapshot,omitempty"`
@@ -218,12 +259,21 @@ type SandboxJob struct {
 	ExpiresAt       time.Time                        `json:"expires_at"`
 }
 
+type SandboxJobQueue struct {
+	Position int        `json:"position,omitempty"`
+	Deadline time.Time  `json:"deadline"`
+	EndedAt  *time.Time `json:"ended_at,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+}
+
 func (j SandboxJob) Done() bool {
 	return j.State == SandboxJobSucceeded || j.State == SandboxJobFailed || j.State == SandboxJobCancelled
 }
 
 // SandboxJobListParams filters recent jobs and pages backwards by creation time.
 type SandboxJobListParams struct {
+	Definition string `json:"definition,omitempty" jsonschema:"Filter executions by saved definition name"`
+	Revision   int    `json:"revision,omitempty" jsonschema:"Filter by revision within the named definition"`
 	Repository string `json:"repository,omitempty" jsonschema:"Connected GitHub repository in owner/name form"`
 	State      string `json:"state,omitempty" jsonschema:"Sandbox job state, such as running, failed, succeeded, or cancelled"`
 	Before     string `json:"before,omitempty" jsonschema:"next_before from the previous page"`
@@ -231,6 +281,11 @@ type SandboxJobListParams struct {
 }
 
 func (p SandboxJobListParams) Validate() *Problem {
+	if p.Definition != "" || p.Revision != 0 {
+		if prob := ValidateSandboxJobDefinitionRef(p.Definition, p.Revision); prob != nil {
+			return prob
+		}
+	}
 	if p.Repository != "" {
 		if prob := (SandboxCheckoutRequest{Repository: p.Repository}).Validate(); prob != nil {
 			return prob
@@ -316,6 +371,12 @@ func (c *Client) RecoverSandboxJobFromLocalSource(ctx context.Context, key strin
 func (c *Client) ListSandboxJobs(ctx context.Context, p SandboxJobListParams) (SandboxJobList, error) {
 	var jobs SandboxJobList
 	q := url.Values{}
+	if p.Definition != "" {
+		q.Set("definition", p.Definition)
+	}
+	if p.Revision != 0 {
+		q.Set("revision", strconv.Itoa(p.Revision))
+	}
 	if p.Repository != "" {
 		q.Set("repo", p.Repository)
 	}
@@ -373,8 +434,33 @@ func (c *Client) CancelSandboxJob(ctx context.Context, id string) (SandboxJob, e
 }
 
 func (c *Client) ReadSandboxJobLogs(ctx context.Context, id string, stdout, stderr int64) (SandboxJobLogs, error) {
+	return c.ReadSandboxJobStepLogs(ctx, id, "", stdout, stderr)
+}
+
+// ReadSandboxJobStepLogs pages through one named step, using offsets relative
+// to its retained streams. An empty name reads the complete job's logs.
+func (c *Client) ReadSandboxJobStepLogs(ctx context.Context, id, step string, stdout, stderr int64) (SandboxJobLogs, error) {
+	return c.readSandboxJobLogs(ctx, id, step, 0, stdout, stderr)
+}
+
+// ReadSandboxJobAttemptLogs reads a one-based attempt with offsets relative
+// to the beginning of that attempt's retained output.
+func (c *Client) ReadSandboxJobAttemptLogs(ctx context.Context, id, step string, attempt int, stdout, stderr int64) (SandboxJobLogs, error) {
+	if !ValidSandboxJobFieldName(step) || attempt < 1 || attempt > SandboxJobStepRetriesMax+1 {
+		return SandboxJobLogs{}, ErrValidation("provide a step name and valid one-based attempt")
+	}
+	return c.readSandboxJobLogs(ctx, id, step, attempt, stdout, stderr)
+}
+
+func (c *Client) readSandboxJobLogs(ctx context.Context, id, step string, attempt int, stdout, stderr int64) (SandboxJobLogs, error) {
 	var logs SandboxJobLogs
 	query := url.Values{"stdout_offset": {strconv.FormatInt(stdout, 10)}, "stderr_offset": {strconv.FormatInt(stderr, 10)}}
+	if step != "" {
+		query.Set("step", step)
+	}
+	if attempt != 0 {
+		query.Set("attempt", strconv.Itoa(attempt))
+	}
 	err := c.do(ctx, http.MethodGet, sandboxJobPath(id)+"/logs?"+query.Encode(), nil, &logs)
 	return logs, err
 }

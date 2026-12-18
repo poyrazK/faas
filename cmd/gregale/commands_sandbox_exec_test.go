@@ -62,7 +62,7 @@ func TestSandboxSessionExecCLI(t *testing.T) {
 		out  api.SandboxForegroundExecResult
 	}{
 		{name: "foreground exit", want: 7, out: api.SandboxForegroundExecResult{Stdout: "test summary\n", Stderr: "test error\n", ExitCode: 7}},
-		{name: "timeout JSON", json: true, want: 124, out: api.SandboxForegroundExecResult{Stdout: "partial\n", TimedOut: true, ExitCode: 143, Signal: 15, OutputTruncated: true}},
+		{name: "timeout JSON", json: true, want: 124, out: api.SandboxForegroundExecResult{Stdout: "partial\n", TimedOut: true, ExitCode: 143, Signal: 15, OutputTruncated: true, Usage: &api.SandboxCommandUsage{WallTimeMillis: 200, CPUUserMillis: 13, PeakMemoryBytes: 4096}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -75,19 +75,22 @@ func TestSandboxSessionExecCLI(t *testing.T) {
 					return
 				}
 				var req struct {
-					Cmd            []string `json:"cmd"`
-					Workdir        string   `json:"workdir"`
-					TimeoutMillis  int      `json:"timeout_ms"`
-					MaxOutputBytes int      `json:"max_output_bytes"`
-					Background     bool     `json:"background"`
+					Cmd            []string                 `json:"cmd"`
+					Workdir        string                   `json:"workdir"`
+					TimeoutMillis  int                      `json:"timeout_ms"`
+					MaxOutputBytes int                      `json:"max_output_bytes"`
+					Limits         api.SandboxCommandLimits `json:"limits"`
+					Background     bool                     `json:"background"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !reflect.DeepEqual(req.Cmd, remoteArgv) ||
+					req.Limits != (api.SandboxCommandLimits{CPUMillicores: 500, MemoryMB: 256, PIDs: 64}) ||
 					req.Workdir != "/workspace/repo" || req.TimeoutMillis != 45000 || req.MaxOutputBytes != 16384 || req.Background {
 					t.Errorf("exec request = %+v, %v", req, err)
 				}
 				_ = json.NewEncoder(w).Encode(tt.out)
 			})
-			args := []string{"sandbox", "session", "exec", commandSandboxID, "--workdir", "/workspace/repo", "--timeout", "45s", "--max-output-bytes", "16384", "--"}
+			args := []string{"sandbox", "session", "exec", commandSandboxID, "--workdir", "/workspace/repo", "--timeout", "45s", "--max-output-bytes", "16384",
+				"--cpu-millicores", "500", "--memory-mb", "256", "--pids", "64", "--"}
 			if tt.json {
 				args = append([]string{"--json"}, args...)
 			}
@@ -99,7 +102,7 @@ func TestSandboxSessionExecCLI(t *testing.T) {
 					SandboxID string `json:"sandbox_id"`
 					api.SandboxForegroundExecResult
 				}
-				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.SandboxID != commandSandboxID || result.SandboxForegroundExecResult != tt.out {
+				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil || result.SandboxID != commandSandboxID || !reflect.DeepEqual(result.SandboxForegroundExecResult, tt.out) {
 					t.Fatalf("result = %+v, %v", result, err)
 				}
 			} else if stdout.String() != tt.out.Stdout || stderr.String() != tt.out.Stderr {
@@ -132,6 +135,10 @@ func TestSandboxSessionExecValidation(t *testing.T) {
 		{[]string{"npm", "test"}, "followed by --"},
 		{[]string{"--workdir", "/etc", "--", "npm"}, "must be inside /workspace"},
 		{[]string{"--timeout", "2m", "--", "npm"}, "use --background"},
+		{[]string{"--cpu-millicores", "9", "--", "npm"}, "cpu_millicores"},
+		{[]string{"--background", "--pids", "0", "--", "npm"}, "positive integer"},
+		{[]string{"--idempotency-key", "my-command", "--", "npm"}, "requires --background"},
+		{[]string{"--background", "--idempotency-key", "not valid", "--", "npm"}, "visible ASCII"},
 	} {
 		stdout.Reset()
 		stderr.Reset()
@@ -139,6 +146,237 @@ func TestSandboxSessionExecValidation(t *testing.T) {
 		if code := main.Run(args); code == 0 || !strings.Contains(stderr.String(), tt.hint) || stdout.Len() != 0 {
 			t.Errorf("%v exited %d: %s %s", tt.args, code, stdout, stderr)
 		}
+	}
+}
+
+func TestSandboxSessionEventsCLI(t *testing.T) {
+	var calls int
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if sandboxCommandRoute(t, w, r, "events-token") {
+			return
+		}
+		calls++
+		if calls > 3 || r.URL.Path != commandSandbox+"/events" || r.Method != http.MethodGet {
+			t.Errorf("unexpected request %s", r.URL)
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		q := r.URL.Query()
+		if q.Get("type") != "service.unhealthy" || q.Get("service") != "api" || q.Get("handle") != commandHandle || q.Get("limit") != "2" {
+			t.Errorf("bad filters %s", r.URL)
+		}
+		if q.Get("after") == "8" && q.Get("wait_ms") == "30000" {
+			// End the follow after confirming it used the server's cursor.
+			http.Error(w, "done", http.StatusBadRequest)
+			return
+		}
+		if q.Get("after") != "2" || (q.Get("wait_ms") != "500" && q.Get("wait_ms") != "30000") {
+			t.Errorf("bad cursor %s", r.URL)
+			http.Error(w, "bad cursor", http.StatusBadRequest)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxEventPage{NextAfter: 8, Dropped: 1, Items: []api.SandboxEvent{{Sequence: 4, AtUnix: 1000, Type: api.EventServiceUnhealthy, Service: "api", Handle: commandHandle, HTTPStatus: 503, Reason: "unexpected_status"}}})
+	})
+	args := []string{"sandbox", "session", "events", commandSandboxID, "--service", "api", "--handle", commandHandle, "--type", "service.unhealthy", "--after", "2", "--limit", "2"}
+	if code := main.Run(append(args, "--wait", "500ms")); code != 0 || !strings.Contains(stdout.String(), "HTTP 503") || !strings.Contains(stderr.String(), "lost 1") || !strings.Contains(stdout.String(), "Next cursor 8") {
+		t.Fatal(code, stdout, stderr)
+	}
+	stdout.Reset()
+	if code := main.Run(append([]string{"--json"}, append(args, "--follow")...)); code == 0 || calls != 3 || !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), `"next_after":8`) {
+		t.Fatal(code, calls, stdout, stderr)
+	}
+	for _, bad := range [][]string{{"--wait", "31s"}, {"--after", "-1"}, {"--limit", "0"}, {"--service", "BAD"}, {"--type", "bogus"}} {
+		if main.Run(append(args[:4:4], bad...)) == 0 || calls != 3 {
+			t.Fatal(bad)
+		}
+	}
+}
+
+func TestSandboxSessionServiceCLI(t *testing.T) {
+	const route = commandSandbox + "/services"
+	var calls []string
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if sandboxCommandRoute(t, w, r, "service-token") {
+			return
+		}
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		item := api.SandboxService{Name: "api", Handle: commandHandle, State: "running"}
+		if r.Method == http.MethodPut {
+			var req api.SandboxServiceStartRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !reflect.DeepEqual(req.Command, []string{"server", "--json", "a b"}) ||
+				req.Limits == nil || req.Limits.MemoryMB != 256 ||
+				req.RestartPolicy == nil || *req.RestartPolicy != (api.SandboxServiceRestartPolicy{Mode: "on_failure", MaxRestarts: 2, BackoffMillis: 500, MaxBackoffMillis: 4000, WindowMillis: 45000, RestartOnOOM: true, RestartOnUnhealthy: true}) ||
+				req.HealthCheck == nil || *req.HealthCheck != (api.SandboxServiceHealthCheck{IntervalMillis: 15000, TimeoutMillis: 500, FailureThreshold: 2}) ||
+				req.Readiness == nil || req.Readiness.Path != "/health" || req.Readiness.Port != 3000 || req.TimeoutMillis != 60000 {
+				t.Errorf("start %+v %v", req, err)
+			}
+		}
+		if r.URL.Path == route {
+			_ = json.NewEncoder(w).Encode(api.SandboxServiceList{Items: []api.SandboxService{item}})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(item)
+	})
+	for _, args := range [][]string{
+		{"start", commandSandboxID, "api", "--port", "3000", "--path", "/health", "--timeout", "1m", "--memory-mb", "256",
+			"--health-interval", "15s", "--health-timeout", "500ms", "--health-failures", "2", "--restart-on-unhealthy",
+			"--restart", "on_failure", "--max-restarts", "2", "--restart-window", "45s", "--restart-backoff", "500ms", "--restart-max-backoff", "4s", "--restart-on-oom", "--", "server", "--json", "a b"},
+		{"list", commandSandboxID}, {"status", commandSandboxID, "api"}, {"stop", commandSandboxID, "api"},
+		{"restart", commandSandboxID, "api"}, {"rm", commandSandboxID, "api"},
+	} {
+		stdout.Reset()
+		if code := main.Run(append([]string{"--json", "sandbox", "session", "service"}, args...)); code != 0 || !json.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), commandHandle) {
+			t.Fatalf("%s: %d %s %s", args[0], code, stdout, stderr)
+		}
+	}
+	for _, args := range [][]string{{"start", commandSandboxID, "api", "--port", "2773", "--", "x"}, {"status", commandSandboxID, "../bad"}, {"start", commandSandboxID, "api"},
+		{"start", commandSandboxID, "api", "--restart", "always", "--max-restarts", "0", "--", "x"},
+		{"start", commandSandboxID, "api", "--restart", "always", "--restart-backoff", "1ms", "--", "x"},
+		{"start", commandSandboxID, "api", "--health", "--", "x"},
+		{"start", commandSandboxID, "api", "--port", "3000", "--health-timeout", "10us", "--", "x"},
+		{"start", commandSandboxID, "api", "--port", "3000", "--health-failures", "0", "--", "x"},
+		{"start", commandSandboxID, "api", "--port", "3000", "--restart", "always", "--restart-on-unhealthy", "--", "x"},
+		{"start", commandSandboxID, "api", "--port", "3000", "--health", "--restart-on-unhealthy", "--", "x"},
+		{"start", commandSandboxID, "api", "--restart-on-oom", "--", "x"}} {
+		if code := main.Run(append([]string{"sandbox", "session", "service"}, args...)); code == 0 {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	want := []string{"PUT " + route + "/api", "GET " + route, "GET " + route + "/api", "POST " + route + "/api/stop", "POST " + route + "/api/restart", "DELETE " + route + "/api"}
+	if !reflect.DeepEqual(calls, want) {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+func TestSandboxSessionServiceHealthCLI(t *testing.T) {
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if sandboxCommandRoute(t, w, r, "service-token") {
+			return
+		}
+		check := api.SandboxServiceHealthCheck{IntervalMillis: 30000, TimeoutMillis: 3000, FailureThreshold: 3}
+		if r.Method == http.MethodPut {
+			var req api.SandboxServiceStartRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.HealthCheck == nil ||
+				*req.HealthCheck != check || req.RestartPolicy != nil {
+				t.Errorf("unexpected defaults %+v %v", req, err)
+			}
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxService{
+			Name: "api", Handle: commandHandle, State: "running", HealthCheck: &check,
+			Health: &api.SandboxServiceHealth{State: "unhealthy", ConsecutiveFailures: 3, LatencyMillis: 12,
+				LastStatus: 503, LastError: "unexpected_status", CheckedAtUnix: 12000,
+				History: []api.SandboxServiceHealthChange{{Handle: commandHandle, State: "unhealthy", AtUnix: 12000}}},
+		})
+	})
+	if code := main.Run([]string{"sandbox", "session", "service", "start", commandSandboxID, "api", "--health", "--port", "3000", "--path", "/live", "--", "server"}); code != 0 {
+		t.Fatal(code, stderr)
+	}
+	stdout.Reset()
+	if code := main.Run([]string{"sandbox", "session", "service", "status", commandSandboxID, "api"}); code != 0 {
+		t.Fatal(code, stderr)
+	}
+	for _, field := range []string{"health=unhealthy", "failures=3", "latency=12ms", "http=503", "error=unexpected_status", "Health " + commandHandle} {
+		if !strings.Contains(stdout.String(), field) {
+			t.Fatalf("missing %q in %s", field, stdout)
+		}
+	}
+}
+
+func TestSandboxSessionStatsCLI(t *testing.T) {
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		if sandboxCommandRoute(t, w, r, "session-stats") {
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected %s", r.Method)
+		}
+		switch r.URL.RequestURI() {
+		case commandSandbox + "/exec/" + commandHandle + "/stats":
+			_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: commandHandle, ExitCode: new(137), Signal: 9,
+				SandboxCommandTermination: api.SandboxCommandTermination{TerminationReason: "oom_killed", Diagnostics: &api.SandboxCommandDiagnostics{
+					PeakMemoryMB: new(uint64(256)), OOMKills: new(uint64(1)), CPUThrottledMillis: new(uint64(42)), PIDsLimitHits: new(uint64(0))}},
+				SandboxCommandUsage: &api.SandboxCommandUsage{CPUUserMillis: 13, PeakMemoryBytes: 4096}})
+		case commandSandbox + "/exec/c1111111111111111/stats":
+			_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: "c1111111111111111", Running: true, Limits: &api.SandboxCommandLimits{MemoryMB: 128, PIDs: 32}})
+		case commandSandbox + "/exec/c1111111111111111/stats?live=true":
+			_ = json.NewEncoder(w).Encode(api.SandboxCommandStats{Handle: "c1111111111111111", Running: true, Live: &api.SandboxCommandLiveStats{ProcessCount: 3, RSSBytes: 4096, Partial: true}})
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	if code := main.Run([]string{"--json", "sandbox", "session", "stats", commandSandboxID, commandHandle}); code != 0 ||
+		!strings.Contains(stdout.String(), "oom_killed") || !strings.Contains(stdout.String(), "pids_limit_hits") ||
+		!strings.Contains(stdout.String(), `"cpu_user_ms": 13`) && !strings.Contains(stdout.String(), `"cpu_user_ms":13`) {
+		t.Fatalf("stats %d: %s %s", code, stdout, stderr)
+	}
+	stdout.Reset()
+	if code := main.Run([]string{"sandbox", "session", "stats", commandSandboxID, commandHandle}); code != 0 {
+		t.Fatalf("stats %d: %s", code, stderr)
+	}
+	for _, s := range []string{"Termination reason oom_killed", "Process tree peak memory 256 MiB", "OOM kills 1", "CPU throttled time 42 ms", "Task limit hits 0"} {
+		if !strings.Contains(stdout.String(), s) {
+			t.Errorf("missing %q in %s", s, stdout)
+		}
+	}
+	if strings.Contains(stdout.String(), "CPU throttled periods") {
+		t.Fatal("missing counter shown as zero")
+	}
+	stdout.Reset()
+	if code := main.Run([]string{"sandbox", "session", "stats", commandSandboxID, "c1111111111111111"}); code != 0 ||
+		!strings.Contains(stdout.String(), "Running") || !strings.Contains(stdout.String(), "Limits 128 MiB, 32 tasks") || strings.Contains(stdout.String(), "CPU") {
+		t.Fatalf("running stats %d: %s %s", code, stdout, stderr)
+	}
+	stdout.Reset()
+	if code := main.Run([]string{"sandbox", "session", "stats", commandSandboxID, "c1111111111111111", "--live"}); code != 0 ||
+		!strings.Contains(stdout.String(), "Processes 3") || !strings.Contains(stdout.String(), "Partial sample true") ||
+		!strings.Contains(stdout.String(), "Resident memory 4096 bytes") || strings.Contains(stdout.String(), "Peak") {
+		t.Fatalf("live stats %d: %s %s", code, stdout, stderr)
+	}
+	stdout.Reset()
+	var got api.SandboxCommandStats
+	if code := main.Run([]string{"--json", "sandbox", "session", "stats", "--live", commandSandboxID, "c1111111111111111"}); code != 0 ||
+		json.Unmarshal(stdout.Bytes(), &got) != nil || got.Live == nil || got.Live.ProcessCount != 3 || !got.Live.Partial || got.SandboxCommandUsage != nil {
+		t.Fatalf("live JSON %d: %s %s", code, stdout, stderr)
+	}
+}
+
+func TestSandboxSessionExecKeyedReplay(t *testing.T) {
+	var mu sync.Mutex
+	var attempts int
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if sandboxCommandRoute(t, w, r, "session-token") {
+			return
+		}
+		var req struct {
+			Key        string `json:"idempotency_key"`
+			Background bool   `json:"background"`
+			Timeout    int64  `json:"timeout_ms"`
+		}
+		if r.URL.Path != commandSandbox+"/exec" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Key != "start-api" || !req.Background {
+			t.Errorf("unexpected keyed start %+v", req)
+		}
+		attempts++
+		if attempts == 1 {
+			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeAgentLimit, "Plan limit", "timeout_ms").WithLimit(300_000, req.Timeout))
+			return
+		}
+		if req.Timeout != 300_000 {
+			t.Errorf("renegotiated timeout %d", req.Timeout)
+		}
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(api.SandboxCommandStartResult{Handle: commandHandle, Replayed: true, ExitCode: new(int)})
+	})
+	args := []string{"--json", "sandbox", "session", "exec", commandSandboxID, "--background", "--idempotency-key", "start-api", "--", "npm", "run", "dev"}
+	if code := main.Run(args); code != 0 {
+		t.Fatalf("command failed: %d %s", code, stderr)
+	}
+	var result api.SandboxCommandStartResult
+	if json.Unmarshal(stdout.Bytes(), &result) != nil || result.Handle != commandHandle || !result.Replayed || result.Running || result.ExitCode == nil ||
+		strings.Contains(stdout.String()+stderr.String(), "start-api") || attempts != 2 {
+		t.Fatalf("replay: %s %s", stdout, stderr)
 	}
 }
 
@@ -184,6 +422,15 @@ func TestSandboxSessionFollowsCommandFromSavedOffsets(t *testing.T) {
 				t.Error("output page size was not bounded")
 			}
 			out := sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, Running: true}}
+			if polls == 1 {
+				if q.Has("wait_for") || q.Has("wait_ms") {
+					t.Errorf("one-shot logs unexpectedly wait: %v", q)
+				}
+			} else if q.Get("wait_for") != "output" || q.Get("wait_ms") != "30000" {
+				t.Errorf("follow lost its output wait: %v", q)
+			} else {
+				out.WaitedFor = sandboxproto.ExecWaitOutput
+			}
 			switch polls {
 			case 1:
 				if q.Get("stdout_offset") != "0" || q.Get("stderr_offset") != "0" {
@@ -242,5 +489,33 @@ func TestSandboxSessionFollowsCommandFromSavedOffsets(t *testing.T) {
 	if len(pages) != 2 || json.Unmarshal([]byte(pages[0]), &continued) != nil || json.Unmarshal([]byte(pages[1]), &finished) != nil ||
 		continued["stdout"] != "second\n" || continued["stderr"] != "error\n" || continued["skipped_output"] != true || finished["exit_code"] != float64(9) {
 		t.Fatalf("unexpected NDJSON pages: %s", stdout)
+	}
+}
+
+func TestSandboxSessionLogsLegacyWaitFallback(t *testing.T) {
+	var mu sync.Mutex
+	var polls int
+	stdout, stderr := commandSandboxCLI(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if sandboxCommandRoute(t, w, r, "legacy-session") {
+			return
+		}
+		polls++
+		q := r.URL.Query()
+		if polls == 1 {
+			if q.Get("wait_for") != "output" {
+				t.Errorf("missing initial wait: %v", q)
+			}
+			_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, Running: true}, Stdout: []byte("old\n"), StdoutOffset: 4})
+			return
+		}
+		if q.Has("wait_for") || q.Has("wait_ms") || q.Get("stdout_offset") != "4" {
+			t.Errorf("unexpected legacy read: %v", q)
+		}
+		_ = json.NewEncoder(w).Encode(sandboxproto.ExecOutput{Command: sandboxproto.Command{Handle: commandHandle, ExitCode: new(int)}, StdoutOffset: 4})
+	})
+	if code := main.Run([]string{"sandbox", "session", "logs", commandSandboxID, commandHandle, "--follow"}); code != 0 || stdout.String() != "old\n" {
+		t.Fatalf("follow returned %d: %s %s", code, stdout, stderr)
 	}
 }

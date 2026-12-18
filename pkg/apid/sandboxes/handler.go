@@ -27,6 +27,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/resourcelabels"
 	"github.com/onebox-faas/faas/pkg/auth/middleware"
 	"github.com/onebox-faas/faas/pkg/authz"
+	"github.com/onebox-faas/faas/pkg/ci"
 	"github.com/onebox-faas/faas/pkg/labels"
 	"github.com/onebox-faas/faas/pkg/sandboxtoken"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -66,8 +67,16 @@ type Handler struct {
 	JobSecrets        *SandboxJobSecretService
 	// JobTemplates is enabled after agentd and schedd honor pinned builds.
 	JobTemplates bool
-	JobClient    *api.Client
-	JobAccount   func(context.Context, string) (state.Account, error)
+	// JobSteps gates admission until all apid workers understand step progress.
+	JobSteps          bool
+	JobQueue          bool
+	JobPipelines      bool
+	JobWorkflowEvents SandboxWorkflowEvents
+	JobApp            func(context.Context, string) (state.App, error)
+	PipelineHead      func(context.Context, ci.GitHubBinding, string) (string, bool, error)
+	PipelineChanges   ci.AutomationChangesResolver
+	JobClient         *api.Client
+	JobAccount        func(context.Context, string) (state.Account, error)
 	// PersistJobWorkspace uses the private compute gateway for job archives.
 	PersistJobWorkspace func(context.Context, string, string, string, string) (api.PersistSandboxWorkspaceResponse, error)
 	// OpenCheckout and PublishCheckout import source from a connected GitHub

@@ -134,6 +134,7 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261207150631100_sandbox_session_claimable_notify.sql",
 
 		"20261208094833100_sandbox_jobs.sql",
+		"20261214090107100_sandbox_job_waiters.sql",
 		"20261208094833400_sandbox_job_template_build.sql",
 		"20261208094833800_sandbox_source_unpacked_size.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).

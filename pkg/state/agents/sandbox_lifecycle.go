@@ -219,7 +219,7 @@ func (s *Store) ClaimSandbox(ctx context.Context, owner, token string, ttl time.
 			}
 			if n == 1 {
 				id = c.ID
-				return nil
+				return s.q.RecordSandboxSessionTurn(ctx, tx, c.AccountID)
 			}
 		}
 		return nil

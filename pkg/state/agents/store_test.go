@@ -57,7 +57,11 @@ func open(t *testing.T) *pgxpool.Pool {
 			account_id uuid NOT NULL, event text NOT NULL, payload jsonb NOT NULL, source_event_id uuid);
 		CREATE TABLE object_buckets (id uuid PRIMARY KEY, account_id uuid NOT NULL, app_id uuid NOT NULL, state text NOT NULL DEFAULT 'ready');
 		CREATE TABLE platform_mail_agent_run_observations (delivery_id uuid PRIMARY KEY, account_id uuid NOT NULL, disposition text NOT NULL);
-		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, status text NOT NULL);
+		CREATE TABLE workflow_runs (id uuid PRIMARY KEY, app_id uuid, resume_count integer NOT NULL DEFAULT 0, platform_tenant_id uuid, status text NOT NULL,
+			workflow_name text NOT NULL DEFAULT '', definition_snapshot jsonb NOT NULL DEFAULT '{}', finished_at timestamptz);
+		ALTER TABLE workflow_runs ADD COLUMN operation_id uuid, ADD COLUMN cancelled_at timestamptz, ADD COLUMN updated_at timestamptz, ADD COLUMN last_error text;
+		CREATE TABLE workflow_steps (run_id uuid NOT NULL, step_name text NOT NULL, status text NOT NULL, output jsonb, error text, finished_at timestamptz, next_retry_at timestamptz);
+		CREATE TABLE workflow_event_receipts (run_id uuid, outbox_id bigint NOT NULL);
 		CREATE TABLE workflow_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), run_id uuid NOT NULL, event_name text NOT NULL);
 		CREATE TABLE managed_realtime_endpoints (id uuid PRIMARY KEY);
 		CREATE TABLE notification_channels (id uuid PRIMARY KEY, account_id uuid NOT NULL);
@@ -160,7 +164,21 @@ func open(t *testing.T) *pgxpool.Pool {
 		// ADR-20261210083758: extract kind and sandbox_extractions.
 		"20261211163609100_sandbox_browser_extract.sql", "20261211163609200_sandbox_browser_extract_validate.sql",
 		// Kind CHECK v12: both kinds the two v11 migrations added.
-		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql"} {
+		"20261211191342100_sandbox_actions_kind_v12.sql", "20261211191342200_sandbox_actions_kind_v12_validate.sql",
+		"20261213231123100_sandbox_job_cache_entries.sql",
+		"20261214001638100_sandbox_job_definitions.sql",
+		"20261214090107100_sandbox_job_waiters.sql",
+		"20261214090212100_sandbox_workflow_stages.sql",
+		"20261214103500100_sandbox_pipeline_plans.sql",
+		"20261214120100100_sandbox_pipeline_attempts.sql",
+		"20261214134500100_sandbox_pipeline_reuse.sql",
+		"20261214143200100_sandbox_pipeline_dispatch.sql",
+		"20261214151000300_sandbox_pipeline_capacity.sql",
+		"20261214170000100_sandbox_pipeline_daily_usage.sql",
+		"20261214200500100_sandbox_cache_policies.sql",
+		"20261215201100100_sandbox_job_definition_drafts.sql",
+		"20261215210200100_sandbox_job_definition_protection.sql",
+		"20261215230000100_sandbox_job_definition_publications.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

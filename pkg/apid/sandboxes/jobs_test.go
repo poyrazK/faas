@@ -35,11 +35,12 @@ import (
 const jobID = "00000000-0000-4000-8000-000000000eec"
 
 type sandboxJobFixtureStore struct {
-	mu       sync.Mutex
-	sessions *fakeStore
-	key      string
-	job      agentstore.SandboxJob
-	history  []sandboxJobFixtureEntry
+	mu        sync.Mutex
+	lastDelay time.Duration
+	sessions  *fakeStore
+	key       string
+	job       agentstore.SandboxJob
+	history   []sandboxJobFixtureEntry
 }
 
 type sandboxJobFixtureEntry struct {
@@ -136,13 +137,14 @@ func (s *sandboxJobFixtureStore) RenewSandboxJobLease(_ context.Context, id, tok
 	return nil
 }
 
-func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, _ time.Duration, release bool) error {
+func (s *sandboxJobFixtureStore) SaveSandboxJob(_ context.Context, job agentstore.SandboxJob, delay time.Duration, release bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if job.Lease != s.job.Lease || job.CancelRequested != s.job.CancelRequested {
 		return agentstore.ErrSandboxJobLeaseLost
 	}
 	if release {
+		s.lastDelay = delay
 		job.Lease = ""
 	}
 	s.job = job

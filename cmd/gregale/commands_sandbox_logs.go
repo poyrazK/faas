@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/sandboxproto"
 )
 
@@ -26,16 +29,94 @@ type sandboxLogOptions struct {
 }
 
 type sandboxLogPage struct {
-	SandboxID    string `json:"sandbox_id"`
-	Handle       string `json:"handle"`
-	Running      bool   `json:"running"`
-	ExitCode     *int   `json:"exit_code,omitempty"`
-	Signal       int    `json:"signal,omitempty"`
-	Stdout       string `json:"stdout"`
-	Stderr       string `json:"stderr"`
-	StdoutOffset int64  `json:"stdout_offset"`
-	StderrOffset int64  `json:"stderr_offset"`
-	Skipped      bool   `json:"skipped_output,omitempty"`
+	api.SandboxCommandTermination
+	SandboxID    string                   `json:"sandbox_id"`
+	Handle       string                   `json:"handle"`
+	Running      bool                     `json:"running"`
+	ExitCode     *int                     `json:"exit_code,omitempty"`
+	Signal       int                      `json:"signal,omitempty"`
+	Stdout       string                   `json:"stdout"`
+	Stderr       string                   `json:"stderr"`
+	StdoutOffset int64                    `json:"stdout_offset"`
+	StderrOffset int64                    `json:"stderr_offset"`
+	Skipped      bool                     `json:"skipped_output,omitempty"`
+	TimedOut     bool                     `json:"timed_out,omitempty"`
+	Usage        *api.SandboxCommandUsage `json:"usage,omitempty"`
+}
+
+func cmdSandboxSessionStats(args []string) int {
+	var opts api.SandboxCommandStatsOptions
+	fs := newFlagSet("sandbox session stats", flag.ContinueOnError)
+	fs.BoolVar(&opts.Live, "live", false, "sample the running command's process group once")
+	flags, args := splitArgsForFlags(args, "live")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if len(args) != 2 || !api.ValidSandboxCommandHandle(args[1]) {
+		PrintUsage(os.Stderr, "usage: gregale sandbox session stats <id> <handle> [--live]", "sandbox-sessions")
+		return 1
+	}
+	id, err := uuid.Parse(args[0])
+	if err != nil {
+		return printErr("Invalid sandbox session ID", err)
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	session, err := openSandboxCommandSession(ctx, client, id.String())
+	if err != nil {
+		return printErr("Could not reach the sandbox session", err)
+	}
+	var raw json.RawMessage
+	if err := session.call(ctx, http.MethodGet, "/exec/"+args[1]+"/stats", opts.Query(), nil, &raw); err != nil {
+		return printErr("Could not read command statistics", err)
+	}
+	stats, err := opts.Decode(raw, args[1])
+	if err != nil {
+		return printErr("Could not read command statistics", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(stats))
+	}
+	if stats.Limits != nil {
+		if _, err := fmt.Fprintln(osStdout, "Limits", sandboxLimitSummary(stats.Limits)); err != nil {
+			return jsonOut(err)
+		}
+	}
+	if live := stats.Live; live != nil {
+		_, err = fmt.Fprintf(osStdout, "Running\nProcesses %d\nElapsed %d ms\nUser CPU %d ms\nSystem CPU %d ms\nResident memory %d bytes\nPartial sample %t\n",
+			live.ProcessCount, live.ElapsedMillis, live.CPUUserMillis, live.CPUSystemMillis, live.RSSBytes, live.Partial)
+	} else if stats.Running {
+		_, err = fmt.Fprintln(osStdout, "Running. Use --live for a sample or wait for final statistics.")
+	} else {
+		_, err = fmt.Fprintf(osStdout, "Exit code %d\nTimed out %t\nWall time %d ms\nUser CPU %d ms\nSystem CPU %d ms\nPeak resident memory %d bytes\n",
+			*stats.ExitCode, stats.TimedOut, stats.WallTimeMillis, stats.CPUUserMillis, stats.CPUSystemMillis, stats.PeakMemoryBytes)
+		if err == nil && stats.TerminationReason != "" {
+			_, err = fmt.Fprintln(osStdout, "Termination reason", stats.TerminationReason)
+		}
+		if d := stats.Diagnostics; err == nil && d != nil {
+			for _, field := range []struct {
+				format string
+				value  *uint64
+			}{
+				{"Process tree peak memory %d MiB\n", d.PeakMemoryMB},
+				{"OOM kills %d\n", d.OOMKills},
+				{"CPU throttled periods %d\n", d.CPUThrottledPeriods},
+				{"CPU throttled time %d ms\n", d.CPUThrottledMillis},
+				{"Task limit hits %d\n", d.PIDsLimitHits},
+			} {
+				if field.value != nil {
+					if _, err = fmt.Fprintf(osStdout, field.format, *field.value); err != nil {
+						break
+					}
+				}
+			}
+		}
+	}
+	return jsonOut(err)
 }
 
 func cmdSandboxSessionLogs(args []string) int {
@@ -74,11 +155,15 @@ func cmdSandboxSessionLogs(args []string) int {
 }
 
 func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, handle string, opts sandboxLogOptions) (int, error) {
+	wait := opts.follow
 	for {
-		out, err := session.readOutput(ctx, handle, opts.stdoutOffset, opts.stderrOffset)
+		out, err := session.readOutput(ctx, handle, opts.stdoutOffset, opts.stderrOffset, wait)
 		if err != nil {
 			return 1, err
 		}
+		// A legacy server returns an immediate page without confirming the
+		// wait. Keep its original polling interval for the rest of this follow.
+		wait = wait && out.WaitedFor == sandboxproto.ExecWaitOutput
 		hasOutput := len(out.Stdout) > 0 || len(out.Stderr) > 0
 		if (len(out.Stdout) > 0 && out.StdoutOffset <= opts.stdoutOffset) ||
 			(len(out.Stderr) > 0 && out.StderrOffset <= opts.stderrOffset) {
@@ -97,7 +182,7 @@ func readSandboxLogs(ctx context.Context, session *sandboxSessionConnection, han
 			return sandboxCommandExitCode(exitCode, out.Signal, false), nil
 		}
 		opts.stdoutOffset, opts.stderrOffset = out.StdoutOffset, out.StderrOffset
-		if !hasOutput {
+		if !wait && !hasOutput {
 			select {
 			case <-ctx.Done():
 				return 1, ctx.Err()
@@ -115,6 +200,8 @@ func writeSandboxLogPage(id string, out sandboxproto.ExecOutput, follow bool) er
 		if !out.Running {
 			exitCode, _ := out.Exited()
 			page.ExitCode = &exitCode
+			page.TimedOut, page.Usage = out.TimedOut, out.Usage
+			page.SandboxCommandTermination = out.SandboxCommandTermination
 		}
 		if follow {
 			return writeNDJSON([]sandboxLogPage{page})

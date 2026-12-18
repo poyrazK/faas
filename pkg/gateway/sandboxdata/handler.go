@@ -87,9 +87,23 @@ const (
 func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec", withCallState(h.exec))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/exec", withCallState(h.execList))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/events", withCallState(h.events))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/stack", withCallState(h.stack(sandboxproto.OpStackUp)))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/stack", withCallState(h.stack(sandboxproto.OpStackStatus)))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/stack/wait", withCallState(h.stack(sandboxproto.OpStackWait)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/stack/retry", withCallState(h.stack(sandboxproto.OpStackRetry)))
+	mux.HandleFunc("DELETE /v1/sandboxes/{id}/stack", withCallState(h.stack(sandboxproto.OpStackDown)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/exec/{handle}", withCallState(h.execOutput))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/exec/{handle}/stats", withCallState(h.execStats))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/exec/{handle}", withCallState(h.execKill))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/exec/{handle}/input", withCallState(h.execInput))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/exec/{handle}/ready", withCallState(h.execReady))
+	mux.HandleFunc("PUT /v1/sandboxes/{id}/services/{name}", withCallState(h.service(sandboxproto.OpServiceStart)))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/services", withCallState(h.service(sandboxproto.OpServiceList)))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/services/{name}", withCallState(h.service(sandboxproto.OpServiceGet)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/services/{name}/stop", withCallState(h.service(sandboxproto.OpServiceStop)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/services/{name}/restart", withCallState(h.service(sandboxproto.OpServiceRestart)))
+	mux.HandleFunc("DELETE /v1/sandboxes/{id}/services/{name}", withCallState(h.service(sandboxproto.OpServiceDelete)))
 	mux.HandleFunc("PUT /v1/sandboxes/{id}/env", withCallState(h.sessionEnv))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/code", withCallState(h.codeRun))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts", withCallState(h.codeContextCreate))
@@ -97,6 +111,9 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/code/contexts/{context}/restart", withCallState(h.codeContextAction(sandboxproto.CodeActionRestart)))
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}/code/contexts/{context}", withCallState(h.codeContextAction(sandboxproto.CodeActionRemove)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files", withCallState(h.fileRead))
+	mux.HandleFunc("GET /v1/sandboxes/{id}/files:range", withCallState(h.fileRange))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:search", withCallState(h.fileSearch))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:edit", withCallState(h.fileEdit))
 	mux.HandleFunc("PUT /v1/sandboxes/{id}/files", withCallState(h.fileWrite))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:download", withCallState(h.linkDownload))
 	mux.HandleFunc("PUT /v1/sandboxes/{id}/files:upload", withCallState(h.linkUpload))
@@ -108,6 +125,12 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:watch", withCallState(h.fileWatch))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:hydrate", withCallState(h.workspaceHydrate))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:baseline", withCallState(h.workspaceTracking(sandboxproto.OpWorkspaceBaseline)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:diff", withCallState(h.workspaceTracking(sandboxproto.OpWorkspaceDiff)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:restore", withCallState(h.workspaceTracking(sandboxproto.OpWorkspaceRestore)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:apply", withCallState(h.workspaceTracking(sandboxproto.OpWorkspaceApply)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:plan", withCallState(h.workspaceTracking(sandboxproto.OpWorkspacePlan)))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:undo", withCallState(h.workspaceTracking(sandboxproto.OpWorkspaceUndo)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:import", withCallState(h.workspaceImport))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/workspace:persist", withCallState(h.workspacePersist))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/tcp/{port}", withCallState(h.tcpTunnel))
@@ -186,6 +209,18 @@ func (h *Handler) admit(w http.ResponseWriter, r *http.Request, accountID string
 func (h *Handler) call(ctx context.Context, c sandboxtoken.Claims, req sandboxproto.Request, upload io.Reader,
 	onFrame func(frameType uint32, body []byte) error) (json.RawMessage, *api.Problem) {
 	raw, prob, _ := h.callGuest(ctx, c, req, upload, onFrame)
+	if len(req.RestartOnEdit) > 0 && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("service edit restarts", "start a session with an updated image to restart services on workspace edits")
+	}
+	if req.HealthCheck != nil && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("service health checks", "start a session with an updated image to use ongoing service health checks")
+	}
+	if req.RestartPolicy != nil && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("service restart policy", "start a session with an updated image to use automatic service restarts")
+	}
+	if req.Limits != nil && unsupportedGuestOperation(prob) {
+		return nil, api.ErrSandboxUnsupported("command limits", "start a session with an updated image to use command limits")
+	}
 	return raw, prob
 }
 

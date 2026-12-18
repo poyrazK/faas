@@ -35,6 +35,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		PreviewDomain: domain,
 		// Turn on after all sandbox agentd and schedd replicas honor job build pins.
 		JobTemplates: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_TEMPLATES")) == "1",
+		JobPipelines: strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_PIPELINES")) == "1",
+		JobSteps:     strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_STEPS")) == "1",
+		JobQueue:     strings.TrimSpace(getenv("FAAS_SANDBOX_JOB_QUEUE")) == "1",
 		// ADR-20261027090013 item 17: public TCP ports are on once the
 		// operator names the edge host gatewayd-public's sandbox tcpd
 		// listens on.
@@ -145,6 +148,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	}
 	if s.store != nil {
 		h.JobAccount = s.store.AccountByID
+		h.JobWorkflowEvents = s.store
+		h.JobApp = s.store.AppByID
 		h.WorkspaceCaptures, _ = s.store.(sandboxes.WorkspaceCaptureStore)
 	}
 	domain = strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
@@ -157,6 +162,8 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 	h.EnsureImage = s.ensureSessionImage
 	h.OpenCheckout = s.openSandboxCheckout
 	h.CheckJobCheckout = s.resolveSandboxCheckout
+	h.PipelineHead = s.resolveCIAutomationHead
+	h.PipelineChanges = s.resolveCIAutomationChanges
 	h.PublishCheckout = s.publishSandboxCheckout
 	h.TemplateApps = s.sandboxTemplateApps()
 	if s.store != nil {

@@ -120,6 +120,23 @@ Account receivers can also follow your sandboxes
 | `sandbox.job.finished` | A sandbox job succeeds, fails or is cancelled | `sandbox_id`, `job_id`, `state`, `exit_code`, `signal`, `failure_code`, `failure_phase`, `labels` |
 | `sandbox.action.finished` | A session action (a browser step, `exec`, a file read or write) finishes | `sandbox_id`, `action_id`, `kind`, `exit_code`, `labels` |
 | `sandbox.recording.finished` | A browser recording finishes | `sandbox_id`, `recording_id`, `labels` |
+| `sandbox.pipeline.finished` | A sandbox workflow reaches a terminal state | Run summary, including status and usage |
+| `sandbox.pipeline.superseded` | A newer branch run cancels the workflow | Run summary with `superseded_by` |
+| `sandbox.pipeline.budget_exceeded` | The pipeline fails a budget check, including preflight | Run summary with `budget_exceeded` and `failed_stage` |
+| `sandbox.stage.retry_scheduled` | A stage records an infrastructure retry | Pipeline identity, `stage`, `job_id`, `attempt`, `reason`, `retry_at` |
+
+Pipeline events identify the application and execution with `app_id`,
+`workflow_name`, `run_id` and `generation`. A manual resume increments the
+generation. Subscribe to `sandbox.pipeline.finished` for one terminal event
+per generation. Budget rejection and supersession also publish their own
+event for receivers that only want those outcomes.
+
+Run summaries include `status`, `finished_at`, `cancelled`, `budget_exceeded`,
+`infrastructure_retries`, `compute_mb_ms`, `pending_attempts` and
+`avoided_max_compute_mb_seconds`. Where available they include `failed_stage`,
+`diagnostic_category` and `superseded_by`. Usage is cumulative through that
+generation. If teardown is pending, fetch pipeline insights later for settled
+usage. Avoided compute is a maximum based on stage RAM and timeout.
 
 ```sh
 gregale webhooks account add \
@@ -133,8 +150,8 @@ has none. Payloads never carry failure or outcome messages, logs, commands, or a
 action's input or output; read those from the API with the IDs. Labels are
 sent as you set them, so keep secrets out of them. The idle freeze between
 calls sends nothing. `sandbox.action.finished` fires once per action, so
-subscribe to it only if you need every step. Sandbox deliveries have no
-`app_id`. The same events reach your
+subscribe to it only if you need every step. Pipeline payloads include their
+`app_id` even though the receiver is account scoped. The same events reach your
 [event bus](events.md#platform-events) as source `gregale.sandboxes`. A
 webhook payload's `event_id` equals the bus event's `id`, so a receiver that
 takes both deduplicates on it. `X-Faas-Delivery-Id` and the CloudEvents `id`

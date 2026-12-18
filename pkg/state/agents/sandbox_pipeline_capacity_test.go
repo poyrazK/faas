@@ -1,0 +1,148 @@
+package agents_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/state/agents"
+)
+
+func TestSandboxPipelineCapacity(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	s := agents.New(pool)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string, args ...any) { t.Helper(); _, err := pool.Exec(ctx, q, args...); check(err) }
+	peek := func(owner string) api.SandboxPipelineCapacity {
+		t.Helper()
+		c, err := s.SandboxPipelineCapacity(ctx, owner)
+		check(err)
+		return c
+	}
+	c := peek(account)
+	if c.Pressure != "available" || c.ConcurrentLimit != api.AgentRunConcurrentPerAccount[api.PlanPro.PlanIndex()] || c.EstimatedWaitSeconds != nil {
+		t.Fatalf("empty queue %+v", c)
+	}
+	for i := 0; i < 3; i++ {
+		sb := admitSandbox(t, s, agents.SandboxAdmission{})
+		exec(`UPDATE sandbox_sessions SET state='closed',node_id='node',created_at=now()-interval '10 seconds',closed_at=now() WHERE id=$1`, sb.ID)
+	}
+	for i := 0; i < c.ConcurrentLimit; i++ {
+		admitSandbox(t, s, agents.SandboxAdmission{QueuedMax: 100})
+	}
+	if c = peek(account); c.Pressure != "backlog" || c.Queued != c.ConcurrentLimit || c.EstimatedWaitSeconds == nil || *c.EstimatedWaitSeconds != 10 {
+		t.Fatalf("backlog %+v", c)
+	}
+	if c := peek(other); c.Queued != 0 || c.EstimatedWaitSeconds != nil || c.Pressure != "available" {
+		t.Fatal("cross-account pressure")
+	}
+	stage := agents.SandboxWorkflowStage{AppID: uuid.NewString(), AccountID: account, Target: api.WorkflowSandboxStep{Definition: "test", Revision: 1},
+		SandboxJobStageLink: agents.SandboxJobStageLink{RunID: uuid.NewString(), StepName: "verify"}}
+	exec(`INSERT INTO apps(id,account_id,slug) VALUES ($1,$2,'capacity')`, stage.AppID, account)
+	exec(`INSERT INTO workflow_runs(id,app_id,status,workflow_name) VALUES ($1,$2,'running','ci')`, stage.RunID, stage.AppID)
+	check(s.EnqueueSandboxWorkflowStage(ctx, stage))
+	_, err := s.LockSandboxPipelinePlan(ctx, stage, &agents.SandboxPipelinePlan{Check: api.SandboxPipelineCheck{
+		Stages: []api.SandboxPipelineStage{{Name: "verify", RAMMB: 1024, TimeoutSeconds: 30}},
+	}})
+	check(err)
+	read := func() agents.SandboxPipelineReport {
+		t.Helper()
+		reports, err := s.SandboxPipelineReports(ctx, account, stage.RunID)
+		check(err)
+		return reports[0]
+	}
+	submit := func() error {
+		req := agents.SandboxJobInput{WorkflowStage: &stage.SandboxJobStageLink, CreateSandboxJobRequest: api.CreateSandboxJobRequest{Command: []string{"test"}, TimeoutSeconds: 30}}
+		_, err := s.CreateSandboxJob(ctx, sandboxAdmission(agents.SandboxAdmission{QueuedMax: 100}), stage.Key(), req, time.Now().Add(time.Hour))
+		return err
+	}
+	if err = submit(); !errors.Is(err, agents.ErrSandboxPipelineWaiting) {
+		t.Fatalf("blocked stage: %v", err)
+	}
+	daily, err := s.SandboxPipelineDailyUsage(ctx, account, stage.AppID, "ci", nil)
+	check(err)
+	if daily.App.Runs != 0 || daily.App.ReservedComputeMBMillis != 0 {
+		t.Fatalf("capacity wait consumed allowance %+v", daily)
+	}
+	r := read()
+	if r.CapacityWait == nil || r.CapacityWait.Reason != "backlog" || r.CapacityWait.Rechecks != 1 || !r.CapacityWait.NextCheckAt.After(r.CapacityWait.Since) ||
+		len(r.Attempts) != 0 || len(r.Retries) != 0 || peek(account).WaitingStages != 1 || peek(account).Queued != c.Queued {
+		t.Fatalf("wait with side effects %+v", r)
+	}
+	if _, err = s.ClaimSandboxWorkflowStage(ctx); !errors.Is(err, agents.ErrNotFound) {
+		t.Fatalf("claimed before capacity recheck %v", err)
+	}
+	exec(`UPDATE sandbox_sessions SET state='ready' WHERE account_id=$1 AND state='queued'`, account)
+	if c = peek(account); c.Pressure != "concurrency_limit" || c.Live != c.ConcurrentLimit {
+		t.Fatalf("live limit %+v", c)
+	}
+	exec(`UPDATE sandbox_workflow_stages SET next_at=now() WHERE event_name=$1`, stage.EventName())
+	_, err = s.ClaimSandboxWorkflowStage(ctx)
+	check(err)
+	if err = submit(); !errors.Is(err, agents.ErrSandboxPipelineWaiting) {
+		t.Fatal(err)
+	}
+	w := read().CapacityWait
+	if w == nil || w.Rechecks != 2 || !w.Since.Equal(r.CapacityWait.Since) || w.Reason != "concurrency_limit" {
+		t.Fatalf("lost wait %+v", w)
+	}
+	exec(`UPDATE sandbox_sessions SET state='closed',closed_at=now() WHERE account_id=$1 AND state='ready'`, account)
+	exec(`UPDATE sandbox_workflow_stages SET next_at=now() WHERE event_name=$1`, stage.EventName())
+	_, err = s.ClaimSandboxWorkflowStage(ctx)
+	check(err)
+	check(submit())
+	check(submit())
+	if r = read(); r.CapacityWait != nil || len(r.Attempts) != 1 || peek(account).Queued != 1 {
+		t.Fatalf("bad admission after release %+v", r)
+	}
+}
+
+func TestSandboxPipelineAccountRotation(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	s := agents.New(pool)
+	enqueue := func(owner string) agents.SandboxWorkflowStage {
+		t.Helper()
+		stage := agents.SandboxWorkflowStage{AppID: uuid.NewString(), AccountID: owner, Target: api.WorkflowSandboxStep{Definition: "test", Revision: 1},
+			SandboxJobStageLink: agents.SandboxJobStageLink{RunID: uuid.NewString(), StepName: "test"}}
+		if _, err := pool.Exec(ctx, `INSERT INTO apps(id,account_id,slug) VALUES($1,$2,$3)`, stage.AppID, owner, stage.AppID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO workflow_runs(id,app_id,status) VALUES($1,$2,'running')`, stage.RunID, stage.AppID); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.EnqueueSandboxWorkflowStage(ctx, stage); err != nil {
+			t.Fatal(err)
+		}
+		return stage
+	}
+	first, second, third := enqueue(account), enqueue(account), enqueue(other)
+	for _, want := range []agents.SandboxWorkflowStage{first, third, second} {
+		got, err := s.ClaimSandboxWorkflowStage(ctx)
+		if err != nil || got.RunID != want.RunID {
+			t.Fatalf("expected %s, got %s: %v", want.RunID, got.RunID, err)
+		}
+	}
+}
+
+func TestSandboxAccountRotation(t *testing.T) {
+	ctx := t.Context()
+	s := agents.New(open(t))
+	first := admitSandbox(t, s, agents.SandboxAdmission{})
+	second := admitSandbox(t, s, agents.SandboxAdmission{})
+	third := admitSandbox(t, s, agents.SandboxAdmission{AccountID: other})
+	for _, want := range []agents.Sandbox{first, third, second} {
+		claim, ok, err := s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+		if err != nil || !ok || claim.ID != want.ID {
+			t.Fatalf("want %s, got %s, %v", want.ID, claim.ID, err)
+		}
+	}
+}

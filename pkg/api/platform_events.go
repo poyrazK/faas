@@ -49,13 +49,17 @@ const (
 	DomainEventCertificateFailed = "domain.certificate_failed"
 
 	// Sandbox events (ADR-20261210083328). Account webhooks may name them too.
-	SandboxEventReady             = "sandbox.ready"
-	SandboxEventPaused            = "sandbox.paused"
-	SandboxEventResumed           = "sandbox.resumed"
-	SandboxEventEnded             = "sandbox.ended"
-	SandboxEventJobFinished       = "sandbox.job.finished"
-	SandboxEventActionFinished    = "sandbox.action.finished"
-	SandboxEventRecordingFinished = "sandbox.recording.finished"
+	SandboxEventReady                  = "sandbox.ready"
+	SandboxEventPaused                 = "sandbox.paused"
+	SandboxEventResumed                = "sandbox.resumed"
+	SandboxEventEnded                  = "sandbox.ended"
+	SandboxEventJobFinished            = "sandbox.job.finished"
+	SandboxEventActionFinished         = "sandbox.action.finished"
+	SandboxEventRecordingFinished      = "sandbox.recording.finished"
+	SandboxEventPipelineFinished       = "sandbox.pipeline.finished"
+	SandboxEventPipelineSuperseded     = "sandbox.pipeline.superseded"
+	SandboxEventStageRetryScheduled    = "sandbox.stage.retry_scheduled"
+	SandboxEventPipelineBudgetExceeded = "sandbox.pipeline.budget_exceeded"
 	// Customer email recipient events (ADR-20261209094951 §8), published by
 	// a trigger on internal_mail_events for customer namespaces only.
 	EmailEventDelivered  = "email.delivered"

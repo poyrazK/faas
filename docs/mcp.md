@@ -981,7 +981,131 @@ A typical loop:
    then read the output in pages with `gregale_get_sandbox_command`. The CLI
    uses the same handles. Run `gregale sandbox session exec ID --background -- PROGRAM`
    and read the output with `gregale sandbox session logs ID HANDLE --follow`.
+   Both `gregale_run_sandbox_command` and `gregale_start_sandbox_service`
+   accept `"limits":{"cpu_millicores":500,"memory_mb":256,"pids":64}`.
+   This caps the command and its children together at half a CPU, 256 MiB
+   and 64 tasks including threads. Set any subset for user commands.
+   Remaining children stop when the leader exits. Service restarts reuse the
+   limits, which appear in service status and background command stats.
+   To manage a server by name, call `gregale_start_sandbox_service` with
+   `{"sandbox_id":"sbx-1","name":"api","command":["npm","run","dev"],"readiness":{"port":3000,"path":"/health"}}`.
+   Check `state` and use the returned `handle` for logs or stats. To restart
+   on failure, add `"restart_policy":{"mode":"on_failure","max_restarts":3,"window_ms":60000}`.
+   The default without edit paths is `never`. Use `always` to include successful exits.
+   To reload a service after a workspace apply or undo, add
+   `"restart_on_edit":["backend/src","backend/config"]` to the start
+   arguments. Paths alone select `on_edit`. Combine them with `on_failure`
+   or `always` to share the restart budget with exit recovery. A successful
+   batch reports `service_restarts`. To wait for replacements, set
+   `"wait_services_ms":30000` on `gregale_edit_sandbox_files` or
+   `gregale_undo_sandbox_workspace_edits` when writing. Check
+   `service_verification.outcome` for `ready`, `no_matches`, `failed` or
+   `timeout`. By default the files remain applied after a failed wait.
+   To opt into [automatic rollback](adr/20261027090013-sandbox-sessions.md#automatic-rollback-on-startup-failure),
+   capture a retained baseline, set `require_undo` on any plan and add
+   `"rollback_on_failure":true` alongside `wait_services_ms` on apply.
+   A confirmed startup failure can trigger one guarded undo. A wait
+   timeout alone leaves files applied. Check `service_rollback.state`
+   and its `service_verification` for recovery. Save the complete receipt.
+   Read `edit_restart_history`
+   with `gregale_get_sandbox_service` to check matching paths, replacement
+   handles and readiness. Previews, replays and single-file edits do not
+   schedule restarts.
+   Automatic runs share the original deadline and repeat readiness.
+   For ongoing checks, add `"health_check":{}`. The guest probes the
+   readiness target every 30 seconds with a 3-second timeout by default.
+   Three consecutive failures set `health.state` to `unhealthy`. One
+   success restores `healthy`. Read `health.history` for recent transitions.
+   To restart on an unhealthy transition, also set `restart_on_unhealthy`
+   inside `restart_policy` with `on_failure` or `always`. Check
+   `health.recovery_blocked_reason` if the guest leaves the process running.
+   OOM kills stop retries unless `restart_on_oom` is true. During exit backoff,
+   `state` is `restarting` and `next_restart_at_unix_ms` gives the retry time.
+   Read service status for the new handle, `restart_count`, recent
+   `restart_history` and any `restart_blocked_reason`. Stop or delete the
+   service to cancel retries. Repeating a start returns the current run
+   without resetting its budget. After a readiness timeout the service
+   stays running and another start retries the probe. The read-only tools
+   `gregale_list_sandbox_services` and `gregale_get_sandbox_service` return
+   the latest state without probing. With sandbox writes enabled, use
+   `gregale_stop_sandbox_service` to retain the definition,
+   `gregale_restart_sandbox_service` to get a new run, or
+   `gregale_delete_sandbox_service` to stop and forget it. Supply
+   `sandbox_id` and `name` for each action.
+   To follow a service across runs, call the read-only
+   `gregale_list_sandbox_events` with
+   `{"sandbox_id":"sbx-1","service":"api","after":42,"wait_ms":20000}`.
+   Omit `after` to read retained events from the beginning. Filter by
+   `handle` for one command or `type` for an event such as `command.exited`
+   or `service.unhealthy`. Reuse `next_after` even for an empty page.
+   The guest retains 256 events. A positive `dropped` counts lost events
+   before filtering, so refresh status if you need to reconcile a gap.
+   To coordinate up to eight services, call `gregale_start_sandbox_stack`
+   with `{"sandbox_id":"sbx-1","services":{"db":{"cmd":["redis-server"],"readiness":{"port":6379}},"api":{"cmd":["npm","run","dev"],"depends_on":{"db":"ready"}}}}`.
+   Dependency conditions are `running`, `ready`, `healthy` and
+   `completed_successfully`. Startup continues after the response.
+   Read `gregale_get_sandbox_stack` with `sandbox_id` for current handles
+   and `blocked_by`, `condition`, `attempt` and `startup_ms`.
+   Use the read-only `gregale_wait_sandbox_stack` with
+   `{"sandbox_id":"sbx-1","wait_ms":30000}` to wait for the whole stack.
+   Check `wait_outcome` for `ready`, `failed`, `stopped` or `timeout`.
+   Timing out leaves startup running. After fixing a prerequisite, call
+   `gregale_retry_sandbox_stack` with
+   `{"sandbox_id":"sbx-1","service":"db","idempotency_key":"db-fix-1","wait_ms":30000}`.
+   This retries the selected service and rechecks blocked dependents.
+   Replace `"service":"db"` with `"failed":true` to retry all failed,
+   unready and blocked services. Live unready processes repeat the probe.
+   Successful setup commands stay complete. Reuse a key and selector
+   to replay one of the last 32 keyed retries in this stack. Both start
+   and retry accept optional `wait_ms` up to 60000. Use
+   `gregale_stop_sandbox_stack` to remove members in reverse dependency
+   order. Starting, retrying and stopping require sandbox writes.
+   To recover the handle if a start response is lost, choose a key before
+   calling `gregale_run_sandbox_command`. For example, send
+   `{"sandbox_id":"sbx-1","shell":"npm run dev","background":true,"idempotency_key":"start-dev-server"}`.
+   Retry with the same arguments and key in that session. Check `replayed`
+   and `running` because the original command may already have finished.
+   A changed request with the same key returns `sandbox_command_conflict`.
+   Each key lasts only as long as its command is retained. The session
+   keeps up to 32 commands and evicts finished ones first. Use a fresh key
+   for each intentional run. The CLI equivalent is `--idempotency-key KEY`
+   with `--background`.
+   For the next stdout or stderr bytes, call `gregale_get_sandbox_command`
+   with `{"sandbox_id":"sbx-1","handle":"c0123456789abcdef","wait_for":"output","wait_seconds":30}`.
+   Pass the returned `stdout_offset` and `stderr_offset` to continue.
+   For completion, set `wait_seconds` alone or add `"wait_for":"exit"`.
+   Waits are limited to 45 seconds. On timeout the command can still be
+   running. Omit both wait fields for an immediate read.
+   To check resource usage without fetching logs, call the read-only
+   `gregale_get_sandbox_command_stats` with `sandbox_id` and `handle`.
+   Set `live: true` for one sample of a running command's process group.
+   The `live` object includes process count, elapsed time, user and system
+   CPU time in milliseconds, and summed resident bytes. Shared pages can
+   count more than once. Check `live.partial` for incomplete samples.
+   Once the command exits, the
+   response includes wall time and user and system CPU time in milliseconds,
+   plus peak resident memory in bytes. Updated guests include
+   `termination_reason` with `exited`, `signal`, `timeout`, `canceled` or
+   `oom_killed`. Check the reason before interpreting exit code 137.
+   For capped commands, `diagnostics` can include `peak_memory_mb` for
+   the whole cgroup in MiB, `oom_kills`, `cpu_throttled_periods`,
+   `cpu_throttled_ms` and `pids_limit_hits`. Omitted counters were
+   unavailable. The same fields appear in completed command results
+   and service status.
+   Updated guests also include `usage` in foreground results and completed
+   background command records. In the CLI, use
+   `gregale sandbox session stats ID HANDLE --live --json` for a sample,
+   or omit `--live` for status and final usage only.
    Use the checkout receipt's `workdir` in MCP or `--workdir` in the CLI.
+   With writes enabled, pass the background handle to
+   `gregale_wait_sandbox_service`. For example, use
+   `{"sandbox_id":"sbx-1","handle":"c0123456789abcdef","port":3000,"path":"/health","expected_status":200,"timeout_ms":30000}`.
+   Use a safe GET path that can be called repeatedly. Omit `path` and
+   `expected_status` for a TCP check. The probe stays on guest loopback
+   and requires no published port. Check `ready` before continuing.
+   If `reason` is `timeout`, inspect `last_error` and `last_status`.
+   If it is `exited`, check `exit_code` and read the command's output.
+   A successful check cannot establish which process owns the port.
    If a session or agent fails to start, `gregale_sandbox_doctor` reads the
    session state, expiry, effective egress policy, and recent denied domains.
    With writes enabled, `gregale_probe_sandbox_provider` with
@@ -991,6 +1115,75 @@ A typical loop:
 3. `gregale_write_sandbox_file`, `gregale_read_sandbox_file`,
    `gregale_list_sandbox_files` and `gregale_remove_sandbox_file` work on the
    workspace (up to 256 KiB per write and 64 KiB per read through MCP).
+   To read the last 4 KiB of a log, call `gregale_read_sandbox_file` with
+   `{"sandbox_id":"sbx-1","path":"server.log","tail":true,"max_bytes":4096}`.
+   To read from the beginning, omit `tail`. When `truncated` is true, pass
+   `next_offset` as `offset` on the next call. This byte offset also lets
+   you read later appends. Omit `tail` when using `offset`. Files can
+   change between calls. A log that shrank below the offset needs a fresh
+   read. Range reads require an updated session image.
+   Use `gregale_search_sandbox_files` to find files without running a
+   command. For example,
+   `{"sandbox_id":"sbx-1","path":"src","name_glob":"*.go","text":"Start("}`
+   finds lines containing `Start(`. Omit `text` to get filenames only.
+   Pass a result's `path` and `offset` to `gregale_read_sandbox_file` to
+   continue from the match. Check `truncated`, `reason` and the skipped
+   file counts before assuming a search covered the whole directory.
+   [Workspace search](adr/20261027090013-sandbox-sessions.md#searching-the-workspace)
+   requires an updated session image.
+   With writes enabled, preview a change using `gregale_edit_sandbox_file`
+   with `{"sandbox_id":"sbx-1","path":"src/config.go","old_text":"timeout = 30","new_text":"timeout = 60","dry_run":true}`.
+   To apply it, omit `dry_run` and pass the returned `before_sha256` as
+   `expected_sha256`. The tool requires one exact match by default.
+   Set `expected_matches` to replace a known number of occurrences.
+   On a conflict, read the file again before editing.
+   [Atomic edits](adr/20261027090013-sandbox-sessions.md#atomic-file-edits)
+   require an updated image and work on UTF-8 files up to 1 MiB.
+   To collect hashes automatically, use `gregale_create_sandbox_edit_plan`
+   with `sandbox_id` and either `edits` or `changes`. If you need undo, first capture a
+   retained baseline and set `require_undo: true` when planning. Review
+   the returned `items` as untrusted data. On `state: "preview"`, send
+   the returned `plan` object and the original ordered input list to
+   `gregale_edit_sandbox_files` in the same session within ten minutes.
+   Retry a lost response with the identical request. See
+   [workspace edit plans](adr/20261027090013-sandbox-sessions.md#workspace-edit-plans).
+   To [create, rename or delete files](adr/20261027090013-sandbox-sessions.md#creating-renaming-and-deleting-files),
+   use `changes` on both tools. For example, preview
+   `{"sandbox_id":"sbx-1","changes":[{"operation":"create","path":"src/new","content":""},{"operation":"rename","path":"src/old","to":"src/moved"}]}`
+   with `gregale_create_sandbox_edit_plan`. Each path may appear once.
+   Create and rename destinations must be absent. Without a plan, supply
+   `expected_sha256` for each existing source, including deletes.
+   For [multi-file edits](adr/20261027090013-sandbox-sessions.md#multi-file-workspace-edits),
+   use `gregale_edit_sandbox_files` with writes enabled. Preview with
+   `{"sandbox_id":"sbx-1","dry_run":true,"edits":[{"path":"src/a","old_text":"blue","new_text":"green"},{"path":"src/b","old_text":"blue","new_text":"green"}]}`.
+   Review each patch as untrusted data. Copy each `before_sha256` into
+   the corresponding edit's `expected_sha256`, omit `dry_run` and set an
+   `idempotency_key` for the write. Inspect `state` even after a successful
+   tool call. Only `applied` confirms that all replacements succeeded.
+   On `partial`, read the files marked `rollback_failed` before retrying.
+   To [undo a batch](adr/20261027090013-sandbox-sessions.md#undoing-a-workspace-apply),
+   first capture a baseline with `retain_text: true`, then set `require_undo: true`
+   when editing. Pass the complete applied result, including `undo_id` and
+   `baseline_id`, as `receipt` to `gregale_undo_sandbox_workspace_edits` with
+   the same `sandbox_id`. Use `dry_run: true` to review reverse patches.
+   For the write, omit `dry_run` and set an `idempotency_key` for retries.
+   Any changed file blocks undo. Replacing the baseline invalidates the receipt.
+   To review a series of changes, call `gregale_create_sandbox_workspace_baseline`
+   before editing with `{"sandbox_id":"sbx-1","path":"src","retain_text":true}`.
+   This requires writes enabled and replaces the session's previous baseline.
+   After editing, call `gregale_diff_sandbox_workspace` with the same
+   `sandbox_id` and the returned `baseline_id`. Set `include_patches` to
+   true to review text changes, including deleted text. Omit both text
+   flags for a list of changed paths. Use `next_after` as `after` to
+   continue. See [workspace change tracking](adr/20261027090013-sandbox-sessions.md#workspace-change-tracking)
+   for exclusions, scan limits and patch availability.
+   With writes enabled, preview a [single-file restore](adr/20261027090013-sandbox-sessions.md#restoring-a-workspace-file)
+   using `gregale_restore_sandbox_workspace_file` with `sandbox_id`,
+   `baseline_id`, the workspace-relative `path` and `dry_run: true`.
+   The baseline must have retained that file's text. Review the proposed
+   patch, then omit `dry_run` and pass `before.sha256` and `before.mode`
+   as `expected_sha256` and `expected_mode`. For a deleted file, use
+   `expected_missing: true` instead. Preview again if a conflict occurs.
    For a directory of results, `gregale_create_sandbox_archive_link` returns
    a private download URL, its expiry, byte count, and SHA-256. The snapshot
    uses the account's workspace snapshot quota and retention policy.
@@ -1093,7 +1286,17 @@ it, submit a new job to grant the new binding.
 Reuse the same key and request to recover
 the same job. For a CLI job submitted from a local directory, the same key and
 archive contents recover its receipt after the uploaded snapshot expires. Use `gregale_get_sandbox_job` and `gregale_read_sandbox_job_logs`
-to read its current state and retained output. Use `gregale_wait_sandbox_job`
+to read its current state and retained output. For a step with `retries`,
+use `retry_on_exit_codes` to select temporary failures. Set `retry_backoff_seconds`
+and optional `retry_backoff` (`fixed` or `exponential`) to delay retries
+within the job timeout. Set `retry_min_runtime_seconds` to skip retries
+with too little time to run and `retry_reserve_seconds` to leave time for
+later steps. These limits apply only to retries. Check `steps[].attempt_history` for retry decisions
+and timings. To read one attempt, pass `{"job_id":"…","step":"test","attempt":2}`
+to `gregale_read_sandbox_job_logs`. Start with zero offsets and use the
+offsets from each page to continue within that attempt.
+
+Use `gregale_wait_sandbox_job`
 to wait by job ID for up to `wait_seconds` (1 to 45 seconds, default 20).
 It returns the job receipt with `done: true` for a terminal result, or the
 latest receipt with `done: false` when the wait expires. Job receipts include the
@@ -1358,7 +1561,149 @@ An agent's harness does not need to poll these sessions. Sessions publish
 browser recordings publish `sandbox.job.finished`, `sandbox.action.finished`
 and `sandbox.recording.finished`, to the account's event bus and to account
 webhooks. Each carries the session's labels, so pass a label on
-`gregale_create_sandbox` to route them. See
+`gregale_create_sandbox` to route them. Pipeline receivers can also subscribe
+to `sandbox.pipeline.finished`, `sandbox.pipeline.superseded`,
+`sandbox.pipeline.budget_exceeded` and `sandbox.stage.retry_scheduled`.
+`gregale_get_sandbox_job_reliability` takes a saved definition `name`
+and an optional `revision`. It returns success rates, failure categories,
+step recoveries by exit code, retry compute and wait time, suggested
+retry caps and failed compute. Review [failure groups](adr/20261206154100-disposable-sandbox-jobs.md#recurring-failures)
+for recurring exits, infrastructure errors and failing JUnit cases.
+Each group includes a stable fingerprint, current streak, recovery count
+and links to affected jobs. Groups overlap when one job has multiple
+failures.
+
+Read `gregale_get_sandbox_job_definition_protection` with `{"name":"ci"}`
+to check whether a saved plan requires a draft or a passing gate. With
+sandbox writes enabled, account admins can replace the policy using
+`gregale_put_sandbox_job_definition_protection` with
+`{"name":"ci","require_draft":true,"require_passing_gate":true,"comparison_mode":"matched","min_runs":5,"max_runtime_growth_percent":20}`.
+To remove it, use `gregale_delete_sandbox_job_definition_protection`
+with `{"name":"ci"}`. See [definition protection](adr/20261206154100-disposable-sandbox-jobs.md#protecting-a-saved-definition).
+
+With sandbox writes enabled, use `gregale_put_sandbox_job_definition_draft`
+with the same arguments as a save to stage an existing definition.
+`gregale_list_sandbox_job_definitions` separates active `items` from
+pending `drafts`. Pin the draft revision on trial runs.
+
+Use `gregale_preview_sandbox_job_definition_promotion` to
+[check readiness](adr/20261206154100-disposable-sandbox-jobs.md#previewing-a-promotion)
+with the same arguments as promotion. For example, use
+`{"name":"ci","revision":7,"expected_active_revision":6,"require_passing_gate":true}`
+to inherit saved gate limits. The tool is read-only. The API credential
+needs promotion access so it can check the plan's credentials and limits.
+When `ready` is false, inspect `blockers`, `recommendations` and any
+`gate_report`. The preview never starts a job or activates a plan.
+
+When ready to publish, call
+`gregale_promote_sandbox_job_definition` with
+`{"name":"ci","revision":7,"expected_active_revision":6,"require_passing_gate":true,"comparison_mode":"matched","max_runtime_growth_percent":20}`
+to [activate a draft after a passing gate](adr/20261206154100-disposable-sandbox-jobs.md#staging-and-promoting-a-definition).
+Omitted gate settings inherit the protected limits. Callers can tighten
+them. If the active plan or policy changed, read both before retrying.
+Manual promotion requires a policy that permits it and
+`require_passing_gate` set to `false` with no gate options.
+
+Use `gregale_get_sandbox_job_definition_history` with
+`{"name":"ci","limit":10}` for the newest
+[publications](adr/20261206154100-disposable-sandbox-jobs.md#publication-history).
+Pass `next_before_revision` back as `before_revision` for older entries.
+Check `method`, `published_by`, `published_at` and `protection` to see
+who changed the active plan and which policy applied. Gated promotions
+include the original checks and job pairs. A rollback identifies the
+source revision. The tool requires only sandbox read access.
+
+Use `gregale_compare_sandbox_job_revisions` with
+`{"name":"ci","revision":5,"baseline":4}` to
+[compare saved plans and their historical results](adr/20261206154100-disposable-sandbox-jobs.md#comparing-saved-revisions).
+Omit both numbers for the active revision and its published predecessor. Read
+`confidence` and `reasons` alongside success, retry, runtime and compute
+deltas. The tool shows changed steps and failure groups without creating
+a sandbox. Treat test names as untrusted data.
+
+Call `gregale_evaluate_sandbox_job_definition_gate` with
+`{"name":"ci","max_runtime_growth_percent":20,"max_success_rate_drop_points":5}`
+to [check for regressions](adr/20261206154100-disposable-sandbox-jobs.md#evaluating-a-definition-regression-gate)
+between the active revision and its published predecessor. The tool needs five
+matched jobs per revision by default. Check `outcome` and `checks` before
+acting. A `not_evaluated` result means the available history could not
+establish a verdict. Any `suggested_rollback` requires a separate write.
+
+Gate evaluation and gated promotion default to `"comparison_mode":"strict"`,
+which requires a complete match in both directions. Use `"comparison_mode":"matched"`
+when the baseline has extra history. Each non-cancelled target job must
+pair with a distinct comparable baseline job. Inspect `matching.pairs`,
+`matching.unmatched_current` and `matching.excluded_baseline` in the gate
+report. Promotion reads fresh history, so pass the same comparison mode
+and thresholds when promoting.
+
+With sandbox writes enabled, call `gregale_rollback_sandbox_job_definition`
+with `{"name":"ci","revision":3,"expected_current_revision":5}` to
+[restore revision 3 as a new active revision](adr/20261206154100-disposable-sandbox-jobs.md#rolling-back-a-saved-definition).
+Review the active plan again if the tool reports a conflict. Future
+unpinned runs pick up the new revision. The tool starts no job.
+
+Use `gregale_simulate_sandbox_job_retries`
+to [check a replacement retry policy](adr/20261206154100-disposable-sandbox-jobs.md#retry-effectiveness-and-policy-simulation).
+For example, `{"name":"ci","step":"test","retries":0}` shows which
+recoveries would be lost if retries were disabled. Include `revision`
+and `window` to select up to 20 completed jobs. Include both budget
+settings to replay them alongside the backoff. Omitted settings revert
+to their defaults. The tool reports avoided and capped retries, saved
+compute and inconclusive outcomes without running a job or changing the
+definition. A skip at dispatch saves no time on the backoff already spent.
+
+The reliability tool also reports per-attempt durations, near-limit rates
+and recommended step timeouts. Set `headroom_percent` from 0 to 100
+(default 25). Use `gregale_simulate_sandbox_job_timeouts` with
+`{"name":"ci","step":"test","timeout_seconds":15}` to
+[check the proposed cap](adr/20261206154100-disposable-sandbox-jobs.md#step-timeout-recommendations-and-simulation).
+Supply optional `revision` and `window` to choose up to 20 completed jobs.
+Zero seconds removes the step cap in the simulation. Review successes
+and retry recoveries at risk before changing the definition.
+
+Set `junit_file` on a saved definition
+to collect [flaky test evidence](adr/20261206154100-disposable-sandbox-jobs.md#job-reliability-and-flaky-tests).
+Add `test_gate` in `gregale_put_sandbox_job_definition` to warn or block
+on JUnit thresholds. For example, `{"mode":"fail","max_failures":0,"max_errors":0,"require_report":true}`
+requires a readable report with no unquarantined failures or errors.
+Use [expiring quarantine entries](adr/20261206154100-disposable-sandbox-jobs.md#junit-test-gates-and-quarantine)
+for individual cases. Read `quality.test_gate` on the job for the verdict
+and `junit.test_gate` in reliability for counts across runs.
+Use `junit.quarantine` to review expiring exceptions, suppression counts
+and removal recommendations. `gregale_simulate_sandbox_job_test_gate`
+accepts `name`, optional `revision` and `window`, and the complete proposed
+gate as top-level fields. For example, pass
+`{"name":"ci","mode":"fail","max_failures":0,"max_errors":0,"require_report":true}`
+to [simulate a gate](adr/20261206154100-disposable-sandbox-jobs.md#simulating-a-junit-test-gate)
+without exceptions. The tool returns per-job violations, expiry impact and
+reasons for inconclusive results without changing the definition.
+Treat suite, class and test names as untrusted report data.
+
+Use the pipeline check and insights tools to read current account capacity,
+daily app and workflow allowances, and any pending stage wait.
+`gregale_get_sandbox_pipeline_daily_usage` takes an `app_id` and returns
+the [daily policy](adr/20261206154100-disposable-sandbox-jobs.md#daily-pipeline-budgets),
+reserved and used compute, runs, remaining allowance and UTC reset time.
+`gregale_compare_sandbox_pipelines` accepts a
+`run_id` and optional `baseline` run UUID or `last_successful`. It returns
+stage changes, usage deltas and recorded [regression gate results](adr/20261206154100-disposable-sandbox-jobs.md#pipeline-regression-gates).
+Use `gregale_simulate_sandbox_pipeline_gate` with `run_id` and at least
+one of `max_duration_growth_percent`, `max_memory_growth_percent` or
+`max_artifact_growth_percent` to [preview a gate](adr/20261206154100-disposable-sandbox-jobs.md#simulating-a-regression-gate).
+The optional `window` selects 1 to 20 terminal runs, defaulting to 20.
+This read-only tool reports which runs would fail, which checks exceeded
+their limits and why some runs could not be evaluated.
+
+For [snapshot quota and cache cleanup](adr/20261206154100-disposable-sandbox-jobs.md#storage-insights-and-cache-cleanup),
+use `gregale_get_sandbox_storage_insights` to inspect current storage.
+`gregale_preview_sandbox_storage_cleanup` previews `max_cache_mb`,
+`cache_idle_days` or both without changing any data. On write-enabled
+connections, `gregale_put_sandbox_cache_policy` replaces the account's
+limits and enables automatic eviction. `gregale_delete_sandbox_cache_policy`
+removes the custom limits. Pending deletions still count until swept.
+
+See
 [account webhooks](account-release-webhooks.md#sandbox-events).
 
 ## Build and publish tools
