@@ -2118,6 +2118,46 @@ func (q *Queries) CloseQueuedSandboxSession(ctx context.Context, db DBTX, arg Cl
 	return result.RowsAffected(), nil
 }
 
+const closeQueuedSandboxSessionsByAccount = `-- name: CloseQueuedSandboxSessionsByAccount :many
+UPDATE sandbox_sessions SET state='closed', outcome_code=$1::text,
+  outcome_message=$2::text, closed_at=now(), updated_at=now()
+ WHERE account_id=$3::text::uuid AND state='queued'
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type CloseQueuedSandboxSessionsByAccountParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	AccountID      string
+}
+
+type CloseQueuedSandboxSessionsByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// An operator closes every session of an account (the sandbox beta runbook):
+// queued sessions have no VM yet, so apid closes them itself.
+func (q *Queries) CloseQueuedSandboxSessionsByAccount(ctx context.Context, db DBTX, arg CloseQueuedSandboxSessionsByAccountParams) ([]CloseQueuedSandboxSessionsByAccountRow, error) {
+	rows, err := db.Query(ctx, closeQueuedSandboxSessionsByAccount, arg.OutcomeCode, arg.OutcomeMessage, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CloseQueuedSandboxSessionsByAccountRow{}
+	for rows.Next() {
+		var i CloseQueuedSandboxSessionsByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const closeQueuedSandboxSessionsByKey = `-- name: CloseQueuedSandboxSessionsByKey :many
 UPDATE sandbox_sessions SET state='closed', outcome_code=$1::text,
   outcome_message=$2::text, closed_at=now(), updated_at=now()
@@ -13278,6 +13318,48 @@ func (q *Queries) RequestSandboxSessionResume(ctx context.Context, db DBTX, arg 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const requestSandboxSessionsCloseByAccount = `-- name: RequestSandboxSessionsCloseByAccount :many
+UPDATE sandbox_sessions SET close_requested_at=now(), close_reason_code=NULLIF($1::text, ''),
+  close_reason_message=NULLIF($2::text, ''), updated_at=now()
+ WHERE account_id=$3::text::uuid AND close_requested_at IS NULL
+ AND state IN ('starting','ready','frozen','pausing','paused','resuming')
+RETURNING id::text AS id, account_id::text AS account_id
+`
+
+type RequestSandboxSessionsCloseByAccountParams struct {
+	OutcomeCode    string
+	OutcomeMessage string
+	AccountID      string
+}
+
+type RequestSandboxSessionsCloseByAccountRow struct {
+	ID        string
+	AccountID string
+}
+
+// The account's claimed sessions, paused ones included, are agentd's: apid
+// asks for their close with the operator's reason; a session already asked is
+// not returned again.
+func (q *Queries) RequestSandboxSessionsCloseByAccount(ctx context.Context, db DBTX, arg RequestSandboxSessionsCloseByAccountParams) ([]RequestSandboxSessionsCloseByAccountRow, error) {
+	rows, err := db.Query(ctx, requestSandboxSessionsCloseByAccount, arg.OutcomeCode, arg.OutcomeMessage, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RequestSandboxSessionsCloseByAccountRow{}
+	for rows.Next() {
+		var i RequestSandboxSessionsCloseByAccountRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requestSandboxSessionsCloseByKey = `-- name: RequestSandboxSessionsCloseByKey :many

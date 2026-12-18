@@ -3302,8 +3302,9 @@ var methodRouteMap = map[string]string{
 	// ADR-361 account abuse hold. The literal hyphen in "abuse-hold" makes
 	// the auto-derived name an illegal Go identifier; the SDK follows the
 	// spec operationIds placeAccountAbuseHold / releaseAccountAbuseHold.
-	"POST /v1/admin/accounts/{id}/abuse-hold":   "PlaceAccountAbuseHold",
-	"DELETE /v1/admin/accounts/{id}/abuse-hold": "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/abuse-hold":             "PlaceAccountAbuseHold",
+	"DELETE /v1/admin/accounts/{id}/abuse-hold":           "ReleaseAccountAbuseHold",
+	"POST /v1/admin/accounts/{id}/sandbox-sessions/close": "CloseAccountSandboxSessions",
 	// PR-D / ADR-012 §7 amendment — per-tenant webhook secret
 	// rotation. Auto-derivation produces
 	// "PostAdminGithub-webhook-secrets" (literal hyphen); the SDK
