@@ -2421,6 +2421,7 @@ CREATE TABLE public.deployments (
     commit_changes_attempt_at timestamp with time zone,
     route_production_serving_gaps tstzmultirange DEFAULT '{}'::tstzmultirange NOT NULL,
     release_config_capture boolean DEFAULT true NOT NULL,
+    history_insert_xid xid8 DEFAULT pg_current_xact_id(),
     CONSTRAINT deployments_canary_preset_chk CHECK (((canary_preset = ANY (ARRAY['none'::text, 'slow'::text, 'balanced'::text, 'aggressive'::text, '1-10-50-100'::text, 'custom'::text])) OR (canary_preset = 'adaptive'::text))),
     CONSTRAINT deployments_canary_stages_shape CHECK (((canary_preset <> 'custom'::text) OR ((canary_stages IS NOT NULL) AND (jsonb_typeof(canary_stages) = 'array'::text) AND (jsonb_array_length(canary_stages) > 0)))),
     CONSTRAINT deployments_canary_step_nonneg_chk CHECK ((canary_step >= 0)),
@@ -102417,6 +102418,13 @@ CREATE INDEX deployment_verification_queries_expires_idx ON public.deployment_ve
 --
 
 CREATE INDEX deployment_verification_queries_pending_idx ON public.deployment_verification_queries USING btree (created_at) WHERE (status = 'pending'::text);
+
+
+--
+-- Name: deployments_app_commit_history_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deployments_app_commit_history_idx ON public.deployments USING btree (app_id, commit_sha, created_at DESC, id DESC) WHERE (commit_sha IS NOT NULL);
 
 
 --
