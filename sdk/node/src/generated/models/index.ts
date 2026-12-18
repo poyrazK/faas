@@ -1672,6 +1672,7 @@ export type { InjectWorkflowEventResponse } from './InjectWorkflowEventResponse.
 export type { InsightCohort } from './InsightCohort.js';
 export type { InsightCohortList } from './InsightCohortList.js';
 export type { InsightCohortRequest } from './InsightCohortRequest.js';
+export type { InsightCohortUpdate } from './InsightCohortUpdate.js';
 export type { InsightEventPoint } from './InsightEventPoint.js';
 export type { InsightEventSeries } from './InsightEventSeries.js';
 export type { InsightEventsQuery } from './InsightEventsQuery.js';
