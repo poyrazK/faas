@@ -6048,6 +6048,31 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261218142233.
+		Name:    "sandbox-tools",
+		DocSlug: "sandbox-tools",
+		Short:   "Publish a session's disk as a versioned tool other agents call",
+		Subcommands: []cliSub{
+			{Name: "publish", Short: "Publish a session as the tool's next version and wait until its examples pass", Positionals: []string{"<session-id>"},
+				Notes: []string{"The version keeps the session's disk, never its memory: a call boots it clean, writes the input to stdin and reads one JSON object from stdout or /workspace/.gregale/output.json."},
+				Flags: []cliFlag{
+					{Name: "name", Short: "the tool's name: a lowercase letter, then lowercase letters, digits, '-' or '_'", Value: "NAME", Req: true},
+					{Name: "entrypoint", Short: "the file under /workspace a call runs; its extension picks the interpreter", Value: "FILE"},
+					{Name: "command", Short: "the command a call runs in /workspace, split on spaces (instead of --entrypoint)", Value: "CMD"},
+					{Name: "description", Short: "what the tool does, for the agents that choose it", Value: "TEXT", Req: true},
+					{Name: "schema", Short: "JSON Schema file of the tool's input (an object)", Value: "FILE", Req: true},
+					{Name: "output-schema", Short: "JSON Schema file of the tool's result (an object)", Value: "FILE"},
+					{Name: "example", Short: "NAME=FILE: an input publishing runs (repeatable, at least one)", Value: "NAME=FILE", Req: true},
+					{Name: "timeout", Short: "how long one call may run (default 60s, within the plan)", Value: "D"},
+					{Name: "no-wait", Short: "return once publishing starts", Bool: true},
+					{Name: "wait-timeout", Short: "maximum time to wait", Value: "D"},
+				}, Examples: []string{"gregale sandbox tool publish 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10 --name analyze-report --entrypoint analyze.py --description 'Summarize a financial report' --schema input.json --example acme=acme.json"}},
+			{Name: subList, Short: "List sandbox tools and their latest ready version"},
+			{Name: subGet, Short: "Show a tool's versions and their example results", Positionals: []string{"<name>"}},
+			{Name: subRm, Short: "Delete a tool and every version of it", Positionals: []string{"<name>"}},
+		},
+	},
+	{
 		// ADR-20261209094558 §2.
 		Name:    "sandbox-volumes",
 		DocSlug: "sandbox-volumes",

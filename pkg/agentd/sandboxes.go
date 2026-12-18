@@ -206,6 +206,9 @@ const (
 	// broker its credentials (ADR-20261208174206 §6); it never runs with a
 	// value inside.
 	sandboxOutcomeCredentialBroker = api.CodeSandboxCredentialBrokerUnsupported
+	// sandboxOutcomeDiskOnly: a disk-only start (ADR-20261218142233 §5)
+	// restored its checkpoint's memory on a node from before disk_only.
+	sandboxOutcomeDiskOnly = "unsupported_node"
 	// sandboxOutcomeDocker: the session asked for Docker and its daemon did
 	// not start (ADR-20261207161113 §1), for example in an image without a
 	// Docker Engine.
@@ -849,6 +852,15 @@ func (s *Sandboxes) receive(ctx context.Context, stream grpc.BidiStreamingClient
 			networkPending := ss.claim.Reattach != nil && ss.claim.NetworkAppliedRevision < ss.claim.NetworkRevision
 			if len(ss.claim.CredentialsSealed) > 0 && !ev.GetBooted().GetCredentialBroker() && !networkPending {
 				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeCredentialBroker, "the node could not broker the session's credentials") {
+					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
+				}
+				continue
+			}
+			// A disk-only start never runs with its source's memory: an older
+			// schedd or vmmd that dropped disk_only restored it (fails closed,
+			// ADR-20261218142233 §5).
+			if diskOnlyRestored(ss.claim, ev.GetBooted().GetMethod()) {
+				if ss.decide(agentstore.SandboxFailed, sandboxOutcomeDiskOnly, "the node restored the checkpoint's memory instead of booting its disk only") {
 					_ = send(&scheddpb.SandboxRunRequest{Frame: &scheddpb.SandboxRunRequest_Close{Close: &scheddpb.SandboxRunClose{}}})
 				}
 				continue
@@ -1614,6 +1626,12 @@ func (s *Sandboxes) requeue(ctx context.Context, claim agentstore.SandboxClaim, 
 // capture: only the capture's node can restore it.
 func localFork(claim agentstore.SandboxClaim) bool {
 	return claim.ForkOf != "" && claim.Resume != nil && !claim.Resume.Remote && claim.Resume.NodeID != ""
+}
+
+// diskOnlyRestored reports a disk-only start that booted by restoring its
+// capture's memory: a node that ignored disk_only.
+func diskOnlyRestored(claim agentstore.SandboxClaim, method string) bool {
+	return claim.DiskOnly && claim.Reattach == nil && method == vmmdWakeRestore
 }
 
 // forkStartOutcome is how a fork started: restored on its capture's node,

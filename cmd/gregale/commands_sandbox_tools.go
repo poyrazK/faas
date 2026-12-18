@@ -1,0 +1,266 @@
+package main
+
+// `gregale sandbox tool` (ADR-20261218142233): publish a sandbox session's
+// disk as a versioned tool other agents call, then list, read and delete
+// tools.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+const (
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|list|get|rm> [args]"
+	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--no-wait] [--wait-timeout D]"
+	sandboxToolWaitDefault  = 30 * time.Minute
+)
+
+func cmdSandboxTools(args []string) int {
+	parent, _ := lookupCliCommand("sandbox-tools")
+	if len(args) == 0 {
+		PrintUsage(os.Stderr, sandboxToolsUsage, "sandbox-tools")
+		return 1
+	}
+	switch args[0] {
+	case "publish":
+		return cmdSandboxToolPublish(args[1:])
+	case subList:
+		return cmdSandboxToolList(args[1:])
+	case subGet:
+		return cmdSandboxToolGet(args[1:])
+	case subRm:
+		return cmdSandboxToolRm(args[1:])
+	}
+	printCommandValidation(os.Stderr, "unknown sandbox tool subcommand %q\n", args[0])
+	return unknownSubcommandChoices(os.Stderr, "sandbox-tools", parent, args[0])
+}
+
+// cmdSandboxToolPublish publishes the session's disk as the tool's next
+// version and, unless --no-wait, waits until it is ready or failed.
+func cmdSandboxToolPublish(args []string) int {
+	flags, positional := splitArgsForFlags(args, "no-wait")
+	fs := newFlagSet("sandbox tool publish", flag.ContinueOnError)
+	name := fs.String("name", "", "the tool's name: a lowercase letter, then lowercase letters, digits, '-' or '_'")
+	entrypoint := fs.String("entrypoint", "", "the file under /workspace a call runs; its extension picks the interpreter")
+	command := fs.String("command", "", "the command a call runs in /workspace, split on spaces (instead of --entrypoint)")
+	description := fs.String("description", "", "what the tool does, for the agents that choose it")
+	schema := fs.String("schema", "", "JSON Schema file of the tool's input (an object)")
+	outputSchema := fs.String("output-schema", "", "JSON Schema file of the tool's result (an object)")
+	timeout := fs.Duration("timeout", 0, "how long one call may run (default 60s, within the plan)")
+	noWait := fs.Bool("no-wait", false, "return once publishing starts")
+	waitTimeout := fs.Duration("wait-timeout", sandboxToolWaitDefault, "maximum time to wait")
+	var exampleArgs multiFlag
+	fs.Var(&exampleArgs, "example", "NAME=FILE: an input publishing runs (repeatable, at least one)")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || *name == "" || *schema == "" || len(exampleArgs) == 0 {
+		PrintUsage(os.Stderr, sandboxToolPublishUsage, "sandbox-tools")
+		return 1
+	}
+	req, err := sandboxToolPublishRequest(positional[0], *name, *entrypoint, *command, *description, *schema, *outputSchema,
+		exampleArgs, *timeout)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx := context.Background()
+	res, err := client.PublishSandboxTool(ctx, req)
+	if err != nil {
+		return printErr("Could not publish the sandbox tool", err)
+	}
+	v := res.Version
+	if !*noWait {
+		if v, err = waitSandboxToolVersion(ctx, client, *name, v.N, *waitTimeout); err != nil {
+			printSandboxToolVersion(*name, v)
+			return printErr("The tool version did not become ready", err)
+		}
+	}
+	return printSandboxToolVersion(*name, v)
+}
+
+// sandboxToolPublishRequest reads the schema and example files into a
+// publish request.
+func sandboxToolPublishRequest(session, name, entrypoint, command, description, schemaPath, outputPath string,
+	exampleArgs []string, timeout time.Duration) (api.PublishSandboxToolRequest, error) {
+	req := api.PublishSandboxToolRequest{SandboxID: session, Name: name, Entrypoint: entrypoint, Description: description,
+		TimeoutSec: int(timeout / time.Second), Command: strings.Fields(command)}
+	if timeout%time.Second != 0 {
+		return req, errors.New("--timeout must be whole seconds")
+	}
+	var err error
+	if req.InputSchema, err = readJSONFile("--schema", schemaPath); err != nil {
+		return req, err
+	}
+	if outputPath != "" {
+		if req.OutputSchema, err = readJSONFile("--output-schema", outputPath); err != nil {
+			return req, err
+		}
+	}
+	for _, arg := range exampleArgs {
+		exName, file, ok := strings.Cut(arg, "=")
+		if !ok || exName == "" || file == "" {
+			return req, fmt.Errorf("--example %q: give NAME=FILE", arg)
+		}
+		input, err := readJSONFile("--example "+exName, file)
+		if err != nil {
+			return req, err
+		}
+		req.Examples = append(req.Examples, api.SandboxToolExample{Name: exName, Input: input})
+	}
+	return req, nil
+}
+
+func readJSONFile(flagName, path string) (json.RawMessage, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // G304: the caller names the file.
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", flagName, err)
+	}
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("%s: %s is not JSON", flagName, path)
+	}
+	return json.RawMessage(data), nil
+}
+
+// sandboxToolPoll is how often a publish waits; tests shorten it.
+var sandboxToolPoll = 2 * time.Second
+
+// waitSandboxToolVersion polls a version until it is no longer publishing.
+func waitSandboxToolVersion(ctx context.Context, client *api.Client, name string, n int, timeout time.Duration) (api.SandboxToolVersion, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		v, err := client.GetSandboxToolVersion(ctx, name, n)
+		if err != nil {
+			return v, err
+		}
+		switch v.State {
+		case api.SandboxToolReady:
+			return v, nil
+		case api.SandboxToolFailed:
+			msg := "failed"
+			if v.Error != nil {
+				msg = v.Error.Code + ": " + v.Error.Message
+			}
+			return v, errors.New(msg)
+		}
+		select {
+		case <-ctx.Done():
+			return v, fmt.Errorf("still publishing (%s) after %s; read it later with gregale sandbox tool get %s", v.Step, timeout, name)
+		case <-time.After(sandboxToolPoll):
+		}
+	}
+}
+
+func printSandboxToolVersion(name string, v api.SandboxToolVersion) int {
+	if jsonOutput {
+		return jsonOut(writeJSON(v))
+	}
+	_, _ = fmt.Fprintf(osStdout, "tool:     %s@%d\nstate:    %s\n", name, v.N, v.State)
+	if v.Step != "" {
+		_, _ = fmt.Fprintf(osStdout, "step:     %s\n", v.Step)
+	}
+	_, _ = fmt.Fprintf(osStdout, "command:  %s\ntimeout:  %ds\nsource:   %s\n", strings.Join(v.Command, " "), v.TimeoutSec, v.SourceID)
+	for _, r := range v.Results {
+		status := "passed"
+		if !r.Passed {
+			status = "FAILED: " + r.Error
+		}
+		_, _ = fmt.Fprintf(osStdout, "example:  %s %s (%d ms)\n", r.Name, status, r.DurationMS)
+		if !r.Passed && r.StderrTail != "" {
+			_, _ = fmt.Fprintf(osStdout, "  stderr: %s\n", strings.ReplaceAll(strings.TrimSpace(r.StderrTail), "\n", "\n          "))
+		}
+	}
+	if v.Error != nil {
+		_, _ = fmt.Fprintf(osStdout, "error:    %s %s\n", v.Error.Code, v.Error.Message)
+	}
+	return 0
+}
+
+func cmdSandboxToolList(args []string) int {
+	if len(args) != 0 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool list", "sandbox-tools")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	out, err := client.ListSandboxTools(context.Background())
+	if err != nil {
+		return printErr("Could not list sandbox tools", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeNDJSON(out.Tools))
+	}
+	if len(out.Tools) == 0 {
+		printEmptyResult("sandbox tools", "", "gregale sandbox tool publish <session-id> --name NAME --entrypoint main.py ...")
+		return 0
+	}
+	for _, t := range out.Tools {
+		latest := "-"
+		if t.LatestN > 0 {
+			latest = fmt.Sprintf("@%d", t.LatestN)
+		}
+		_, _ = fmt.Fprintf(osStdout, "%-32s %-6s %s\n", t.Name, latest, t.CreatedAt.UTC().Format(time.RFC3339))
+	}
+	return 0
+}
+
+func cmdSandboxToolGet(args []string) int {
+	if len(args) != 1 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool get <name>", "sandbox-tools")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	t, err := client.GetSandboxTool(context.Background(), args[0])
+	if err != nil {
+		return printErr("Could not read the sandbox tool", err)
+	}
+	if jsonOutput {
+		return jsonOut(writeJSON(t))
+	}
+	for i, v := range t.Versions {
+		if i > 0 {
+			_, _ = fmt.Fprintln(osStdout)
+		}
+		printSandboxToolVersion(t.Name, v)
+	}
+	if len(t.Versions) == 0 {
+		_, _ = fmt.Fprintf(osStdout, "tool:     %s (no versions)\n", t.Name)
+	}
+	return 0
+}
+
+func cmdSandboxToolRm(args []string) int {
+	if len(args) != 1 {
+		PrintUsage(os.Stderr, "usage: gregale sandbox tool delete <name>", "sandbox-tools")
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	if err := client.DeleteSandboxTool(context.Background(), args[0]); err != nil {
+		return printErr("Could not delete the sandbox tool", err)
+	}
+	if !jsonOutput {
+		_, _ = fmt.Fprintf(osStdout, "deleted sandbox tool %s and its versions\n", args[0])
+	}
+	return 0
+}
