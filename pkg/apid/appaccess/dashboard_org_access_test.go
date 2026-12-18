@@ -114,6 +114,7 @@ func TestWrapOrganizationConfinesBoundKeys(t *testing.T) {
 		{"key bound to this org", &state.APIKey{ID: "k1", OrgID: org.ID}, http.StatusNoContent},
 		{"account key", &state.APIKey{ID: "k2"}, http.StatusNoContent},
 		{"holder's cli login key", &state.APIKey{ID: "k3", OrgID: personal.ID, Label: api.CLILoginKeyLabel}, http.StatusNoContent},
+		{"holder's password sign-in key", &state.APIKey{ID: "k9", OrgID: personal.ID, Label: api.SignInKeyLabel}, http.StatusNoContent},
 		{"holder's mcp login key", &state.APIKey{ID: "k6", OrgID: personal.ID, Label: api.MCPLoginKeyLabel}, http.StatusForbidden},
 		{"holder's personal ci key", &state.APIKey{ID: "k7", OrgID: personal.ID, Label: "ci"}, http.StatusForbidden},
 		{"holder's project-limited login key", &state.APIKey{ID: "k8", OrgID: personal.ID, Label: api.CLILoginKeyLabel, ProjectLimited: true}, http.StatusForbidden},

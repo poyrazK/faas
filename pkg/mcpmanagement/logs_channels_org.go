@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"regexp"
 	"slices"
@@ -297,6 +298,9 @@ func (m *management) listOrgMembers(ctx context.Context, a orgArgs) (any, error)
 	}
 	members, err := m.client.ListOrgMembers(ctx, org)
 	if err != nil {
+		if m.opts.Org == "" {
+			err = personalConnectionRefused(err, org)
+		}
 		return nil, err
 	}
 	invites, err := m.client.ListOrgInvitations(ctx, org, "", 100)
@@ -304,6 +308,18 @@ func (m *management) listOrgMembers(ctx context.Context, a orgArgs) (any, error)
 		return nil, err
 	}
 	return map[string]any{"org": org, "members": members.Members, "invitations": invites}, nil
+}
+
+// personalConnectionRefused explains apid's 403 for a connection signed in
+// to the personal workspace: only the CLI's sign-in key acts as the person in
+// a company organization (ADR-20261129100000 amendment 1), so an agent
+// connection's own key cannot read the organization's members.
+func personalConnectionRefused(err error, org string) error {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeOrgRoleForbidden && strings.Contains(apiErr.Problem.Detail, "bound to another application or organization") {
+		return invalid("org_access_denied", "this connection signs in to your personal workspace, which cannot read organization "+org+"; connect the agent with a key minted in "+org)
+	}
+	return err
 }
 
 // onlyActiveOrg picks the account's one active organization when org is

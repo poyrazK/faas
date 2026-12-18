@@ -89,9 +89,12 @@ The owner chose the same rule everywhere:
 
 1. On a company organization's routes, and when deciding whether a key acts
    as its holder in a protected environment, a key bound to the caller's
-   personal organization acts as the caller only when it is the CLI login key
-   (`authmw.LoginKeyActsAsPerson`: label `cli-login`, bound to the caller's
-   personal organization, no app or project limit). Every other such key,
+   personal organization acts as the caller only when an interactive CLI
+   sign-in minted it (`authmw.LoginKeyActsAsPerson`: label `cli-login` from
+   `gregale login` or `signup` from a password sign-in, bound to the caller's
+   personal organization, no app or project limit). This also admits the
+   `signup` key on project and app routes, where ADR-20261205155648
+   amendment 3 had admitted only `cli-login`. Every other such key,
    MCP login keys included, answers 403 on organization routes and counts as
    a key, not a person, for protected environments (its deploys are held,
    its approvals refused unless it has the direct scope).
@@ -99,4 +102,8 @@ The owner chose the same rule everywhere:
    as their holder.
 3. Keys bound to the organization, and app-bound keys, are unchanged.
 
-Automation that manages a company organization uses a key minted in it.
+Automation that manages a company organization uses a key minted in it. An
+agent connected through the hosted MCP server with the personal workspace's
+`mcp-login` key cannot read a company organization's members; the tool says
+so and names the fix. Journeys that manage a company organization with an
+API key need a sign-in key (tests/journeys/README.md).

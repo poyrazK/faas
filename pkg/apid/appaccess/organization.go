@@ -24,7 +24,8 @@ func WrapOrganization(store Store, next authmw.AccountHandler) authmw.AccountHan
 			return
 		}
 		if _, key, _ := authmw.AccountFromContext(r); key != nil && !keyMayActOnOrg(r, store, key, org, actor.ID) {
-			api.WriteProblem(w, api.ErrOrgRoleForbidden("this API key is bound to another application or organization; manage this organization after `gregale login` or with a key minted in it"))
+			api.WriteProblem(w, api.NewProblem(http.StatusForbidden, api.CodeOrgRoleForbidden, "API key cannot act on this organization",
+				OrgKeyBoundElsewhereDetail))
 			return
 		}
 		if org.Personal {
@@ -50,6 +51,10 @@ func WrapOrganization(store Store, next authmw.AccountHandler) authmw.AccountHan
 		ServeFenced(store, next, w, r, actor, fence)
 	}
 }
+
+// OrgKeyBoundElsewhereDetail is the detail of the 403 a key bound to another
+// application or organization gets on an organization's routes.
+const OrgKeyBoundElsewhereDetail = "this API key is bound to another application or organization; sign in with `gregale login`, or use a key minted in this organization"
 
 // keyMayActOnOrg confines a bound API key to the organization routes it was
 // minted for, as authorize does for app routes. An app-bound key never

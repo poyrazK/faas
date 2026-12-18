@@ -81,16 +81,17 @@ func (m *Middleware) refuseOrgKeyOnPersonalRoute(w http.ResponseWriter, r *http.
 	return true
 }
 
-// LoginKeyActsAsPerson reports whether key is the key `gregale login` minted
-// for actorID: bound to the actor's personal organization and labelled
-// api.CLILoginKeyLabel, a label no customer-minted key may take. That key is
+// LoginKeyActsAsPerson reports whether key is the key an interactive CLI
+// sign-in minted for actorID: bound to the actor's personal organization and
+// labelled api.CLILoginKeyLabel (`gregale login`) or api.SignInKeyLabel (a
+// password sign-in), labels no customer-minted key may take. That key is
 // the person signed in at a terminal, so company organization resources the
 // actor belongs to treat it as they treat a browser session: the actor's
 // membership and role decide (ADR-20261205155648 amendment 3). Every other
 // key bound to the personal organization, MCP login keys included, stays
 // inside it.
 func LoginKeyActsAsPerson(ctx context.Context, orgs OrgByIDResolver, key *state.APIKey, actorID string) bool {
-	if key == nil || orgs == nil || key.AppID != "" || key.ProjectLimited || key.Label != api.CLILoginKeyLabel || key.OrgID == "" || actorID == "" {
+	if key == nil || orgs == nil || key.AppID != "" || key.ProjectLimited || (key.Label != api.CLILoginKeyLabel && key.Label != api.SignInKeyLabel) || key.OrgID == "" || actorID == "" {
 		return false
 	}
 	org, err := orgs.OrgByID(ctx, key.OrgID)

@@ -145,3 +145,18 @@ func TestOrgMembersStayInTheConnectionsOrg(t *testing.T) {
 		t.Fatalf("personal reads = %v", f.orgReads)
 	}
 }
+
+// A personal connection's key cannot read a company organization
+// (ADR-20261129100000 amendment 1); the agent is told why instead of getting
+// apid's raw 403. Other refusals pass through.
+func TestPersonalConnectionRefusedExplainsTheBoundKey(t *testing.T) {
+	bound := &api.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodeOrgRoleForbidden,
+		Detail: "this API key is bound to another application or organization; sign in with `gregale login`, or use a key minted in this organization"}}
+	if err := personalConnectionRefused(bound, "acme"); err == nil || !strings.Contains(err.Error(), "key minted in acme") {
+		t.Fatalf("bound-key refusal = %v", err)
+	}
+	role := &api.APIError{Problem: api.Problem{Status: http.StatusForbidden, Code: api.CodeOrgRoleForbidden, Detail: "your role does not allow x"}}
+	if err := personalConnectionRefused(role, "acme"); err != role {
+		t.Fatalf("role refusal = %v, want it unchanged", err)
+	}
+}
