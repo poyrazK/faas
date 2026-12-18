@@ -248,7 +248,7 @@ func (s *server) runSavedInsight(w http.ResponseWriter, r *http.Request, acct st
 		writeSavedInsightError(w, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), api.AnalyticsQueryTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), api.SavedInsightRunTimeout)
 	defer cancel()
 	res, err := insights.RunSaved(ctx, sc.store, si, api.Plan(acct.Plan).AnalyticsRetentionDays(), time.Now())
 	if err != nil {

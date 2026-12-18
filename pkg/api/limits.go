@@ -3798,9 +3798,13 @@ const (
 	SavedInsightRunBatch = 10
 	// SavedInsightReleaseTimelineTimeout bounds the release history collected for a transition.
 	SavedInsightReleaseTimelineTimeout = 3 * time.Second
-	// SavedInsightItemBudget allows separate regression and digest queries,
+	// SavedInsightRunTimeout bounds one saved insight run. A unique-account
+	// trend runs its series and its distinct-account count, each within
+	// AnalyticsQueryTimeout.
+	SavedInsightRunTimeout = 2 * AnalyticsQueryTimeout
+	// SavedInsightItemBudget allows separate regression and digest runs,
 	// release context for a transition, and at most two channel sends of 30 s each.
-	SavedInsightItemBudget = 2*AnalyticsQueryTimeout + SavedInsightReleaseTimelineTimeout + time.Minute
+	SavedInsightItemBudget = 2*SavedInsightRunTimeout + SavedInsightReleaseTimelineTimeout + time.Minute
 	// SavedInsightLease is how long a claimed batch stays leased; a pass
 	// releases the items it cannot start with SavedInsightItemBudget left.
 	SavedInsightLease = SavedInsightRunBatch*SavedInsightItemBudget + time.Minute

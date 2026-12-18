@@ -117,9 +117,13 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 		t.Fatalf("early reviews = %+v, %v", reviews, err)
 	}
 	clock = followup.RecordedAt.Add(49 * time.Hour)
-	// The first dashboard link lookup fails: nothing is sent, and the
-	// notification goes back to the queue instead of being lost.
+	// The first dashboard link lookup fails as the worker shuts down: nothing
+	// is sent, and the notification still goes back to the queue.
 	projects.failures.Store(1)
+	stopping, stop := context.WithCancel(ctx)
+	projects.onFail = stop
+	_ = runner.RunReleaseMonitorsOnce(stopping)
+	projects.onFail = nil
 	var workers sync.WaitGroup
 	for range 4 {
 		workers.Go(run)
@@ -168,11 +172,30 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 type flakyProjects struct {
 	*state.MemStore
 	failures atomic.Int32
+	onFail   func()
 }
 
 func (s *flakyProjects) ProjectByID(ctx context.Context, id string) (state.Project, error) {
 	if s.failures.Add(-1) >= 0 {
+		if s.onFail != nil {
+			s.onFail()
+		}
 		return state.Project{}, errors.New("project lookup timed out")
 	}
 	return s.MemStore.ProjectByID(ctx, id)
+}
+
+// The retry writes honor cancellation, as Postgres does.
+func (s *flakyProjects) RetryFunnelReleaseMonitorNotification(ctx context.Context, notice state.FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.MemStore.RetryFunnelReleaseMonitorNotification(ctx, notice, retryAt, attempted)
+}
+
+func (s *flakyProjects) RetryReleaseRecoveryCloseoutNotification(ctx context.Context, notice state.ReleaseRecoveryCloseoutNotification, retryAt time.Time, attempted bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.MemStore.RetryReleaseRecoveryCloseoutNotification(ctx, notice, retryAt, attempted)
 }

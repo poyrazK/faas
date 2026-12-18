@@ -343,6 +343,10 @@ func SavedRequest(s state.SavedInsight) api.SavedInsightRequest {
 // RunSaved runs a saved insight over its last RangeDays days, at most the
 // plan's analytics retention.
 func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionDays int, now time.Time) (api.SavedInsightResult, error) {
+	// Each query gets its own AnalyticsQueryTimeout; callers allow
+	// api.SavedInsightRunTimeout for the run.
+	queryCtx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
+	defer cancel()
 	req := SavedRequest(s)
 	rng, err := ResolveRange(nil, nil, now, retentionDays, req.RangeDays)
 	if err != nil {
@@ -363,7 +367,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 		var series api.InsightEventSeries
 		switch {
 		case q.Trend != nil && q.Trend.ComparePreviousPeriod:
-			periods, err := CompareTrendPeriods(ctx, store, s.EnvironmentID, api.InsightTrendPeriodRequest{
+			periods, err := CompareTrendPeriods(queryCtx, store, s.EnvironmentID, api.InsightTrendPeriodRequest{
 				Event: q.Event, ComparisonEvent: q.Trend.ComparisonEvent, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort, RangeDays: req.RangeDays,
 			}, retentionDays, now)
 			if err != nil {
@@ -373,7 +377,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 			series, out.ComparisonEvents = periods.Current.Events, periods.Current.ComparisonEvents
 			out.From, out.Until = series.From, series.Until
 		case q.Trend != nil && q.Trend.ComparisonEvent != "":
-			paired, err := CompareTrendEvents(ctx, store, s.EnvironmentID, api.InsightTrendEventPairRequest{
+			paired, err := CompareTrendEvents(queryCtx, store, s.EnvironmentID, api.InsightTrendEventPairRequest{
 				Event: q.Event, ComparisonEvent: q.Trend.ComparisonEvent, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort,
 			}, rng)
 			if err != nil {
@@ -381,7 +385,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 			}
 			series, out.ComparisonEvents = paired.Primary, &paired.Comparison
 		case q.Trend != nil && q.Trend.ComparisonCohort != "":
-			paired, err := CompareEventTrendCohorts(ctx, store, s.EnvironmentID, api.InsightTrendComparisonRequest{
+			paired, err := CompareEventTrendCohorts(queryCtx, store, s.EnvironmentID, api.InsightTrendComparisonRequest{
 				Event: q.Event, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort, ComparisonCohort: q.Trend.ComparisonCohort,
 			}, rng)
 			if err != nil {
@@ -389,7 +393,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 			}
 			series, out.ComparisonEvents = paired.Primary, &paired.Comparison
 		default:
-			series, err = Series(ctx, store, query)
+			series, err = Series(queryCtx, store, query)
 			if err != nil {
 				return api.SavedInsightResult{}, err
 			}
@@ -404,7 +408,9 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 		if q.Trend != nil && (q.Trend.Metric == "units" || q.Trend.Metric == "cohort_percent") {
 			// Unique accounts across the whole range: per-bucket counts
 			// cannot be added up.
-			accounts, err := savedTrendAccounts(ctx, store, s.EnvironmentID, q, series.Cohort, out.From, out.Until)
+			countCtx, cancelCount := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
+			accounts, err := savedTrendAccounts(countCtx, store, s.EnvironmentID, q, series.Cohort, out.From, out.Until)
+			cancelCount()
 			if err != nil {
 				return api.SavedInsightResult{}, err
 			}
@@ -440,7 +446,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 			out.Value = &total
 		}
 	case api.SavedInsightKindFunnel:
-		f, err := Funnel(ctx, store, FunnelQuery{EnvironmentID: s.EnvironmentID, Request: *req.Funnel, Range: rng})
+		f, err := Funnel(queryCtx, store, FunnelQuery{EnvironmentID: s.EnvironmentID, Request: *req.Funnel, Range: rng})
 		if err != nil {
 			return api.SavedInsightResult{}, err
 		}
@@ -451,7 +457,7 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 			out.Value = &v
 		}
 	case api.SavedInsightKindRetention:
-		r, err := Retention(ctx, store, RetentionQuery{EnvironmentID: s.EnvironmentID, Request: *req.Retention, Range: rng, Now: now})
+		r, err := Retention(queryCtx, store, RetentionQuery{EnvironmentID: s.EnvironmentID, Request: *req.Retention, Range: rng, Now: now})
 		if err != nil {
 			return api.SavedInsightResult{}, err
 		}

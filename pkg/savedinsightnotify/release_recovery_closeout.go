@@ -64,7 +64,7 @@ func (r *Runner) runReleaseRecoveryCloseouts(ctx context.Context, store state.Re
 		}
 		outcome := r.sendReleaseRecoveryCloseout(ctx, notice)
 		if err := r.settleReleaseDispatch(ctx, outcome, notice.Attempts, "release recovery closeout", notice.CohortID,
-			func(at time.Time, attempted bool) error {
+			func(ctx context.Context, at time.Time, attempted bool) error {
 				return store.RetryReleaseRecoveryCloseoutNotification(ctx, notice, at, attempted)
 			}); err != nil {
 			return fmt.Errorf("retry recovery closeout notification: %w", err)

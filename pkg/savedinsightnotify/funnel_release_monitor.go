@@ -67,7 +67,7 @@ func (r *Runner) RunReleaseMonitorsOnce(ctx context.Context) error {
 		}
 		outcome := r.sendReleaseMonitorNotification(ctx, notice)
 		if err := r.settleReleaseDispatch(ctx, outcome, notice.Attempts, "funnel release monitoring", notice.Review.ID,
-			func(at time.Time, attempted bool) error {
+			func(ctx context.Context, at time.Time, attempted bool) error {
 				return store.RetryFunnelReleaseMonitorNotification(ctx, notice, at, attempted)
 			}); err != nil {
 			return fmt.Errorf("retry release monitor notification: %w", err)
@@ -91,19 +91,28 @@ const (
 
 const releaseDispatchMaxAttempts = 6
 
+// releaseRetryWriteTimeout bounds the write that returns a claim to the queue.
+const releaseRetryWriteTimeout = 10 * time.Second
+
 // settleReleaseDispatch puts a claimed notification back in the queue when
-// nothing was sent and a later attempt can still send it.
-func (r *Runner) settleReleaseDispatch(ctx context.Context, outcome releaseDispatch, attempts int, what, id string, retry func(time.Time, bool) error) error {
+// nothing was sent and a later attempt can still send it. The write ignores
+// cancellation: a claim left in place on shutdown would never be sent.
+func (r *Runner) settleReleaseDispatch(ctx context.Context, outcome releaseDispatch, attempts int, what, id string, retry func(context.Context, time.Time, bool) error) error {
+	if outcome == releaseDispatchDone {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseRetryWriteTimeout)
+	defer cancel()
 	now := r.now().UTC()
 	switch outcome {
 	case releaseDispatchNotReleased:
-		return retry(now.Add(api.SavedInsightNotReleasedRetry), false)
+		return retry(ctx, now.Add(api.SavedInsightNotReleasedRetry), false)
 	case releaseDispatchRetry:
 		if attempts+1 >= releaseDispatchMaxAttempts {
 			r.log().Warn(what+": notification abandoned after temporary failures", "id", id, "attempts", attempts+1)
 			return nil
 		}
-		return retry(now.Add(time.Minute<<attempts), true)
+		return retry(ctx, now.Add(time.Minute<<attempts), true)
 	}
 	return nil
 }

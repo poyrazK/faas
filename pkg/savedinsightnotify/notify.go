@@ -318,7 +318,7 @@ func (r *Runner) runOne(ctx context.Context, si state.SavedInsight, now time.Tim
 }
 
 func (r *Runner) savedValue(ctx context.Context, si state.SavedInsight, now time.Time) (*float64, error) {
-	ctx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, api.SavedInsightRunTimeout)
 	defer cancel()
 	res, err := insights.RunSaved(ctx, r.Store, si, api.Plan(si.Plan).AnalyticsRetentionDays(), now)
 	return res.Value, err
