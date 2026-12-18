@@ -28326,6 +28326,23 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/first-git-previews:
+    get:
+      tags: [previews]
+      operationId: listFirstGitPreviews
+      summary: Find recent private Git previews to resume from another client.
+      description: Requires personal workspace deploy access. Returns up to 20 recent reviews with any accepted deployment identity. Refresh the selected review before applying. This read never starts a build or wakes a preview.
+      responses:
+        '200':
+          description: Retained preview reviews, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreviewList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/first-git-previews/plan:
     post:
       tags: [previews]
@@ -126708,6 +126725,14 @@ components:
         parent_app: { type: string, description: Optional expected parent app slug. }
         deployment_id: { type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409. }
 
+    FirstGitPreviewList:
+      type: object
+      description: Recent Git preview reviews visible to this account.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/FirstGitPreview' }
     FirstGitPreviewPlanRequest:
       type: object
       description: Provide exactly one GitHub source selector.
@@ -126751,6 +126776,7 @@ components:
       properties:
         operation_id: {type: string}
         repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        fresh_probe: {type: boolean, description: Request a new GET on preview verify even if a saved proof exists.}
         stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
         activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
         activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
@@ -126762,6 +126788,22 @@ components:
         key: {type: string}
         scope: {type: string, enum: [pr-preview, default]}
         entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitNextAction:
+      description: Use the parent operation_id with the indicated tool and flags. For approved activation also pass activation.review_token as activation_review. Actions confer no permissions.
+      type: object
+      required: [id, label, actor, requires_approval, traffic_effect]
+      properties:
+        id: {type: string}
+        label: {type: string}
+        actor: {type: string}
+        tool: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+        requires_approval: {type: boolean}
+        traffic_effect: {type: string}
+        deployment_id: {type: string}
         expires_at: {type: string, format: date-time}
     FirstGitPreview:
       description: The current first Git preview state, with its exact deployment and recorded response evidence.
@@ -126803,6 +126845,9 @@ components:
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
+        next_actions:
+          type: array
+          items: { $ref: '#/components/schemas/FirstGitNextAction' }
     FirstGitProductionStage:
       description: The production candidate built from the verified first Git preview.
       type: object
