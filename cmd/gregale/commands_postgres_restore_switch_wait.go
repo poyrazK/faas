@@ -58,7 +58,9 @@ func verifyPostgresRestoreSwitchAfterWait(ctx context.Context, client *api.Clien
 	switch {
 	case errors.Is(err, context.Canceled):
 		return report(130, api.RestoreSwitchVerificationUnavailable, "restore_switch_wait_cancelled", "The local verification wait was interrupted.")
-	case errors.Is(waitErr, context.DeadlineExceeded):
+	// A poll that already returned the final status wins over a deadline
+	// that passed afterwards.
+	case err != nil && errors.Is(waitErr, context.DeadlineExceeded):
 		return report(3, api.RestoreSwitchVerificationPending, "restore_switch_wait_timeout", "The deadline passed while waiting for the switch.")
 	case err != nil:
 		return report(1, api.RestoreSwitchVerificationUnavailable, "restore_switch_status_unavailable", fmt.Sprintf("Reading the switch status failed (%v).", err))
