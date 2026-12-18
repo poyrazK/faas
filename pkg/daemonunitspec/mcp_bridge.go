@@ -70,6 +70,8 @@ func UnitMcpBridge() daemonunit.Unit {
 			{Name: "faas_mcp_bridge_state_key", Path: "/etc/faas/secrets/mcp-bridge/state.key"},
 		},
 
+		CapabilityBoundingSet:   []string{},
+		AmbientCapabilities:     []string{""},
 		NoNewPrivileges:         true,
 		ProtectSystem:           "strict",
 		ProtectHome:             true,
@@ -77,6 +79,7 @@ func UnitMcpBridge() daemonunit.Unit {
 		PrivateDevices:          true,
 		ProtectKernelTunables:   true,
 		ProtectKernelModules:    true,
+		ProtectKernelLogs:       true,
 		ProtectControlGroups:    true,
 		SystemCallArchitectures: "native",
 		LockPersonality:         true,

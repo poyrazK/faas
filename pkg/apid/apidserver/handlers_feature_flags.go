@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,11 +45,14 @@ type inspectFeatureFlagRequest struct {
 	Attributes map[string]string `json:"attributes,omitempty"`
 }
 
+// flagGatewayAttributes is how many gregale.* attributes a request carries.
+const flagGatewayAttributes = 4
+
 // validInspectAttributes bounds simulated attributes like the SDKs bound
 // real ones: known names, valid values, at most the app attribute limit
-// plus the two gateway attributes.
+// plus the gateway attributes (country, ua_family, cohort, tenant_plan).
 func validInspectAttributes(attrs map[string]string) bool {
-	if len(attrs) > api.FlagsMaxAppAttributes+2 {
+	if len(attrs) > api.FlagsMaxAppAttributes+flagGatewayAttributes {
 		return false
 	}
 	for name, value := range attrs {
@@ -198,6 +202,10 @@ func (s *server) updateFeatureFlags(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrValidation("expected_version is required"))
 		return
 	}
+	if p := s.prepareFlagCustomers(r.Context(), scope.AccountID, &req.Config); p != nil {
+		api.WriteProblem(w, p)
+		return
+	}
 	if !s.edgeRoutesAllowed(r, acct, store, scope, req.Config) {
 		writeEdgeFlagsUnavailable(w)
 		return
@@ -254,9 +262,17 @@ func (s *server) rollbackFeatureFlags(w http.ResponseWriter, r *http.Request, ac
 		return
 	}
 	// Restoring a version republishes its edge routes: the same gate applies.
-	if restored, err := store.GetFeatureFlags(r.Context(), scope, req.Version); err == nil && !s.edgeRoutesAllowed(r, acct, store, scope, restored.Config) {
-		writeEdgeFlagsUnavailable(w)
-		return
+	if restored, err := store.GetFeatureFlags(r.Context(), scope, req.Version); err == nil {
+		if !s.edgeRoutesAllowed(r, acct, store, scope, restored.Config) {
+			writeEdgeFlagsUnavailable(w)
+			return
+		}
+		// A restored rule must still name existing tenant plans
+		// (ADR-20261217171317 §1).
+		if p := s.checkFlagTenantPlans(r.Context(), scope.AccountID, restored.Config); p != nil {
+			api.WriteProblem(w, p)
+			return
+		}
 	}
 	s.publishFeatureFlags(w, r, store, state.FeatureFlagUpdate{Scope: scope, ExpectedVersion: *req.ExpectedVersion, RestoreVersion: req.Version, Actor: acct.ID})
 }
@@ -278,6 +294,20 @@ func (s *server) inspectFeatureFlag(w http.ResponseWriter, r *http.Request, acct
 	if err := decodeJSON(r, &req); err != nil || req.Version < 0 || !flags.ValidKey(r.PathValue("key")) || req.FallbackVariant != "" && !flags.ValidKey(req.FallbackVariant) || req.SubjectID != "" && (!flags.ValidSubjectID(req.SubjectID) || req.CustomerID == "") || !validInspectAttributes(req.Attributes) {
 		api.WriteProblem(w, api.ErrValidation("invalid decision context"))
 		return
+	}
+	if ref, isRef := strings.CutPrefix(req.CustomerID, "ref:"); isRef {
+		// ADR-20261217171317 §2: inspect a customer by its external reference.
+		resolver, ok := s.store.(state.PlatformTenantExternalRefResolver)
+		if !ok {
+			api.WriteProblem(w, api.ErrInternal("tenant store unavailable"))
+			return
+		}
+		tenant, err := resolver.ResolvePlatformTenantExternalRef(r.Context(), scope.AccountID, ref)
+		if err != nil {
+			writeFeatureFlagLookupError(w, err, fmt.Sprintf("customer %s is not a platform customer of this account", req.CustomerID))
+			return
+		}
+		req.CustomerID = tenant.ID
 	}
 	if req.CustomerID != "" {
 		id, err := uuid.Parse(req.CustomerID)
@@ -422,7 +452,7 @@ type featureFlagCapability struct{ feature, capability string }
 // flag's rules depend on. An SDK without one would evaluate the rule without
 // its constraint, so the runtime endpoint refuses it with 426 instead.
 func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapability {
-	subjects, attributes, experiments, subjectExperiments := false, false, false, false
+	subjects, attributes, experiments, subjectExperiments, tenantPlans := false, false, false, false, false
 	for _, definition := range config.Flags {
 		if !definition.Enabled {
 			continue
@@ -430,6 +460,7 @@ func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapabilit
 		for _, rule := range definition.Rules {
 			subjects = subjects || len(rule.Subjects) > 0 || rule.RolloutUnit == "subject"
 			attributes = attributes || len(rule.Attributes) > 0
+			tenantPlans = tenantPlans || slices.ContainsFunc(rule.Attributes, func(c flags.Condition) bool { return c.Attribute == flags.AttributeTenantPlan })
 			experiments = experiments || rule.Experiment != nil
 			subjectExperiments = subjectExperiments || rule.Experiment != nil && rule.Experiment.Unit == flags.ExperimentUnitSubject
 		}
@@ -449,6 +480,11 @@ func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapabilit
 	}
 	if subjectExperiments {
 		out = append(out, featureFlagCapability{"subject experiment exposures", api.FlagSDKSubjectExposuresCapability})
+	}
+	// An SDK that does not know gregale.tenant_plan refuses the whole
+	// bundle (ADR-20261217171317 §1).
+	if tenantPlans {
+		out = append(out, featureFlagCapability{"tenant plan targeting", api.FlagSDKTenantPlanCapability})
 	}
 	return out
 }
