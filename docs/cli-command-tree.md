@@ -184,6 +184,7 @@ touch them. The tables below map each earlier name.
 | `gregale account slo` | `gregale alert slo list --account` |
 | `gregale agents inputs list` | `gregale agent input list` |
 | `gregale agents inputs respond` | `gregale agent input respond` |
+| `gregale agents missions budget` | `gregale agent mission budget` |
 | `gregale agents missions cancel` | `gregale agent mission cancel` |
 | `gregale agents missions events` | `gregale agent mission events` |
 | `gregale agents missions get` | `gregale agent mission get` |
