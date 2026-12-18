@@ -140,6 +140,11 @@ from .agent_connections_revoke_all_response import AgentConnectionsRevokeAllResp
 from .agent_execution_file_grant import AgentExecutionFileGrant
 from .agent_git_hub_actions_trust_request import AgentGitHubActionsTrustRequest
 from .agent_git_hub_actions_trust_response import AgentGitHubActionsTrustResponse
+from .agent_human_answer_type_1 import AgentHumanAnswerType1
+from .agent_human_input import AgentHumanInput
+from .agent_human_input_fields_item import AgentHumanInputFieldsItem
+from .agent_human_input_fields_item_type import AgentHumanInputFieldsItemType
+from .agent_human_input_state import AgentHumanInputState
 from .agent_limit_value import AgentLimitValue
 from .agent_undo_item import AgentUndoItem
 from .agent_undo_item_kind import AgentUndoItemKind
@@ -216,6 +221,7 @@ from .analytics_ingest_key_list import AnalyticsIngestKeyList
 from .analytics_settings import AnalyticsSettings
 from .anonymous_session_request import AnonymousSessionRequest
 from .anonymous_session_response import AnonymousSessionResponse
+from .answer_agent_input_body import AnswerAgentInputBody
 from .api_consumer_billing_invoice_progress import APIConsumerBillingInvoiceProgress
 from .api_consumer_billing_invoice_progress_payment_status import APIConsumerBillingInvoiceProgressPaymentStatus
 from .api_consumer_billing_policy_response import APIConsumerBillingPolicyResponse
@@ -3390,6 +3396,7 @@ from .list_account_workflow_readiness_follow_ups_sort import ListAccountWorkflow
 from .list_account_workflow_readiness_follow_ups_view import ListAccountWorkflowReadinessFollowUpsView
 from .list_account_workflow_readiness_queue_requirement import ListAccountWorkflowReadinessQueueRequirement
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
+from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
@@ -9171,6 +9178,11 @@ __all__ = (
     "AgentExecutionFileGrant",
     "AgentGitHubActionsTrustRequest",
     "AgentGitHubActionsTrustResponse",
+    "AgentHumanAnswerType1",
+    "AgentHumanInput",
+    "AgentHumanInputFieldsItem",
+    "AgentHumanInputFieldsItemType",
+    "AgentHumanInputState",
     "AgentLimitValue",
     "AgentUndoItem",
     "AgentUndoItemKind",
@@ -9245,6 +9257,7 @@ __all__ = (
     "AnalyticsSettings",
     "AnonymousSessionRequest",
     "AnonymousSessionResponse",
+    "AnswerAgentInputBody",
     "APIConsumerBillingInvoiceProgress",
     "APIConsumerBillingInvoiceProgressPaymentStatus",
     "APIConsumerBillingPolicyResponse",
@@ -12323,6 +12336,7 @@ __all__ = (
     "ListAccountWorkflowReadinessFollowUpsView",
     "ListAccountWorkflowReadinessQueueRequirement",
     "ListAdminStatusEventsKind",
+    "ListAgentInputsResponse200",
     "ListAppDebugRequestsMethod",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAppRouteReleaseReviewsScope",

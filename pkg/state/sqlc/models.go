@@ -6853,6 +6853,9 @@ type EnvironmentChange struct {
 	CreatedAt            pgtype.Timestamptz
 	DecidedAt            pgtype.Timestamptz
 	ExpiryNotifiedAt     pgtype.Timestamptz
+	RollbackDeploymentID pgtype.UUID
+	RequestFingerprint   string
+	AppliedAt            pgtype.Timestamptz
 }
 
 type EnvironmentDeploymentCronActivation struct {
