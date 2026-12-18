@@ -79,9 +79,9 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 			`ip6 saddr fd64:fa01::a4e:0/112 oifname "agwup-g" snat ip6 to fd64:fa02::a4f:ff06`,
 		}},
 		{filepath.Join(roles, "agent_egress_node_gateway", "templates", "faas-agentproxyd.service.j2"), []string{
-			"-addresses6 fd64:fa02::a4f:ff06 \\\n",
-			"-http-listen6 [fd64:fa01::a4e:1]:15080 \\\n",
-			"-tls-listen6 [fd64:fa01::a4e:1]:15443 \\\n",
+			"Environment=AGENTPROXYD_ADDRESSES6=fd64:fa02::a4f:ff06\n",
+			"Environment=AGENTPROXYD_HTTP_LISTEN6=[fd64:fa01::a4e:1]:15080\n",
+			"Environment=AGENTPROXYD_TLS_LISTEN6=[fd64:fa01::a4e:1]:15443\n",
 		}},
 		{filepath.Join(roles, "nftables", "templates", "policy_nftables.conf.j2"), []string{
 			`iifname "agwup-h" ip6 saddr fd64:fa02::a4f:ff04/126 oifname "eth0" accept comment "faas agent gateway uplink"`,

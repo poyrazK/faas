@@ -42,6 +42,13 @@ type config struct {
 	blocklist          string
 }
 
+// The environment variables the IPv6 flags default from.
+const (
+	envAddresses6  = "AGENTPROXYD_ADDRESSES6"
+	envHTTPListen6 = "AGENTPROXYD_HTTP_LISTEN6"
+	envTLSListen6  = "AGENTPROXYD_TLS_LISTEN6"
+)
+
 func parseFlags(args []string) (config, error) {
 	fs := flag.NewFlagSet("agentproxyd", flag.ContinueOnError)
 	tunnel := fs.String("tunnel-cidr", "", "the agent tunnel network, egress.agent_gateway.tunnel_cidr")
@@ -49,10 +56,16 @@ func parseFlags(args []string) (config, error) {
 	addresses := fs.String("addresses", "", "the agent public addresses, comma-separated")
 	httpListen := fs.String("http-listen", "127.0.0.1:15080", "where nftables redirects agent TCP 80")
 	tlsListen := fs.String("tls-listen", "127.0.0.1:15443", "where nftables redirects agent TCP 443")
-	addresses6 := fs.String("addresses6", "", "the IPv6 addresses agent traffic to IPv6 hosts leaves from, comma-separated; "+
-		"empty refuses IPv6 destinations (ADR-20261213134629 amendment 2026-12-18)")
-	httpListen6 := fs.String("http-listen6", "", "where nftables redirects agent IPv6 TCP 80: the gateway's IPv6 tunnel address")
-	tlsListen6 := fs.String("tls-listen6", "", "where nftables redirects agent IPv6 TCP 443: the gateway's IPv6 tunnel address")
+	// The IPv6 settings default from the environment: the unit sets them
+	// with Environment=, which an agentproxyd from before IPv6 ignores, so a
+	// runtime rolled back under a unit that turns IPv6 on runs IPv4-only
+	// instead of exiting on unknown flags.
+	addresses6 := fs.String("addresses6", os.Getenv(envAddresses6), "the IPv6 addresses agent traffic to IPv6 hosts leaves from, comma-separated; "+
+		"empty refuses IPv6 destinations (ADR-20261213134629 amendment 2026-12-18); default $"+envAddresses6)
+	httpListen6 := fs.String("http-listen6", os.Getenv(envHTTPListen6),
+		"where nftables redirects agent IPv6 TCP 80: the gateway's IPv6 tunnel address; default $"+envHTTPListen6)
+	tlsListen6 := fs.String("tls-listen6", os.Getenv(envTLSListen6),
+		"where nftables redirects agent IPv6 TCP 443: the gateway's IPv6 tunnel address; default $"+envTLSListen6)
 	registration := fs.String("registration-listen", "", "the gateway's tunnel address and port for vmmd's registrations")
 	metrics := fs.String("metrics-listen", "127.0.0.1:9473", "the loopback Prometheus listener")
 	blocklist := fs.String("blocklist", "", "the blocklist file, one domain per line; reloaded on SIGHUP")
