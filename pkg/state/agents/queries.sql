@@ -692,8 +692,10 @@ UPDATE sandbox_sessions SET resume_requested_at=coalesce(resume_requested_at, no
 
 -- name: ListClaimableSandboxSessions :many
 -- One eligible head per account prevents a single backlog from filling
--- the claim window. The cost follows the number of accounts with work, not
--- the length of any one account's queue. Rotate accounts, retaining FIFO within each account.
+-- the claim window. The cost follows the number of accounts with work: the
+-- walk inside one account passes only that account's sessions that are not
+-- claimable yet (held by a job group, waiting on an image or template),
+-- which AgentRunQueuedPerAccount caps at 1000. Rotate accounts, retaining FIFO within each account.
 -- The list locks nothing, so a replica claiming one account never hides
 -- the other accounts' heads from another replica. ClaimSandbox takes the
 -- account's advisory lock, which serializes its claims, then reads the

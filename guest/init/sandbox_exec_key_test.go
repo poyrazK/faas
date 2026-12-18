@@ -163,6 +163,12 @@ func TestSandboxExecKeyConflictsAndEviction(t *testing.T) {
 	if out := pollUntilExit(t, f, orig.Handle); !exitedZero(out.Command) || len(out.Stdout) != 0 {
 		t.Fatalf("evicted handle read %+v", out)
 	}
+	// Killing a retired handle signals nothing: its PID may be reused.
+	var killed sandboxproto.Command
+	f.call(t, sandboxproto.Request{Op: sandboxproto.OpExecKill, Handle: orig.Handle}, nil, nil).decode(t, &killed)
+	if !exitedZero(killed) {
+		t.Fatalf("retired kill %+v", killed)
+	}
 	evicted := req
 	evicted.Argv = []string{"false"}
 	if result := f.call(t, evicted, nil, nil); result.code() != sandboxproto.CodeCommandConflict {

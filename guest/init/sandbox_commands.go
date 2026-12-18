@@ -73,8 +73,8 @@ type backgroundCommand struct {
 }
 
 // retiredCommand is what a keyed command leaves when its handle is evicted:
-// the two digests and a finished stub of the command, never its argv, env
-// or output. The handle stays readable, so a replayed start's handle answers
+// the two digests and a finished stub of the command, never its argv, env,
+// output or process: its PID may since belong to another process group. The handle stays readable, so a replayed start's handle answers
 // wait, output and stats with the final status and no output.
 type retiredCommand struct {
 	key         string
@@ -189,7 +189,7 @@ func (c *sandboxCommands) retireLocked(cmd *backgroundCommand) {
 		return
 	}
 	stub := &backgroundCommand{key: cmd.key, requestHash: cmd.requestHash, handle: cmd.handle, limits: cmd.limits, tty: cmd.tty,
-		started: cmd.started, proc: cmd.proc, stdout: cmd.stdout.emptied(), stderr: cmd.stderr.emptied(),
+		started: cmd.started, stdout: cmd.stdout.emptied(), stderr: cmd.stderr.emptied(),
 		exited: cmd.exited, done: cmd.done, exit: cmd.exit, timedOut: cmd.timedOut, inTurn: make(chan struct{}, 1)}
 	stub.inputEnded.Store(true)
 	c.retired = append(c.retired, retiredCommand{key: cmd.key, requestHash: cmd.requestHash, cmd: stub})
@@ -469,6 +469,11 @@ func (c *sandboxCommands) kill(req sandboxproto.Request) (any, error) {
 	cmd, err := c.find(req.Handle)
 	if err != nil {
 		return nil, err
+	}
+	if cmd.proc == nil {
+		// A retired stub: the command ended long ago and its PID may have
+		// been reused, so there is nothing safe to signal.
+		return cmd.info(), nil
 	}
 	sig := syscall.SIGKILL
 	switch req.Signal {
