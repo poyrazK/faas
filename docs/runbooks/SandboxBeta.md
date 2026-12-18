@@ -1,0 +1,91 @@
+# Sandbox beta: letting an account in and out
+
+This runbook adds one account to the private sandbox beta, or takes it out.
+Sandbox sessions, their SDK download and the agent API all belong to the
+`agents` product capability (ADR-20261027090013, ADR-20261023115741). The
+capability is not released by default, so an account the flag is off for
+sees no sandbox route: they answer 404.
+
+`scripts/sandbox-beta-account.sh` runs each step below through `gregalectl`,
+so apid's MFA step-up, operator allowlist and audit apply as for any flag
+change. Run it where you run `gregalectl` with operator credentials.
+
+## Before you start
+
+- **Release.** The sandbox SDK download (`gregale sandbox sdk download`) needs
+  a release built after #8952. On an older release the download answers
+  `sandbox_unsupported`; send the package files by hand instead
+  (`make sandbox-sdk-pack`).
+- **Account.** Find its UUID from the person's email:
+  `gregalectl accounts find <email>`.
+- **Plan.** Hobby or above. Free holds no sandbox sessions: every sandbox limit
+  in `pkg/api/limits.go` is 0 on Free, so the script refuses a Free account.
+  Changing the plan is the customer's choice; do not change it for them.
+
+## Letting an account in
+
+```sh
+scripts/sandbox-beta-account.sh check  --account-id <uuid>
+scripts/sandbox-beta-account.sh enable --account-id <uuid> --yes
+```
+
+`check` prints the plan, the account status and the flag decisions.
+`enable` refuses a Free or non-active account, runs
+`gregalectl flags allow --key agents`, and fails unless the decision then
+reads on. `--reason` overrides the audit reason (default `sandbox beta`).
+
+Then send the account:
+
+1. The beta guide, `docs/sandbox-beta.md`. It is a private page
+   (`unpublished` in `docs/customer-pages.json`), so send its text; there is
+   no public URL.
+2. How to get the packages: `gregale sandbox sdk download --kind npm` or
+   `--kind python`.
+3. How to make a key: `gregale key create sandbox --scopes sandboxes:write`.
+
+The `agents` flag also releases the agent API (`/v1/agents`, `/v1/agent-runs`).
+Checkpoints and named volumes are separate flags (`sandbox-checkpoints`,
+`sandbox-named-volumes`) and stay off in the beta; `check` shows them.
+
+## Checking it worked
+
+As the account, or with a key the account made:
+
+```sh
+gregale sandbox session create --json     # a session opens
+gregale sandbox sdk list                   # the version and files
+```
+
+A 404 on either means the flag is not on for the account (or for the
+organization it acts under): `gregalectl flags inspect --key agents
+--account-id <uuid> --org-id <org-uuid>` names the rule that decided.
+
+## Taking an account out
+
+```sh
+scripts/sandbox-beta-account.sh disable --account-id <uuid> --yes
+```
+
+`disable` runs `gregalectl flags revoke --key agents`, which removes the
+account from the explicit allow and deny lists, and fails if another rule (an
+organization, plan or rollout rule) still releases the flag to it.
+
+Revoking the flag hides the routes. It does not end sessions:
+
+- Ephemeral sessions end on their own, within their idle expiry (600 s
+  without a call) or their plan lifetime.
+- Persistent sessions stay paused until their lifetime ends, and a paused
+  session keeps its stored bytes, which count toward the account's sandbox
+  storage.
+
+So before `disable`, ask the account to close what it keeps:
+`gregale sandbox session list --paused`, then
+`gregale sandbox session delete <id>` for each. If the account is gone or
+does not answer, the paused sessions end with their lifetime; operators have
+no route that closes another account's sessions today.
+
+## Rolling back
+
+`enable` and `disable` change one flag rule. `gregalectl flags history --key
+agents` lists the versions, and `gregalectl flags rollback --key agents
+--version <n>` returns the flag to one.
