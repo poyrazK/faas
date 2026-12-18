@@ -22,7 +22,10 @@ type agentReadProvider struct {
 
 func (p *agentReadProvider) QueryReadOnly(ctx context.Context, q managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
 	p.reads++
-	if q.SQL == api.ManagedPostgresSchemaSQL {
+	if q.SQL == api.ManagedPostgresRelationSchemaSQL {
+		if q.ProviderResourceID != "PRIVATE_PROJECT" || len(q.Args) != 1 || q.Args[0] != "orders" {
+			return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrInvalid
+		}
 		return p.restoreDrillAPIProvider.QueryReadOnly(ctx, q)
 	}
 	if q.ProviderResourceID != "PRIVATE_PROJECT" || q.SQL != "SELECT 1" || q.MaxRows != 1 {

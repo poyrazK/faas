@@ -29,7 +29,7 @@ type restoreDrillAPIProvider struct {
 }
 
 func (p *restoreDrillAPIProvider) QueryReadOnly(_ context.Context, req managedpostgres.ReadOnlyQueryRequest) (managedpostgres.ReadOnlyQueryResult, error) {
-	if req.SQL == api.ManagedPostgresSchemaSQL || req.SQL == api.ManagedPostgresMigrationSchemaSQL {
+	if req.SQL == api.ManagedPostgresSchemaSQL || req.SQL == api.ManagedPostgresRelationSchemaSQL || req.SQL == api.ManagedPostgresMigrationSchemaSQL {
 		if p.schemaColumnType == "" {
 			return managedpostgres.ReadOnlyQueryResult{}, managedpostgres.ErrUnavailable
 		}
