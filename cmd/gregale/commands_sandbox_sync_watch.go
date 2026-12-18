@@ -1,0 +1,389 @@
+package main
+
+// `gregale sandbox session sync --watch` (ADR-20261218140941 slice 4): sync
+// once, then again whenever either side changes, until interrupted.
+//
+// Local changes are heard with fsnotify (or, where watches cannot be added,
+// by rescanning every few seconds); remote ones through a passive
+// files:watch, which is not session activity: the session still freezes and
+// pauses on its idle timers, and the watch ends or is refused while it does.
+// A local change resumes a paused session and syncs; the remote watch then
+// opens again. Echoes of the sync's own writes are suppressed: a local event
+// syncs only when a rescan (hashes cached by stat) differs from the tree as
+// the last sync left it, and a remote event for a path the last sync pushed
+// is ignored for a short while after it.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fsnotify/fsnotify"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/wsync"
+)
+
+// Watch timings; tests shorten them.
+var (
+	// sandboxSyncDebounce waits for a burst of changes to settle.
+	sandboxSyncDebounce = 300 * time.Millisecond
+	// sandboxSyncEchoWindow ignores remote events for pushed paths.
+	sandboxSyncEchoWindow = 3 * time.Second
+	// sandboxSyncRemoteRetry is how long a remote watch that ended or was
+	// refused (frozen, paused, unreachable) waits before opening again.
+	sandboxSyncRemoteRetry = 15 * time.Second
+	// sandboxSyncPollEvery rescans the local tree when fsnotify is
+	// unavailable.
+	sandboxSyncPollEvery = 2 * time.Second
+)
+
+const sandboxSyncWatchCacheEntries = 200_000
+
+// sandboxSyncWatchReady, when set, hears each time the remote watch is in
+// place; tests use it to wait.
+var sandboxSyncWatchReady func()
+
+// resumeSandboxForSync resumes a paused (or pausing) session, so a local
+// change under --watch reaches it.
+func resumeSandboxForSync(ctx context.Context, client *Client, session api.Sandbox) (api.Sandbox, error) {
+	switch session.State {
+	case "pausing":
+		s, err := waitSandboxSession(ctx, client, session.ID, "paused", time.Minute)
+		if err != nil {
+			return s, err
+		}
+		fallthrough
+	case "paused":
+		_, _ = fmt.Fprintf(osStderr, "Resuming sandbox %s for a local change.\n", session.ID)
+		if _, err := client.ResumeSandbox(ctx, session.ID); err != nil {
+			return session, err
+		}
+		return waitSandboxSession(ctx, client, session.ID, "ready", time.Minute)
+	}
+	return session, nil
+}
+
+// sandboxSyncWatch is one --watch run's state.
+type sandboxSyncWatch struct {
+	opts    sandboxSyncOptions
+	client  *Client
+	root    *os.Root
+	matcher *wsync.Matcher
+	cache   *wsync.MemoryCache
+	// seen is the local tree as the last sync left it.
+	seen wsync.Index
+	// echoes are pushed paths whose remote events are ignored until then.
+	echoes map[string]time.Time
+	// kick reopens the remote watch after a sync.
+	kick   chan struct{}
+	remote chan api.SandboxWatchEvent
+	local  chan string
+}
+
+func watchSandboxSync(ctx context.Context, client *Client, opts sandboxSyncOptions) int {
+	root, err := os.OpenRoot(opts.Local)
+	if err != nil {
+		return printErr("Could not open the local directory", err)
+	}
+	defer func() { _ = root.Close() }()
+	lines, err := wsync.RootIgnore(root, ".")
+	if err != nil {
+		return printErr("Could not read the ignore files", err)
+	}
+	matcher, err := wsync.NewMatcher(lines)
+	if err != nil {
+		return printErr("Invalid ignore pattern", err)
+	}
+	w := &sandboxSyncWatch{opts: opts, client: client, root: root, matcher: matcher,
+		cache: wsync.NewMemoryCache(sandboxSyncWatchCacheEntries), echoes: map[string]time.Time{},
+		kick: make(chan struct{}, 1), remote: make(chan api.SandboxWatchEvent, 1024), local: make(chan string, 1024)}
+	w.opts.Resume, w.opts.Cache = true, w.cache
+	// A first sync that never reached the sandbox ends the watch; one that
+	// stopped on conflicts waits for them to be resolved.
+	if code, reached := w.sync(ctx); code != 0 && !reached {
+		return code
+	}
+	if jsonOutput {
+		_, _ = fmt.Fprintln(osStderr, "Watching for changes; press Ctrl-C to stop.")
+	} else {
+		_, _ = fmt.Fprintln(osStdout, "Watching for changes; press Ctrl-C to stop.")
+	}
+	poll := w.watchLocal(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		w.watchRemote(ctx)
+	}()
+	defer wg.Wait()
+	var pollTick <-chan time.Time
+	if poll {
+		t := time.NewTicker(sandboxSyncPollEvery)
+		defer t.Stop()
+		pollTick = t.C
+	}
+	var settle <-chan time.Time
+	localDue, remoteDue := false, false
+	for {
+		select {
+		case <-ctx.Done():
+			return 0
+		case p := <-w.local:
+			if !w.ignoredLocal(p) {
+				localDue = true
+				settle = time.After(sandboxSyncDebounce)
+			}
+		case ev := <-w.remote:
+			if w.wantRemote(ev) {
+				remoteDue = true
+				settle = time.After(sandboxSyncDebounce)
+			}
+		case <-pollTick:
+			localDue = true
+			settle = time.After(0)
+		case <-settle:
+			settle = nil
+			if !remoteDue && (!localDue || !w.localChanged(ctx)) {
+				localDue = false
+				continue
+			}
+			localDue, remoteDue = false, false
+			if code, _ := w.sync(ctx); code != 0 && ctx.Err() == nil && w.ended() {
+				return code
+			}
+		}
+	}
+}
+
+// sync runs one sync and records what it left: the local tree, the paths
+// it pushed (whose remote events are echoes) and a kick for the remote
+// watch, which may have ended while the session was paused.
+func (w *sandboxSyncWatch) sync(ctx context.Context) (code int, reached bool) {
+	var report sandboxSyncReport
+	o := w.opts
+	o.Report = &report
+	code = runSandboxSync(ctx, w.client, o)
+	until := time.Now().Add(sandboxSyncEchoWindow)
+	for _, op := range report.Planned {
+		if op.Side == wsync.DirectionPush && report.Applied {
+			w.echoes[op.Path] = until
+		}
+	}
+	if idx, err := w.scanLocal(ctx); err == nil {
+		w.seen = idx
+	}
+	select {
+	case w.kick <- struct{}{}:
+	default:
+	}
+	return code, report.SandboxID != ""
+}
+
+// ended reports whether the session is gone, so watching cannot go on.
+func (w *sandboxSyncWatch) ended() bool {
+	s, err := w.client.GetSandbox(context.Background(), w.opts.ID)
+	if err != nil {
+		return apiErrorCode(err) == api.CodeSandboxNotFound
+	}
+	switch s.State {
+	case "closed", "expired", "failed":
+		return true
+	}
+	return s.CloseRequestedAt != nil
+}
+
+func (w *sandboxSyncWatch) scanLocal(ctx context.Context) (wsync.Index, error) {
+	res, err := wsync.Scan(ctx, w.root, ".", wsync.ScanOptions{Matcher: w.matcher, ReadIgnoreFiles: true, Cache: w.cache,
+		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
+	if err != nil {
+		return nil, err
+	}
+	return wsync.NewIndex(res.Entries), nil
+}
+
+// localChanged rescans the local tree (only changed files are hashed) and
+// compares it with the tree the last sync left: the sync's own writes and
+// events that changed nothing sync nothing.
+func (w *sandboxSyncWatch) localChanged(ctx context.Context) bool {
+	now, err := w.scanLocal(ctx)
+	if err != nil {
+		return true // let the sync report it
+	}
+	if len(now) != len(w.seen) {
+		return true
+	}
+	for p, e := range now {
+		s, ok := w.seen[p]
+		if !ok || s.Version() != e.Version() {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *sandboxSyncWatch) ignoredLocal(p string) bool {
+	if p == "" || p == "." {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if strings.HasPrefix(part, wsync.StagingPrefix) || part == ".git" {
+			return true
+		}
+	}
+	info, err := w.root.Lstat(p)
+	return w.matcher.Ignored(p, err == nil && info.IsDir())
+}
+
+// wantRemote says whether a remote event may need a sync: not an ignored
+// or staging path, and not an echo of a recent push.
+func (w *sandboxSyncWatch) wantRemote(ev api.SandboxWatchEvent) bool {
+	p := path.Clean(ev.Name)
+	if p == "" || p == "." { // dropped events: the tree may have changed anywhere
+		return true
+	}
+	for _, part := range strings.Split(p, "/") {
+		if strings.HasPrefix(part, wsync.StagingPrefix) || part == ".git" {
+			return false
+		}
+	}
+	if w.matcher.Ignored(p, ev.IsDir) {
+		return false
+	}
+	if until, ok := w.echoes[p]; ok {
+		if time.Now().Before(until) {
+			return false
+		}
+		delete(w.echoes, p)
+	}
+	return true
+}
+
+// watchLocal watches the local tree's directories with fsnotify, adding new
+// ones as they appear. It answers true when it cannot, and the tree is
+// then rescanned on a timer instead.
+func (w *sandboxSyncWatch) watchLocal(ctx context.Context) (poll bool) {
+	fw, err := fsnotify.NewWatcher()
+	if err != nil {
+		_, _ = fmt.Fprintf(osStderr, "Cannot watch local files (%v); checking for changes every %s.\n", err, sandboxSyncPollEvery)
+		return true
+	}
+	add := func(dir string) error {
+		return filepath.WalkDir(filepath.Join(w.opts.Local, filepath.FromSlash(dir)), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return nil //nolint:nilerr // a directory gone meanwhile is not watched
+			}
+			rel, _ := filepath.Rel(w.opts.Local, p)
+			rel = filepath.ToSlash(rel)
+			if rel != "." && w.ignoredLocal(rel) {
+				return filepath.SkipDir
+			}
+			return fw.Add(p)
+		})
+	}
+	if err := add("."); err != nil {
+		_ = fw.Close()
+		_, _ = fmt.Fprintf(osStderr, "Cannot watch local files (%v); checking for changes every %s.\n", err, sandboxSyncPollEvery)
+		return true
+	}
+	go func() {
+		defer func() { _ = fw.Close() }()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev, ok := <-fw.Events:
+				if !ok {
+					return
+				}
+				rel, err := filepath.Rel(w.opts.Local, ev.Name)
+				if err != nil {
+					continue
+				}
+				rel = filepath.ToSlash(rel)
+				if ev.Has(fsnotify.Create) {
+					if info, err := os.Lstat(ev.Name); err == nil && info.IsDir() && !w.ignoredLocal(rel) {
+						_ = add(rel)
+					}
+				}
+				select {
+				case w.local <- rel:
+				default: // a full queue already holds a change to sync
+				}
+			case err, ok := <-fw.Errors:
+				if !ok {
+					return
+				}
+				// An overflow lost events: sync anyway.
+				if errors.Is(err, fsnotify.ErrEventOverflow) {
+					select {
+					case w.local <- ".":
+					default:
+					}
+				}
+			}
+		}
+	}()
+	return false
+}
+
+// watchRemote keeps a passive watch on the sandbox directory open while the
+// session runs. A watch that ends or is refused waits for the next sync or
+// sandboxSyncRemoteRetry before it opens again; one the node cannot serve
+// stops, and sandbox changes then come along with each local change's sync.
+func (w *sandboxSyncWatch) watchRemote(ctx context.Context) {
+	for ctx.Err() == nil {
+		err := w.watchRemoteOnce(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if apiErrorCode(err) == api.CodeSandboxUnsupported {
+			_, _ = fmt.Fprintln(osStderr, "This sandbox cannot be watched without keeping it awake; its changes sync with each local change.")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.kick:
+		case <-time.After(sandboxSyncRemoteRetry):
+		}
+	}
+}
+
+func (w *sandboxSyncWatch) watchRemoteOnce(ctx context.Context) error {
+	session, err := w.client.GetSandbox(ctx, w.opts.ID)
+	if err != nil {
+		return err
+	}
+	if session.Token == "" || (session.State != "ready" && session.State != "frozen") {
+		return fmt.Errorf("the sandbox is %s", session.State)
+	}
+	// Drain a kick from the sync that ran before this watch opened.
+	select {
+	case <-w.kick:
+	default:
+	}
+	send := func(ev api.SandboxWatchEvent) {
+		select {
+		case w.remote <- ev:
+		default:
+		}
+	}
+	_, err = w.client.WatchSandboxFiles(ctx, session.ID, session.Token, w.opts.Rel, true, true, 0, api.SandboxWatchHandlers{
+		Ready: func() {
+			if sandboxSyncWatchReady != nil {
+				sandboxSyncWatchReady()
+			}
+		},
+		Change:  send,
+		Dropped: func(int) { send(api.SandboxWatchEvent{Name: "."}) },
+	})
+	return err
+}

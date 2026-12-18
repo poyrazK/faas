@@ -5,15 +5,19 @@ package main_test
 // path both sides changed unless --on-conflict=local.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -37,6 +41,10 @@ type syncSandbox struct {
 	chunksSent int
 	failPuts   int
 	chunked    bool
+	// watch: manifests counts syncs; watchEvents feeds files:watch, which
+	// must be passive.
+	manifests   atomic.Int32
+	watchEvents chan string
 }
 
 func (s *syncSandbox) chunkSource(store *wsync.ChunkStore) wsync.ChunkSource {
@@ -120,7 +128,26 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == http.MethodGet && r.URL.Path == commandSandbox+"/files:watch":
+		q := r.URL.Query()
+		if q.Get("passive") != "true" || q.Get("recursive") != "true" || q.Get("path") != "app" {
+			s.t.Errorf("watch query %v", q)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fl, _ := w.(http.Flusher)
+		_, _ = io.WriteString(w, "event: ready\ndata: {}\n\n")
+		fl.Flush()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case name := <-s.watchEvents:
+				_, _ = fmt.Fprintf(w, "event: change\ndata: {\"name\":%q,\"type\":\"write\"}\n\n", name)
+				fl.Flush()
+			}
+		}
 	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/files:manifest":
+		s.manifests.Add(1)
 		var req api.SandboxManifestRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path != "app" {
 			s.t.Errorf("manifest request %+v, %v", req, err)
@@ -452,5 +479,77 @@ func TestSandboxSessionSyncChunks(t *testing.T) {
 	}
 	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "Already in sync") {
 		t.Fatalf("final sync exited %d: %s %s", code, stdout, stderr)
+	}
+}
+
+// TestSandboxSessionSyncWatch: --watch pushes a local change, ignores the
+// sandbox's echo of it, pulls a sandbox change, and keeps only a passive
+// watch open.
+func TestSandboxSessionSyncWatch(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	local, remote := t.TempDir(), t.TempDir()
+	writeFiles(t, local, map[string]string{"a.txt": "a"})
+	if err := os.MkdirAll(filepath.Join(remote, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root, watchEvents: make(chan string, 8)}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan struct{}, 8)
+	main.SetSandboxSyncWatchForTest(t, ctx, func() { ready <- struct{}{} })
+	done := make(chan int, 1)
+	go func() {
+		done <- main.Run([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app", "--watch"})
+	}()
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !cond() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s: %s %s", what, stdout, stderr)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	hasFile := func(p, want string) func() bool {
+		return func() bool { got, err := os.ReadFile(p); return err == nil && string(got) == want }
+	}
+	waitFor("the first push", hasFile(filepath.Join(remote, "app/a.txt"), "a"))
+	select {
+	case <-ready:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the remote watch never opened: %s %s", stdout, stderr)
+	}
+	// A local change is pushed.
+	writeFiles(t, local, map[string]string{"b.txt": "b"})
+	waitFor("the local change to reach the sandbox", hasFile(filepath.Join(remote, "app/b.txt"), "b"))
+	// The sandbox's watch reports the push: an echo, which syncs nothing.
+	time.Sleep(100 * time.Millisecond)
+	before := sb.manifests.Load()
+	sb.watchEvents <- "b.txt"
+	time.Sleep(300 * time.Millisecond)
+	if after := sb.manifests.Load(); after != before {
+		t.Fatalf("the push's echo ran %d more syncs", after-before)
+	}
+	// A sandbox change comes down.
+	writeFiles(t, remote, map[string]string{"app/c.txt": "from the sandbox"})
+	sb.watchEvents <- "c.txt"
+	waitFor("the sandbox change to arrive", hasFile(filepath.Join(local, "c.txt"), "from the sandbox"))
+	cancel()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("watch exited %d: %s %s", code, stdout, stderr)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the watch did not stop")
 	}
 }

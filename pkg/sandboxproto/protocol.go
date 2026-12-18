@@ -276,6 +276,11 @@ type Request struct {
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
 	// Chunked asks file_fetch to send large files as chunk lists.
 	Chunked bool `json:"chunked,omitempty"`
+	// Passive marks a file_watch that is not the session's activity
+	// (ADR-20261218140941 slice 4): vmmd neither counts it as a call nor
+	// thaws a frozen VM for it, so the session freezes and pauses as if it
+	// were not open, and a pause ends it. vmmd reads it; the guest ignores it.
+	Passive bool `json:"passive,omitempty"`
 	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
 	// to Path (pkg/wsync), at most wsync.MaxPatterns.
 	Ignore []string `json:"ignore,omitempty"`
@@ -453,6 +458,9 @@ func (r Request) Validate() error {
 	}
 	if err == nil && r.Chunked && r.Op != OpFileFetch {
 		err = errors.New("only a files fetch is chunked")
+	}
+	if err == nil && r.Passive && r.Op != OpFileWatch {
+		err = errors.New("only a files watch is passive")
 	}
 	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
 		err = errors.New("only a files manifest takes ignore patterns")

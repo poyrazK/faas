@@ -1,6 +1,6 @@
 # ADR-20261218140941 · Sandbox workspace sync
 
-- **Status:** proposed (slices 1–3 built)
+- **Status:** proposed (slices 1–4 built)
 - **Date:** 2026-12-18
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
   and two routes).
@@ -146,11 +146,43 @@ attempt asking again what is missing, and a later sync resumes the same way.
 A node from before slice 3 answers `sandbox_unsupported` to `chunks_missing`,
 and the CLI then sends whole files; an old guest ignores `chunked` on fetch.
 
+### Watch (slice 4)
+
+`--watch` syncs once, then again whenever either side changes, until
+interrupted. Following decision 4 it never keeps the session awake:
+
+- **Remote:** a *passive* `files:watch` (`?passive=true`, request field
+  `passive`). vmmd counts it as no call and marks no instance activity, so
+  the session freezes and pauses on its idle timers as if the watch were not
+  open; it never thaws a frozen VM for one (refused, `503`), refuses one
+  while a pause or handoff is under way, and a pause ends one that is open
+  (the VM and its connection go away). The gateway never resumes a paused
+  session for a passive watch. The CLI reopens a watch that ended or was
+  refused after the next sync or 15 s; a node from before slice 4 refuses
+  the field (vmmd decodes requests strictly), which the gateway answers as
+  `sandbox_unsupported`, and the CLI then syncs sandbox changes along with
+  each local change.
+- **Local:** fsnotify on the tree's directories (new ones added as they
+  appear, ignored ones skipped); where watches cannot be added it rescans
+  every 2 s instead.
+- **Resume:** a local change syncs even when the session is paused: the CLI
+  resumes it (`POST /resume`) and waits for it to be ready.
+- **Debounce and echoes:** changes settle for 300 ms before a sync. A local
+  event syncs only when a rescan (hashes cached by stat, so only changed
+  files are read) differs from the tree as the last sync left it, which
+  drops the sync's own writes and events that changed nothing. A remote
+  event for a path the last sync pushed is ignored for 3 s after it.
+  `dropped` events sync.
+
+A sync under `--watch` that stops on conflicts prints them and waits for the
+next change; one that fails ends the watch only when the session has ended.
+
 ### CLI
 
 `gregale sandbox session sync <id> [local-directory] [--to /workspace/DIR]
 [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both]
-[--dry-run]` (default: the current directory with `/workspace`, both ways).
+[--dry-run] [--watch]` (default: the current directory with `/workspace`,
+both ways).
 It prints what it wrote and deleted on each side, the paths it kept both
 versions of, and how many one-sided changes a one-way sync left; conflicts
 go to stderr (exit 1). For large files it also prints how many chunks there
@@ -175,8 +207,10 @@ gateway and vmmd, then the runtime (guest-init in the base image).
 3. **Built:** resumable transfer and deltas: FastCDC chunks, guest chunk
    store, `chunks_missing` / `chunks_put` / `chunks_get` and their routes,
    chunked fetch, CLI chunk store and retries.
-4. `--watch`: local fsnotify and remote `files:watch`, debounced, with echo
-   suppression by hash; resumes a paused session on a local change.
+4. **Built:** `--watch`: local fsnotify (rescan fallback) and a passive
+   remote `files:watch` (vmmd: not activity, no thaw, no pause fence),
+   debounced, echo suppression by hash locally and by pushed path remotely;
+   resumes a paused session on a local change.
 5. Git fast path; SDK (`sandbox.sync()`), MCP and `gregale_sandbox` tool
    surfaces; journey test.
 

@@ -59,23 +59,32 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	ctx := stream.Context()
 	instance := start.GetInstance()
-	s.beginActivity(instance)
-	defer s.endActivity(instance)
-	// A session VM RunSandbox keeps reports its calls and is thawed in place;
-	// an instance it does not keep is not a session VM, which the dial
-	// refuses below.
-	if act := s.sandboxActivityFor(instance); act != nil {
-		if !act.tryBegin() {
-			return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
+	if req.Passive {
+		// A passive watch is not activity (ADR-20261218140941 slice 4): it
+		// marks none, thaws nothing and fences no pause, so the VM freezes
+		// and pauses under it as if it were not open.
+		if err := s.admitPassive(ctx, instance); err != nil {
+			return err
 		}
-		defer func() { act.end(time.Now()) }()
-		if err := s.thawSandbox(ctx, instance, act); err != nil {
-			s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)
-			return status.Error(codes.Unavailable, "the sandbox could not be thawed; retry")
+	} else {
+		s.beginActivity(instance)
+		defer s.endActivity(instance)
+		// A session VM RunSandbox keeps reports its calls and is thawed in
+		// place; an instance it does not keep is not a session VM, which
+		// the dial refuses below.
+		if act := s.sandboxActivityFor(instance); act != nil {
+			if !act.tryBegin() {
+				return status.Error(codes.Unavailable, "the sandbox is pausing; resume it and retry")
+			}
+			defer func() { act.end(time.Now()) }()
+			if err := s.thawSandbox(ctx, instance, act); err != nil {
+				s.log.Warn("sandbox: thaw failed", "instance", instance, "err", err)
+				return status.Error(codes.Unavailable, "the sandbox could not be thawed; retry")
+			}
 		}
-	}
-	if err := s.prepareGuest(ctx, instance); err != nil {
-		return status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
+		if err := s.prepareGuest(ctx, instance); err != nil {
+			return status.Error(codes.Unavailable, "the sandbox is frozen or resuming; retry")
+		}
 	}
 	conn, err := sessions.DialSandboxSession(ctx, instance, start.GetSandboxId())
 	if errors.Is(err, fcvm.ErrSandboxNotFound) {
@@ -93,6 +102,18 @@ func (s *Server) SandboxCall(stream vmmdpb.Vmmd_SandboxCallServer) error {
 	}
 	go relayToGuest(ctx, stream, guest)
 	return relayFromGuest(ctx, stream, guest)
+}
+
+// admitPassive refuses a passive call to a VM that is frozen or being
+// paused or handed off, rather than waking it.
+func (s *Server) admitPassive(ctx context.Context, instance string) error {
+	if act := s.sandboxActivityFor(instance); act != nil && !act.acceptsPassive() {
+		return status.Error(codes.Unavailable, "the sandbox is pausing; a passive watch does not resume it")
+	}
+	if err := s.refuseFrozen(ctx, instance); err != nil {
+		return status.Error(codes.Unavailable, "the sandbox is frozen; a passive watch does not thaw it")
+	}
+	return nil
 }
 
 // relayToGuest forwards the caller's input frames until its stream ends.

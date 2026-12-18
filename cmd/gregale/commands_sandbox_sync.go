@@ -34,7 +34,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/wsync"
 )
 
-const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--dry-run]"
+const sandboxSyncUsage = "usage: gregale sandbox session sync <id> [local-directory] [--to WORKSPACE_DIRECTORY] [--direction both|push|pull] [--on-conflict fail|local|remote|keep-both] [--dry-run] [--watch]"
 
 // sandboxSyncStateDir is where sync bases are kept; tests move it.
 var sandboxSyncStateDir = func() (string, error) {
@@ -44,6 +44,9 @@ var sandboxSyncStateDir = func() (string, error) {
 	}
 	return filepath.Join(dir, "gregale", "sync"), nil
 }
+
+// sandboxSyncContext is the sync's base context; tests end a --watch with it.
+var sandboxSyncContext = context.Background
 
 // sandboxSyncBase is the manifest both sides agreed on after the last sync
 // of one local directory to one sandbox directory.
@@ -97,7 +100,8 @@ func cmdSandboxSessionSync(args []string) int {
 	direction := fs.String("direction", wsync.DirectionBoth, "both (default), push or pull")
 	onConflict := fs.String("on-conflict", wsync.OnConflictFail, "fail (default), local, remote or keep-both")
 	dryRun := fs.Bool("dry-run", false, "print what would change without changing anything")
-	flags, positional := splitArgsForFlags(args, "dry-run")
+	watch := fs.Bool("watch", false, "keep syncing as either side changes, until interrupted")
+	flags, positional := splitArgsForFlags(args, "dry-run", "watch")
 	if err := fs.Parse(flags); err != nil {
 		return 1
 	}
@@ -124,12 +128,33 @@ func cmdSandboxSessionSync(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(sandboxSyncContext(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return runSandboxSync(ctx, client, positional[0], localDir, rel, *direction, *onConflict, *dryRun)
+	opts := sandboxSyncOptions{ID: positional[0], Local: localDir, Rel: rel, Direction: *direction, OnConflict: *onConflict, DryRun: *dryRun}
+	if *watch {
+		if *dryRun {
+			return printErr("Invalid sync options", errors.New("--watch and --dry-run cannot be combined"))
+		}
+		return watchSandboxSync(ctx, client, opts)
+	}
+	return runSandboxSync(ctx, client, opts)
 }
 
-func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, direction, onConflict string, dryRun bool) int {
+// sandboxSyncOptions are one sync's inputs.
+type sandboxSyncOptions struct {
+	ID, Local, Rel        string
+	Direction, OnConflict string
+	DryRun                bool
+	// Resume resumes a paused session instead of refusing it (--watch).
+	Resume bool
+	// Cache keeps local hashes between syncs (--watch).
+	Cache wsync.Cache
+	// Report, when set, receives the sync's report.
+	Report *sandboxSyncReport
+}
+
+func runSandboxSync(ctx context.Context, client *Client, o sandboxSyncOptions) int {
+	id, localDir, rel, direction, onConflict, dryRun := o.ID, o.Local, o.Rel, o.Direction, o.OnConflict, o.DryRun
 	root, err := os.OpenRoot(localDir)
 	if err != nil {
 		return printErr("Could not open the local directory", err)
@@ -143,12 +168,15 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 	if err != nil {
 		return printErr("Invalid ignore pattern", err)
 	}
-	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true,
+	scanned, err := wsync.Scan(ctx, root, ".", wsync.ScanOptions{Matcher: matcher, ReadIgnoreFiles: true, Cache: o.Cache,
 		Limits: wsync.ScanLimits{MaxEntries: api.SandboxArchiveEntriesMax, MaxBytes: sandboxTransferMaxBytes()}})
 	if err != nil {
 		return printErr("Could not read the local directory", err)
 	}
 	session, err := client.GetSandbox(ctx, id)
+	if err == nil && o.Resume {
+		session, err = resumeSandboxForSync(ctx, client, session)
+	}
 	if err == nil {
 		session, err = sandboxReadyForCommands(ctx, client, session)
 	}
@@ -174,6 +202,9 @@ func runSandboxSync(ctx context.Context, client *Client, id, localDir, rel, dire
 		DryRun: dryRun, InSync: plan.InSync, KeptBoth: plan.KeepBoth, LeftLocal: plan.LeftLocal, LeftRemote: plan.LeftRemote}
 	if rel == "." {
 		report.Remote = "/workspace"
+	}
+	if o.Report != nil {
+		defer func() { *o.Report = report }()
 	}
 	for _, c := range plan.Conflicts {
 		report.Conflicts = append(report.Conflicts, api.SandboxSyncConflict(c))
