@@ -148,6 +148,29 @@ func (m *MemStore) FlagExperimentSegmentArms(_ context.Context, x FlagExperiment
 	for _, c := range m.flagEvents.cohortMembers[cohortID] {
 		members[c] = true
 	}
+	in, out := m.segmentArmsLocked(x, func(customer string) bool { return members[customer] })
+	return in, out, nil
+}
+
+// FlagExperimentPlanSegmentArms implements FlagExperimentExtrasStore.
+func (m *MemStore) FlagExperimentPlanSegmentArms(_ context.Context, x FlagExperiment, plan string) ([]flags.Arm, []flags.Arm, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.flagEventsLocked().experimentsLocked()
+	now := time.Now()
+	in, out := m.segmentArmsLocked(x, func(customer string) bool {
+		name := m.tenantPlanLocked(customer, now)
+		if name == "" {
+			name = flags.TenantPlanNone
+		}
+		return name == plan
+	})
+	return in, out, nil
+}
+
+// segmentArmsLocked splits an experiment's counted units by whether their
+// customer is a member.
+func (m *MemStore) segmentArmsLocked(x FlagExperiment, member func(customer string) bool) ([]flags.Arm, []flags.Arm) {
 	in, out := map[string]*flags.Arm{}, map[string]*flags.Arm{}
 	for id, u := range m.flagEvents.units[x.ID] {
 		if u.crossed || !memUnitCounted(x, u) {
@@ -158,7 +181,7 @@ func (m *MemStore) FlagExperimentSegmentArms(_ context.Context, x FlagExperiment
 			customer = u.customer
 		}
 		group := out
-		if members[customer] {
+		if member(customer) {
 			group = in
 		}
 		a := group[u.variant]
@@ -171,7 +194,7 @@ func (m *MemStore) FlagExperimentSegmentArms(_ context.Context, x FlagExperiment
 			a.Converted++
 		}
 	}
-	return sortedArms(in), sortedArms(out), nil
+	return sortedArms(in), sortedArms(out)
 }
 
 func sortedArms(m map[string]*flags.Arm) []flags.Arm {

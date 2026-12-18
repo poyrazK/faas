@@ -197,6 +197,14 @@ func (h *Handler) applyEdgeFlags(w http.ResponseWriter, r *http.Request, app App
 	if family := normalizeTelemetryUserAgent(r.Header.Get("User-Agent")); family != telemetryUnknownDimension && family != "" {
 		attributes["gregale.ua_family"] = family
 	}
+	// A verified customer's tenant plan, as SDKs see it (ADR-20261217171317 §1).
+	if tenant := authenticatedFrom(r.Context()).PlatformTenantID; tenant != "" {
+		if source, ok := h.backend.(flagTenantPlanSource); ok {
+			if plan := source.FlagTenantPlanHeader(r.Context(), tenant); plan != "" {
+				attributes[flags.AttributeTenantPlan] = plan
+			}
+		}
+	}
 	decision := flags.EvaluateVariantWithContext(bundle, flag.Key, flags.EvaluationContext{Customer: customer, Subject: subject, Attributes: attributes}, fallback)
 	// The variant depends on who asked: Cloudflare must not hand one
 	// visitor's variant to the next.

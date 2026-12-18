@@ -187,6 +187,8 @@ export type { AgentConnectionsRevokeAllResponse } from './AgentConnectionsRevoke
 export type { AgentExecutionFileGrant } from './AgentExecutionFileGrant.js';
 export type { AgentGitHubActionsTrustRequest } from './AgentGitHubActionsTrustRequest.js';
 export type { AgentGitHubActionsTrustResponse } from './AgentGitHubActionsTrustResponse.js';
+export type { AgentHumanAnswer } from './AgentHumanAnswer.js';
+export type { AgentHumanInput } from './AgentHumanInput.js';
 export type { AgentLimitValue } from './AgentLimitValue.js';
 export type { AgentUndoItem } from './AgentUndoItem.js';
 export type { AgentUndoPlan } from './AgentUndoPlan.js';
