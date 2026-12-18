@@ -891,6 +891,24 @@ type SandboxStorageHour struct {
 // window and their total in GB-hours (GiB stored for an hour). Storage above
 // free_gb is billed at millicents_per_gib_month once billable is true
 // (ADR-20261122132055 §8 amendment 2).
+// SandboxSDK is GET /v1/sandbox-sdk: the sandbox SDK package files this
+// control plane serves while the packages are on no public registry
+// (ADR-20261027090013 §12, amendment 2026-12-17).
+type SandboxSDK struct {
+	// Version is every package's version, npm form (0.1.0-beta.1); the
+	// wheels carry its PEP 440 form.
+	Version string           `json:"version"`
+	Files   []SandboxSDKFile `json:"files"`
+}
+
+// SandboxSDKFile is one package file: GET /v1/sandbox-sdk/{name}.
+type SandboxSDKFile struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"` // npm | python
+	SizeBytes int64  `json:"size_bytes"`
+	SHA256    string `json:"sha256"`
+}
+
 type SandboxStorageUsage struct {
 	From     time.Time            `json:"from"`
 	To       time.Time            `json:"to"`

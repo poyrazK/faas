@@ -93,6 +93,7 @@
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
         "/v1/sandbox-jobs",
+        "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
