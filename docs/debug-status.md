@@ -123,6 +123,21 @@ Each step has its own guide:
 - [Export, import and merge incident archives](debug-archives.md): move an
   incident between people and machines.
 
+### Review or move a saved incident
+
+`gregale debug incidents` finds saved incidents on disk, including the ones
+that are due and their open follow-ups. To move an incident to a teammate,
+export it as one archive file, import it on their machine and merge their
+copy back when they return it.
+
+```sh
+gregale debug incidents --actionable --app checkout --env staging
+gregale debug incidents export --latest --output checkout.incident.json
+```
+
+See [Find saved incidents and hand off a shift](debug-incidents.md) and
+[Export, import and merge incident archives](debug-archives.md).
+
 ## Verify recovery after a change
 
 Run `gregale debug verify` against a saved bundle or incident directory after
