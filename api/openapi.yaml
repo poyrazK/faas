@@ -28326,6 +28326,23 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/first-git-previews:
+    get:
+      tags: [previews]
+      operationId: listFirstGitPreviews
+      summary: Find recent private Git previews to resume from another client.
+      description: Requires personal workspace deploy access. Returns up to 20 recent reviews with any accepted deployment identity. Refresh the selected review before applying. This read never starts a build or wakes a preview.
+      responses:
+        '200':
+          description: Retained preview reviews, newest first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FirstGitPreviewList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /v1/first-git-previews/plan:
     post:
       tags: [previews]
@@ -74425,6 +74442,44 @@ paths:
               schema: { $ref: '#/components/schemas/Problem' }
         '404': { $ref: '#/components/responses/NotFound' }
 
+  # An operator closes every sandbox session of an account, paused ones
+  # included, so their stored bytes are freed (docs/runbooks/SandboxBeta.md).
+  /v1/admin/accounts/{id}/sandbox-sessions/close:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+        description: Account UUID whose sandbox sessions close.
+    post:
+      tags: [admin]
+      operationId: closeAccountSandboxSessions
+      summary: Close every sandbox session of an account (operator-only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountSandboxCloseAction' }
+      responses:
+        '200':
+          description: The sessions closed, or asked to close. A session asked before is not listed again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountSandboxCloseResponse' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'code: admin_required — closing the sessions of another account needs an operator session with MFA and recent step-up.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '503':
+          description: 'code: capacity_unavailable — sandbox sessions are not configured on this apid.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
   # ─── ADR-371 egress flow log ──────────────────────────────────────────
   # Operator-only lookup: which tenant connected to an address at a time.
   /v1/admin/egress-flows:
@@ -79271,6 +79326,32 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/InsightCohort' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      tags: [flags]
+      operationId: updateProjectInsightCohort
+      summary: Change a cohort's settings.
+      description: "Turns membership events on or off. Requires deploy write scope and MFA."
+      parameters:
+        - { $ref: '#/components/parameters/FlagsProjectSlug' }
+        - { $ref: '#/components/parameters/FlagsEnvironment' }
+        - { name: key, in: path, required: true, description: Key of the cohort to change., schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InsightCohortUpdate' }
+      responses:
+        '200':
+          description: The changed cohort.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InsightCohort' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -111386,6 +111467,14 @@ components:
         min_count: { type: integer, minimum: 1, maximum: 1000, description: "did: minimum events (default 1)." }
         steps: { type: array, minItems: 2, maxItems: 6, items: { $ref: '#/components/schemas/InsightStepRequest' }, description: The funnel's steps. }
         window: { type: string, description: "funnel: Go duration from the first step to the last, 1h to 720h." }
+        events: { type: boolean, description: "Publish gregale.analytics cohort.entered and cohort.left to the event bus when refreshes change the members (default false). The first computation is a silent baseline; past 1,000 changes in one refresh, one cohort.changed summary carries the counts." }
+    InsightCohortUpdate:
+      description: "Settings to change on a saved cohort."
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events: { type: boolean, description: "Turn membership events on or off. Turning them on takes the current members as the baseline." }
     InsightCohort:
       description: "A saved cohort and its last refresh."
       allOf:
@@ -118900,6 +118989,23 @@ components:
             - $ref: '#/components/schemas/AccountAbuseHold'
             - type: "null"
         changed: { type: boolean }
+
+    AccountSandboxCloseAction:
+      description: "Operator note recorded in the audit log when closing an account's sandbox sessions; the account sees a fixed outcome message."
+      type: object
+      required: [note]
+      properties:
+        note: { type: string, minLength: 3, maxLength: 500 }
+
+    AccountSandboxCloseResponse:
+      description: "The sandbox sessions an operator close closed or asked agentd to close."
+      type: object
+      required: [account_id, closed]
+      properties:
+        account_id: { type: string, format: uuid }
+        closed:
+          type: array
+          items: { type: string, format: uuid }
 
     EgressFlowLogEntry:
       description: "A destination address and port a tenant guest opened a new flow to, or tried to and was blocked."
@@ -126619,6 +126725,14 @@ components:
         parent_app: { type: string, description: Optional expected parent app slug. }
         deployment_id: { type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409. }
 
+    FirstGitPreviewList:
+      type: object
+      description: Recent Git preview reviews visible to this account.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/FirstGitPreview' }
     FirstGitPreviewPlanRequest:
       type: object
       description: Provide exactly one GitHub source selector.
@@ -126662,6 +126776,7 @@ components:
       properties:
         operation_id: {type: string}
         repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        fresh_probe: {type: boolean, description: Request a new GET on preview verify even if a saved proof exists.}
         stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
         activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
         activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
@@ -126673,6 +126788,22 @@ components:
         key: {type: string}
         scope: {type: string, enum: [pr-preview, default]}
         entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitNextAction:
+      description: Use the parent operation_id with the indicated tool and flags. For approved activation also pass activation.review_token as activation_review. Actions confer no permissions.
+      type: object
+      required: [id, label, actor, requires_approval, traffic_effect]
+      properties:
+        id: {type: string}
+        label: {type: string}
+        actor: {type: string}
+        tool: {type: string}
+        arguments:
+          type: object
+          additionalProperties: {type: boolean}
+        requires_approval: {type: boolean}
+        traffic_effect: {type: string}
+        deployment_id: {type: string}
         expires_at: {type: string, format: date-time}
     FirstGitPreview:
       description: The current first Git preview state, with its exact deployment and recorded response evidence.
@@ -126714,6 +126845,9 @@ components:
         verified: {type: boolean}
         automatic_previews: {type: boolean}
         repository_previews: {type: boolean}
+        next_actions:
+          type: array
+          items: { $ref: '#/components/schemas/FirstGitNextAction' }
     FirstGitProductionStage:
       description: The production candidate built from the verified first Git preview.
       type: object

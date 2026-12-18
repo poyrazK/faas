@@ -510,6 +510,7 @@ func TenantTunnelAddress(tunnelCIDR, nodeName string) (netip.Prefix, error) {
 func (e *Egress) validate(overlayCIDR string) Errors {
 	errs := e.TenantGateway.validate(overlayCIDR)
 	errs = append(errs, e.AgentGateway.validate(overlayCIDR, e.TenantGateway)...)
+	errs = append(errs, e.AgentGateway.validateIPv6(e.TenantIPv6, e.TenantGateway)...)
 	if !e.DangerAcceptRFC1918LateralMovement && len(e.OverlayExceptions) == 0 {
 		// Quiet default — no flag, no exceptions. Nothing to do.
 		return errs

@@ -205,6 +205,20 @@ func callFirstPreviewTool(t *testing.T, session *mcp.ClientSession, name string,
 	return out
 }
 
+func discoverFirstPreviewTools(t *testing.T, session *mcp.ClientSession, source string) []api.FirstGitPreview {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "gregale_list_first_git_previews", Arguments: map[string]any{"source": source}})
+	if err != nil || result.IsError {
+		t.Fatalf("discover after reconnect: %v", err)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	var found api.FirstGitPreviewList
+	if err != nil || json.Unmarshal(raw, &found) != nil || found.Items == nil {
+		t.Fatal("invalid preview list")
+	}
+	return found.Items
+}
+
 func TestFirstGitPreviewReconnectsToExactPrivateFastAPI(t *testing.T) {
 	t.Run("configured", func(t *testing.T) { testFirstGitPreviewReconnect(t, false) })
 	t.Run("missing_preview_secret", func(t *testing.T) { testFirstGitPreviewReconnect(t, true) })
@@ -382,7 +396,15 @@ func testFirstGitPreviewReconnect(t *testing.T, needsSecret bool) {
 	target.Store(&firstPreviewGatewayTarget{deployment: dep, guest: serveFirstPreviewFixture(t, source, env...)})
 	g.head.Store(&newHead)
 	session, _ = startFirstPreviewMCP(t, backend.URL, firstPreviewTestKey(t, store, acct))
-	recovered := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", map[string]any{"operation_id": plan.OperationID})
+	reviews := discoverFirstPreviewTools(t, session, firstPreviewTestPR)
+	if len(reviews) != 1 {
+		t.Fatalf("expected one review, got %d", len(reviews))
+	}
+	item := reviews[0]
+	if item.OperationID != plan.OperationID || item.DeploymentID != dep.ID || item.CommitSHA != head || item.SecretEntry != nil || probes.Load() != 0 {
+		t.Fatal("discovery lost the original deployment or probed the guest")
+	}
+	recovered := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", map[string]any{"operation_id": item.OperationID})
 	if !recovered.Verified || recovered.CommitSHA != head || recovered.CurrentHeadSHA != newHead || recovered.HeadStatus != "changed" ||
 		recovered.DeploymentID != dep.ID || recovered.Verification == nil ||
 		recovered.Verification.DeploymentID != dep.ID || recovered.Verification.HTTPStatus != 200 ||
@@ -757,7 +779,12 @@ func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 	_ = session.Close()
 	remote.Close()
 	session, _ = startFirstPreviewMCP(t, backend.URL, firstPreviewTestKey(t, store, acct))
-	resume := map[string]any{"operation_id": plan.OperationID}
+	reviews := discoverFirstPreviewTools(t, session, repo)
+	if len(reviews) != 2 || reviews[0].OperationID != plan.OperationID || reviews[0].DeploymentID != dep.ID ||
+		reviews[1].OperationID != blocked.OperationID || reviews[1].DeploymentID != "" || probes.Load() != 0 {
+		t.Fatal("recovery confused a blocked review with the accepted deployment")
+	}
+	resume := map[string]any{"operation_id": reviews[0].OperationID}
 	pending := callFirstPreviewTool(t, session, "gregale_continue_first_git_preview", resume)
 	if pending.Status != "pending" || pending.DeploymentID != dep.ID || probes.Load() != 0 {
 		t.Fatalf("fresh client did not recover the exact pending release: %s %s", pending.Status, pending.DeploymentID)
@@ -780,10 +807,30 @@ func TestFirstGitRepositoryPreviewWithoutPullRequest(t *testing.T) {
 	fresh, _ := startFirstPreviewMCP(t, backend.URL, firstPreviewTestKey(t, store, acct))
 	checkFirstPreviewCommitLookup(t, fresh, head, dep.ID, http.StatusOK)
 	reopened := callFirstPreviewTool(t, fresh, "gregale_continue_first_git_preview", resume)
-	if reopened.Proof == nil || !reopened.Proof.Matches(plan.PreviewApp, head, dep.ID) || reopened.HeadStatus != "changed" ||
+	if !reopened.HasExactPreviewProof() || reopened.Proof == nil || !reopened.Proof.Matches(plan.PreviewApp, head, dep.ID) || reopened.HeadStatus != "changed" ||
 		reopened.CurrentHeadSHA != moved || probes.Load() != 1 || g.prLookups.Load() != 0 {
 		t.Fatalf("branch advance displaced the original verification: %s %s", reopened.Status, reopened.CurrentHeadSHA)
 	}
+	if action, ok := verified.NextAction("review_production"); !ok || action.RequiresApproval || !action.Arguments["stage_production"] {
+		t.Fatal("missing stage review guidance")
+	}
+	if _, ok := reopened.NextAction("review_production"); ok || reopened.Verification != nil {
+		t.Fatal("a moved branch offered a new stage or fabricated a probe")
+	}
+	force := map[string]any{"operation_id": plan.OperationID, "fresh_probe": true}
+	probed := callFirstPreviewTool(t, fresh, "gregale_continue_first_git_preview", force)
+	if !probed.HasExactPreviewProof() || probed.Verification == nil || probed.Verification.Body != firstPreviewFixtureBody || probed.DeploymentID != dep.ID || probes.Load() != 2 {
+		t.Fatal("fresh qualification reused saved evidence")
+	}
+	if !probed.Proof.CheckedAt.Equal(verified.Proof.CheckedAt) || probed.Proof.HTTPStatus != verified.Proof.HTTPStatus || probed.Proof.DeploymentID != verified.Proof.DeploymentID {
+		t.Fatal("a fresh probe returned a proof that was never saved")
+	}
+	wrongIdentity.Store(true)
+	failed, err := fresh.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_continue_first_git_preview", Arguments: force})
+	if err != nil || !failed.IsError || probes.Load() != 3 {
+		t.Fatal("fresh verification accepted another release")
+	}
+	wrongIdentity.Store(false)
 	toApprove := map[string]any{"operation_id": plan.OperationID, "enable_repository_previews": true}
 	result, err := fresh.CallTool(ctx, &mcp.CallToolParams{Name: "gregale_continue_first_git_preview", Arguments: toApprove})
 	if err != nil || !result.IsError {
@@ -863,8 +910,15 @@ func verifyFirstGitProductionFixture(t *testing.T, backend string, s *server, st
 	remote.Close()
 	g.head.Store(&moved)
 	fresh, _ := startFirstPreviewMCP(t, backend, firstPreviewTestKey(t, store, acct))
+	items := discoverFirstPreviewTools(t, fresh, plan.RepositoryURL)
+	if len(items) == 0 {
+		t.Fatal("production stage was not discoverable")
+	}
+	if a, ok := items[0].NextAction("resume_stage"); !ok || a.DeploymentID != dep.ID || a.Arguments["apply"] {
+		t.Fatal("reconnection lost the exact production stage")
+	}
 	pending := check(fresh, confirmed)
-	if pending.Status != "pending" || pending.DeploymentID != dep.ID || pending.Production == nil || probes.Load() != 1 {
+	if pending.Status != "pending" || pending.DeploymentID != dep.ID || pending.Production == nil || probes.Load() != 3 {
 		t.Fatal("a fresh MCP session did not recover the pending production target")
 	}
 	finishFirstPreviewFixtureDeployment(t, store, dep.ID)
@@ -901,13 +955,13 @@ func verifyFirstGitProductionFixture(t *testing.T, backend string, s *server, st
 		expectedHTTP = http.StatusCreated
 	}
 	if !verified.Verified || verified.Proof == nil || !verified.Proof.Matches(parent.Slug, dep.CommitSHA, dep.ID) ||
-		verified.Proof.HTTPStatus != expectedHTTP || verified.Verification != nil || probes.Load() != 3 {
+		verified.Proof.HTTPStatus != expectedHTTP || verified.Verification != nil || probes.Load() != 5 {
 		t.Fatalf("production proof did not identify the exact response: %s %+v", verified.Status, verified.Proof)
 	}
 	reconnected, _ := startFirstPreviewMCP(t, backend, firstPreviewTestKey(t, store, acct))
 	reopened := check(reconnected, confirmed)
 	if reopened.Proof == nil || *reopened.Proof != *verified.Proof ||
-		reopened.Production == nil || reopened.Production.TrafficPercent != 0 || probes.Load() != 3 {
+		reopened.Production == nil || reopened.Production.TrafficPercent != 0 || probes.Load() != 5 {
 		t.Fatal("reconnecting did not return the saved staged response proof")
 	}
 	if _, err := store.GetGithubInstallBindingForApp(ctx, parent.ID, acct.ID); !errors.Is(err, state.ErrNotFound) {
@@ -989,6 +1043,9 @@ func verifyFirstGitActivationFixture(t *testing.T, backend string, s *server, st
 		review.Visibility != api.AppVisibilityInternal || review.Activation.TrafficPercent != 100 || checks.Load() != 0 {
 		t.Fatalf("first activation review did not pin the public route: %s %s", review.Status, review.DeploymentID)
 	}
+	if a, ok := review.NextAction("activate_production"); !ok || !a.RequiresApproval || a.TrafficEffect != "public_100_percent" || a.ExpiresAt == nil || !a.Arguments["apply"] {
+		t.Fatal("missing separate activation approval")
+	}
 	approval := map[string]any{"operation_id": plan.OperationID, "activate_production": true, "apply": true}
 	expectRejected := func() {
 		t.Helper()
@@ -1033,6 +1090,16 @@ func verifyFirstGitActivationFixture(t *testing.T, backend string, s *server, st
 		verified.Activation.Proof.ObservedDeploymentID != target.deployment.ID || verified.Activation.Proof.URL != exactURL ||
 		verified.Activation.Proof.HTTPStatus != expectedHTTP || verified.Verification != nil || checks.Load() != 2 {
 		t.Fatalf("fresh MCP client did not recover exact public proof: %s %+v", verified.Status, verified.Activation)
+	}
+	if !verified.HasExactActivationProof() {
+		t.Fatal("public evidence does not match the reviewed production route")
+	}
+	rows := discoverFirstPreviewTools(t, fresh, plan.RepositoryURL)
+	if len(rows) == 0 {
+		t.Fatal("activation is not discoverable")
+	}
+	if a, ok := rows[0].NextAction("resume_activation"); !ok || a.DeploymentID != target.deployment.ID || a.Arguments["apply"] {
+		t.Fatal("discovery did not recover the activated release")
 	}
 	again := check(fresh, approval)
 	if again.Status != verified.Status || again.Activation.Proof == nil || *again.Activation.Proof != *verified.Activation.Proof || checks.Load() != 2 {

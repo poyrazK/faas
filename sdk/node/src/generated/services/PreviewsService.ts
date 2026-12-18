@@ -6,6 +6,7 @@ import type { AppResponse } from '../models/AppResponse.js';
 import type { CreatePreviewRequest } from '../models/CreatePreviewRequest.js';
 import type { DeploymentResponse } from '../models/DeploymentResponse.js';
 import type { FirstGitPreview } from '../models/FirstGitPreview.js';
+import type { FirstGitPreviewList } from '../models/FirstGitPreviewList.js';
 import type { FirstGitPreviewOperation } from '../models/FirstGitPreviewOperation.js';
 import type { FirstGitPreviewPlanRequest } from '../models/FirstGitPreviewPlanRequest.js';
 import type { FirstGitProductionTracking } from '../models/FirstGitProductionTracking.js';
@@ -38,6 +39,33 @@ import { OpenAPI } from '../core/OpenAPI.js';
 import { request as __request } from '../core/request.js';
 export class PreviewsService {
   protected static readonly clientConfig?: typeof OpenAPI;
+  /**
+   * Find recent private Git previews to resume from another client.
+   * Requires personal workspace deploy access. Returns up to 20 recent reviews with any accepted deployment identity. Refresh the selected review before applying. This read never starts a build or wakes a preview.
+   * @returns FirstGitPreviewList Retained preview reviews, newest first.
+   * @throws ApiError
+   */
+  public static listFirstGitPreviews(): CancelablePromise<FirstGitPreviewList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/first-git-previews',
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
   /**
    * Review a private first preview from a GitHub repository or pull request URL.
    * Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.

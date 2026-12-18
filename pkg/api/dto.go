@@ -4581,6 +4581,20 @@ type AccountAbuseHoldActionResponse struct {
 	Changed   bool              `json:"changed"`
 }
 
+// AccountSandboxCloseAction is an operator's request to close every sandbox
+// session of an account. Note (3..500 characters) is kept in the audit log
+// only; the account sees a fixed outcome message.
+type AccountSandboxCloseAction struct {
+	Note string `json:"note"`
+}
+
+// AccountSandboxCloseResponse lists the sessions an operator close closed or
+// asked agentd to close. A session asked before is not listed again.
+type AccountSandboxCloseResponse struct {
+	AccountID string   `json:"account_id"`
+	Closed    []string `json:"closed"`
+}
+
 // AccountResponse is the whoami payload. Limits is the plan's
 // quota/limit table (RAM MB, max concurrency, included GB-h,
 // deployed-app and developer-environment caps) so the dashboard /account

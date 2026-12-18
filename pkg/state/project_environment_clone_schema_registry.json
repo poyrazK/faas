@@ -114,6 +114,17 @@
     "kind": "operational"
   },
   {
+    "table": "first_git_preview_reviews",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "attempt_id",
+      "expires_at",
+      "operation_id",
+      "submitted"
+    ]
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",
@@ -26751,9 +26762,11 @@
       "created_by",
       "definition",
       "environment_id",
+      "events",
       "id",
       "key",
       "members",
+      "members_computed",
       "refresh_claimed_until",
       "refresh_error",
       "refresh_requested_at",

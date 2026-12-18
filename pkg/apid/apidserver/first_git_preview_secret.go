@@ -118,7 +118,7 @@ func (s *server) mintFirstGitPreviewSecretEntry(w http.ResponseWriter, r *http.R
 	}
 	s.audit.Emit(r.Context(), "secret.entry_requested", &acct.ID, map[string]any{"app_id": parent.ID, "name": key, "scope": input.Scope})
 	p.Receipt.SecretEntry = &api.FirstGitPreviewSecretEntry{Key: key, Scope: input.Scope, EntryURL: page.EntryURL, ExpiresAt: page.ExpiresAt}
-	writeJSON(w, http.StatusOK, p.Receipt)
+	writeFirstGitReceipt(w, p.Receipt)
 }
 
 func (s *server) firstGitPreviewSecretTarget(r *http.Request, app state.App, ticket secretEntryTicket) bool {
