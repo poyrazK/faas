@@ -706,26 +706,30 @@ type MemStore struct {
 	// stable customer identity independent from rotatable credentials.
 	apiConsumers                         map[string]APIConsumer
 	apiConsumerStripeLinks               map[string]map[stripeConsumerScope]string
-	apiConsumerTrials                    map[string]APIConsumerTrial                   // ADR-1314
-	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
-	apiConsumerIdentities                map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
-	apiConsumerEmail                     map[string]bool                               // ADR-20261209184217, by app ID
-	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time       // ADR-20261209184217
-	apiConsumerEmailSince                map[string]time.Time                          // ADR-20261209184217, by app ID
-	apiConsumerEmailNotices              map[string]APIConsumerEmailNotice             // ADR-20261209184217, by notice ID
-	apiConsumerEmailQueued               map[string]bool                               // ADR-20261209184217, contract checks by deployment ID
-	apiConsumerEmailClaims               map[string]time.Time                          // ADR-20261209184217, claim deadline by notice ID
-	consumerCredentialFields             map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
-	consumerCredentials                  map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
-	apiStatusHours                       map[apiStatusKey]APIStatusHour                // ADR-20261209184217
-	apiConsumerSignups                   map[string]APIConsumerSignup                  // ADR-20261021143000
-	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket        // ADR-1318
-	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket     // ADR-1319
-	platformTenantTrials                 map[string]PlatformTenantTrial                // ADR-1322, by tenant
-	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy        // ADR-1324, by account
-	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold          // ADR-1324, by tenant
-	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy           // ADR-1315, by app
-	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold             // ADR-1315, by consumer
+	apiConsumerTrials                    map[string]APIConsumerTrial                             // ADR-1314
+	apiConsumerSignupSettings            map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
+	apiConsumerIdentities                map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
+	apiConsumerEmail                     map[string]bool                                         // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts              map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
+	apiConsumerEmailSince                map[string]time.Time                                    // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices              map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued               map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims               map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
+	apiConsumerMembers                   map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
+	apiConsumerPlanMaxMembers            map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
+	consumerKeyMembers                   map[string]string                                       // ADR-20261209184216, member ID by key ID
+	apiConsumerMemberUsage               map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
+	consumerCredentialFields             map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
+	consumerCredentials                  map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                       map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
+	apiConsumerSignups                   map[string]APIConsumerSignup                            // ADR-20261021143000
+	apiConsumerMeterUsage                map[string]APIConsumerMeterUsageBucket                  // ADR-1318
+	platformTenantMeterUsage             map[string]PlatformTenantMeterUsageBucket               // ADR-1319
+	platformTenantTrials                 map[string]PlatformTenantTrial                          // ADR-1322, by tenant
+	platformTenantBillingPolicies        map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
+	platformTenantOverdueHolds           map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
+	apiConsumerBillingPolicies           map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
+	apiConsumerOverdueHolds              map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
 	platformTenants                      map[string]PlatformTenant
 	flagEvents                           *memFlagEvents                      // ADR 20261115163113, lazily made
 	savedInsights                        map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
@@ -1460,6 +1464,7 @@ type MemStore struct {
 	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
+	apiConsumerMemberAdmissions    map[string]planAdmissionCounter // by member ID (ADR-20261209184216)
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
 	// no request telemetry of its own (ADR-954).
 	apiConsumerTelemetryHours map[string]APIConsumerTelemetryHour
@@ -30111,6 +30116,7 @@ func (m *MemStore) ConsumerKeyByAppAndPrefix(ctx context.Context, accountID, app
 					return ConsumerKey{}, ErrNotFound
 				}
 			}
+			k.MemberID = m.keyMemberLocked(k)
 			return k, nil
 		}
 	}

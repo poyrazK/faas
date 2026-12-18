@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/consumerteam"
 	"github.com/onebox-faas/faas/pkg/billing"
 	"github.com/onebox-faas/faas/pkg/state"
 )
@@ -73,7 +74,7 @@ func (s *server) listAPIConsumerPlans(w http.ResponseWriter, r *http.Request, ac
 	}
 	out := api.APIConsumerPlanListResponse{Plans: make([]api.APIConsumerPlanResponse, 0, len(plans))}
 	for _, plan := range plans {
-		out.Plans = append(out.Plans, apiConsumerPlanResponse(plan))
+		out.Plans = append(out.Plans, s.withPlanSeats(r.Context(), acct.ID, apiConsumerPlanResponse(plan)))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -131,6 +132,10 @@ func (s *server) updateAPIConsumerPlanLimits(w http.ResponseWriter, r *http.Requ
 	if req.AlertThresholdsPercent != nil {
 		alerts = append([]int32{}, *req.AlertThresholdsPercent...)
 	}
+	if problem := s.planSeatsProblem(acct, req.MaxMembers); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	var routeLimits map[string]state.APIConsumerPlanRouteLimit
 	if req.RouteLimits != nil {
 		routeLimits = statePlanRouteLimits(*req.RouteLimits)
@@ -144,12 +149,15 @@ func (s *server) updateAPIConsumerPlanLimits(w http.ResponseWriter, r *http.Requ
 		s.notFound(w, "no such consumer plan")
 		return
 	}
+	if req.MaxMembers != nil && !s.setPlanSeats(w, r, acct, plan.ID, *req.MaxMembers) {
+		return
+	}
 	s.audit.Emit(r.Context(), "api_consumer_plan.limits_updated", &acct.ID, map[string]any{
-		"app_id": app.ID, "plan_id": plan.ID,
+		"app_id": app.ID, "plan_id": plan.ID, "max_members": req.MaxMembers,
 		"max_requests_per_minute": plan.MaxRequestsPerMinute, "max_units_per_month": plan.MaxUnitsPerMonth,
 		"alert_thresholds_percent": plan.AlertThresholdsPercent, "route_limit_count": len(plan.RouteLimits),
 	})
-	writeJSON(w, http.StatusOK, apiConsumerPlanResponse(plan))
+	writeJSON(w, http.StatusOK, s.withPlanSeats(r.Context(), acct.ID, apiConsumerPlanResponse(plan)))
 }
 
 func (s *server) listAPIConsumerPlanAssignments(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -198,6 +206,9 @@ func (s *server) assignAPIConsumerPlan(w http.ResponseWriter, r *http.Request, a
 	}
 	if problem == nil {
 		problem = s.consumerSignup.CardlessAssignmentProblem(r.Context(), app, consumer, req.PlanID)
+	}
+	if problem == nil {
+		problem = consumerteam.SeatsProblem(r.Context(), s.store, acct.ID, consumer.ID, req.PlanID, time.Now().UTC())
 	}
 	if problem != nil {
 		api.WriteProblem(w, problem)

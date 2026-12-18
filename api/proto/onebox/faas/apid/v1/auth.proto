@@ -231,6 +231,10 @@ message EnrollOAuthConsumerResponse {
   // account_tools reports the app's opt-in to account tools
   // (ADR-20261125194510).
   bool account_tools = 4;
+  // member_id is the caller's team member (ADR-20261209184216 §3): the
+  // member bound to the identity, else the consumer's owner; empty when
+  // the consumer has no team.
+  string member_id = 5;
 }
 
 message DecideAgentRequestRequest {

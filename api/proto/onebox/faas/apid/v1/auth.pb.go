@@ -621,7 +621,11 @@ type EnrollOAuthConsumerResponse struct {
 	Created bool `protobuf:"varint,3,opt,name=created,proto3" json:"created,omitempty"`
 	// account_tools reports the app's opt-in to account tools
 	// (ADR-20261125194510).
-	AccountTools  bool `protobuf:"varint,4,opt,name=account_tools,json=accountTools,proto3" json:"account_tools,omitempty"`
+	AccountTools bool `protobuf:"varint,4,opt,name=account_tools,json=accountTools,proto3" json:"account_tools,omitempty"`
+	// member_id is the caller's team member (ADR-20261209184216 §3): the
+	// member bound to the identity, else the consumer's owner; empty when
+	// the consumer has no team.
+	MemberId      string `protobuf:"bytes,5,opt,name=member_id,json=memberId,proto3" json:"member_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -682,6 +686,13 @@ func (x *EnrollOAuthConsumerResponse) GetAccountTools() bool {
 		return x.AccountTools
 	}
 	return false
+}
+
+func (x *EnrollOAuthConsumerResponse) GetMemberId() string {
+	if x != nil {
+		return x.MemberId
+	}
+	return ""
 }
 
 type DecideAgentRequestRequest struct {
@@ -1879,13 +1890,14 @@ const file_onebox_faas_apid_v1_auth_proto_rawDesc = "" +
 	"\x06issuer\x18\x03 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x14\n" +
 	"\x05email\x18\x05 \x01(\tR\x05email\x12%\n" +
-	"\x0eemail_verified\x18\x06 \x01(\bR\remailVerified\"\x95\x01\n" +
+	"\x0eemail_verified\x18\x06 \x01(\bR\remailVerified\"\xb2\x01\n" +
 	"\x1bEnrollOAuthConsumerResponse\x12\x1f\n" +
 	"\vconsumer_id\x18\x01 \x01(\tR\n" +
 	"consumerId\x12\x16\n" +
 	"\x06active\x18\x02 \x01(\bR\x06active\x12\x18\n" +
 	"\acreated\x18\x03 \x01(\bR\acreated\x12#\n" +
-	"\raccount_tools\x18\x04 \x01(\bR\faccountTools\"\xd0\x01\n" +
+	"\raccount_tools\x18\x04 \x01(\bR\faccountTools\x12\x1b\n" +
+	"\tmember_id\x18\x05 \x01(\tR\bmemberId\"\xd0\x01\n" +
 	"\x19DecideAgentRequestRequest\x12\x1d\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\tR\taccountId\x12\x15\n" +

@@ -16490,6 +16490,102 @@ gregale mcp server capabilities --json
 gregale mcp server capabilities --runtime python
 ```
 
+#### mcp server team
+
+Share one subscription with your team (consumer key in GREGALE_CONSUMER_KEY)
+
+`gregale mcp server team <list|invite|remove|role|cap|transfer|usage>`
+
+Members share the plan&#39;s usage; the plan sets how many seats a team has. Owner and admins invite, remove and cap members; a member may leave.
+
+Removing a member revokes their keys at once. list prints a one-hour link to the hosted team page for owner and admins.
+
+##### mcp server team list
+
+List members and seats
+
+`gregale mcp server team list --app <SLUG> [--all] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--all` | include removed members |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team invite
+
+Invite an address; prints the join link
+
+`gregale mcp server team invite --app <SLUG> [--role <ROLE>] [--timeout <DURATION>] <email>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--role <ROLE>` | admin or member (default member) | one of `admin` · `member` |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+Examples:
+
+```sh
+GREGALE_CONSUMER_KEY=ck_... gregale mcp server team invite --app my-mcp ada@example.com --role admin
+```
+
+##### mcp server team remove
+
+Remove a member or cancel an invite; revokes their keys
+
+`gregale mcp server team remove --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team role
+
+Make a member an admin or a member
+
+`gregale mcp server team role --app <SLUG> [--timeout <DURATION>] <member-id> <admin|member>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team cap
+
+Cap a member&#39;s units per month inside the shared pool (0 for none)
+
+`gregale mcp server team cap --app <SLUG> [--timeout <DURATION>] <member-id> <units>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team transfer
+
+Make another active member the owner (owner only)
+
+`gregale mcp server team transfer --app <SLUG> [--timeout <DURATION>] <member-id>`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
+##### mcp server team usage
+
+Show each member&#39;s share of the pool
+
+`gregale mcp server team usage --app <SLUG> [--months <N>] [--timeout <DURATION>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | app slug | required |
+| `--months <N>` | whole UTC months, the current one included (default 1, max 12) |  |
+| `--timeout <DURATION>` | API deadline (default 30s) |  |
+
 #### mcp server access
 
 Audit MCP access-policy drift and admission evidence

@@ -25,6 +25,12 @@ type OAuthConsumers interface {
 	EnrollOAuthConsumer(ctx context.Context, in state.APIConsumerEnrollment) (state.APIConsumer, bool, error)
 }
 
+// OAuthMembers is an OAuthConsumers that also names the caller's team
+// member (ADR-20261209184216 §3): apid's *consumersignup.Service.
+type OAuthMembers interface {
+	EnrollOAuthMember(ctx context.Context, in state.APIConsumerEnrollment) (consumersignup.OAuthEnrollment, error)
+}
+
 // UpgradeLinks mints a consumer's upgrade page link (ADR-20261124094745):
 // apid's *consumersignup.Service.
 type UpgradeLinks interface {
@@ -78,9 +84,17 @@ func (r *authReceiver) EnrollOAuthConsumer(ctx context.Context, req *apidpb.Enro
 		!utf8.ValidString(req.GetSubject()) {
 		return nil, status.Error(codes.InvalidArgument, "issuer or subject is too long")
 	}
-	consumer, created, err := r.consumers.EnrollOAuthConsumer(ctx, state.APIConsumerEnrollment{
+	in := state.APIConsumerEnrollment{
 		AccountID: req.GetAccountId(), AppID: req.GetAppId(), Issuer: req.GetIssuer(), Subject: req.GetSubject(), Email: req.GetEmail(),
-		EmailVerified: req.GetEmailVerified()})
+		EmailVerified: req.GetEmailVerified()}
+	var e consumersignup.OAuthEnrollment
+	var err error
+	if members, ok := r.consumers.(OAuthMembers); ok {
+		e, err = members.EnrollOAuthMember(ctx, in)
+	} else {
+		e.Consumer, e.Created, err = r.consumers.EnrollOAuthConsumer(ctx, in)
+	}
+	consumer, created := e.Consumer, e.Created
 	switch {
 	case errors.Is(err, state.ErrAPIConsumerOAuthOff):
 		return nil, status.Error(codes.FailedPrecondition, "the app does not enroll OAuth callers")
@@ -93,7 +107,7 @@ func (r *authReceiver) EnrollOAuthConsumer(ctx context.Context, req *apidpb.Enro
 	case err != nil:
 		return nil, status.Error(codes.Unavailable, "could not enroll the consumer")
 	}
-	resp := &apidpb.EnrollOAuthConsumerResponse{ConsumerId: consumer.ID, Active: consumer.Active(), Created: created}
+	resp := &apidpb.EnrollOAuthConsumerResponse{ConsumerId: consumer.ID, Active: consumer.Active(), Created: created, MemberId: e.MemberID}
 	if r.accountTools != nil {
 		resp.AccountTools = r.accountTools.AccountToolsOn(ctx, req.GetAccountId(), req.GetAppId())
 	}
