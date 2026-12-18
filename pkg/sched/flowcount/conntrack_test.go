@@ -9,6 +9,7 @@ package flowcount
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -594,10 +595,48 @@ func TestReaderListsWholeTable(t *testing.T) {
 			t.Fatalf("conntrack args %v filter the table by NAT", *args)
 		}
 	}
+	// Only established flows leave conntrack, so a SYN flood on a public
+	// entry node never reaches the reader.
+	if got := strings.Join(*args, " "); !strings.HasSuffix(got, "-L -p tcp --state ESTABLISHED") {
+		t.Fatalf("conntrack args = %q, want -L -p tcp --state ESTABLISHED", got)
+	}
 }
 
-// A request through the bridge (10.100.0.1 → guest) leaves a TIME_WAIT
-// entry for up to two minutes after it ends, and a port scan or SYN flood
+// A peer that completes a handshake and goes silent leaves an ESTABLISHED
+// entry for nf_conntrack_tcp_timeout_established (five days by default).
+// The third field is the entry's remaining timeout, reset by every packet,
+// so a flow idle for DefaultMaxIdle or longer must stop counting.
+func TestIdleEstablishedFlowsStopCounting(t *testing.T) {
+	const est = 432000
+	fresh := est - 30                                 // last packet 30 s ago
+	idle := est - int(DefaultMaxIdle/time.Second) - 1 // just past the bound
+	data := fmt.Sprintf(`tcp      6 %d ESTABLISHED src=198.51.100.9 dst=10.100.0.12 sport=50000 dport=8080 src=10.100.0.12 dst=198.51.100.9 sport=8080 dport=50000 [ASSURED] mark=0 use=1
+tcp      6 %d ESTABLISHED src=198.51.100.10 dst=10.100.0.13 sport=50001 dport=8080 src=10.100.0.13 dst=198.51.100.10 sport=8080 dport=50001 [ASSURED] mark=0 use=1
+`, fresh, idle)
+	runner := &fakeRunner{out: []byte(data)}
+	r := NewReader(runner, WithEstablishedTimeout(est*time.Second))
+	ctx := context.Background()
+	if err := r.Warm(ctx, makeInstances([2]string{"10.100.0.12", "busy"}, [2]string{"10.100.0.13", "silent"})); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.OpenInbound(ctx, "busy"); err != nil || got != 1 {
+		t.Fatalf("OpenInbound(busy) = %d, %v; want 1", got, err)
+	}
+	if got, err := r.OpenInbound(ctx, "silent"); err != nil || got != 0 {
+		t.Fatalf("OpenInbound(silent) = %d, %v; want 0 (idle > %s)", got, err, DefaultMaxIdle)
+	}
+	if got, _ := r.Open(ctx, "silent"); got != 0 {
+		t.Fatalf("Open(silent) = %d, want 0", got)
+	}
+	// A kernel timeout no longer than the bound cannot tell idle flows
+	// apart, so nothing is dropped.
+	if got := dropIdleFlows([]byte(data), DefaultMaxIdle, DefaultMaxIdle); string(got) != data {
+		t.Fatalf("short established timeout dropped flows: %q", got)
+	}
+}
+
+// A finished connection from the host side (10.100.0.1 → instance) leaves a
+// TIME_WAIT entry for up to two minutes after it ends, and a port scan or SYN flood
 // against a published port leaves SYN_RECV / [UNREPLIED] entries. None of
 // them is an open connection: they must not keep the instance awake or show
 // in its flow summaries. A half-closed flow still does.
