@@ -257,7 +257,10 @@ func (h *Handler) doHandoff(ctx context.Context, actor agentstore.HandoffParty, 
 
 func (h *Handler) handoffError(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, err error) *api.Problem {
 	var limit *agentstore.LimitError
+	var refusal *agentstore.MissionRefusal
 	switch {
+	case errors.As(err, &refusal), errors.Is(err, agentstore.ErrMissionClosed):
+		return h.answerTool(ctx, g, inv, err.Error())
 	case errors.Is(err, agentstore.ErrNotFound):
 		return h.answerTool(ctx, g, inv, "No such handoff or available agent for this thread")
 	case errors.Is(err, agentstore.ErrHandoffConflict):

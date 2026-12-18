@@ -62,6 +62,9 @@ const (
 	// failed boots, liveness failures, restart-loop parks;
 	// ADR-20261215205834) for the accounts it releases.
 	IssueRuntimeFailures = "issue_runtime_failures"
+	// AgentMissions lists and runs the hosted agent mission tools
+	// (ADR-20261218143724) for the accounts it releases.
+	AgentMissions = "agent_missions"
 	// AppHealthMemory warns in app health when an app's guests ran short of
 	// memory (ADR-20261102124306) for the accounts it releases.
 	AppHealthMemory = "app_health_memory"
@@ -477,6 +480,16 @@ var catalog = []Spec{
 		Attributes:  []Attribute{AttributePlan, AttributeOrg},
 		RetireBy:    "2027-06-30",
 		Parent:      "issues",
+	},
+	{
+		Key:         AgentMissions,
+		Label:       "Agent missions",
+		Description: "Let a hosted agent thread start a mission: handoffs from it and from every thread that receives one join the mission, count against its depth, thread and handoff limits, and appear on its timeline, and its root thread can finish or cancel all of it. Needs the agents capability too. Off, the mission tools answer that missions are unavailable; existing missions keep enforcing their limits.",
+		ADR:         "ADR-20261218143724",
+		Consumers:   []string{"apid"},
+		Attributes:  []Attribute{AttributePlan, AttributeOrg},
+		RetireBy:    "2027-06-30",
+		Parent:      "agents",
 	},
 	{
 		Key:         PostgresSchemaRuns,

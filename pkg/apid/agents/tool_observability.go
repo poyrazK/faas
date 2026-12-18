@@ -109,6 +109,17 @@ func (h *Handler) invokeObserved(ctx context.Context, g CallbackToken, inv rapIn
 			inv.reserved = true
 		}
 	}
+	// ADR-20261218143724: a member of an ended mission gets the refusal as
+	// its tool result. A reserved result belongs to a parked queue call.
+	if problem == nil && !inv.reserved {
+		closed, err := h.missionClosed(ctx, g, inv.Operation)
+		switch {
+		case err != nil:
+			problem = api.ErrCapacity("could not check the thread's mission")
+		case closed:
+			handle = h.refuseClosedMission
+		}
+	}
 	if problem == nil {
 		problem = h.dispatchTool(ctx, g, inv, caller, handle)
 	}

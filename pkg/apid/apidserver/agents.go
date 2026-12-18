@@ -48,6 +48,16 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		}
 	}
 	s.configureAgentCallbacks(h)
+	// ADR-20261218143724: missions are released per account by a platform
+	// flag under the agents capability.
+	// The thread's app decides the organization, as for other app work.
+	h.MissionsReleased = func(ctx context.Context, acct state.Account, appID string) bool {
+		app, err := s.store.AppByID(ctx, appID)
+		if err != nil || app.AccountID != acct.ID {
+			return false
+		}
+		return s.platformFlagFor(platformflags.AgentMissions, appFlagSubject(acct, app))
+	}
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
 	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
 	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep

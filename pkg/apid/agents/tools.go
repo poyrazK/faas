@@ -197,6 +197,9 @@ func (h *Handler) toolset() rapToolset {
 	if h.scheduleHistory() != nil {
 		manifest.Tools = append(manifest.Tools, scheduleTools()...)
 	}
+	if h.missionStore() != nil {
+		manifest.Tools = append(manifest.Tools, missionTools()...)
+	}
 	return manifest
 }
 
@@ -286,6 +289,8 @@ func (h *Handler) toolHandler(operation string) toolHandler {
 		return h.inputTool
 	case toolAcquireLock, toolRenewLock, toolReleaseLock, toolGetLock:
 		return h.lockTool
+	case toolStartMission, toolGetMission, toolGetMissionTimeline, toolFinishMission, toolCancelMission:
+		return h.missionTool
 	case toolRemember, toolRecall, toolListMemories, toolSearchMemory, toolForget:
 		return h.memoryTool
 	case toolCreatePool, toolGetPool, toolScalePool, toolPausePool, toolDeletePool:

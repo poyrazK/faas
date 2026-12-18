@@ -112,6 +112,9 @@ func (s *Store) CreateHandoff(ctx context.Context, in HandoffOffer, now time.Tim
 		out, err = s.insertHandoff(ctx, tx, in, now)
 		return err
 	})
+	if refusal := (*MissionRefusal)(nil); errors.As(err, &refusal) {
+		s.recordRefusal(ctx, refusal, now)
+	}
 	return out, err
 }
 
@@ -132,6 +135,18 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 	if count >= api.AgentHandoffsPerAccountPerDay {
 		return Handoff{}, &LimitError{Limit: "AgentHandoffsPerAccountPerDay", Max: api.AgentHandoffsPerAccountPerDay, Observed: int(count)}
 	}
+	// ADR-20261218143724: a member thread's handoff is checked against its
+	// mission, and the receiving thread joins the same mission.
+	member, err := s.q.AgentMissionThread(ctx, tx, sqlc.AgentMissionThreadParams{EndpointID: eventID(o.EndpointID), ThreadID: o.ThreadID})
+	inMission := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Handoff{}, err
+	}
+	if inMission {
+		if err := s.admitMissionHandoff(ctx, tx, member, route, in.Agent, now); err != nil {
+			return Handoff{}, err
+		}
+	}
 	request, err := s.payloads.Seal("handoff-request", in.Request, 1280, o.AccountID, o.EndpointID, o.ThreadID, o.CallID)
 	if err != nil {
 		return Handoff{}, err
@@ -144,6 +159,11 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime))})
 	if err != nil {
 		return Handoff{}, err
+	}
+	if inMission {
+		if err := s.joinMission(ctx, tx, member, r, now); err != nil {
+			return Handoff{}, err
+		}
 	}
 	return s.openHandoff(ctx, r, handoffRow(r))
 }
@@ -215,22 +235,33 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 	if handoffReplay(h, a) {
 		return h, nil
 	}
-	var r sqlc.AgentHandoff
-	if a.State == HandoffAccepted {
-		r, err = s.q.AcceptAgentHandoff(ctx, s.pool, sqlc.AcceptAgentHandoffParams{
-			ID: eventID(h.ID), AsOf: eventTime(now), CallID: o.CallID, IssuedAt: eventTime(o.IssuedAt),
-			IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, Revision: o.IssuerRevision})
-	} else {
+	var result []byte
+	if a.State != HandoffAccepted {
 		if a.State == HandoffCompleted && h.State != HandoffAccepted {
 			return Handoff{}, ErrHandoffConflict
 		}
-		result, e := s.payloads.Seal("handoff-result", a.Result, 1280, o.AccountID, h.ID)
-		if e != nil {
-			return Handoff{}, e
+		if result, err = s.payloads.Seal("handoff-result", a.Result, 1280, o.AccountID, h.ID); err != nil {
+			return Handoff{}, err
 		}
-		r, err = s.q.FinishAgentHandoff(ctx, s.pool, sqlc.FinishAgentHandoffParams{
-			ID: eventID(h.ID), AsOf: eventTime(now), FinalState: a.State, ResultBody: result})
 	}
+	var r sqlc.AgentHandoff
+	// The transition and its mission timeline entry commit together.
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var e error
+		if a.State == HandoffAccepted {
+			r, e = s.q.AcceptAgentHandoff(ctx, tx, sqlc.AcceptAgentHandoffParams{
+				ID: eventID(h.ID), AsOf: eventTime(now), CallID: o.CallID, IssuedAt: eventTime(o.IssuedAt),
+				IssuerOrg: o.IssuerOrg, IssuerAccount: o.IssuerAccount, Revision: o.IssuerRevision})
+		} else {
+			r, e = s.q.FinishAgentHandoff(ctx, tx, sqlc.FinishAgentHandoffParams{
+				ID: eventID(h.ID), AsOf: eventTime(now), FinalState: a.State, ResultBody: result})
+		}
+		if e != nil {
+			return e
+		}
+		return s.q.InsertAgentMissionHandoffEvent(ctx, tx, sqlc.InsertAgentMissionHandoffEventParams{
+			At: eventTime(now), Kind: "handoff_" + a.State, HandoffID: r.ID})
+	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		h, err = s.Handoff(ctx, o.EventOwner, a.ID, now)
 		if err == nil && !handoffReplay(h, a) {

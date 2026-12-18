@@ -1247,3 +1247,52 @@ CREATE TABLE usage_minutes (
  sandbox_id uuid,
  PRIMARY KEY (instance_id, minute)
 );
+
+-- ADR-20261218143724 slice 1a: missions.
+CREATE TABLE agent_missions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    org_id uuid,
+    root_app_id uuid NOT NULL,
+    root_app text NOT NULL,
+    root_endpoint uuid NOT NULL,
+    root_thread text NOT NULL,
+    root_call text NOT NULL,
+    root_org text NOT NULL DEFAULT '',
+    root_account text NOT NULL DEFAULT '',
+    title text NOT NULL,
+    state text NOT NULL DEFAULT 'open',
+    max_depth integer NOT NULL,
+    max_threads integer NOT NULL,
+    max_handoffs integer NOT NULL,
+    allow_revisits boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL,
+    deadline_at timestamptz NOT NULL,
+    finished_at timestamptz,
+    UNIQUE (root_endpoint, root_thread)
+);
+
+CREATE TABLE agent_mission_threads (
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    app_id uuid NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] NOT NULL DEFAULT '{}',
+    handoff_id uuid,
+    joined_at timestamptz NOT NULL,
+    PRIMARY KEY (endpoint_id, thread_id)
+);
+
+CREATE TABLE agent_mission_events (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
+    at timestamptz NOT NULL,
+    kind text NOT NULL,
+    app text NOT NULL DEFAULT '',
+    thread_id text NOT NULL DEFAULT '',
+    depth integer NOT NULL DEFAULT 0,
+    handoff_id uuid,
+    peer_app text NOT NULL DEFAULT '',
+    reason text NOT NULL DEFAULT ''
+);

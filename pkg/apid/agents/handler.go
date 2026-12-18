@@ -86,8 +86,11 @@ type Handler struct {
 	TaskExecutions         TaskExecutionReader
 	StartTask              TaskStarter
 	TaskToolEnabled        bool
-	taskDeliveryMu         sync.Mutex
-	taskCallbackCursor     string
+	// MissionsReleased decides the agent_missions platform flag
+	// (ADR-20261218143724). Nil leaves the mission tools off.
+	MissionsReleased   MissionsReleasedFunc
+	taskDeliveryMu     sync.Mutex
+	taskCallbackCursor string
 	// GitHubSubscriptions holds gregale_github_subscribe's subscriptions
 	// (github_subscribe_tool.go); nil leaves the tool unavailable.
 	GitHubSubscriptions GitHubSubscriptionStore

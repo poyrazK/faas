@@ -3616,11 +3616,18 @@ UPDATE agent_handoffs SET state = sqlc.arg(final_state), result_body = sqlc.narg
 -- After a long outage an unprocessed expiry may already be past retention.
 -- Delete it directly. Sibling writes in this statement share a snapshot.
 WITH due AS (
- SELECT h.id, h.expires_at FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= sqlc.arg(as_of)::timestamptz
+ SELECT h.id, h.expires_at, h.sender_app, h.recipient_app FROM agent_handoffs h WHERE h.finished_at IS NULL AND h.expires_at <= sqlc.arg(as_of)::timestamptz
  ORDER BY h.expires_at LIMIT 200 FOR UPDATE SKIP LOCKED
 ), expired AS (
  UPDATE agent_handoffs h SET state = 'expired', finished_at = h.expires_at, next_attempt_at = sqlc.arg(as_of)
  FROM due d WHERE h.id = d.id AND d.expires_at > sqlc.arg(cutoff)::timestamptz
+), mission_expired AS (
+ -- ADR-20261218143724: an expiry of a mission thread's handoff joins its timeline.
+ INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app)
+ SELECT t.mission_id, d.expires_at, 'handoff_expired', d.sender_app, t.thread_id, t.depth, d.id, d.recipient_app
+ FROM due d JOIN agent_mission_threads t ON t.handoff_id = d.id
+ JOIN agent_missions m ON m.id = t.mission_id AND m.state = 'open'
+ WHERE d.expires_at > sqlc.arg(cutoff)::timestamptz
 ), stale AS (
  SELECT h.id FROM agent_handoffs h WHERE h.finished_at <= sqlc.arg(cutoff)::timestamptz
  ORDER BY h.finished_at LIMIT 200 FOR UPDATE SKIP LOCKED
@@ -4259,3 +4266,93 @@ LIMIT sqlc.arg(batch)::int;
 INSERT INTO sandbox_running_billing_notices (account_id, live_date, mail_id)
 VALUES (sqlc.arg(account_id)::uuid, sqlc.arg(live_date)::date, sqlc.arg(mail_id)::uuid)
 ON CONFLICT (account_id, live_date) DO NOTHING;
+
+-- ADR-20261218143724 slice 1a: missions.
+
+-- name: AgentMissionRootApp :one
+SELECT a.id, a.slug, a.org_id FROM managed_realtime_endpoints e
+ JOIN apps a ON a.id = e.app_id AND a.account_id = e.account_id
+ WHERE e.id = sqlc.arg(endpoint_id) AND e.account_id = sqlc.arg(account_id) AND e.enabled
+ AND a.status <> 'deleted' AND a.preview_of_slug IS NULL;
+
+-- name: CountOpenAgentMissions :one
+SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = 'open';
+
+-- name: InsertAgentMission :one
+INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
+ root_org, root_account, title, max_depth, max_threads, max_handoffs, allow_revisits, created_at, deadline_at)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+RETURNING *;
+
+-- name: InsertAgentMissionThread :exec
+INSERT INTO agent_mission_threads (endpoint_id, thread_id, mission_id, app_id, depth, lineage, handoff_id, joined_at)
+VALUES (sqlc.arg(endpoint_id), sqlc.arg(thread_id), sqlc.arg(mission_id), sqlc.arg(app_id), sqlc.arg(depth),
+ sqlc.arg(lineage)::uuid[], sqlc.narg(handoff_id), sqlc.arg(joined_at));
+
+-- name: InsertAgentMissionEvent :exec
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason)
+VALUES (sqlc.arg(mission_id), sqlc.arg(at), sqlc.arg(kind), sqlc.arg(app), sqlc.arg(thread_id), sqlc.arg(depth),
+ sqlc.narg(handoff_id), sqlc.arg(peer_app), sqlc.arg(reason));
+
+-- name: InsertAgentMissionRefusal :exec
+-- A looping agent can retry a refused handoff forever. Stop recording
+-- refusals once the mission's timeline is full.
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, peer_app, reason)
+SELECT sqlc.arg(mission_id), sqlc.arg(at), 'refused', sqlc.arg(app), sqlc.arg(thread_id), sqlc.arg(depth),
+ sqlc.arg(peer_app), sqlc.arg(reason)
+ WHERE (SELECT count(*) FROM agent_mission_events e WHERE e.mission_id = sqlc.arg(mission_id)) < sqlc.arg(max_events)::integer;
+
+-- name: AgentMissionThread :one
+SELECT * FROM agent_mission_threads WHERE endpoint_id = $1 AND thread_id = $2;
+
+-- name: AgentMission :one
+SELECT * FROM agent_missions WHERE id = $1;
+
+-- name: LockAgentMission :one
+SELECT * FROM agent_missions WHERE id = $1 FOR UPDATE;
+
+-- name: AgentMissionCounts :one
+-- The root is live while the mission is open. Another thread is live while
+-- the handoff that created it is unfinished.
+SELECT 1 + (SELECT count(*) FROM agent_mission_threads t JOIN agent_handoffs h ON h.id = t.handoff_id
+   WHERE t.mission_id = sqlc.arg(mission_id) AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)::timestamptz)::integer AS live_threads,
+ (SELECT count(*) FROM agent_mission_events e WHERE e.mission_id = sqlc.arg(mission_id) AND e.kind = 'handoff_offered')::integer AS handoffs,
+ (SELECT count(*) FROM agent_mission_events e WHERE e.mission_id = sqlc.arg(mission_id) AND e.kind = 'handoff_offered'
+   AND e.at > sqlc.arg(recent_since)::timestamptz)::integer AS recent_handoffs;
+
+-- name: CancelAgentMissionHandoffs :many
+-- Only handoffs a member sent after it joined belong to the mission.
+UPDATE agent_handoffs h SET state = 'cancelled', finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
+ FROM agent_mission_threads t
+ WHERE t.mission_id = sqlc.arg(mission_id) AND h.sender_endpoint = t.endpoint_id AND h.sender_thread = t.thread_id
+ AND h.created_at >= t.joined_at AND h.finished_at IS NULL AND h.expires_at > sqlc.arg(as_of)
+ RETURNING h.id, h.sender_app, h.recipient_app;
+
+-- name: CloseAgentMission :one
+UPDATE agent_missions SET state = sqlc.arg(final_state), finished_at = sqlc.arg(as_of)::timestamptz
+ WHERE id = sqlc.arg(id) AND state = 'open'
+ RETURNING *;
+
+-- name: DueAgentMissions :many
+SELECT id FROM agent_missions WHERE state = 'open' AND deadline_at <= sqlc.arg(as_of)::timestamptz
+ ORDER BY deadline_at LIMIT 50 FOR UPDATE SKIP LOCKED;
+
+-- name: DeleteOldAgentMissions :exec
+DELETE FROM agent_missions WHERE id IN (
+ SELECT m.id FROM agent_missions m WHERE m.finished_at <= sqlc.arg(cutoff)::timestamptz ORDER BY m.finished_at LIMIT 200);
+
+-- name: AgentMissionEvents :many
+SELECT * FROM agent_mission_events WHERE mission_id = sqlc.arg(mission_id) AND id > sqlc.arg(after_id)
+ ORDER BY id LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: InsertAgentMissionHandoffEvent :exec
+-- Record a handoff transition when the handoff created a mission thread.
+INSERT INTO agent_mission_events (mission_id, at, kind, app, thread_id, depth, handoff_id, peer_app, reason)
+SELECT t.mission_id, sqlc.arg(at), sqlc.arg(kind), h.sender_app, t.thread_id, t.depth, h.id, h.recipient_app, sqlc.arg(reason)
+ FROM agent_handoffs h JOIN agent_mission_threads t ON t.handoff_id = h.id
+ WHERE h.id = sqlc.arg(handoff_id);
+
+-- name: AgentMissionThreadState :one
+-- Checked on every tool call of a thread, so one indexed join.
+SELECT m.state, m.deadline_at FROM agent_mission_threads t JOIN agent_missions m ON m.id = t.mission_id
+ WHERE t.endpoint_id = sqlc.arg(endpoint_id) AND t.thread_id = sqlc.arg(thread_id);

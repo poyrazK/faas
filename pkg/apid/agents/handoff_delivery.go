@@ -47,6 +47,13 @@ func (h *Handler) DeliverHandoffs(ctx context.Context) (int, error) {
 	if store == nil || !h.callbacksConfigured() {
 		return 0, nil
 	}
+	// Close missions past their deadline first: their cancelled handoffs
+	// are then delivered in this same pass.
+	if missions := h.missionStore(); missions != nil {
+		if err := missions.SweepMissions(ctx, h.now()); err != nil {
+			return 0, fmt.Errorf("sweep missions: %w", err)
+		}
+	}
 	batch, err := store.ClaimHandoffs(ctx, h.now(), runCallbackBatch)
 	if err != nil {
 		return 0, err

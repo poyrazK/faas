@@ -13953,6 +13953,23 @@ const (
 	AgentHandoffRetentionSeconds     = 24 * 3600
 	AgentHandoffsPerAccountPerDay    = 1024
 
+	// Missions (ADR-20261218143724). Defaults apply when gregale_start_mission
+	// omits a limit; the maxima bound what it may ask for.
+	AgentMissionTitleMaxBytes     = 200
+	AgentMissionDefaultDepth      = 4
+	AgentMissionMaxDepth          = 8
+	AgentMissionDefaultThreads    = 32
+	AgentMissionMaxThreads        = 128
+	AgentMissionDefaultHandoffs   = 128
+	AgentMissionMaxHandoffs       = 1024
+	AgentMissionHandoffsPerMinute = 60
+	AgentMissionDefaultSeconds    = 3 * 24 * 3600
+	AgentMissionMaxSeconds        = 30 * 24 * 3600
+	AgentMissionRetentionSeconds  = 30 * 24 * 3600
+	AgentMissionsOpenPerAccount   = 64
+	AgentMissionEventsMax         = 10000
+	AgentMissionTimelinePageSize  = 10
+
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.
 	AgentInputDefinitionMaxBytes = 1600
