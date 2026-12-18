@@ -36,6 +36,18 @@ type ProjectEnvironmentCloneValueOverride struct {
 	Variables   map[string]string
 	DropSecrets []string
 	Secrets     []ProjectEnvironmentCloneSecretValue
+	// DataAPIMCPKey, when set, is the stage's own Data API MCP key. The
+	// materialization stores it with the source key's subject and modes and
+	// copies the source's agent scopes to it.
+	DataAPIMCPKey *ProjectEnvironmentCloneMCPKey
+}
+
+// ProjectEnvironmentCloneMCPKey is a stage's MCP server key, sealed by apid
+// to the stage. SourceEnvironmentID names the source's key: "" is
+// production's.
+type ProjectEnvironmentCloneMCPKey struct {
+	Sealed              []byte
+	SourceEnvironmentID string
 }
 
 // ProjectEnvironmentCloneValueTransform decides how a stage's values differ
@@ -46,14 +58,14 @@ type ProjectEnvironmentCloneValueOverride struct {
 type ProjectEnvironmentCloneValueTransform func(environmentID string, apps []ProjectEnvironmentCloneAppValues) (map[string]ProjectEnvironmentCloneValueOverride, error)
 
 // cloneTransformedValues applies clone.valueTransform to the captured values
-// and returns the values to copy. Without a transform it returns them as
-// captured.
-func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCloneWorkloadValues, error) {
+// and returns the values to copy and the stage MCP keys by app. Without a
+// transform it returns the values as captured.
+func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCloneWorkloadValues, map[string]ProjectEnvironmentCloneMCPKey, error) {
 	if clone.valueTransform == nil {
-		return clone.capturedValues, nil
+		return clone.capturedValues, nil, nil
 	}
 	if clone.targetEnvironmentID == "" {
-		return nil, ErrConflict
+		return nil, nil, ErrConflict
 	}
 	apps := make([]ProjectEnvironmentCloneAppValues, 0, len(clone.capturedValues))
 	for appID, values := range clone.capturedValues {
@@ -67,7 +79,7 @@ func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCl
 			}
 			ciphertext, err := cloneSecretCiphertext(secret)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			view.Secrets = append(view.Secrets, ProjectEnvironmentCloneSecretValue{Key: secret.Key, Ciphertext: ciphertext, Kid: secret.Kid,
 				ValueHash: secret.ValueHash, SecretClass: secret.SecretClass, SecretVersion: secret.SecretVersion})
@@ -77,9 +89,10 @@ func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCl
 	sort.Slice(apps, func(i, j int) bool { return apps[i].AppID < apps[j].AppID })
 	overrides, err := clone.valueTransform(clone.targetEnvironmentID, apps)
 	if err != nil {
-		return nil, fmt.Errorf("transform stage values: %w", err)
+		return nil, nil, fmt.Errorf("transform stage values: %w", err)
 	}
 	out := make(map[string]projectCloneWorkloadValues, len(clone.capturedValues))
+	keys := map[string]ProjectEnvironmentCloneMCPKey{}
 	for appID, values := range clone.capturedValues {
 		override, ok := overrides[appID]
 		if !ok {
@@ -88,16 +101,22 @@ func cloneTransformedValues(clone ProjectEnvironmentClone) (map[string]projectCl
 		}
 		changed, err := applyCloneValueOverride(appID, clone.capturedValueScopes[appID], values, override, clone.secretCountMax)
 		if err != nil {
-			return nil, fmt.Errorf("transform stage values of app %s: %w", appID, err)
+			return nil, nil, fmt.Errorf("transform stage values of app %s: %w", appID, err)
 		}
 		out[appID] = changed
+		if key := override.DataAPIMCPKey; key != nil {
+			if len(key.Sealed) == 0 {
+				return nil, nil, ErrConflict
+			}
+			keys[appID] = *key
+		}
 	}
 	for appID := range overrides {
 		if _, ok := clone.capturedValues[appID]; !ok {
-			return nil, ErrConflict
+			return nil, nil, ErrConflict
 		}
 	}
-	return out, nil
+	return out, keys, nil
 }
 
 // applyCloneValueOverride returns values with override applied. It never adds

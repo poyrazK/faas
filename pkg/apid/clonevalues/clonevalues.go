@@ -8,13 +8,19 @@
 package clonevalues
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/authsettings"
 )
 
@@ -197,4 +203,50 @@ func rewriteURL(value string, stageHost map[string]string) (string, bool) {
 	}
 	parsed.Host = next
 	return parsed.String(), true
+}
+
+// MCPKeyHashSecret and MCPKeyPermissionsSecret are the Data API settings of
+// the MCP server key slot: the key's SHA-256 and its permissions.
+var (
+	MCPKeyHashSecret        = "DATA_API_SERVER_KEY_" + strings.ToUpper(api.DataAPIMCPServerKeySlot) + "_SHA256"
+	MCPKeyPermissionsSecret = "DATA_API_SERVER_KEY_" + strings.ToUpper(api.DataAPIMCPServerKeySlot) + "_PERMISSIONS"
+)
+
+// PlanMCP gives the stage its own MCP server key (ADR-590 amendment
+// 2026-12-18). When the source app's MCP data tools are on, the stage's slot
+// holds a new key's hash instead of the source key's, and PlanMCP returns
+// the new key for apid to seal to the stage. When they are off, the stage
+// gets no slot settings, so no key apid holds for another environment works
+// on the stage.
+func PlanMCP(change *Change, app App, sourceKey bool, newKey func() (key, hash string, err error)) (string, error) {
+	if !sourceKey {
+		for _, name := range app.Secrets {
+			if (name == MCPKeyHashSecret || name == MCPKeyPermissionsSecret) && !slices.Contains(change.DropSecrets, name) {
+				change.DropSecrets = append(change.DropSecrets, name)
+			}
+		}
+		sort.Strings(change.DropSecrets)
+		return "", nil
+	}
+	key, hash, err := newKey()
+	if err != nil {
+		return "", fmt.Errorf("new MCP key: %w", err)
+	}
+	if change.Secrets == nil {
+		change.Secrets = map[string]string{}
+	}
+	change.Secrets[MCPKeyHashSecret] = hash
+	return key, nil
+}
+
+// NewMCPKey makes a Data API server key as gregale data-api configure does:
+// the key and the hex SHA-256 the Data API compares.
+func NewMCPKey() (string, string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	key := "gdsk_" + base64.RawURLEncoding.EncodeToString(raw)
+	sum := sha256.Sum256([]byte(key))
+	return key, hex.EncodeToString(sum[:]), nil
 }

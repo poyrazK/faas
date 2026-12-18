@@ -42,18 +42,19 @@ func (e *ProjectEnvironmentCloneBindingAccessError) Unwrap() error {
 }
 
 // cloneablePostgresAccess lists the login access a stage can copy onto its
-// restored database (ADR-590 amendments 2026-12-15 and 2026-12-17). Session
-// and replica-only logins are routing variants of read_write and read_only:
-// the provider issues the stage's own login with the same access.
+// restored database (ADR-590 amendments 2026-12-15, 2026-12-17 and
+// 2026-12-18). Session and replica-only logins are routing variants of
+// read_write and read_only. Data API and Auth logins copy the same way: the
+// provider issues the stage's own login with the same access, and the
+// materialization's value transform gives the stage its own signing keys,
+// URLs and MCP key. Any other value, such as an empty access from an
+// incomplete row, is a binding that is not ready.
 func cloneablePostgresAccess(access string) bool {
-	return access == "read_write" || access == "read_only" || access == "migration" || access == "session" || access == "replica_only"
-}
-
-// uncloneablePostgresAccess lists the real login access a stage cannot copy.
-// Any other value, such as an empty access from an incomplete row, is a
-// binding that is not ready, not an unsupported login.
-func uncloneablePostgresAccess(access string) bool {
-	return access == "data_api" || access == "auth"
+	switch access {
+	case "read_write", "read_only", "migration", "session", "replica_only", "data_api", "auth":
+		return true
+	}
+	return false
 }
 
 // ProjectEnvironmentCloneBindings contains frozen resource definitions for a
@@ -169,9 +170,6 @@ func normalizeCloneBindingDefinitions(appID, scope string, values projectCloneWo
 	for i, binding := range definitions.Postgres {
 		if binding.RestoreWindowSeconds <= 0 {
 			return definitions, ErrProjectEnvironmentCloneRestoreWindowUnavailable
-		}
-		if uncloneablePostgresAccess(binding.Access) && cloneBindingEnvironmentKeyRE.MatchString(binding.EnvironmentKey) {
-			return definitions, &ProjectEnvironmentCloneBindingAccessError{EnvironmentKey: binding.EnvironmentKey, Access: binding.Access}
 		}
 		if !validClonePostgresBinding(binding) || (i > 0 && definitions.Postgres[i-1].ID == binding.ID) || keys[binding.EnvironmentKey] {
 			return definitions, ErrProjectEnvironmentCloneBindingCapture

@@ -4,13 +4,19 @@
 package apidserver_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/onebox-faas/faas/pkg/apid/apidserver"
+	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
+	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/runtimeconfig"
 	"github.com/onebox-faas/faas/pkg/state"
+	mcpkeystore "github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
 
 // A full clone gives a Gregale Auth app fresh signing keys, holds its email
@@ -137,5 +143,107 @@ func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
 		if _, ok := production[key]; !ok {
 			t.Fatalf("production lost %s", key)
 		}
+	}
+}
+
+// A stage gets its own Data API MCP key: the stage's slot holds the new key's
+// hash, apid holds the key sealed to the stage with production's subject and
+// agent scopes, and production's key is untouched. An app whose tools are
+// off loses the copied slot settings (ADR-590 amendment 2026-12-18).
+func TestPGFullCloneIssuesTheStageItsOwnMCPKey(t *testing.T) {
+	d := newFullCloneFixture(t, false)
+	d.open(runtimeconfig.KeyFullEnvironmentClones, fullCloneAdmissionKey)
+	ctx := t.Context()
+	srv := *d.f.Srv()
+	srv.ConfigureDataAPIMCPForTest(*d.f.Pool())
+	store := *d.f.Store()
+	apps := *d.f.Apps()
+	off, on := apps[0], apps[1]
+
+	prodKey, prodHash, err := clonevalues.NewMCPKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := srv.SealDataAPIMCPKeyForTest(dataapimcp.Namespace(on.ID), []byte(prodKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	production := srv.DataAPIMCPKeysForTest("")
+	if err := production.Put(ctx, d.acct.ID, on.ID, mcpkeystore.Key{Sealed: sealed, Subject: "agent-7", ReadOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	const connection = "99999999-9999-4999-8999-999999999999"
+	if err := production.PutAgentScope(ctx, d.acct.ID, on.ID, mcpkeystore.AgentScope{ConnectionID: connection, Name: "support-bot", Relations: []string{"orders"}}); err != nil {
+		t.Fatal(err)
+	}
+	prodFingerprint, err := apidserver.CloneValueFingerprintForTest(prodHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range []string{on.ID, off.ID} {
+		if err := store.UpsertAppSecretWithKidAndValueHashInScope(ctx, d.acct.ID, app, "production", clonevalues.MCPKeyHashSecret, "age1-test", prodFingerprint, []byte("sealed-hash")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	op := d.admitted("stage", "mcp-key")
+	current := d.step(op.OperationID)
+	for range 4 {
+		if current.Status == state.CloneOperationReady || current.ErrorCode != "" {
+			break
+		}
+		current = d.step(op.OperationID)
+	}
+	if current.Status != state.CloneOperationReady {
+		t.Fatalf("the clone did not publish: %+v", current)
+	}
+	stage, err := store.ProjectEnvironmentBySlug(ctx, d.acct.ID, d.project.ID, "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	staged, err := srv.DataAPIMCPKeysForTest(stage.ID).Get(ctx, d.acct.ID, on.ID)
+	if err != nil {
+		t.Fatal("stage MCP key: ", err)
+	}
+	namespace, plain, err := srv.OpenDataAPIMCPKeyForTest(ctx, staged.Sealed)
+	if err != nil || namespace != dataapimcp.EnvironmentNamespace(on.ID, stage.ID) || string(plain) == prodKey || staged.Subject != "agent-7" || !staged.ReadOnly {
+		t.Fatalf("stage MCP key = %+v namespace %q, %v", staged, namespace, err)
+	}
+	sum := sha256.Sum256(plain)
+	wantFingerprint, err := apidserver.CloneValueFingerprintForTest(hex.EncodeToString(sum[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets, err := store.ListAppSecretsInScope(ctx, d.acct.ID, on.ID, "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stageHash string
+	for _, secret := range secrets {
+		if secret.Key == clonevalues.MCPKeyHashSecret {
+			stageHash = secret.ValueHash
+		}
+	}
+	if stageHash != wantFingerprint {
+		t.Fatalf("stage slot hash fingerprint = %q, want the stage key's %q", stageHash, wantFingerprint)
+	}
+	if scope, err := srv.DataAPIMCPKeysForTest(stage.ID).AgentScope(ctx, d.acct.ID, on.ID, connection); err != nil || scope.Name != "support-bot" {
+		t.Fatalf("stage agent scope = %+v, %v", scope, err)
+	}
+	if key, err := production.Get(ctx, d.acct.ID, on.ID); err != nil || string(key.Sealed) != string(sealed) {
+		t.Fatalf("production MCP key changed: %v", err)
+	}
+	// The app whose tools are off gets no slot settings and no key.
+	offSecrets, err := store.ListAppSecretsInScope(ctx, d.acct.ID, off.ID, "stage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range offSecrets {
+		if secret.Key == clonevalues.MCPKeyHashSecret {
+			t.Fatal("the stage kept the slot hash of an app without MCP data tools")
+		}
+	}
+	if _, err := srv.DataAPIMCPKeysForTest(stage.ID).Get(ctx, d.acct.ID, off.ID); !errors.Is(err, mcpkeystore.ErrNotFound) {
+		t.Fatalf("stage key for an app without tools: %v", err)
 	}
 }

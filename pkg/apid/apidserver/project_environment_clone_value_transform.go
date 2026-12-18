@@ -11,10 +11,12 @@ import (
 	"filippo.io/age"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
+	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
 	"github.com/onebox-faas/faas/pkg/authsettings"
 	"github.com/onebox-faas/faas/pkg/hostidentity"
 	"github.com/onebox-faas/faas/pkg/secretbox"
 	"github.com/onebox-faas/faas/pkg/state"
+	mcpkeystore "github.com/onebox-faas/faas/pkg/state/dataapimcp"
 )
 
 // cloneValueTransform returns the transform a full clone's materialization
@@ -28,6 +30,11 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 	if err != nil {
 		return nil, fmt.Errorf("production hosts: %w", err)
 	}
+	mcp, err := s.cloneMCPSourceKeys(ctx, op)
+	if err != nil {
+		return nil, fmt.Errorf("MCP keys: %w", err)
+	}
+	seal := s.dataAPIMCPHandler().Seal
 	recipient, hmacKey := runtimeSecretRecipient(), hostHMACKeyBytes()
 	if recipient == nil || len(hmacKey) == 0 {
 		return nil, errors.New("secret sealing is not configured")
@@ -71,6 +78,10 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 			if err != nil {
 				return nil, fmt.Errorf("app %s: %w", app.AppID, err)
 			}
+			mcpKey, err := clonevalues.PlanMCP(&change, clonevalues.App{Variables: app.Variables, Secrets: names}, mcp.apps[app.AppID], clonevalues.NewMCPKey)
+			if err != nil {
+				return nil, fmt.Errorf("app %s: %w", app.AppID, err)
+			}
 			if change.Empty() {
 				continue
 			}
@@ -78,10 +89,63 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 			if err != nil {
 				return nil, fmt.Errorf("app %s: %w", app.AppID, err)
 			}
+			if mcpKey != "" {
+				sealed, err := seal(dataapimcp.EnvironmentNamespace(app.AppID, environmentID), []byte(mcpKey))
+				if err != nil {
+					return nil, fmt.Errorf("app %s: seal the stage MCP key: %w", app.AppID, err)
+				}
+				override.DataAPIMCPKey = &state.ProjectEnvironmentCloneMCPKey{Sealed: sealed, SourceEnvironmentID: mcp.sourceEnvironmentID}
+			}
 			out[app.AppID] = override
 		}
 		return out, nil
 	}, nil
+}
+
+// cloneMCPSources names the source environment's Data API MCP keys: the
+// environment ("" for production) and the project apps that hold one.
+type cloneMCPSources struct {
+	sourceEnvironmentID string
+	apps                map[string]bool
+}
+
+// cloneMCPSourceKeys reads which of the project's apps have MCP data tools on
+// in the source environment, so the transform issues each of them a stage key
+// (ADR-590 amendment 2026-12-18). The materialization copies the key's
+// subject, modes and agent scopes in its own transaction.
+func (s *server) cloneMCPSourceKeys(ctx context.Context, op state.ProjectEnvironmentCloneOperation) (cloneMCPSources, error) {
+	out := cloneMCPSources{apps: map[string]bool{}}
+	if s.dataAPIMCPKeys == nil {
+		return out, nil
+	}
+	keys := s.dataAPIMCPKeys
+	if !state.IsProductionScope(op.SourceEnvironment) {
+		source, err := s.store.ProjectEnvironmentBySlug(ctx, op.AccountID, op.ProjectID, op.SourceEnvironment)
+		if err != nil {
+			return out, err
+		}
+		if s.dataAPIMCPEnvironmentKeys == nil {
+			return out, nil
+		}
+		out.sourceEnvironmentID, keys = source.ID, s.dataAPIMCPEnvironmentKeys(source.ID)
+	}
+	apps, err := s.store.ListApps(ctx, op.AccountID)
+	if err != nil {
+		return out, err
+	}
+	for _, app := range apps {
+		if app.ProjectID != op.ProjectID || app.Status == state.AppDeleted {
+			continue
+		}
+		_, err := keys.Get(ctx, op.AccountID, app.ID)
+		switch {
+		case err == nil:
+			out.apps[app.ID] = true
+		case !errors.Is(err, mcpkeystore.ErrNotFound):
+			return out, err
+		}
+	}
+	return out, nil
 }
 
 // sealCloneValueChange seals the change's new secret values as app secrets

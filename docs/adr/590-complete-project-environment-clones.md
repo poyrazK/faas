@@ -10520,4 +10520,15 @@ Slices:
   storing the key's hash in the stage's scope.
 - **4C, admission:** `data_api` and `auth` logins become cloneable, and the
   clone issues the stage's MCP key. Until 4C ships, both are still refused, so
-  4A and 4B alone change nothing a customer can reach.
+  4A and 4B alone change nothing a customer can reach. Before the
+  materialization apid reads which of the project's apps have MCP data tools
+  on in the source environment. For each, the transform makes a new Data API
+  server key, puts its SHA-256 in the stage's slot m
+  (`DATA_API_SERVER_KEY_M_SHA256`) in place of the source key's hash, and
+  seals the key to the stage's namespace. The materialization transaction
+  stores it in `data_api_mcp_environment_keys` with the source key's subject,
+  read-only and agents modes, and copies the source's agent scopes; a source
+  key removed in between fails the transaction. An app whose tools are off in
+  the source loses the copied slot m settings, so no key apid holds for
+  another environment works on the stage. No access is refused any more; the
+  `postgres_access_unsupported` code stays for a future access.

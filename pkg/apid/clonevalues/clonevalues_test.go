@@ -2,9 +2,14 @@
 package clonevalues_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/api"
 
 	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
 )
@@ -64,5 +69,34 @@ func TestPlan(t *testing.T) {
 func TestPlanRefusesWithoutKeySource(t *testing.T) {
 	if _, err := clonevalues.Plan(clonevalues.App{Secrets: []string{"AUTH_JWT_KEY_11111111"}}, clonevalues.Options{}); err == nil {
 		t.Fatal("an Auth app must not clone without a fresh key")
+	}
+}
+
+func TestPlanMCP(t *testing.T) {
+	fixed := func() (string, string, error) { return "gdsk_new", "newhash", nil }
+	app := clonevalues.App{Secrets: []string{clonevalues.MCPKeyHashSecret, clonevalues.MCPKeyPermissionsSecret, "OTHER"}}
+
+	var on clonevalues.Change
+	key, err := clonevalues.PlanMCP(&on, app, true, fixed)
+	if err != nil || key != "gdsk_new" || on.Secrets[clonevalues.MCPKeyHashSecret] != "newhash" || len(on.DropSecrets) != 0 {
+		t.Fatalf("source key on: key %q change %+v, %v", key, on, err)
+	}
+
+	off := clonevalues.Change{DropSecrets: []string{"AUTH_EMAIL_API_KEY"}}
+	key, err = clonevalues.PlanMCP(&off, app, false, fixed)
+	want := []string{"AUTH_EMAIL_API_KEY", clonevalues.MCPKeyPermissionsSecret, clonevalues.MCPKeyHashSecret}
+	if err != nil || key != "" || len(off.Secrets) != 0 || !slices.Equal(off.DropSecrets, want) {
+		t.Fatalf("source key off: key %q change %+v, %v", key, off, err)
+	}
+
+	var none clonevalues.Change
+	if key, err := clonevalues.PlanMCP(&none, clonevalues.App{Secrets: []string{"OTHER"}}, false, fixed); err != nil || key != "" || !none.Empty() {
+		t.Fatalf("no slot: key %q change %+v, %v", key, none, err)
+	}
+
+	key, hash, err := clonevalues.NewMCPKey()
+	sum := sha256.Sum256([]byte(key))
+	if err != nil || (api.DataAPIMCPSettingsRequest{Key: key}).Validate() != nil || hash != hex.EncodeToString(sum[:]) {
+		t.Fatalf("NewMCPKey = %q %q, %v", key, hash, err)
 	}
 }

@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -34,7 +35,7 @@ func checkCapturedProjectEnvironmentCloneQuota(ctx context.Context, tx pgx.Tx, c
 func copyCapturedProjectEnvironmentCloneValues(ctx context.Context, tx pgx.Tx, clone ProjectEnvironmentClone) (int, int, error) {
 	q := new(sqlc.Queries)
 	variableCount, secretCount := 0, 0
-	transformed, err := cloneTransformedValues(clone)
+	transformed, mcpKeys, err := cloneTransformedValues(clone)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -68,6 +69,9 @@ func copyCapturedProjectEnvironmentCloneValues(ctx context.Context, tx pgx.Tx, c
 		if err := recordCloneValueTransformsTx(ctx, tx, clone); err != nil {
 			return 0, 0, err
 		}
+	}
+	if err := saveCloneMCPKeysTx(ctx, tx, clone, mcpKeys); err != nil {
+		return 0, 0, err
 	}
 	return variableCount, secretCount, nil
 }
@@ -111,6 +115,41 @@ func recordCloneValueTransformsTx(ctx context.Context, tx pgx.Tx, clone ProjectE
 		if err := q.InsertProjectEnvironmentCloneValueTransform(ctx, tx, sqlc.InsertProjectEnvironmentCloneValueTransformParams{
 			OperationID: mustPgUUID(clone.CloneOperationID), AppID: mustPgUUID(appID), DiffSha256: digest}); err != nil {
 			return mapErr(err)
+		}
+	}
+	return nil
+}
+
+// saveCloneMCPKeysTx stores each stage MCP key the transform issued, acting as
+// the source key's subject and modes, and copies the source's agent scopes to
+// it (ADR-590 amendment 2026-12-18). A source key gone since apid read it is
+// a conflict: the stage would hold the new key's hash without the key.
+func saveCloneMCPKeysTx(ctx context.Context, tx pgx.Tx, clone ProjectEnvironmentClone, keys map[string]ProjectEnvironmentCloneMCPKey) error {
+	q := new(sqlc.Queries)
+	for appID, key := range keys {
+		var n int64
+		var err error
+		target, app := mustPgUUID(clone.targetEnvironmentID), mustPgUUID(appID)
+		if key.SourceEnvironmentID == "" {
+			n, err = q.InsertProjectEnvironmentCloneMCPKeyFromProduction(ctx, tx, sqlc.InsertProjectEnvironmentCloneMCPKeyFromProductionParams{
+				EnvironmentID: target, SealedKey: key.Sealed, AppID: app, AccountID: mustPgUUID(clone.AccountID)})
+			if err == nil && n == 1 {
+				err = q.CopyProjectEnvironmentCloneMCPAgentScopesFromProduction(ctx, tx, sqlc.CopyProjectEnvironmentCloneMCPAgentScopesFromProductionParams{EnvironmentID: target, AppID: app})
+			}
+		} else {
+			source := mustPgUUID(key.SourceEnvironmentID)
+			n, err = q.InsertProjectEnvironmentCloneMCPKeyFromEnvironment(ctx, tx, sqlc.InsertProjectEnvironmentCloneMCPKeyFromEnvironmentParams{
+				EnvironmentID: target, SealedKey: key.Sealed, AppID: app, SourceEnvironmentID: source, AccountID: mustPgUUID(clone.AccountID)})
+			if err == nil && n == 1 {
+				err = q.CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironment(ctx, tx, sqlc.CopyProjectEnvironmentCloneMCPAgentScopesFromEnvironmentParams{
+					EnvironmentID: target, AppID: app, SourceEnvironmentID: source})
+			}
+		}
+		if err != nil {
+			return mapErr(err)
+		}
+		if n != 1 {
+			return fmt.Errorf("stage MCP key for app %s: source key changed: %w", appID, ErrConflict)
 		}
 	}
 	return nil
