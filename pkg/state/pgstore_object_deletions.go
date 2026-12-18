@@ -178,6 +178,12 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 	if e != nil && !errors.Is(e, ErrNotFound) {
 		return j, false, e
 	}
+	// A guarded deletion proves its head through version history. Without
+	// versioning desired Enabled that proof can never exist, so refuse it
+	// terminally before any transient conflict invites a retry.
+	if j.ExpectedCurrentVersionID != "" && v.DesiredStatus != "Enabled" {
+		return j, false, ErrObjectDeletionNeedsVersioning
+	}
 	if !immutableDeletion(j) {
 		j.ProviderStatus = v.ObservedStatus
 		if j.NativeGCS && j.Selector == "" {
@@ -215,7 +221,7 @@ func (s *PgStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, pol
 		}
 		return ObjectDeletion{}, false, ErrConflict
 	}
-	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.DesiredStatus != "Enabled" || v.State != "ready") {
+	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.State != "ready") {
 		return j, false, ErrConflict
 	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {

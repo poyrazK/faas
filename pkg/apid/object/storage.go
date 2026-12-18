@@ -250,6 +250,8 @@ func BucketProblem(w http.ResponseWriter, err error) {
 		status, code, detail = 501, "object_storage_unsupported", "This object storage operation is not supported by the selected provider."
 	case errors.Is(err, objectstorage.ErrNotEmpty):
 		status, code, detail = 409, "bucket_not_empty", "Empty the bucket, including any versions, before deleting it."
+	case errors.Is(err, state.ErrObjectDeletionNeedsVersioning):
+		status, code, detail = 412, "object_storage_versioning_required", "A guarded deletion needs versioning Enabled on the bucket. Re-enable versioning, then retry."
 	case errors.Is(err, state.ErrObjectBucketTransition):
 		status, code, detail = 503, "object_storage_bucket_transition", "The bucket is finishing a versioning or capacity inventory; retry after the Retry-After delay."
 		w.Header().Set("Retry-After", strconv.Itoa(api.ObjectBucketTransitionRetryAfterSeconds))

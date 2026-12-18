@@ -11,7 +11,8 @@ import (
 )
 
 // errRepairNeedsResultCompletion rejects a guarded replication repair on a
-// backend that cannot report the committed version. It maps to the terminal
+// backend that cannot report the committed version or list the destination's
+// versions. It maps to the terminal
 // completion_unsupported code so the repair stops waiting without implying
 // that the destination changed.
 var errRepairNeedsResultCompletion = objectstorage.ErrCompletionUnsupported
@@ -31,7 +32,7 @@ func (s *Service) dispatchMultipartResult(ctx context.Context, uploads state.Obj
 		return store.DispatchObjectMultipartCompletion(ctx, u)
 	}
 	err = s.verifyMultipartRepairDestination(ctx, bucket, u, provider, *guard)
-	if errors.Is(err, objectstorage.ErrPreconditionFailed) {
+	if errors.Is(err, objectstorage.ErrPreconditionFailed) || errors.Is(err, errRepairNeedsResultCompletion) {
 		transfers, ok := uploads.(state.ObjectMultipartTransferStore)
 		if !ok {
 			return objectstorage.ErrConfiguration
@@ -56,8 +57,13 @@ func (s *Service) verifyMultipartRepairDestination(ctx context.Context, bucket s
 	u state.ObjectMultipartUpload, provider objectstorage.Provider, guard state.ObjectMultipartRepairGuard,
 ) error {
 	versions, ok := provider.(objectstorage.ObjectVersionLister)
+	if !ok {
+		// The backend can never prove the destination head, so the repair
+		// can never run: reject it now instead of retrying until TTL.
+		return errRepairNeedsResultCompletion
+	}
 	metrics, metered := s.Host.Store().(state.ObjectStorageProviderUsageStore)
-	if !ok || !metered {
+	if !metered {
 		return objectstorage.ErrConfiguration
 	}
 	if err := metrics.RecordObjectStorageProviderRequest(ctx, bucket.ID, time.Now().UTC()); err != nil {
@@ -107,7 +113,16 @@ func validateEmptyMultipartDestination(key string, page objectstorage.ObjectVers
 	}
 	v := page.Items[0]
 	if v.Key == key {
-		return objectstorage.ErrPreconditionFailed
+		// Versions list newest first. The key has no current object when its
+		// latest entry is a delete marker or only noncurrent history remains;
+		// the provider still enforces If-None-Match on completion.
+		if v.ProviderVersionID == "" {
+			return objectstorage.ErrUnavailable
+		}
+		if v.IsLatest && !v.DeleteMarker {
+			return objectstorage.ErrPreconditionFailed
+		}
+		return nil
 	}
 	// An exact key sorts before all longer keys with that prefix. A sibling
 	// suffices only when the listing and its continuation are consistent.

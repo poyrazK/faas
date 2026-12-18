@@ -493,9 +493,10 @@ func (s DeletionService) Recover(ctx context.Context, b state.ObjectBucket, id s
 	if e != nil {
 		return j, e
 	}
-	if j.State == "prepared" && j.ExpectedCurrentVersionID != "" && j.LastErrorCode == "provider_uncertain" &&
-		s.Provider != nil && j.Lifecycle == nil && !j.ProtectionRequired &&
-		time.Since(j.CreatedAt) < api.ObjectDeletionPreparationRetryWindow {
+	if guardedPreparationDeferred(j) {
+		if s.Provider == nil {
+			return s.deferAttempt(ctx, j, ErrConfiguration)
+		}
 		return s.prepareAndDispatch(ctx, b, j)
 	}
 	if j.State == "prepared" {
@@ -542,4 +543,14 @@ func (s DeletionService) Recover(ctx context.Context, b state.ObjectBucket, id s
 		return s.deferAttempt(ctx, j, ErrUnavailable)
 	}
 	return s.finish(ctx, j, MutableDeleteResult{ProviderVersionID: proof.ProviderVersionID, DeleteMarker: true})
+}
+
+// guardedPreparationDeferred reports whether a prepared guarded deletion was
+// deferred by a transient check and may still be prepared again. A replica
+// without a provider defers it again ("configuration") instead of expiring it.
+func guardedPreparationDeferred(j state.ObjectDeletion) bool {
+	return j.State == "prepared" && j.ExpectedCurrentVersionID != "" &&
+		(j.LastErrorCode == "provider_uncertain" || j.LastErrorCode == "configuration") &&
+		j.Lifecycle == nil && !j.ProtectionRequired &&
+		time.Since(j.CreatedAt) < api.ObjectDeletionPreparationRetryWindow
 }

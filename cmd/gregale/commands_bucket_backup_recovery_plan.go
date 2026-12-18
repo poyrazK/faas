@@ -243,7 +243,16 @@ func readBackupRecoveryHeads(ctx context.Context, client bucketBackupRecoveryPla
 	for i, entry := range entries {
 		request.Entries[i].Key = entry.Key
 	}
-	response, err := client.BatchBucketObjectSyncHead(ctx, target.App, target.Bucket, request)
+	// Tag support is only reported for a scoped request whose lookups ran,
+	// so ask for current tags whenever the manifest carries any.
+	var response api.ObjectSyncHeadBatch
+	var err error
+	tagged, canTag := client.(bucketBackupTagHeadClient)
+	if canTag && slices.ContainsFunc(entries, func(e bucketBackupRecoveryEntry) bool { return e.Tags != nil }) {
+		response, err = tagged.BatchBucketObjectSyncHeadWithTags(ctx, target.App, target.Bucket, request, api.ObjectSyncHeadCurrentTags)
+	} else {
+		response, err = client.BatchBucketObjectSyncHead(ctx, target.App, target.Bucket, request)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("inspect replacement bucket: %w", err)
 	}

@@ -48,7 +48,7 @@ func (s *Service) CreateObjectDeletion(w http.ResponseWriter, r *http.Request, a
 		return
 	}
 	j, e := s.deletionService(b, p).StartRequest(r.Context(), b, input, s.Host.ObjectStorage().Accounting)
-	if e != nil && !deletionStillPending(j) {
+	if e != nil && !deletionAnswersWithReceipt(j) {
 		BucketProblem(w, e)
 		return
 	}
@@ -64,7 +64,15 @@ func (s *Service) CreateObjectDeletion(w http.ResponseWriter, r *http.Request, a
 // transient head check. The caller gets the receipt to poll instead of an
 // error that reads as "nothing happened".
 func deletionStillPending(j state.ObjectDeletion) bool {
-	return j.State == "dispatched" || j.State == "prepared" && j.LastErrorCode == "provider_uncertain"
+	return j.State == "dispatched" || j.State == "prepared" &&
+		(j.LastErrorCode == "provider_uncertain" || j.LastErrorCode == "configuration")
+}
+
+// deletionAnswersWithReceipt reports a failed start answered with its journal:
+// a pending one, or a precondition mismatch, which answers with its failed
+// receipt exactly as a replay of the same request would.
+func deletionAnswersWithReceipt(j state.ObjectDeletion) bool {
+	return deletionStillPending(j) || j.State == "failed" && j.LastErrorCode == "precondition_failed"
 }
 
 func (s *Service) GetObjectDeletion(w http.ResponseWriter, r *http.Request, acct state.Account) {

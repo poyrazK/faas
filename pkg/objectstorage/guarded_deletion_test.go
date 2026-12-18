@@ -177,6 +177,15 @@ func TestGuardedMarkerDeletionDefersTransientHeadCheck(t *testing.T) {
 				t.Fatalf("transient head check did not defer the journal: %+v, %v", j, err)
 			}
 
+			// A replica without a provider keeps the deferral instead of
+			// expiring a deletion that is still in its retry window.
+			f.expire(req.ID)
+			blind := DeletionService{Store: f.st}
+			if j, err = blind.Recover(ctx, b, req.ID); !errors.Is(err, ErrConfiguration) || j.State != "prepared" ||
+				j.LastErrorCode != "configuration" {
+				t.Fatalf("recovery without a provider expired the deferred deletion: %+v, %v", j, err)
+			}
+
 			ambiguous.Store(false)
 			f.expire(req.ID)
 			service.Store = f.reopen()
@@ -285,5 +294,32 @@ func TestGuardedMarkerDeletionDefersTransientVersioningLookup(t *testing.T) {
 	j, err := f.st.GetObjectDeletion(ctx, b.AccountID, b.ID, req.ID)
 	if err != nil || j.State != "prepared" || j.LastErrorCode != "provider_uncertain" {
 		t.Fatalf("a transient versioning lookup must defer the guarded deletion: %+v, %v", j, err)
+	}
+}
+
+func TestGuardedDeletionNeedsVersioningIsTerminal(t *testing.T) {
+	for _, pg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%t", pg), func(t *testing.T) { testGuardedDeletionNeedsVersioning(t, pg) })
+	}
+}
+
+func testGuardedDeletionNeedsVersioning(t *testing.T, pg bool) {
+	ctx := t.Context()
+	f := newLifecycleServiceFixture(t, pg)
+	b := f.bucket
+	refs, err := f.st.RecordObjectVersions(ctx, b.AccountID, b.ID, []state.ObjectVersionIdentity{{Key: "key", ProviderVersionID: "private-current"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unversioned bucket contacted the provider: %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusInternalServerError)
+	})).(*S3)
+	service := DeletionService{Store: f.st, Provider: provider}
+	req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
+	// Without enabled versioning a guarded deletion can never run: it must
+	// read as a terminal refusal, not a conflict that replication retries.
+	if _, err := service.StartRequest(ctx, b, req, f.policy); !errors.Is(err, state.ErrObjectDeletionNeedsVersioning) {
+		t.Fatalf("guarded deletion on an unversioned bucket = %v, want ErrObjectDeletionNeedsVersioning", err)
 	}
 }

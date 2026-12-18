@@ -45,10 +45,13 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 	for _, test := range []struct {
 		key, expected, current string
 		marker, rejected       bool
+		noncurrent, unlisted   bool
 	}{
 		{key: "data", current: "competing-version", rejected: true},
-		{key: "marker", current: "delete-marker", marker: true, rejected: true},
+		{key: "marker", current: "delete-marker", marker: true},
 		{key: "empty"},
+		{key: "history", current: "old-version", noncurrent: true},
+		{key: "unlisted", unlisted: true, rejected: true},
 		{key: "damaged", expected: "damaged-version", current: "damaged-version"},
 		{key: "newer", expected: "damaged-version", current: "same-etag-different-version", rejected: true},
 		{key: "deleted", expected: "damaged-version", current: "delete-marker", marker: true, rejected: true},
@@ -106,19 +109,29 @@ func TestMultipartRepairDestinationGuardBeforeDispatch(t *testing.T) {
 				if test.current != "" {
 					page.Items = []objectstorage.ListedObjectVersion{{
 						Object: objectstorage.Object{Key: u.Key, ETag: `"stored-etag"`}, ProviderVersionID: test.current,
-						IsLatest: true, DeleteMarker: test.marker,
+						IsLatest: !test.noncurrent, DeleteMarker: test.marker,
 					}}
 				}
 				return page, nil
 			}}
-			dispatchErr := service.dispatchMultipartResult(ctx, st, st, bucket, u, provider)
+			var backend objectstorage.Provider = provider
+			if test.unlisted {
+				backend = provider.Provider
+			}
+			dispatchErr := service.dispatchMultipartResult(ctx, st, st, bucket, u, backend)
 			got, err := st.GetObjectMultipartUpload(ctx, account.ID, app.ID, bucket.ID, u.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if test.rejected {
-				if !errors.Is(dispatchErr, objectstorage.ErrPreconditionFailed) || got.CompletionDispatched ||
-					got.State != state.ObjectMultipartAborting || got.CompletionErrorCode != "precondition_failed" {
+				want, code := objectstorage.ErrPreconditionFailed, "precondition_failed"
+				if test.unlisted {
+					// A backend that cannot list versions never can: reject
+					// at once instead of retrying until the upload expires.
+					want, code = objectstorage.ErrUnsupported, "completion_unsupported"
+				}
+				if !errors.Is(dispatchErr, want) || got.CompletionDispatched ||
+					got.State != state.ObjectMultipartAborting || got.CompletionErrorCode != code {
 					t.Fatalf("a competing version did not reject completion before dispatch: %+v, %v", got, dispatchErr)
 				}
 				return

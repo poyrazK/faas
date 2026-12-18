@@ -82,9 +82,9 @@ func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Reque
 		})
 	}
 	group.Wait()
-	if tagsUnsupported.Load() {
-		// The backend verified revisions but offers no tag lookup: entries carry
-		// no tags, so callers must not read a nil tag set as "no tags".
+	if scope == "" || tagsUnsupported.Load() {
+		// Tag support is a claim about this response: only a scoped request
+		// whose lookups all ran can say a nil tag set means "no tags".
 		result.TagsSupported = false
 	}
 	httpkit.WriteJSON(w, http.StatusOK, result)

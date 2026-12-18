@@ -184,8 +184,9 @@ func (c *backupRecoveryTestClient) BatchBucketObjectSyncHeadWithTags(_ context.C
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Like the server, only a scoped batch can vouch for its tag sets.
 	result := api.ObjectSyncHeadBatch{Entries: make([]api.ObjectSyncHeadResult, len(req.Entries)), HTTPMetadataSupported: !c.legacyMetadataAPI,
-		UserMetadataSupported: !c.legacyMetadataAPI && !c.legacyUserMetadataAPI, TagsSupported: !c.legacyTagAPI,
+		UserMetadataSupported: !c.legacyMetadataAPI && !c.legacyUserMetadataAPI, TagsSupported: !c.legacyTagAPI && scope != "",
 		EncodingAndLanguageSupported: !c.legacyMetadataAPI && !c.legacyEncodingAPI}
 	for i, query := range req.Entries {
 		row := api.ObjectSyncHeadResult{ObjectSyncHeadTarget: query, Status: api.ObjectSyncHeadMissing}

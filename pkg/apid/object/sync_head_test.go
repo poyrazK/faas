@@ -172,6 +172,11 @@ func TestBatchBucketObjectSyncHead(t *testing.T) {
 	}
 
 	out := call(targets, nil, http.StatusOK)
+	if out.TagsSupported {
+		// An unscoped batch reads no tags, so it cannot vouch that a nil
+		// tag set means "no tags" even on a tagging provider.
+		t.Fatal("an unscoped batch claimed tag support")
+	}
 	wantStatuses := []string{"observed", "observed", "missing", "observed", "unverified", "unverified", "unverified", "missing"}
 	if !out.HTTPMetadataSupported || !out.UserMetadataSupported || !out.EncodingAndLanguageSupported || len(out.Entries) != len(targets) {
 		t.Fatalf("unexpected result %+v", out)

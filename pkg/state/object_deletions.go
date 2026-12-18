@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -118,6 +119,13 @@ func dispatchVerifiedDeletion(j ObjectDeletion, token, status string, baseline [
 	j.UpdatedAt = now
 	return j, nil
 }
+
+// ErrObjectDeletionNeedsVersioning refuses a guarded deletion on a bucket whose
+// versioning is not meant to be Enabled: retrying cannot help until an
+// operator re-enables it. A bucket still turning versioning on stays a
+// retryable ErrConflict.
+var ErrObjectDeletionNeedsVersioning = errors.New("guarded object deletion requires enabled versioning")
+
 func finishDeletion(j, result ObjectDeletion, now time.Time) (ObjectDeletion, error) {
 	if !validDeletionLease(j, result.Token, now) {
 		return j, ErrConflict

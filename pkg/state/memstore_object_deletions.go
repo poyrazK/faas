@@ -120,6 +120,12 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 	// Only work on this key blocks the deletion (ADR-20261025115958).
 	pending, unsafe, multipart, versions := m.deletionReadinessLocked(b.ID, j.Key)
 	v := m.objectBucketVersioning[b.ID]
+	// A guarded deletion proves its head through version history. Without
+	// versioning desired Enabled that proof can never exist, so refuse it
+	// terminally before any transient conflict invites a retry.
+	if j.ExpectedCurrentVersionID != "" && v.DesiredStatus != "Enabled" {
+		return j, false, ErrObjectDeletionNeedsVersioning
+	}
 	if b.State != "ready" || multipart || !immutableDeletion(j) && unsafe && (versions || v.ObservedStatus != "") {
 		return ObjectDeletion{}, false, ErrConflict
 	}
@@ -144,7 +150,7 @@ func (m *MemStore) BeginObjectDeletion(ctx context.Context, j ObjectDeletion, po
 			j.ProviderStatus = "GCS_" + v.ObservedStatus
 		}
 	}
-	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.DesiredStatus != "Enabled" || v.State != "ready") {
+	if j.ExpectedCurrentVersionID != "" && (j.ProviderStatus != "Enabled" || v.State != "ready") {
 		return j, false, ErrConflict
 	}
 	if j.Selector == "" && j.ProviderStatus != "" && !nativeGCSDeletionStatus(j.ProviderStatus) {
