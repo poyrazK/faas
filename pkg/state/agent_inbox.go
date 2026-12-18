@@ -80,16 +80,19 @@ func checkAgentInboxEventCallback(ctx context.Context, tx pgx.Tx, a AgentInboxAd
 	// Start a new statement so a revocation committed before acquiring the
 	// lock is visible. The lock stays held through publication.
 	var live bool
-	// Lock the watch key without waiting while holding the channel and
-	// callback locks. The status and expiry checks run after the key lock.
-	err = tx.QueryRow(ctx, `WITH watch_key AS MATERIALIZED (
+	// Pin the enabled endpoint and watch key through publication. Use
+	// NOWAIT while holding the channel and callback locks so writers can retry.
+	err = tx.QueryRow(ctx, `WITH live_endpoint AS MATERIALIZED (
+		SELECT id FROM managed_realtime_endpoints
+		WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled
+		FOR SHARE NOWAIT
+	), watch_key AS MATERIALIZED (
 		SELECT status, revoked_at, expires_at FROM api_keys
 		WHERE id=$7::uuid AND account_id=$2::uuid AND (org_id IS NULL OR org_id=$8::uuid)
 		FOR SHARE NOWAIT
 	)
 	SELECT $6::timestamptz > clock_timestamp()
-		AND EXISTS (SELECT 1 FROM managed_realtime_endpoints
-			WHERE id=$1::uuid AND account_id=$2::uuid AND app_id=$3::uuid AND enabled)
+		AND EXISTS (SELECT 1 FROM live_endpoint)
 		AND NOT EXISTS (SELECT 1 FROM agent_callback_revocations
 			WHERE endpoint_id=$1::uuid AND thread_id=$4::text AND revoked_at >= $5::timestamptz)
 		AND ($7::uuid IS NULL OR EXISTS (

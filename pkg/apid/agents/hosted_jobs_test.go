@@ -90,6 +90,17 @@ func TestAgentHostedJobApproval(t *testing.T) {
 	write = false
 	reject(plan, args)
 	write = true
+	noInputs := invoke(plan, map[string]any{"job_id": j.ID}, "planned")
+	budget, ok := noInputs["input_json_max_chars"].(float64)
+	if !ok || budget < 1 {
+		t.Fatal(noInputs)
+	}
+	long := maps.Clone(args)
+	long["inputs"] = []map[string]string{{"input_id": "report", "input_ref": strings.Repeat("x", 200)}}
+	overLimit := invoke(plan, long, "blocked")
+	if overLimit["code"] != "job_review_input_limit" || overLimit["input_json_max_chars"] != budget || overLimit["review_id"] != nil {
+		t.Fatal(overLimit)
+	}
 	planRun := func() string {
 		t.Helper()
 		p := invoke(plan, args, "planned")

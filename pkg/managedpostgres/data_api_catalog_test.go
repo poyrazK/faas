@@ -109,3 +109,24 @@ func TestReadMigrationSchemaUsesFixedProviderAndActiveResource(t *testing.T) {
 		t.Fatalf("migration schema resource = %q, want %q", fixed.resource, database.DataResourceID)
 	}
 }
+
+func TestReadRelationSchemaBindsExactNameOnActiveResource(t *testing.T) {
+	provider := &catalogQueryProvider{fakeProvider: &fakeProvider{capabilities: testCapabilities()}}
+	registry := testRegistry(t, provider, nil)
+	backend, err := registry.Default("us-east-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := testService(t, registry, NewMemoryStore())
+	database := Database{ID: "database", State: StateReady, BackendID: backend.ID, BackendFingerprint: backend.Fingerprint,
+		ProviderResourceID: "provider-database", DataResourceID: "provider-database/active-branch"}
+	const relation = "Quarterly orders"
+	if _, err := service.ReadRelationSchema(t.Context(), database, relation); err != nil {
+		t.Fatal(err)
+	}
+	q := provider.request
+	if q.SQL != api.ManagedPostgresRelationSchemaSQL || q.ProviderResourceID != database.DataResourceID ||
+		len(q.Args) != 1 || q.Args[0] != relation || q.MaxRows != QueryMaxRows || q.MaxBytes != QueryMaxValueBytes {
+		t.Fatalf("unexpected relation catalog request: %+v", q)
+	}
+}

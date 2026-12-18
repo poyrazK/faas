@@ -26,20 +26,22 @@ func pgFixture(t *testing.T) (*agents.CallbackCaller, *agents.Observations, *age
 		Bindings: func(context.Context, state.App) ([]agents.PostgresBinding, error) {
 			return []agents.PostgresBinding{*b}, nil
 		},
-		Schema: func(_ context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+		Schema: func(_ context.Context, id, relation string) (api.ManagedPostgresQueryResponse, error) {
 			q := api.ManagedPostgresQueryResponse{DatabaseID: id}
 			for _, name := range []string{"kind", "relation", "name", "definition"} {
 				q.Columns = append(q.Columns, api.ManagedPostgresQueryColumn{Name: name})
 			}
 			for _, r := range [][]string{{"schema", "", "public", ""}, {"relation", "orders", "", "r"}, {"column", "orders", "id", "integer (position 1)"}} {
-				q.Rows = append(q.Rows, []*string{&r[0], &r[1], &r[2], &r[3]})
+				if relation == "" || r[1] == relation {
+					q.Rows = append(q.Rows, []*string{&r[0], &r[1], &r[2], &r[3]})
+				}
 			}
 			q.RowCount = len(q.Rows)
 			return q, nil
 		},
 	}
 	a.MigrationSchema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
-		q, err := a.Schema(ctx, id)
+		q, err := a.Schema(ctx, id, "")
 		kind, relation, empty, oid := "relation_identity", "orders", "", "12345"
 		q.Rows = append(q.Rows, []*string{&kind, &relation, &empty, &oid})
 		q.RowCount = len(q.Rows)
@@ -97,9 +99,9 @@ func TestAgentPostgresReadBoundaries(t *testing.T) {
 	}
 	reject("query_postgres", query)
 	schema := c.Postgres.Schema
-	c.Postgres.Schema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+	c.Postgres.Schema = func(ctx context.Context, id, relation string) (api.ManagedPostgresQueryResponse, error) {
 		b.Generation++
-		return schema(ctx, id)
+		return schema(ctx, id, relation)
 	}
 	reject("get_postgres_schema", args)
 	c.AppID = o.Store.(*evidenceStore).app.ID

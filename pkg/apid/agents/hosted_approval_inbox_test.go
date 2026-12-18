@@ -59,11 +59,12 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	f.enabled[owner] = true
 	f.h.Inbox, f.h.WorkQueues, f.h.Access = s, s, s
 	f.h.ApprovalInbox = s
-	f.h.HostedApprovalActive = func(_ context.Context, scope state.HostedApprovalScope) (bool, error) {
+	f.h.HostedApprovalActive = func(ctx context.Context, scope state.HostedApprovalScope) (bool, error) {
 		if scope.KeyID != key.ID || scope.EndpointID != endpoint.ID || scope.AppID != app.ID || scope.AccountID != owner {
 			t.Fatal(scope)
 		}
-		return true, nil
+		current, err := s.ManagedRealtimeEndpointByID(ctx, scope.EndpointID)
+		return err == nil && current.Enabled, err
 	}
 	f.h.Observations = &agents.Observations{Store: s, JobsEnabled: true, JobRunsEnabled: true}
 	job := state.Job{ID: uuid.NewString(), AccountID: owner, Name: "report", Kind: "batch", Status: "active",
@@ -181,6 +182,24 @@ func TestAgentHostedApprovalInbox(t *testing.T) {
 	if _, used, err := s.ConsumeAgentApproval(ctx, state.AgentApprovalBinding{KeyID: key.ID,
 		Method: actual.Method, Path: actual.Path, BodySHA256: actual.BodySHA256}); err != nil || !used {
 		t.Fatal(used, err)
+	}
+	f.now = f.now.Add(time.Minute)
+	f.enabled[owner] = false
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n {
+		t.Fatal("paused agents received a decision", err)
+	}
+	f.enabled[owner] = true
+	enabled := false
+	if _, err := s.UpdateManagedRealtimeEndpoint(ctx, endpoint.ID, state.UpdateManagedRealtimeEndpointParams{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Minute)
+	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n {
+		t.Fatal("disabled endpoint received a decision", err)
+	}
+	enabled = true
+	if _, err := s.UpdateManagedRealtimeEndpoint(ctx, endpoint.ID, state.UpdateManagedRealtimeEndpointParams{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
 	}
 	f.now = f.now.Add(time.Minute)
 	if err := f.h.DeliverHostedApprovalWatches(ctx); err != nil || len(messages()) != n+1 {

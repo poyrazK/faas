@@ -175,32 +175,39 @@ func (h *Handler) deliverHostedApprovalWatch(ctx context.Context, n state.Hosted
 	sc := n.Scope
 	g := CallbackToken{AccountID: sc.AccountID, EndpointID: sc.EndpointID, ThreadID: sc.ThreadID,
 		IssuedAt: sc.IssuedAt, ExpiresAt: sc.ExpiresAt, Kinds: []string{api.AgentCallbackKindEvent}}
-	if h.now().Before(g.ExpiresAt) {
-		alive, err := h.threadReceives(ctx, g)
-		if err != nil {
-			return err
+	if !h.now().Before(g.ExpiresAt) {
+		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
+	}
+	exists, err := h.threadExists(ctx, g)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
+	}
+	// A live thread can be temporarily unavailable during a pause. Keep its
+	// frozen decision pending so it can be delivered after the next lease.
+	enabled, err := h.checkAgentsEnabled(ctx, sc.AccountID)
+	if err != nil || !enabled {
+		return err
+	}
+	active, err := h.HostedApprovalActive(ctx, sc)
+	if err != nil || !active {
+		return err
+	}
+	if problem := h.admit(ctx, g); problem != nil {
+		if problem == errCallbackGone {
+			return nil
 		}
-		if alive {
-			alive, err = h.HostedApprovalActive(ctx, sc)
-			if err != nil {
-				return err
-			}
-		}
-		if alive {
-			if problem := h.admit(ctx, g); problem != nil {
-				if problem != errCallbackGone {
-					return errors.New(problem.Title)
-				}
-			} else {
-				body, _ := json.Marshal(hostedApprovalEvidence(n.Receipt, n.Receipt.Status))
-				publication, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
-				defer cancel()
-				publication = state.WithHostedApprovalInboxEvent(publication, sc)
-				if problem := h.publishSubscriptionEvent(publication, g, "approval-"+n.Receipt.ID, n.CallID, "decision", body); problem != nil {
-					return errors.New(problem.Title)
-				}
-			}
-		}
+		return errors.New(problem.Title)
+	}
+
+	body, _ := json.Marshal(hostedApprovalEvidence(n.Receipt, n.Receipt.Status))
+	publication, cancel := context.WithDeadline(ctx, sc.ExpiresAt)
+	defer cancel()
+	publication = state.WithHostedApprovalInboxEvent(publication, sc)
+	if problem := h.publishSubscriptionEvent(publication, g, "approval-"+n.Receipt.ID, n.CallID, "decision", body); problem != nil {
+		return errors.New(problem.Title)
 	}
 	return h.ApprovalInbox.FinishHostedApprovalWatch(ctx, n, h.now())
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/agentmcp"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -130,6 +131,25 @@ func TestPrivateAgentInboxEventRequiresLiveCallback(t *testing.T) {
 	if err := appendEvent("evt-live", now.Add(time.Hour)); err != nil {
 		t.Fatal("publish live event", err)
 	}
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "UPDATE managed_realtime_endpoints SET enabled=false WHERE id=$1", eventEndpoint); err != nil {
+		t.Fatal(err)
+	}
+	var lockError *pgconn.PgError
+	if err := appendEvent("evt-busy", now.Add(time.Hour)); !errors.As(err, &lockError) || lockError.Code != "55P03" {
+		t.Fatalf("publication should retry while the endpoint changes: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := appendEvent("evt-disabled", now.Add(time.Hour)); !errors.Is(err, state.ErrNotFound) {
+		t.Fatal("disabled endpoint", err)
+	}
+	f.sql(t, "UPDATE managed_realtime_endpoints SET enabled=true WHERE id=$1", eventEndpoint)
 	if err := appendEvent("evt-expired", now.Add(-time.Second)); !errors.Is(err, state.ErrNotFound) {
 		t.Fatal("expired event", err)
 	}
@@ -140,7 +160,7 @@ func TestPrivateAgentInboxEventRequiresLiveCallback(t *testing.T) {
 		t.Fatal("revoked event", err)
 	}
 	var messages, payloads int
-	err := f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
+	err = f.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM managed_realtime_channel_messages),
 		(SELECT count(*) FROM agent_inbox_payloads)`).Scan(&messages, &payloads)
 	if err != nil || messages != 1 || payloads != 1 {
 		t.Fatalf("expected one published event and payload, got %d and %d: %v", messages, payloads, err)

@@ -76,12 +76,9 @@ func (a *PostgresAccess) inspect(ctx context.Context, g CallbackToken, inv rapIn
 	id := args.Database
 	switch inv.Operation {
 	case pgSchema:
-		rows, truncated, err := a.schemaRows(ctx, id)
+		rows, truncated, err := a.schemaRows(ctx, id, args.Relation)
 		if err != nil {
 			return nil, err
-		}
-		if args.Relation != "" {
-			rows = slices.DeleteFunc(rows, func(r schemaRow) bool { return r.Relation != args.Relation })
 		}
 		return schemaPage(g, inv, id, rows, args.Offset, truncated), nil
 	case pgQuery:
@@ -149,11 +146,11 @@ type schemaRow struct {
 	Definition string `json:"definition"`
 }
 
-func (a *PostgresAccess) schemaRows(ctx context.Context, id string) ([]schemaRow, bool, error) {
+func (a *PostgresAccess) schemaRows(ctx context.Context, id, relation string) ([]schemaRow, bool, error) {
 	if a.Schema == nil {
 		return nil, false, state.ErrNotFound
 	}
-	q, err := a.Schema(ctx, id)
+	q, err := a.Schema(ctx, id, relation)
 	if err != nil {
 		return nil, false, err
 	}

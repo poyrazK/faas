@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -23,24 +24,31 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 	if _, err := pool.Exec(ctx, `CREATE TABLE public.orders (id integer PRIMARY KEY, "région" text); INSERT INTO public.orders VALUES (7)`); err != nil {
 		t.Fatal(err)
 	}
-	read := func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+	read := func(ctx context.Context, id string, q managedpostgres.ReadOnlyQueryRequest) (api.ManagedPostgresQueryResponse, error) {
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer conn.Release()
-		read, err := managedpostgres.RunReadOnlyStatement(ctx, conn.Conn(), managedpostgres.ReadOnlyQueryRequest{SQL: q.SQL, MaxRows: q.MaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes})
+		read, err := managedpostgres.RunReadOnlyStatement(ctx, conn.Conn(), q)
 		out := api.ManagedPostgresQueryResponse{DatabaseID: id, Rows: read.Rows, RowCount: read.RowCount, Truncated: read.Truncated}
 		for _, column := range read.Columns {
 			out.Columns = append(out.Columns, api.ManagedPostgresQueryColumn{Name: column.Name, Type: column.Type})
 		}
 		return out, err
 	}
-	schema := func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
-		return read(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresSchemaSQL, MaxRows: 100})
+	schema := func(ctx context.Context, id, relation string) (api.ManagedPostgresQueryResponse, error) {
+		q := managedpostgres.ReadOnlyQueryRequest{SQL: api.ManagedPostgresSchemaSQL,
+			MaxRows: managedpostgres.QueryMaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes}
+		if relation != "" {
+			q.SQL, q.Args = api.ManagedPostgresRelationSchemaSQL, []any{relation}
+		}
+		return read(ctx, id, q)
 	}
 	migrationSchema := func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
-		return read(ctx, id, api.ManagedPostgresQueryRequest{SQL: api.ManagedPostgresMigrationSchemaSQL, MaxRows: 100})
+		return read(ctx, id, managedpostgres.ReadOnlyQueryRequest{
+			SQL: api.ManagedPostgresMigrationSchemaSQL, MaxRows: 100, MaxBytes: managedpostgres.QueryMaxValueBytes,
+		})
 	}
 	exercisePostgresApproval(t, migrationSchema, func(script []byte) {
 		conn, err := pool.Acquire(ctx)
@@ -86,7 +94,9 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 		}
 	})
 	c, _, b, call := pgFixture(t)
-	c.Postgres.Query = read
+	c.Postgres.Query = func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
+		return read(ctx, id, managedpostgres.ReadOnlyQueryRequest{SQL: q.SQL, MaxRows: q.MaxRows, MaxBytes: managedpostgres.QueryMaxValueBytes})
+	}
 	query := func(sql string) string {
 		return call("query_postgres", map[string]any{"database_id": b.ID, "sql": sql})
 	}
@@ -100,9 +110,21 @@ func TestAgentPostgresCustomerDatabase(t *testing.T) {
 	if json.Unmarshal([]byte(raw), &out) != nil || len(out.Rows) != 1 || len(out.Rows[0]) != 2 || *out.Rows[0][0] != "7" || out.Rows[0][1] != nil || out.Columns[1].Type != "text" {
 		t.Fatal(raw)
 	}
+	columns := make([]string, managedpostgres.QueryMaxRows)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("field_%d integer", i)
+	}
+	if _, err := pool.Exec(ctx, "CREATE TABLE public.unrelated ("+strings.Join(columns, ",")+")"); err != nil {
+		t.Fatal(err)
+	}
 	c.Postgres.Schema = schema
+	full, err := schema(ctx, b.ID, "")
+	if err != nil || !full.Truncated {
+		t.Fatalf("expected the full catalog to hit its row limit, truncated=%t: %v", full.Truncated, err)
+	}
 	body := call("get_postgres_schema", map[string]any{"database_id": b.ID, "relation": "orders"})
-	if !strings.Contains(body, `"name":"note"`) || !strings.Contains(body, "primary_key") {
+	if !strings.Contains(body, `"name":"note"`) || !strings.Contains(body, "primary_key") ||
+		!strings.Contains(body, `"catalog_truncated":false`) || strings.Contains(body, "unrelated") {
 		t.Fatal(body)
 	}
 }

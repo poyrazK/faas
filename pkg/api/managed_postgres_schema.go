@@ -6,18 +6,14 @@ import (
 	"net/url"
 )
 
-// ManagedPostgresSchemaSQL reads the public schema in a single statement.
-// The provider runs it with search_path pinned to pg_catalog.
-const ManagedPostgresSchemaSQL = `WITH public_schema AS (
+const managedPostgresSchemaRelations = `WITH public_schema AS (
   SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'public'
 ), relations AS (
   SELECT c.oid, c.relname, c.relkind
   FROM pg_catalog.pg_class c JOIN public_schema s ON s.oid = c.relnamespace
-  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
-)
-SELECT 'schema' AS kind, '' AS relation, 'public' AS name, '' AS definition FROM public_schema
-UNION ALL
-SELECT 'relation', relname::text, '', relkind::text FROM relations
+  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')`
+
+const managedPostgresSchemaDetails = `
 UNION ALL
 SELECT 'column', r.relname::text, a.attname::text,
        pg_catalog.format('%s%s (position %s)%s', pg_catalog.format_type(a.atttypid, a.atttypmod),
@@ -43,6 +39,20 @@ SELECT 'index', r.relname::text, c.relname::text,
        pg_catalog.pg_get_indexdef(i.indexrelid) || CASE WHEN i.indisvalid THEN '' ELSE ' (invalid)' END
 FROM relations r JOIN pg_catalog.pg_index i ON i.indrelid = r.oid
 JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid`
+
+// ManagedPostgresSchemaSQL reads the public schema with search_path pinned to pg_catalog.
+const ManagedPostgresSchemaSQL = managedPostgresSchemaRelations + `
+)
+SELECT 'schema' AS kind, '' AS relation, 'public' AS name, '' AS definition FROM public_schema
+UNION ALL
+SELECT 'relation', relname::text, '', relkind::text FROM relations` + managedPostgresSchemaDetails
+
+// ManagedPostgresRelationSchemaSQL binds one exact relation name before the
+// provider applies the catalog row and byte limits.
+const ManagedPostgresRelationSchemaSQL = managedPostgresSchemaRelations + `
+  AND c.relname::text COLLATE "C" = $1::text
+)
+SELECT 'relation' AS kind, relname::text AS relation, '' AS name, relkind::text AS definition FROM relations` + managedPostgresSchemaDetails
 
 // ManagedPostgresMigrationSchemaSQL includes the identity of each ordinary
 // table in the same snapshot as its reviewed schema.

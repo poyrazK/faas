@@ -65,7 +65,8 @@ func (o *Observations) hostedJobTools() []rapTool {
 			item := objectTool("", "", jobInputFields(), "input_id", "input_ref")
 			return map[string]any{
 				"job_id": id(), "tasks": map[string]any{"type": "integer", "minimum": 1},
-				"inputs": map[string]any{"type": "array", "minItems": 1, "items": item.InputSchema},
+				"inputs": map[string]any{"type": "array", "minItems": 1, "items": item.InputSchema,
+					"description": "The encoded JSON array must fit the job and task count's input_json_max_chars from gregale_plan_job_run."},
 			}
 		}
 		out = append(out, objectTool(jobPlan, "Plan a run of a granted job using its current configuration and optional non-secret input references. The account owner must approve before dispatch.", fields(), "job_id"))
@@ -80,7 +81,7 @@ func (o *Observations) hostedJobTools() []rapTool {
 func jobInputFields() map[string]any {
 	return map[string]any{
 		"input_id":  map[string]any{"type": "string", "minLength": 1, "maxLength": 128},
-		"input_ref": map[string]any{"type": "string", "minLength": 1, "maxLength": 2048},
+		"input_ref": map[string]any{"type": "string", "minLength": 1, "maxLength": api.MaxAgentReasonChars},
 	}
 }
 

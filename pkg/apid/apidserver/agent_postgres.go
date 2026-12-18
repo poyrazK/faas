@@ -105,39 +105,43 @@ func (s *server) agentPostgresBindings(ctx context.Context, account string, app 
 }
 
 func (s *server) bindPostgresReads(a *agents.PostgresAccess, account string, scoped func(context.Context) context.Context, allowed func(string) bool) {
-	a.Schema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
+	a.Schema = func(ctx context.Context, id, relation string) (api.ManagedPostgresQueryResponse, error) {
 		if !allowed("GET /v1/postgres/databases/{id}/schema") {
 			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 		}
-		return s.agentPostgresQuery(scoped(ctx), account, id, nil, false)
+		return s.agentPostgresQuery(scoped(ctx), account, id, nil, false, relation)
 	}
 	a.MigrationSchema = func(ctx context.Context, id string) (api.ManagedPostgresQueryResponse, error) {
 		if !allowed("GET /v1/postgres/databases/{id}/schema") {
 			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 		}
-		return s.agentPostgresQuery(scoped(ctx), account, id, nil, true)
+		return s.agentPostgresQuery(scoped(ctx), account, id, nil, true, "")
 	}
 	a.Query = func(ctx context.Context, id string, q api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error) {
 		if !allowed("POST /v1/postgres/databases/{id}/query") {
 			return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 		}
-		return s.agentPostgresQuery(scoped(ctx), account, id, &q, false)
+		return s.agentPostgresQuery(scoped(ctx), account, id, &q, false, "")
 	}
 }
 
-func (s *server) agentPostgresQuery(ctx context.Context, account, id string, q *api.ManagedPostgresQueryRequest, migration bool) (api.ManagedPostgresQueryResponse, error) {
+func (s *server) agentPostgresQuery(ctx context.Context, account, id string, q *api.ManagedPostgresQueryRequest, migration bool, relation string) (api.ManagedPostgresQueryResponse, error) {
 	d, err := s.managedPostgres.Get(ctx, account, id)
 	if err != nil || d.ID != id || d.AccountID != account || d.OrgID != "" && d.OrgID != managedpostgres.Organization(ctx) {
 		return api.ManagedPostgresQueryResponse{}, state.ErrNotFound
 	}
 	var result managedpostgres.ReadOnlyQueryResult
 	action, statement := "postgres.schema_read", api.ManagedPostgresSchemaSQL
-	if migration {
+	switch {
+	case migration:
 		statement = api.ManagedPostgresMigrationSchemaSQL
 		result, err = s.managedPostgres.ReadMigrationSchema(ctx, d)
-	} else if q == nil {
+	case relation != "":
+		statement = api.ManagedPostgresRelationSchemaSQL
+		result, err = s.managedPostgres.ReadRelationSchema(ctx, d, relation)
+	case q == nil:
 		result, err = s.managedPostgres.ReadSchema(ctx, d)
-	} else {
+	default:
 		action, statement = "postgres.query_executed", q.SQL
 		result, err = s.managedPostgres.QueryReadOnly(ctx, d, q.SQL, q.MaxRows)
 	}

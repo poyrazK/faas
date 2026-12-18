@@ -46,9 +46,10 @@ func (a hostedJobArgs) intent(plan api.Plan) (HostedJobIntent, bool) {
 }
 
 type hostedJobReview struct {
-	Revision string
-	ID       string
-	Summary  string
+	Revision          string
+	ID                string
+	Summary           string
+	InputJSONMaxChars int
 }
 
 func (a *HostedJobAccess) plan(ctx context.Context, app state.App, id string, in HostedJobIntent) (hostedJobReview, error) {
@@ -61,16 +62,22 @@ func (a *HostedJobAccess) plan(ctx context.Context, app state.App, id string, in
 		return hostedJobReview{}, err
 	}
 	summary := fmt.Sprintf("Run job %s for app %s in %s with %d task(s). Job revision %s.", j.Name, app.Slug, api.DefaultEnvScope, in.Tasks, rev)
+	const inputLabel = " Input references "
+	remaining := api.MaxAgentReasonChars - utf8.RuneCountInString(summary)
+	if remaining < 0 {
+		return hostedJobReview{}, state.ErrInvalidArgument
+	}
+	inputBudget := max(0, remaining-len(inputLabel))
 	if len(in.Inputs) > 0 {
 		inputs, _ := json.Marshal(in.Inputs)
-		summary += " Input references " + string(inputs)
-	}
-	if len(summary) > api.MaxAgentReasonChars {
-		return hostedJobReview{}, state.ErrInvalidArgument
+		if utf8.RuneCount(inputs) > inputBudget {
+			return hostedJobReview{InputJSONMaxChars: inputBudget}, nil
+		}
+		summary += inputLabel + string(inputs)
 	}
 	raw, _ := json.Marshal([]any{"hosted-job-review-v1", app.AccountID, app.OrgID, app.ID, app.Slug, api.DefaultEnvScope, j.ID, rev, in})
 	digest := sha256.Sum256(raw)
-	return hostedJobReview{Revision: rev, ID: hex.EncodeToString(digest[:]), Summary: summary}, nil
+	return hostedJobReview{Revision: rev, ID: hex.EncodeToString(digest[:]), Summary: summary, InputJSONMaxChars: inputBudget}, nil
 }
 
 func (h *Handler) hostedJobWrite(ctx context.Context, g CallbackToken, inv rapInvocation, c *CallbackCaller, app state.App, a hostedJobArgs) (any, error) {
@@ -87,8 +94,12 @@ func (h *Handler) hostedJobWrite(ctx context.Context, g CallbackToken, inv rapIn
 		if err != nil {
 			return nil, err
 		}
+		if p.ID == "" {
+			return map[string]any{"status": "blocked", "code": "job_review_input_limit", "input_json_max_chars": p.InputJSONMaxChars}, nil
+		}
 		return map[string]any{"status": "planned", "requires_approval": true, "job_id": a.JobID, "review_id": p.ID,
-			"job_revision": p.Revision, "app": app.Slug, "environment": api.DefaultEnvScope, "tasks": in.Tasks, "summary": p.Summary}, nil
+			"job_revision": p.Revision, "app": app.Slug, "environment": api.DefaultEnvScope, "tasks": in.Tasks,
+			"summary": p.Summary, "input_json_max_chars": p.InputJSONMaxChars}, nil
 	}
 	if _, allowed, err := c.Jobs.Get(ctx, app, a.JobID); err != nil || !allowed {
 		return nil, state.ErrNotFound
@@ -139,12 +150,12 @@ func (h *Handler) requestHostedJobRun(ctx context.Context, g CallbackToken, inv 
 			approved.HostedOrigin = &state.HostedApprovalOrigin{Kind: state.HostedApprovalJobRun,
 				Scope: hostedApprovalScope(g, app.ID, approved.OrgID, approved.KeyID)}
 			r, err := c.Jobs.Start(ctx, app, a.JobID, reviewed.Revision, runID, in, approved)
-			if err != nil || r.JobID != a.JobID || r.ID != runID || r.AccountID != g.AccountID {
-				return c.Jobs.jobRunProgress(ctx, app, a.JobID, runID, want.ID), nil
+			if err == nil && r.JobID == a.JobID && r.ID == runID && r.AccountID == g.AccountID {
+				out := hostedJobRunReceipt(r)
+				out["approval_id"] = want.ID
+				return out, nil
 			}
-			out := hostedJobRunReceipt(r)
-			out["approval_id"] = want.ID
-			return out, nil
+			return c.Jobs.jobRunProgress(ctx, app, a.JobID, runID, want.ID), nil
 		},
 	})
 }

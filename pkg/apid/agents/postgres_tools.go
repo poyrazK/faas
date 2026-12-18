@@ -43,7 +43,7 @@ type PostgresBinding struct {
 // functions deny those operations even when the host advertises them.
 type PostgresAccess struct {
 	Bindings        func(context.Context, state.App) ([]PostgresBinding, error)
-	Schema          func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
+	Schema          func(context.Context, string, string) (api.ManagedPostgresQueryResponse, error)
 	MigrationSchema func(context.Context, string) (api.ManagedPostgresQueryResponse, error)
 	DispatchAllowed func(context.Context, state.HostedApprovalScope) (bool, error)
 	Query           func(context.Context, string, api.ManagedPostgresQueryRequest) (api.ManagedPostgresQueryResponse, error)
