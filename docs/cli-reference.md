@@ -84,7 +84,7 @@ Deploy a directory or review a private GitHub preview
 
 | Flag | Meaning | |
 |---|---|---|
-| `--source-root <DIR>` | FastAPI directory within the GitHub repository |  |
+| `--source-root <DIR>` | App directory within the GitHub repository |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
