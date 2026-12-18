@@ -133,6 +133,8 @@ export type { AccountRiskResponse } from './AccountRiskResponse.js';
 export type { AccountRiskSignup } from './AccountRiskSignup.js';
 export type { AccountRiskStrike } from './AccountRiskStrike.js';
 export type { AccountSLOResponse } from './AccountSLOResponse.js';
+export type { AccountSandboxCloseAction } from './AccountSandboxCloseAction.js';
+export type { AccountSandboxCloseResponse } from './AccountSandboxCloseResponse.js';
 export type { AccountTraceInvocation } from './AccountTraceInvocation.js';
 export type { AccountTraceLookupError } from './AccountTraceLookupError.js';
 export type { AccountTraceLookupResponse } from './AccountTraceLookupResponse.js';
