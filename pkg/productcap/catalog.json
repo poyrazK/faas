@@ -83,6 +83,7 @@
         "/v1/agent-runs",
         "/v1/agent-tools",
         "/v1/agents",
+        "/v1/apps/{}/agent-artifacts",
         "/v1/browser-profiles",
         "/v1/browser-recordings",
         "/v1/desktop-profiles",

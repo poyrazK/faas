@@ -32,6 +32,7 @@ var templateRequiredSecrets = map[string][]string{
 	"rest-api-postgres-python": {"DATABASE_URL"},
 	"secret-reload-node":       {"DATABASE_URL"},
 	"customer-platform":        {"DATABASE_URL"},
+	"web-watch":                {"WATCH_TOKEN"},
 	"cron-worker":              {"QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"},
 }
 
@@ -41,6 +42,7 @@ var templateRequiredSecrets = map[string][]string{
 // API key, so a private app answered them all 401 (prod hunts r34, r35).
 // The handler checks the caller's secret or signature itself.
 var templatesPublicOnPurpose = map[string]bool{
+	"web-watch":             true,
 	"webhook-receiver":      true,
 	"slack-bot":             true,
 	"cron-worker":           true,
@@ -63,6 +65,7 @@ var templatesDeployAsMCP = map[string]bool{
 // app, never against a redeploy's secrets: data-api-starter's release task
 // failed every first deploy without one (prod hunt r35).
 var templateRequiredBindings = map[string]string{
+	"web-watch":        "MIGRATION_DATABASE_URL",
 	"data-api-starter": "MIGRATION_DATABASE_URL",
 }
 
@@ -161,6 +164,9 @@ func templateShown(view capabilityView, name string) bool {
 // templateNeedsNote names what a listed template needs beyond the account:
 // the secrets of a service the customer brings.
 func templateNeedsNote(name string) string {
+	if name == "web-watch" {
+		return "needs PostgreSQL, a cron and WATCH_TOKEN"
+	}
 	if name == "ai-chat" {
 		return "needs OPENAI_API_KEY or ANTHROPIC_API_KEY"
 	}

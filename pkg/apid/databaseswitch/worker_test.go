@@ -39,9 +39,9 @@ func TestDatabaseSwitchRetriesUnavailableReleaseGuard(t *testing.T) {
 func TestDatabaseSwitchChecksBindingsOnSwitchAndCompensation(t *testing.T) {
 	h := newHarness(t)
 	var checked []string
-	h.worker.PromoteRelease = func(ctx context.Context, _ state.DatabaseSwitch, id string) error {
+	h.worker.PromoteRelease = func(ctx context.Context, sw state.DatabaseSwitch, id string) error {
 		checked = append(checked, id)
-		return h.releases.MarkDeploymentLive(ctx, id)
+		return h.releases.promoteForSwitch(ctx, sw, id)
 	}
 	h.databases.target.State = managedpostgres.StateReady
 	h.cutovers.activateErr = &managedpostgres.ActivationBlockedError{Code: managedpostgres.ActivationBindingsChanged}
@@ -192,6 +192,7 @@ type fakeReleases struct {
 	live        map[string]string // scope -> deployment
 	deployments map[string]state.Deployment
 	marked      []string
+	owner       string
 	markErr     error
 }
 
@@ -201,6 +202,20 @@ func (f *fakeReleases) LiveDeploymentForScope(_ context.Context, _, scope string
 		return state.Deployment{}, state.ErrNotFound
 	}
 	return f.deployments[id], nil
+}
+
+func (f *fakeReleases) OwnsDatabaseSwitchPromotion(_ context.Context, sw state.DatabaseSwitch) (bool, error) {
+	return f.owner == sw.ID && f.live[sw.Scope] == sw.TargetDeploymentID, nil
+}
+
+func (f *fakeReleases) promoteForSwitch(ctx context.Context, sw state.DatabaseSwitch, id string) error {
+	if err := f.MarkDeploymentLive(ctx, id); err != nil {
+		return err
+	}
+	if sw.Phase == state.DatabaseSwitchSwitching && id == sw.TargetDeploymentID {
+		f.owner = sw.ID
+	}
+	return nil
 }
 
 func (f *fakeReleases) DeploymentByID(_ context.Context, id string) (state.Deployment, error) {
@@ -222,6 +237,7 @@ func (f *fakeReleases) MarkDeploymentLive(_ context.Context, id string) error {
 	if f.markErr != nil {
 		return f.markErr
 	}
+	f.owner = ""
 	f.marked = append(f.marked, id)
 	for other, d := range f.deployments {
 		if other != id && d.Status == state.DeployLive {
@@ -281,7 +297,7 @@ func newHarnessWithSwitch(t *testing.T, keepRelease bool, configure func(*harnes
 		Observe: func(_ context.Context, _ state.DatabaseSwitch, e databaseswitch.Event) {
 			h.events = append(h.events, e)
 		},
-		Now: h.now}
+		Now: h.now, PromoteRelease: h.releases.promoteForSwitch}
 	sw := state.DatabaseSwitch{AccountID: app.AccountID, AppID: app.ID, Scope: "default",
 		FromDeploymentID: from.ID, TargetDeploymentID: target.ID, UndoneDeploymentIDs: []string{from.ID},
 		SourceDatabaseID: uuid.NewString(), TargetName: "orders-before-v42", RestorePoint: h.clock.Add(-time.Hour), CreatedAt: h.clock}
@@ -328,6 +344,44 @@ func (h *harness) runUntil(phase string, budget int) state.DatabaseSwitch {
 func (h *harness) completeDrain() {
 	h.drain.plan = &state.ManagedPostgresDrainPlan{Members: []state.ManagedPostgresDrainPlanMember{
 		{State: "retired"}, {State: "retired"}, {State: "blocked", BlockerCode: "parked_instance_unproven"}}}
+}
+
+type recoveryDatabases struct {
+	*fakeDatabases
+	cutovers *fakeCutovers
+}
+
+func (*recoveryDatabases) CheckSwitchRecovery(context.Context, state.DatabaseSwitch) error {
+	return nil
+}
+
+func (d *recoveryDatabases) ReleaseSwitchRecovery(_ context.Context, sw state.DatabaseSwitch) error {
+	d.cutovers.calls = append(d.cutovers.calls, "release")
+	if sw.CutoverID != sw.ID || d.cutovers.cutover.State != managedpostgres.CutoverCancelled {
+		return managedpostgres.ErrConflict
+	}
+	return nil
+}
+
+func TestDatabaseSwitchCancelsAfterLosingCutoverCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = managedpostgres.StateReady
+	h.runUntil(state.DatabaseSwitchStaging, 2)
+	h.worker.Databases = &recoveryDatabases{h.databases, h.cutovers}
+	h.worker.Store = missingCutoverCheckpoint{h.store}
+	sw := h.tick()
+	if sw.CutoverID != "" || h.cutovers.cutover.ID != sw.ID {
+		t.Fatalf("expected prepared cutover with lost checkpoint: %+v", sw)
+	}
+	h.worker.Store = h.store
+	h.clock = h.clock.Add(time.Hour)
+	if _, err := h.store.RequestDatabaseSwitchCancel(t.Context(), sw.AccountID, sw.AppID, sw.ID, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	h.runUntil(state.DatabaseSwitchCancelled, 5)
+	if !slices.Equal(h.cutovers.calls, []string{"prepare", "verify", "cancel", "release"}) {
+		t.Fatalf("compensation order: %v", h.cutovers.calls)
+	}
 }
 
 func TestDatabaseSwitchRestoresFencesDrainsSwitchesAndResumes(t *testing.T) {

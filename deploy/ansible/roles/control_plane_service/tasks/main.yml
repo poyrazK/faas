@@ -735,6 +735,17 @@
     mode: "0644"
   when: (faas_box_role | default('single-box')) == 'control-plane'
 
+- name: control_plane_service — configure database rollback grace
+  notify: restart faas-apid
+  ansible.builtin.copy:
+    content: |
+      [Service]
+      Environment="FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE={{ faas_managed_postgres_rollback_grace }}"
+    dest: /etc/systemd/system/faas-apid.service.d/zz-faas-postgres-rollback.conf
+    owner: root
+    group: root
+    mode: "0644"
+
 # ADR-847: synthetic route probes, on unless route_probes_enabled is false;
 # the drop-in points apid at the local gatewayd-public listener.
 - name: control_plane_service — configure synthetic route probes
