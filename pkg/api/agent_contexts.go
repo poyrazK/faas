@@ -145,4 +145,7 @@ type AgentContextSearchHit struct {
 type AgentContextSearchResult struct {
 	ResolutionID string                  `json:"resolution_id"`
 	Hits         []AgentContextSearchHit `json:"hits"`
+	// Truncated means the resolution's files exceed the search byte bound
+	// and some were not searched.
+	Truncated bool `json:"truncated,omitempty"`
 }
