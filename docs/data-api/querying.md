@@ -21,7 +21,7 @@ non-null final ordering key. A cursor does not establish a database snapshot.
 
 Use [approved RPCs](../data-api-reference.md#atomic-function-calls-rpc) for atomic business
 operations, [typed relationships](../data-api-reference.md#typed-relationships) for joins,
-and [live reads](../data-api-reference.md#live-reads) for results that stay current. React
+and [live reads](../data-api-live-reads.md) for results that stay current. React
 `useLiveRead` accepts `identityScope`: change this nonsecret scope on login,
 logout or tenant switch, so the old subscription's rows are discarded immediately.
 Pass null options on logout. Never use a JWT as a scope value.

@@ -67,6 +67,9 @@ type Event struct {
 	// SubjectHash is hex SHA-256 of a verified JWT sub that attributed the
 	// request to PlatformTenantID; never the sub itself (ADR-20261209093623).
 	SubjectHash string `json:"subject_hash,omitempty"`
+	// MemberID is the consumer's team member the request is attributed to
+	// (ADR-20261209184216 §5).
+	MemberID string `json:"member_id,omitempty"`
 }
 
 // AuditEvidence is opt-in request metadata attached to the same fsynced

@@ -28,7 +28,7 @@ CREATE TABLE data_api_mcp_agent_scopes (
  PRIMARY KEY (app_id, connection_id),
  UNIQUE (app_id, name)
 );
--- Migration 20261218101629100 (ADR-590 amendment 2026-12-18): stage keys.
+-- Migration 20261218195159200 (ADR-590 amendment 2026-12-18): stage keys.
 CREATE TABLE project_environments (
  id uuid NOT NULL,
  account_id uuid NOT NULL,

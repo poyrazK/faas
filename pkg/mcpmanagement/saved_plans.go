@@ -27,9 +27,9 @@ type savedPlanReview struct {
 }
 
 func registerSavedPlans(s *mcp.Server, m *management) {
-	register(s, m, "gregale_check_plan", "Check a saved app plan for drift, blockers or uncertainty. Preserve the original retry after ambiguity. Apply determines whether the plan can execute.", m.checkPlan)
+	register(s, m, "gregale_check_plan", "Check this connection's plan for drift and blockers by app slug. Preserve the original retry if uncertain.", m.checkPlan)
 	register(s, m, "gregale_check_environment_plan", "Observe saved environment plan applicability with current source and target consent. Configuration and preview values are omitted. PostgreSQL read access adds database-level schema verdicts for schema-gated promotion plans. Never starts or polls approvals. Rollback coverage is partial; native apply guards remain authoritative. Preserve original retries after ambiguous attempts.", m.checkEnvironmentPlan)
-	register(s, m, "gregale_get_saved_plan", "Reopen the connection's original unexpired app plan after reconnecting. Review its proposal and pinned baselines, then use the guarded apply tool with the same plan ID.", m.getSavedPlan)
+	register(s, m, "gregale_get_saved_plan", "Review this connection's unexpired plan by app slug. Check drift separately. Apply only with the same ID.", m.getSavedPlan)
 	register(s, m, "gregale_get_environment_plan", "Reopen an original unexpired environment promotion/rollback proposal. Requires current consent for both immutable environments and every project workload. Excludes configuration values and approval/replay credentials; never polls or grants approval, renews expiry, or checks current release eligibility.", m.getEnvironmentPlan)
 }
 

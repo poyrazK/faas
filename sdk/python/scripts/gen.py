@@ -804,19 +804,23 @@ def _preserve_pagination_cursor_inputs(sdk_root: Path) -> None:
         for name in ("list_app_deployments.py", "list_deployments.py"):
             path = sdk_root / prefix / "api/deployments" / name
             text = path.read_text()
-            old = "    if not isinstance(before, Unset):\n        json_before = before.isoformat()"
+            # The API now describes before as an opaque string. Keep accepting
+            # datetime values from callers that still use timestamp boundaries.
+            old = '    params["before"] = before'
             new = (
+                "    json_before: str | Unset = UNSET\n"
                 "    if isinstance(before, str):\n        json_before = before\n"
-                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()"
+                "    elif not isinstance(before, Unset):\n        json_before = before.isoformat()\n"
+                '    params["before"] = json_before'
             )
             if text.count(old) + text.count(new) != 1:
                 raise ValueError(f"pagination cursor serialization needs review: {path}")
-            if text.count("before: datetime.datetime | Unset") not in (0, 5):
-                raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before: datetime.datetime | Unset", "before: datetime.datetime | str | Unset")
+            if "import datetime\n" not in text:
+                text = "import datetime\n" + text
+            text = text.replace("before: str | Unset = UNSET,", "before: datetime.datetime | str | Unset = UNSET,")
             if text.count("before: datetime.datetime | str | Unset") != 5:
                 raise ValueError(f"pagination cursor signatures need review: {path}")
-            text = text.replace("before (datetime.datetime | Unset):", "before (datetime.datetime | str | Unset):")
+            text = text.replace("before (str | Unset):", "before (datetime.datetime | str | Unset):")
             path.write_text(text.replace(old, new))
 
 

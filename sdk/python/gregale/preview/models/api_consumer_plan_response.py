@@ -8,6 +8,8 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.api_consumer_plan_response_route_limits import APIConsumerPlanResponseRouteLimits
 
@@ -30,6 +32,8 @@ class APIConsumerPlanResponse:
     """The plan's per-route caps keyed by route label; empty means none."""
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    max_members: int | Unset = UNSET
+    """Seats per consumer team; omitted means 1, a single user."""
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -51,6 +55,8 @@ class APIConsumerPlanResponse:
 
         updated_at = self.updated_at.isoformat()
 
+        max_members = self.max_members
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +72,8 @@ class APIConsumerPlanResponse:
                 "updated_at": updated_at,
             }
         )
+        if max_members is not UNSET:
+            field_dict["max_members"] = max_members
 
         return field_dict
 
@@ -92,6 +100,8 @@ class APIConsumerPlanResponse:
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
 
+        max_members = d.pop("max_members", UNSET)
+
         api_consumer_plan_response = cls(
             id=id,
             app_id=app_id,
@@ -102,6 +112,7 @@ class APIConsumerPlanResponse:
             route_limits=route_limits,
             created_at=created_at,
             updated_at=updated_at,
+            max_members=max_members,
         )
 
         api_consumer_plan_response.additional_properties = d

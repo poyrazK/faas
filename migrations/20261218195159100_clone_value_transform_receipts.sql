@@ -1,4 +1,4 @@
--- filename: 20261218101628100_clone_value_transform_receipts.sql
+-- filename: 20261218195159100_clone_value_transform_receipts.sql
 -- migration-compat: expand
 -- ADR-590 amendment 2026-12-18 (slice 4A): a full clone changes some of a
 -- stage's values on purpose (fresh Auth signing keys, in-project URLs, held

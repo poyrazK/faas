@@ -21,6 +21,16 @@ func verificationSchema(detailed bool) map[string]any {
 	}
 	props := map[string]any{
 		"status": status,
+		"placement": map[string]any{
+			"type": "object", "additionalProperties": false,
+			"required": []string{"state", "deployment_id", "traffic_percent", "summary"},
+			"properties": map[string]any{
+				"state":           map[string]any{"type": "string", "const": "staged"},
+				"deployment_id":   map[string]any{"type": "string", "minLength": 1},
+				"traffic_percent": map[string]any{"type": "integer", "const": 0},
+				"summary":         map[string]any{"type": "string"},
+			},
+		},
 		"goal": map[string]any{"type": "string",
 			"enum": []string{"manual_review", "configuration_commit", "scaling_configuration", "restart_processing_and_health", "release_readiness", "worker_generation_residency", "comparison_predecessor_restoration", "comparison_canary_advancement"}},
 		"checks": map[string]any{"type": "array", "items": map[string]any{
@@ -32,6 +42,28 @@ func verificationSchema(detailed bool) map[string]any {
 		"checked_at": map[string]any{"type": "string", "format": "date-time"},
 	}
 	return map[string]any{"type": "object", "required": required, "additionalProperties": false, "properties": props}
+}
+
+func releaseComparisonSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"verdict", "recommendation", "reason", "previous_deployment_id", "candidate_deployment_id"},
+		"properties": map[string]any{
+			"verdict":                             map[string]any{"type": "string", "enum": []string{"inconclusive", "staged", "failed", "below_threshold", "regressed"}},
+			"recommendation":                      map[string]any{"type": "string", "enum": []string{"wait", "hold", "inspect", "keep", "review_promotion", "review_rollback"}},
+			"reason":                              map[string]any{"type": "string"},
+			"previous_deployment_id":              map[string]any{"type": "string"},
+			"candidate_deployment_id":             map[string]any{"type": "string"},
+			"baseline":                            map[string]any{"type": "object", "required": []string{"healthy", "requests"}},
+			"candidate":                           map[string]any{"type": "object"},
+			"native_watch":                        map[string]any{"type": "object", "required": []string{"rule", "decided_at", "window_start", "window_end"}},
+			"error_rate_change_percentage_points": map[string]any{"type": "number"},
+			"serving_since":                       map[string]any{"type": "string", "format": "date-time"},
+			"retry_at":                            map[string]any{"type": "string", "format": "date-time"},
+			"next":                                map[string]any{"$ref": "#/$defs/recovery"},
+			"review":                              map[string]any{"type": "object", "required": []string{"status", "tool", "pinned_arguments", "required_inputs"}},
+		},
+	}
 }
 
 func deploymentSchema() map[string]any {
@@ -101,6 +133,12 @@ func strengthenResultSchema(name string, schema map[string]any, detailed bool) {
 		props["requested_at"] = map[string]any{"type": "string", "format": "date-time"}
 	}
 	if mode := paginationMode(name); mode != "" {
+		if mode == "before" {
+			props["inserts_pinned"] = map[string]any{"type": "boolean"}
+		}
+		if name == "gregale_list_app_deployments" {
+			props["next_arguments"] = map[string]any{"type": "object", "required": []string{"app", "limit", "before"}}
+		}
 		require("items", "pagination")
 		props["pagination"] = paginationSchema(mode, detailed)
 		props["items"] = map[string]any{"type": "array", "items": inventoryItemSchema(name, detailed)}
