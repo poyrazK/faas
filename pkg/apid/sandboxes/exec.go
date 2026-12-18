@@ -126,7 +126,7 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 		open.Preset = agentpresets.Names()[0]
 	}
 	req := api.CreateSandboxRequest{Preset: open.Preset, Image: open.Image, Template: open.Template, RAMMB: open.RAMMB,
-		IdleTimeoutS: idle, LifetimeS: lifetime}
+		IdleTimeoutS: idle, LifetimeS: lifetime, SnapshotID: open.CheckpointID}
 	if open.Network == "" && len(open.Credentials) > 0 {
 		// The gateway brokers only traffic it sees (ADR-20261208174206 §6).
 		open.Network = api.SandboxNetworkWeb
@@ -140,5 +140,6 @@ func (h *Handler) execAdmission(ctx context.Context, acct state.Account, open ag
 	}
 	// The session is driven by its actions, not over a preview.
 	a.Ports = nil
+	a.WorkspaceFork = open.WorkspaceFork
 	return a, nil
 }

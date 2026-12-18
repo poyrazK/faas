@@ -74,6 +74,18 @@ async def main() -> None:
         resumed = await client.resume(client.deserialize_session_state(json.loads(json.dumps(payload))))
         check("resume reattaches", resumed.state.sandbox_id == session.state.sandbox_id)
 
+        inner = session._inner
+        first = await inner.pty_exec_start("python3 -c 'name = input(\"name? \"); print(\"hello\", name)'", shell=True, tty=True, yield_time_s=5)
+        check("terminal command waits for input", first.process_id is not None and b"name?" in first.output, first.output)
+        done = first
+        if first.process_id is not None:
+            done = await inner.pty_write_stdin(session_id=first.process_id, chars="ada\n", yield_time_s=10)
+        check("terminal input reaches the command, which ends", b"hello ada" in done.output and done.exit_code == 0, (done.output, done.exit_code))
+        bg = await inner.pty_exec_start("echo bg; exit 4", shell=True, yield_time_s=10)
+        check("background command reports its exit", bg.exit_code == 4 and b"bg" in bg.output, (bg.output, bg.exit_code))
+        snap = await inner.persist_snapshot()
+        check("persist_snapshot answers an id", bool(snap), snap)
+
         await session.exec(f"nohup python3 -m http.server {PORT} >/dev/null 2>&1 &", shell=True)
         await session.exec(f"for i in $(seq 50); do python3 -c 'import urllib.request; urllib.request.urlopen(\"http://localhost:{PORT}\")' 2>/dev/null && exit 0; sleep 0.2; done; exit 1", shell=True)
         try:

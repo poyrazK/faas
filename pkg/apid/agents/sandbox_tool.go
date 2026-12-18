@@ -42,8 +42,10 @@ var errSandboxNeedsCaller = api.NewProblem(http.StatusUnauthorized, api.CodeUnau
 var sandboxToolKinds = agenttools.SandboxActionKinds
 
 type sandboxArguments struct {
-	Action    string `json:"action"`
-	SessionID string `json:"session_id"`
+	Action       string `json:"action"`
+	SessionID    string `json:"session_id"`
+	CheckpointID string `json:"checkpoint_id"`
+	Before       string `json:"before"`
 	// open's
 	Preset    string `json:"preset"`
 	Image     string `json:"image"`
@@ -101,7 +103,23 @@ func sandboxArgs(plan api.Plan, raw json.RawMessage) (sandboxArguments, api.Sand
 		len(args.Credentials) > 0
 	actionFields := len(args.Argv) > 0 || args.Shell != "" || args.Workdir != "" || len(args.Env) > 0 || args.TimeoutS != 0 ||
 		args.Path != "" || args.Content != "" || args.Encoding != "" || args.Mode != 0 || args.Depth != 0
+	if args.Action != "list_checkpoints" && args.Before != "" {
+		return args, api.SandboxExecAction{}, "before is only for list_checkpoints"
+	}
+	if args.Action != "restore" && args.Action != "fork" && args.CheckpointID != "" {
+		return args, api.SandboxExecAction{}, "checkpoint_id is only for restore and fork"
+	}
 	switch args.Action {
+	case "list_checkpoints":
+		if args.SessionID != "" || openOnly || actionFields || (args.Before != "" && !eventUUID(args.Before)) {
+			return args, api.SandboxExecAction{}, "list_checkpoints takes only an optional before cursor"
+		}
+		return args, api.SandboxExecAction{}, ""
+	case "restore", "fork":
+		if !eventUUID(args.CheckpointID) || args.SessionID != "" || actionFields || len(args.Credentials) > 0 || (args.Action == "fork" && openOnly) {
+			return args, api.SandboxExecAction{}, args.Action + " needs a checkpoint_id from this thread. Only restore accepts runtime options. Credentials are for open only"
+		}
+		return args, api.SandboxExecAction{}, ""
 	case "open":
 		if args.SessionID != "" || actionFields {
 			return args, api.SandboxExecAction{}, "open takes preset, image or template, and network, ram_mb, lifetime_s and credentials"
@@ -118,7 +136,7 @@ func sandboxArgs(plan api.Plan, raw json.RawMessage) (sandboxArguments, api.Sand
 	}
 	kind, ok := sandboxToolKinds[args.Action]
 	if !ok {
-		return args, api.SandboxExecAction{}, "action must be open, exec, read_file, write_file, list_files or close"
+		return args, api.SandboxExecAction{}, "action must be open, exec, read_file, write_file, list_files, checkpoint, list_checkpoints, restore, fork or close"
 	}
 	if openOnly {
 		return args, api.SandboxExecAction{}, "preset, image, template, network, ram_mb, lifetime_s and credentials are open's; a session keeps what it opened with"
@@ -165,7 +183,10 @@ func (h *Handler) startSandbox(ctx context.Context, grant CallbackToken, inv rap
 		return h.answerTool(ctx, grant, inv, toolSandbox+": "+refusal)
 	}
 	call := agentstore.SandboxTaskCall{EndpointID: grant.EndpointID, ThreadID: grant.ThreadID, ToolCallID: inv.ID, IssuedAt: grant.IssuedAt}
-	if args.Action == "open" {
+	switch args.Action {
+	case "list_checkpoints", "restore", "fork":
+		return h.workspaceAction(ctx, grant, inv, caller, args, call)
+	case "open":
 		return h.openSandbox(ctx, grant, inv, caller, args, call)
 	}
 	th, refusal, problem := h.sandboxSession(ctx, grant, caller, args.SessionID)
@@ -202,6 +223,7 @@ func (h *Handler) startSandbox(ctx context.Context, grant CallbackToken, inv rap
 func (h *Handler) openSandbox(ctx context.Context, grant CallbackToken, inv rapInvocation, caller *CallbackCaller, args sandboxArguments,
 	call agentstore.SandboxTaskCall) *api.Problem {
 	sb, existing, problem := h.ExecOpen(ctx, caller.Account, agentstore.ExecOpen{Preset: args.Preset, Image: args.Image,
+		CheckpointID: args.CheckpointID, WorkspaceFork: args.Action == "fork",
 		Template: args.Template, Network: args.Network, RAMMB: args.RAMMB, LifetimeS: args.LifetimeS, Credentials: args.apiCredentials()}, call)
 	if problem != nil {
 		if problem.Status < http.StatusInternalServerError {
@@ -275,7 +297,9 @@ func jsonbSpaces(v any) int {
 // an answer that could not be read is still whole at result_url.
 func sandboxEndResult(end agentstore.SandboxActionEnd) agenttools.SandboxResult {
 	result := agenttools.SandboxEnd(agenttools.ActionEnd{SessionID: end.SessionID, Kind: end.Kind, Seq: end.Seq,
-		ExitCode: end.ExitCode, Output: end.Output, OutcomeCode: end.OutcomeCode})
+		ExitCode: end.ExitCode, Output: end.Output, OutcomeCode: end.OutcomeCode, ID: end.ID, Exec: end.Args.Exec,
+		ArtifactName: end.Args.ArtifactName, ArtifactExpiresAt: end.Args.ArtifactExpiresAt, ArtifactKey: end.Args.Key,
+		ArtifactAccessID: end.Args.ArtifactAccessID, CheckpointID: end.Args.CheckpointID, WorkspaceFork: end.Args.WorkspaceFork})
 	if result.Error == agenttools.SandboxUnreadable {
 		result.Error += "; read it at result_url"
 	}

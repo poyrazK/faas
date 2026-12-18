@@ -58,6 +58,11 @@ func TestCmdInit_AllTemplatesMaterialize(t *testing.T) {
 			readmeHas: []string{"GREGALE_S3_ASSETS", "gregale add bucket", "STORAGE_APP_TOKEN", "SIGHUP", "lease", "--create-only", "after_restore"},
 		},
 		{
+			name:      "web-watch",
+			files:     []string{"server.js", "tools.js", "watches.js", "compare.js", "fetch.js", "database.js", "schema.sql", "migrate.js", "gregale.yaml", "Procfile", "package.json", "package-lock.json", "README.md", "test/web-watch.test.js", ".gregaleignore"},
+			readmeHas: []string{"WATCH_TOKEN", "gregale_watch_url", "gregale_watch_search", "gregale cron create", "MIGRATION_DATABASE_URL"},
+		},
+		{
 			name:      "customer-platform",
 			files:     []string{"app/server.js", "app/http.js", "app/store.js", "app/schema.sql", "app/migrate.js", "tools/customer.js", "tools/client.js", "Procfile", "Dockerfile", "package.json", "package-lock.json", "README.md"},
 			readmeHas: []string{"platform_tenant_required", "DATABASE_URL", "BYPASSRLS", "gregale env set", "retry", "suspend"},
@@ -424,6 +429,7 @@ func TestCmdInit_NextStepsFor(t *testing.T) {
 		want []string
 	}{
 		{"customer-platform", []string{"DATABASE_URL", "BYPASSRLS", "--platform-tenant-required", "--no-require-authn", "tools/customer.js"}},
+		{"web-watch", []string{"WATCH_TOKEN", "DATABASE_URL", "MIGRATION_DATABASE_URL", "--no-require-authn", "gregale cron create", "--path /tick", "cd <dest>", "--source=worktree"}},
 		{"object-storage-node", []string{"--create-only", "--secrets-file", "GREGALE_S3_ASSETS", "STORAGE_APP_TOKEN", "read_write"}},
 		{"object-storage-python", []string{"object-storage-python", "--create-only", "--secrets-file", "GREGALE_S3_ASSETS", "STORAGE_APP_TOKEN", "read_write", "python"}},
 		{"s3-uploader", []string{"--create-only", "s3-uploader", "S3_BUCKET", "gregale env set", "cd <dest>"}},
@@ -488,6 +494,9 @@ func TestValidateTemplateSecrets(t *testing.T) {
 		{tpl: "object-storage-python", pairs: []main.SecretsPair{{Key: "STORAGE_APP_TOKEN", Value: strings.Repeat("a", 48)}}, noErr: true},
 		{tpl: "object-storage-node", pairs: []main.SecretsPair{{Key: "STORAGE_APP_TOKEN", Value: strings.Repeat("a", 48)}}, noErr: true},
 		{tpl: "customer-platform", want: "missing required secret(s): DATABASE_URL"},
+		{tpl: "web-watch", want: "missing required secret(s): WATCH_TOKEN"},
+		{tpl: "web-watch", pairs: []main.SecretsPair{{Key: "WATCH_TOKEN", Value: "short"}}, want: "at least 32"},
+		{tpl: "web-watch", pairs: []main.SecretsPair{{Key: "WATCH_TOKEN", Value: strings.Repeat("x", 32)}}, noErr: true},
 		{tpl: "customer-platform", pairs: []main.SecretsPair{{Key: "DATABASE_URL", Value: "postgres://host/db?sslmode=require"}}, noErr: true},
 		{tpl: "s3-uploader", pairs: []main.SecretsPair{{Key: "S3_BUCKET", Value: "bucket"}}, want: "S3_REGION"},
 		{tpl: "secret-reload-node", pairs: []main.SecretsPair{{Key: "DATABASE_URL"}}, want: "missing required secret(s): DATABASE_URL"},
@@ -614,7 +623,7 @@ func TestCmdInit_List_GroupsByCategory(t *testing.T) {
 		"event-driven":       {"event-worker", "queue-worker"},
 		"stateless-contract": {"s3-uploader", "slack-bot", "rest-api-postgres", "cron-worker", "webhook-receiver", "secret-reload-node", "customer-platform"},
 		"ai":                 {"ai-chat"},
-		"mcp":                {"mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks"},
+		"mcp":                {"mcp-node", "mcp-node-tasks", "mcp-go", "mcp-go-tasks", "mcp-python", "mcp-python-tasks", "web-watch"},
 	}
 	for cat, names := range wantPerCat {
 		for _, n := range names {

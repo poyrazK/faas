@@ -14,8 +14,13 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.binding_check_finding import BindingCheckFinding
+    from ..models.database_switch_verification import DatabaseSwitchVerification
     from ..models.promotion_serving_verification import PromotionServingVerification
     from ..models.rollback_cache_status import RollbackCacheStatus
+    from ..models.rollback_live_traffic import RollbackLiveTraffic
+    from ..models.rollback_pre_cutover_health import RollbackPreCutoverHealth
+    from ..models.rollback_routing import RollbackRouting
+    from ..models.rollback_stage import RollbackStage
 
 
 T = TypeVar("T", bound="RollbackOperation")
@@ -39,6 +44,50 @@ class RollbackOperation:
     service: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
+    progressive: bool | Unset = UNSET
+    """The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets."""
+    guard_regressions: bool | Unset = UNSET
+    """Both partial splits require healthy comparisons against the predecessor."""
+    traffic_window_seconds: int | Unset = UNSET
+    """Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions
+    when nonzero."""
+    routing: RollbackRouting | Unset = UNSET
+    """Gateway acknowledgement of one routing generation."""
+    restoration: RollbackRouting | Unset = UNSET
+    """Gateway acknowledgement of one routing generation."""
+    stages: list[RollbackStage] | Unset = UNSET
+    """Partial traffic splits in order. The operation stays ready until full cutover."""
+    live_traffic: RollbackLiveTraffic | Unset = UNSET
+    """Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a
+    breached route or the route closest to its p95 budget on success."""
+    undo_on_live_traffic_failure: bool | Unset = UNSET
+    """With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the
+    same route again."""
+    undo_on_latency_failure: bool | Unset = UNSET
+    """Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same
+    p95 breach and the predecessor met that route budget in both accepted 50% windows."""
+    undo_on_health_failure: bool | Unset = UNSET
+    """With verify, allow one protected undo after the first production verification fails with a confirmed 5xx
+    from the target revision. Disabled by default."""
+    auto_undo_status: str | Unset = UNSET
+    """A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the
+    separate undo result."""
+    auto_undo_code: str | Unset = UNSET
+    """Reason automatic undo is pending, skipped or blocked."""
+    auto_undo_next_check_at: datetime.datetime | Unset = UNSET
+    """Earliest time of the next p95 confirmation check while automatic undo is pending."""
+    auto_undo_deadline: datetime.datetime | Unset = UNSET
+    """Fixed deadline for p95 confirmation and the protected automatic undo cutover."""
+    cutover_deadline: datetime.datetime | Unset = UNSET
+    """Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code
+    rollback_cutover_expired."""
+    stopped_at: datetime.datetime | Unset = UNSET
+    """When cancellation or deadline expiry stopped this operation before cutover."""
+    cancelled_by: UUID | Unset = UNSET
+    """Account that cancelled this rollback."""
+    undo_of: UUID | Unset = UNSET
+    undo_operation_id: UUID | Unset = UNSET
+    undo_until: datetime.datetime | Unset = UNSET
     reason: str | Unset = UNSET
     code: str | Unset = UNSET
     blockers: list[BindingCheckFinding] | Unset = UNSET
@@ -52,6 +101,13 @@ class RollbackOperation:
     """Comparison repair whose failed production GET is being verified on the restored predecessor."""
     restore_last_passing: bool | Unset = UNSET
     """The target was selected from a confirmed production regression boundary."""
+    pre_cutover_health: RollbackPreCutoverHealth | Unset = UNSET
+    """Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh
+    evidence for every saved path."""
+    verification: DatabaseSwitchVerification | Unset = UNSET
+    """The captured verification policy, current attempt, and bounded history of prior attempts."""
+    verification_paths: list[str] | Unset = UNSET
+    """Production GET paths captured at admission. Routing can be complete while verification is still checking."""
     verification_path: str | Unset = UNSET
     """App-relative GET checked against the restored release."""
     serving_verification: PromotionServingVerification | Unset = UNSET
@@ -86,6 +142,73 @@ class RollbackOperation:
 
         updated_at = self.updated_at.isoformat()
 
+        progressive = self.progressive
+
+        guard_regressions = self.guard_regressions
+
+        traffic_window_seconds = self.traffic_window_seconds
+
+        routing: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.routing, Unset):
+            routing = self.routing.to_dict()
+
+        restoration: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.restoration, Unset):
+            restoration = self.restoration.to_dict()
+
+        stages: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.stages, Unset):
+            stages = []
+            for stages_item_data in self.stages:
+                stages_item = stages_item_data.to_dict()
+                stages.append(stages_item)
+
+        live_traffic: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.live_traffic, Unset):
+            live_traffic = self.live_traffic.to_dict()
+
+        undo_on_live_traffic_failure = self.undo_on_live_traffic_failure
+
+        undo_on_latency_failure = self.undo_on_latency_failure
+
+        undo_on_health_failure = self.undo_on_health_failure
+
+        auto_undo_status = self.auto_undo_status
+
+        auto_undo_code = self.auto_undo_code
+
+        auto_undo_next_check_at: str | Unset = UNSET
+        if not isinstance(self.auto_undo_next_check_at, Unset):
+            auto_undo_next_check_at = self.auto_undo_next_check_at.isoformat()
+
+        auto_undo_deadline: str | Unset = UNSET
+        if not isinstance(self.auto_undo_deadline, Unset):
+            auto_undo_deadline = self.auto_undo_deadline.isoformat()
+
+        cutover_deadline: str | Unset = UNSET
+        if not isinstance(self.cutover_deadline, Unset):
+            cutover_deadline = self.cutover_deadline.isoformat()
+
+        stopped_at: str | Unset = UNSET
+        if not isinstance(self.stopped_at, Unset):
+            stopped_at = self.stopped_at.isoformat()
+
+        cancelled_by: str | Unset = UNSET
+        if not isinstance(self.cancelled_by, Unset):
+            cancelled_by = str(self.cancelled_by)
+
+        undo_of: str | Unset = UNSET
+        if not isinstance(self.undo_of, Unset):
+            undo_of = str(self.undo_of)
+
+        undo_operation_id: str | Unset = UNSET
+        if not isinstance(self.undo_operation_id, Unset):
+            undo_operation_id = str(self.undo_operation_id)
+
+        undo_until: str | Unset = UNSET
+        if not isinstance(self.undo_until, Unset):
+            undo_until = self.undo_until.isoformat()
+
         reason = self.reason
 
         code = self.code
@@ -118,6 +241,18 @@ class RollbackOperation:
             comparison_id = str(self.comparison_id)
 
         restore_last_passing = self.restore_last_passing
+
+        pre_cutover_health: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.pre_cutover_health, Unset):
+            pre_cutover_health = self.pre_cutover_health.to_dict()
+
+        verification: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.verification, Unset):
+            verification = self.verification.to_dict()
+
+        verification_paths: list[str] | Unset = UNSET
+        if not isinstance(self.verification_paths, Unset):
+            verification_paths = self.verification_paths
 
         verification_path = self.verification_path
 
@@ -152,6 +287,46 @@ class RollbackOperation:
                 "updated_at": updated_at,
             }
         )
+        if progressive is not UNSET:
+            field_dict["progressive"] = progressive
+        if guard_regressions is not UNSET:
+            field_dict["guard_regressions"] = guard_regressions
+        if traffic_window_seconds is not UNSET:
+            field_dict["traffic_window_seconds"] = traffic_window_seconds
+        if routing is not UNSET:
+            field_dict["routing"] = routing
+        if restoration is not UNSET:
+            field_dict["restoration"] = restoration
+        if stages is not UNSET:
+            field_dict["stages"] = stages
+        if live_traffic is not UNSET:
+            field_dict["live_traffic"] = live_traffic
+        if undo_on_live_traffic_failure is not UNSET:
+            field_dict["undo_on_live_traffic_failure"] = undo_on_live_traffic_failure
+        if undo_on_latency_failure is not UNSET:
+            field_dict["undo_on_latency_failure"] = undo_on_latency_failure
+        if undo_on_health_failure is not UNSET:
+            field_dict["undo_on_health_failure"] = undo_on_health_failure
+        if auto_undo_status is not UNSET:
+            field_dict["auto_undo_status"] = auto_undo_status
+        if auto_undo_code is not UNSET:
+            field_dict["auto_undo_code"] = auto_undo_code
+        if auto_undo_next_check_at is not UNSET:
+            field_dict["auto_undo_next_check_at"] = auto_undo_next_check_at
+        if auto_undo_deadline is not UNSET:
+            field_dict["auto_undo_deadline"] = auto_undo_deadline
+        if cutover_deadline is not UNSET:
+            field_dict["cutover_deadline"] = cutover_deadline
+        if stopped_at is not UNSET:
+            field_dict["stopped_at"] = stopped_at
+        if cancelled_by is not UNSET:
+            field_dict["cancelled_by"] = cancelled_by
+        if undo_of is not UNSET:
+            field_dict["undo_of"] = undo_of
+        if undo_operation_id is not UNSET:
+            field_dict["undo_operation_id"] = undo_operation_id
+        if undo_until is not UNSET:
+            field_dict["undo_until"] = undo_until
         if reason is not UNSET:
             field_dict["reason"] = reason
         if code is not UNSET:
@@ -170,6 +345,12 @@ class RollbackOperation:
             field_dict["comparison_id"] = comparison_id
         if restore_last_passing is not UNSET:
             field_dict["restore_last_passing"] = restore_last_passing
+        if pre_cutover_health is not UNSET:
+            field_dict["pre_cutover_health"] = pre_cutover_health
+        if verification is not UNSET:
+            field_dict["verification"] = verification
+        if verification_paths is not UNSET:
+            field_dict["verification_paths"] = verification_paths
         if verification_path is not UNSET:
             field_dict["verification_path"] = verification_path
         if serving_verification is not UNSET:
@@ -188,8 +369,13 @@ class RollbackOperation:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.binding_check_finding import BindingCheckFinding
+        from ..models.database_switch_verification import DatabaseSwitchVerification
         from ..models.promotion_serving_verification import PromotionServingVerification
         from ..models.rollback_cache_status import RollbackCacheStatus
+        from ..models.rollback_live_traffic import RollbackLiveTraffic
+        from ..models.rollback_pre_cutover_health import RollbackPreCutoverHealth
+        from ..models.rollback_routing import RollbackRouting
+        from ..models.rollback_stage import RollbackStage
 
         d = dict(src_dict)
         id = UUID(d.pop("id"))
@@ -209,6 +395,108 @@ class RollbackOperation:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         updated_at = datetime.datetime.fromisoformat(d.pop("updated_at"))
+
+        progressive = d.pop("progressive", UNSET)
+
+        guard_regressions = d.pop("guard_regressions", UNSET)
+
+        traffic_window_seconds = d.pop("traffic_window_seconds", UNSET)
+
+        _routing = d.pop("routing", UNSET)
+        routing: RollbackRouting | Unset
+        if isinstance(_routing, Unset):
+            routing = UNSET
+        else:
+            routing = RollbackRouting.from_dict(_routing)
+
+        _restoration = d.pop("restoration", UNSET)
+        restoration: RollbackRouting | Unset
+        if isinstance(_restoration, Unset):
+            restoration = UNSET
+        else:
+            restoration = RollbackRouting.from_dict(_restoration)
+
+        _stages = d.pop("stages", UNSET)
+        stages: list[RollbackStage] | Unset = UNSET
+        if _stages is not UNSET:
+            stages = []
+            for stages_item_data in _stages:
+                stages_item = RollbackStage.from_dict(stages_item_data)
+
+                stages.append(stages_item)
+
+        _live_traffic = d.pop("live_traffic", UNSET)
+        live_traffic: RollbackLiveTraffic | Unset
+        if isinstance(_live_traffic, Unset):
+            live_traffic = UNSET
+        else:
+            live_traffic = RollbackLiveTraffic.from_dict(_live_traffic)
+
+        undo_on_live_traffic_failure = d.pop("undo_on_live_traffic_failure", UNSET)
+
+        undo_on_latency_failure = d.pop("undo_on_latency_failure", UNSET)
+
+        undo_on_health_failure = d.pop("undo_on_health_failure", UNSET)
+
+        auto_undo_status = d.pop("auto_undo_status", UNSET)
+
+        auto_undo_code = d.pop("auto_undo_code", UNSET)
+
+        _auto_undo_next_check_at = d.pop("auto_undo_next_check_at", UNSET)
+        auto_undo_next_check_at: datetime.datetime | Unset
+        if isinstance(_auto_undo_next_check_at, Unset):
+            auto_undo_next_check_at = UNSET
+        else:
+            auto_undo_next_check_at = datetime.datetime.fromisoformat(_auto_undo_next_check_at)
+
+        _auto_undo_deadline = d.pop("auto_undo_deadline", UNSET)
+        auto_undo_deadline: datetime.datetime | Unset
+        if isinstance(_auto_undo_deadline, Unset):
+            auto_undo_deadline = UNSET
+        else:
+            auto_undo_deadline = datetime.datetime.fromisoformat(_auto_undo_deadline)
+
+        _cutover_deadline = d.pop("cutover_deadline", UNSET)
+        cutover_deadline: datetime.datetime | Unset
+        if isinstance(_cutover_deadline, Unset):
+            cutover_deadline = UNSET
+        else:
+            cutover_deadline = datetime.datetime.fromisoformat(_cutover_deadline)
+
+        _stopped_at = d.pop("stopped_at", UNSET)
+        stopped_at: datetime.datetime | Unset
+        if isinstance(_stopped_at, Unset):
+            stopped_at = UNSET
+        else:
+            stopped_at = datetime.datetime.fromisoformat(_stopped_at)
+
+        _cancelled_by = d.pop("cancelled_by", UNSET)
+        cancelled_by: UUID | Unset
+        if isinstance(_cancelled_by, Unset):
+            cancelled_by = UNSET
+        else:
+            cancelled_by = UUID(_cancelled_by)
+
+        _undo_of = d.pop("undo_of", UNSET)
+        undo_of: UUID | Unset
+        if isinstance(_undo_of, Unset):
+            undo_of = UNSET
+        else:
+            undo_of = UUID(_undo_of)
+
+        _undo_operation_id = d.pop("undo_operation_id", UNSET)
+        undo_operation_id: UUID | Unset
+        if isinstance(_undo_operation_id, Unset):
+            undo_operation_id = UNSET
+        else:
+            undo_operation_id = UUID(_undo_operation_id)
+
+        _undo_until = d.pop("undo_until", UNSET)
+        undo_until: datetime.datetime | Unset
+        if isinstance(_undo_until, Unset):
+            undo_until = UNSET
+        else:
+            undo_until = datetime.datetime.fromisoformat(_undo_until)
 
         reason = d.pop("reason", UNSET)
 
@@ -260,6 +548,22 @@ class RollbackOperation:
 
         restore_last_passing = d.pop("restore_last_passing", UNSET)
 
+        _pre_cutover_health = d.pop("pre_cutover_health", UNSET)
+        pre_cutover_health: RollbackPreCutoverHealth | Unset
+        if isinstance(_pre_cutover_health, Unset):
+            pre_cutover_health = UNSET
+        else:
+            pre_cutover_health = RollbackPreCutoverHealth.from_dict(_pre_cutover_health)
+
+        _verification = d.pop("verification", UNSET)
+        verification: DatabaseSwitchVerification | Unset
+        if isinstance(_verification, Unset):
+            verification = UNSET
+        else:
+            verification = DatabaseSwitchVerification.from_dict(_verification)
+
+        verification_paths = cast(list[str], d.pop("verification_paths", UNSET))
+
         verification_path = d.pop("verification_path", UNSET)
 
         _serving_verification = d.pop("serving_verification", UNSET)
@@ -297,6 +601,26 @@ class RollbackOperation:
             service=service,
             created_at=created_at,
             updated_at=updated_at,
+            progressive=progressive,
+            guard_regressions=guard_regressions,
+            traffic_window_seconds=traffic_window_seconds,
+            routing=routing,
+            restoration=restoration,
+            stages=stages,
+            live_traffic=live_traffic,
+            undo_on_live_traffic_failure=undo_on_live_traffic_failure,
+            undo_on_latency_failure=undo_on_latency_failure,
+            undo_on_health_failure=undo_on_health_failure,
+            auto_undo_status=auto_undo_status,
+            auto_undo_code=auto_undo_code,
+            auto_undo_next_check_at=auto_undo_next_check_at,
+            auto_undo_deadline=auto_undo_deadline,
+            cutover_deadline=cutover_deadline,
+            stopped_at=stopped_at,
+            cancelled_by=cancelled_by,
+            undo_of=undo_of,
+            undo_operation_id=undo_operation_id,
+            undo_until=undo_until,
             reason=reason,
             code=code,
             blockers=blockers,
@@ -306,6 +630,9 @@ class RollbackOperation:
             promotion_attempt_id=promotion_attempt_id,
             comparison_id=comparison_id,
             restore_last_passing=restore_last_passing,
+            pre_cutover_health=pre_cutover_health,
+            verification=verification,
+            verification_paths=verification_paths,
             verification_path=verification_path,
             serving_verification=serving_verification,
             trigger=trigger,

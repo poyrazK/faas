@@ -340,15 +340,17 @@ func (h *Handler) deliverActionEnd(ctx context.Context, end agentstore.SandboxAc
 		return err
 	}
 	if live {
+		operation := toolBrowser
 		post := h.browserEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
 		if agentstore.IsDesktopAction(end.Kind) {
+			operation = toolDesktop
 			post = h.desktopEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
 		}
 		if api.IsSandboxExecActionKind(end.Kind) {
+			operation = toolSandbox
 			post = h.sandboxEndPost(grant, rapInvocation{ID: end.Call.ToolCallID}, end)
 		}
-		_, err := h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false,
-			callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+		err = h.appendToolReply(ctx, grant, operation, end.Call.ToolCallID, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return fmt.Errorf("publish browser action: %w", err)
 		}

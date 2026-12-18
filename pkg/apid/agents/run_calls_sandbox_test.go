@@ -193,6 +193,11 @@ func TestRunCallSandboxRefusals(t *testing.T) {
 		"both argv and shell":    `{"action":"exec",` + session + `,"shell":"id","argv":["id"]}`,
 		"a write past 4 KiB":     `{"action":"write_file",` + session + `,"path":"a","content":"` + strings.Repeat("x", 5000) + `"}`,
 		"not an object":          `"open"`,
+		"checkpoint":             `{"action":"checkpoint",` + session + `}`,
+		"list_checkpoints":       `{"action":"list_checkpoints"}`,
+		"restore":                `{"action":"restore","checkpoint_id":"6f1d2c1e-8a5b-4c3d-9e7f-0a1b2c3d4e5f"}`,
+		"fork":                   `{"action":"fork","checkpoint_id":"6f1d2c1e-8a5b-4c3d-9e7f-0a1b2c3d4e5f"}`,
+		"a cursor on open":       `{"action":"open","before":"6f1d2c1e-8a5b-4c3d-9e7f-0a1b2c3d4e5f"}`,
 	}
 	for name, args := range cases {
 		f := newRunSandboxFixture()

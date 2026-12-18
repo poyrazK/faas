@@ -56,6 +56,7 @@ func (m *MemStore) CreateProductCustomerKey(_ context.Context, rec ProductCustom
 	}
 	rec.Key.CreatedAt, rec.Key.ExpiresAt = rec.Key.CreatedAt.UTC(), rec.Key.ExpiresAt.UTC()
 	keys[rec.Key.ID] = rec
+	m.publishProductKeyEventLocked(rec, false, rec.Key.CreatedAt)
 	return productKeyView(rec, rec.Key.CreatedAt), nil
 }
 
@@ -117,6 +118,7 @@ func (m *MemStore) RevokeProductCustomerKey(_ context.Context, account, app, ten
 	at := now.UTC().Truncate(time.Microsecond)
 	k.Key.RevokedAt, k.Key.RevokedBy = &at, by
 	keys[id] = k
+	m.publishProductKeyEventLocked(k, true, at)
 	return true, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -262,21 +263,50 @@ func TestBrowserGatewayIsTheCatalogsLessWhatARunCannotRead(t *testing.T) {
 	}
 }
 
-// The gateway's gregale_sandbox is the catalog's, without credentials and
-// with the exec timeout the gateway can wait for.
+// The gateway's gregale_sandbox is the catalog's, without credentials or
+// the checkpoint actions, and with the exec timeout the gateway can wait
+// for.
 func TestSandboxGatewayIsTheCatalogsWithoutCredentials(t *testing.T) {
 	full, gateway := agenttools.Sandbox(), agenttools.SandboxGateway()
+	actions := slices.DeleteFunc(slices.Clone(full.Actions), func(a string) bool { return slices.Contains(agenttools.SandboxGatewayOmitsActions, a) })
 	if gateway.Name != full.Name || gateway.Description != full.GatewayDescription || gateway.Class != full.Class ||
-		gateway.Sensitive != full.Sensitive || !reflect.DeepEqual(gateway.Actions, full.Actions) {
+		gateway.Sensitive != full.Sensitive || !reflect.DeepEqual(gateway.Actions, actions) ||
+		!reflect.DeepEqual(agenttools.SandboxGatewayOmitsActions, []string{"checkpoint", "list_checkpoints", "restore", "fork"}) {
 		t.Fatalf("the gateway's tool is not the catalog's: %+v", gateway)
+	}
+	if strings.Contains(gateway.Description, "checkpoint") || strings.Contains(gateway.Description, "restore") {
+		t.Fatalf("the gateway's description names an action it has not: %s", gateway.Description)
 	}
 	fullProps, _ := full.InputSchema["properties"].(map[string]any)
 	props, _ := gateway.InputSchema["properties"].(map[string]any)
-	if _, ok := props["credentials"]; ok || len(props) != len(fullProps)-1 || !reflect.DeepEqual(agenttools.SandboxGatewayOmits, []string{"credentials"}) {
-		t.Fatalf("the gateway takes %d arguments of the catalog's %d, credentials among them: %v", len(props), len(fullProps), ok)
+	omits := agenttools.SandboxGatewayOmits
+	if len(props) != len(fullProps)-len(omits) || !reflect.DeepEqual(omits, []string{"credentials", "checkpoint_id", "before"}) {
+		t.Fatalf("the gateway takes %d arguments of the catalog's %d, less %v", len(props), len(fullProps), omits)
+	}
+	for _, name := range omits {
+		if _, ok := props[name]; ok {
+			t.Errorf("the gateway takes %s", name)
+		}
+	}
+	if action, _ := props["action"].(map[string]any); !reflect.DeepEqual(action["enum"], gateway.Actions) {
+		t.Errorf("the gateway's action enum is %v", action["enum"])
 	}
 	for name, schema := range props {
-		if name != "timeout_s" && !reflect.DeepEqual(schema, fullProps[name]) {
+		want, _ := fullProps[name].(map[string]any)
+		got, _ := schema.(map[string]any)
+		switch name {
+		case "timeout_s", "action":
+			continue
+		case "session_id", "preset", "image", "template", "network", "ram_mb", "lifetime_s":
+			// Without restore, these describe open alone.
+			if desc, _ := got["description"].(string); strings.Contains(desc, "restore") || strings.Contains(desc, "checkpoint") {
+				t.Errorf("the gateway's %s names a checkpoint action: %s", name, desc)
+			}
+			got, want = maps.Clone(got), maps.Clone(want)
+			delete(got, "description")
+			delete(want, "description")
+		}
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("the gateway declares %q differently", name)
 		}
 	}

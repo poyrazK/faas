@@ -380,6 +380,7 @@ jobs:
           make route-release-review-action-check
       - name: release-safety tool tests (migration lint, SLO gate, deploy preflight, post-deploy watch)
         run: |
+          make agent-tools-check-test
           python3 scripts/ci/check_migration_expand_contract_test.py
           python3 scripts/ci/slo_gate_test.py
           python3 scripts/migrations_land_test.py
@@ -828,6 +829,10 @@ jobs:
               ran=1
             fi
           done
+          # One beta version across all seven packages (make sandbox-sdk-pack).
+          if grep -qE '^(sdk/(SANDBOX_SDK_VERSION|sandbox-e2b|sandbox-e2b-python|agents-sandbox|deepagents-sandbox|mastra-sandbox|openai-agents-gregale|langchain-gregale)/?|scripts/sandbox_sdk_pack\.py)' "$RUNNER_TEMP/changed-paths.txt"; then
+            python3 scripts/sandbox_sdk_pack.py check
+          fi
           [[ "$ran" == 1 ]] || echo "no sandbox SDK changed"
       - name: generated Python PostgreSQL starter TLS recovery
         if: matrix.shard == 1

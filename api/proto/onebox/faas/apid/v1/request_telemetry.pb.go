@@ -516,9 +516,14 @@ type ConsumerUsageEvent struct {
 	// refusal). Empty from older gateways.
 	StatusOutcome string `protobuf:"bytes,21,opt,name=status_outcome,json=statusOutcome,proto3" json:"status_outcome,omitempty"`
 	// Latency of a call the guest answered, in milliseconds; 0 otherwise.
-	LatencyMs     int32 `protobuf:"varint,22,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	LatencyMs int32 `protobuf:"varint,22,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	// Execution time of a tenant-attributed request with no billable units,
+	// measured as compute_ms is (ADR-20261209093623 amendment 1). Customer
+	// 360 shares app cost by it; billing never reads it. An older apid
+	// ignores it, which loses only that share.
+	UnbilledComputeMs int64 `protobuf:"varint,23,opt,name=unbilled_compute_ms,json=unbilledComputeMs,proto3" json:"unbilled_compute_ms,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ConsumerUsageEvent) Reset() {
@@ -701,6 +706,13 @@ func (x *ConsumerUsageEvent) GetStatusOutcome() string {
 func (x *ConsumerUsageEvent) GetLatencyMs() int32 {
 	if x != nil {
 		return x.LatencyMs
+	}
+	return 0
+}
+
+func (x *ConsumerUsageEvent) GetUnbilledComputeMs() int64 {
+	if x != nil {
+		return x.UnbilledComputeMs
 	}
 	return 0
 }
@@ -2425,7 +2437,7 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"#RecordRequestIDJournalBatchResponse\x12\x1a\n" +
 	"\brecorded\x18\x01 \x01(\x05R\brecorded\x12!\n" +
 	"\fnot_entitled\x18\x02 \x01(\x05R\vnotEntitled\x12\x1a\n" +
-	"\brejected\x18\x03 \x01(\x05R\brejected\"\xae\b\n" +
+	"\brejected\x18\x03 \x01(\x05R\brejected\"\xde\b\n" +
 	"\x12ConsumerUsageEvent\x12\x19\n" +
 	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
 	"\n" +
@@ -2455,7 +2467,8 @@ const file_onebox_faas_apid_v1_request_telemetry_proto_rawDesc = "" +
 	"\fsubject_hash\x18\x14 \x01(\tR\vsubjectHash\x12%\n" +
 	"\x0estatus_outcome\x18\x15 \x01(\tR\rstatusOutcome\x12\x1d\n" +
 	"\n" +
-	"latency_ms\x18\x16 \x01(\x05R\tlatencyMs\x1a=\n" +
+	"latency_ms\x18\x16 \x01(\x05R\tlatencyMs\x12.\n" +
+	"\x13unbilled_compute_ms\x18\x17 \x01(\x03R\x11unbilledComputeMs\x1a=\n" +
 	"\x0fMeterUnitsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01\"\xfd\x02\n" +

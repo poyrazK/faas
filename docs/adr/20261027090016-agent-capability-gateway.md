@@ -645,7 +645,10 @@ A browser or sandbox session is customer intent, so apid admits it
    so until taint ships (rollout step 6) it may not. Its exec is bounded by
    the call: `timeout_s` is at most `AgentRunToolExecTimeoutSec`, which is
    also the default, so an exec ends before the gateway's call does. A
-   longer command belongs in the run's own VM.
+   longer command belongs in the run's own VM. It also has no
+   `checkpoint`, `list_checkpoints`, `restore` or `fork`
+   (`agenttools.SandboxGatewayOmitsActions`): a checkpoint belongs to the
+   RAP thread that saved it, and a run has no thread.
 
    The gateway's `gregale_desktop` returns the screen as a picture in the
    tool's result (owner decision, 2026-12-17): MCP image content beside the

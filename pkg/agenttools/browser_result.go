@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 )
@@ -28,6 +29,18 @@ type ActionEnd struct {
 	ScaleFrom       string
 	AskedScreenshot bool
 	ScreenshotBytes int64
+	// A sandbox action's: its ID and, from its arguments, an artifact
+	// transfer's command, name, expiry, key and access (a dependency
+	// import's is "dependency:…"), and the checkpoint a restored or forked
+	// session started from, on its first action.
+	ID                string
+	Exec              *api.SandboxExecAction
+	ArtifactName      string
+	ArtifactExpiresAt *time.Time
+	ArtifactKey       string
+	ArtifactAccessID  string
+	CheckpointID      string
+	WorkspaceFork     bool
 }
 
 // BrowserResult is an ended gregale_browser action as the model reads it,

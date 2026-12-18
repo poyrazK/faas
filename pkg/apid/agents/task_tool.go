@@ -87,7 +87,12 @@ func (h *Handler) DeliverTaskCallbacks(ctx context.Context) (int, error) {
 	var errs []error
 	for _, inv := range rows {
 		h.taskCallbackCursor = inv.ExecutionID
-		if h.AgentsEnabled == nil || !h.AgentsEnabled(ctx, inv.AccountID) {
+		enabled, err := h.checkAgentsEnabled(ctx, inv.AccountID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !enabled {
 			continue
 		}
 		if err := h.deliverTaskCallback(ctx, inv); err != nil {
@@ -121,7 +126,7 @@ func (h *Handler) deliverTaskCallback(ctx context.Context, link state.ExecutionT
 		if problem != nil {
 			return problem
 		}
-		_, err = h.Inbox.AppendManagedRealtimeChannelMetadata(ctx, grant.EndpointID, api.AgentInboxChannel, post.Data, false, callbackIdempotencyKey(grant.ThreadID, post.MessageID), callbackMetadata(grant.ThreadID, post))
+		err = h.appendToolReply(ctx, grant, toolTask, c.ToolCallID, post)
 		if err != nil && !errors.Is(err, state.ErrNotFound) && !errors.Is(err, state.ErrConflict) {
 			return err
 		}

@@ -2,7 +2,7 @@ package agents
 
 // gregale_sandbox for an agent run, through the capability gateway
 // (ADR-20261027090016 amendment 4, rollout step 5). The arguments are the
-// RAP tool's, less credentials. open admits an exec session linked to the
+// RAP tool's, less credentials and the checkpoint actions. open admits an exec session linked to the
 // run; every other action names a session, which must be one this run
 // opened with this tool. An exec is bounded by the gateway's own call
 // timeout, so its timeout_s is at most AgentRunToolExecTimeoutSec.
@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/onebox-faas/faas/pkg/agenttools"
 	"github.com/onebox-faas/faas/pkg/api"
@@ -78,6 +79,11 @@ func runSandboxOmitted(raw json.RawMessage) string {
 		if _, ok := given[name]; ok {
 			return "an agent run's sandbox takes no " + name
 		}
+	}
+	var action string
+	_ = json.Unmarshal(given["action"], &action)
+	if slices.Contains(agenttools.SandboxGatewayOmitsActions, action) {
+		return "an agent run's sandbox has no " + action + ": checkpoints belong to a RAP thread"
 	}
 	return ""
 }
