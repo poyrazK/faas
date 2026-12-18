@@ -57,6 +57,10 @@ func (w Worker) settleDeleteMarker(ctx context.Context, work Work, receipt api.O
 	case "failed":
 		// A terminal failed journal proves there is no marker to recover.
 		// An operator retry can admit a fresh attempt after checking both heads.
+		if receipt.LastErrorCode == "precondition_failed" {
+			// The destination head moved away from the replicated revision.
+			return Outcome{State: "blocked", Code: "destination_conflict", ClearAttempt: true}
+		}
 		return Outcome{State: "blocked", Code: "destination_deletion_failed", ClearAttempt: true}
 	case "completed":
 		if !receipt.DeleteMarker || !immutableID(receipt.VersionID) || receipt.VersionID == work.Prior.TargetVersion {

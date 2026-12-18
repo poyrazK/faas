@@ -129,7 +129,8 @@ func finishDeletion(j, result ObjectDeletion, now time.Time) (ObjectDeletion, er
 	}
 	switch result.State {
 	case "failed":
-		prepared := j.State == "prepared" && (result.LastErrorCode == "preparation_failed" || result.LastErrorCode == "preparation_expired" || j.ProtectionRequired && result.LastErrorCode == "object_protected")
+		prepared := j.State == "prepared" && (result.LastErrorCode == "preparation_failed" || result.LastErrorCode == "preparation_expired" ||
+			j.ExpectedCurrentVersionID != "" && result.LastErrorCode == "precondition_failed" || j.ProtectionRequired && result.LastErrorCode == "object_protected")
 		rejected := j.State == "dispatched" && !j.RecoveryClaimed && result.LastErrorCode == "provider_rejected"
 		if !prepared && !rejected || result.ProviderVersionID != "" || result.VersionID != "" || result.DeleteMarker {
 			return j, ErrConflict

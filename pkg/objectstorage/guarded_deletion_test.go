@@ -60,7 +60,7 @@ func TestGuardedMarkerDeletionRecovery(t *testing.T) {
 			service := DeletionService{Store: f.st, Provider: provider}
 			req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
 			j, err := service.StartRequest(ctx, b, req, f.policy)
-			if !errors.Is(err, ErrConflict) || j.State != "failed" || deletes.Load() != 0 {
+			if !errors.Is(err, ErrConflict) || j.State != "failed" || j.LastErrorCode != "precondition_failed" || deletes.Load() != 0 {
 				t.Fatalf("obsolete guard must reject even with an equal ETag: %+v, %v", j, err)
 			}
 			req.ExpectedCurrentVersionID = refs[1].ID
@@ -115,6 +115,75 @@ VALUES ($1,'marker','key',$2,0,'superseded',$3)`, policyID, uuid.NewString(), re
 			replay, err := service.StartRequest(ctx, b, req, f.policy)
 			if err != nil || replay.VersionID != j.VersionID || deletes.Load() != 1 {
 				t.Fatalf("replay added an extra marker: %+v, %v", replay, err)
+			}
+		})
+	}
+}
+
+func TestGuardedMarkerDeletionDefersTransientHeadCheck(t *testing.T) {
+	for _, pg := range []bool{false, true} {
+		t.Run(fmt.Sprintf("postgres=%t", pg), func(t *testing.T) {
+			ctx := t.Context()
+			f := newLifecycleServiceFixture(t, pg)
+			f.enableVersioning(t)
+			b := f.bucket
+			refs, err := f.st.RecordObjectVersions(ctx, b.AccountID, b.ID, []state.ObjectVersionIdentity{
+				{Key: "key", ProviderVersionID: "private-current"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var deletes atomic.Int32
+			var ambiguous atomic.Bool
+			ambiguous.Store(true)
+			modified := time.Now().UTC().Format(time.RFC3339)
+			provider := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/xml")
+				switch {
+				case r.URL.Query().Has("versioning"):
+					_, _ = io.WriteString(w, `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)
+				case r.URL.Query().Has("versions"):
+					_, _ = io.WriteString(w, `<ListVersionsResult><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated>`)
+					if deletes.Load() != 0 {
+						_, _ = fmt.Fprintf(w, `<DeleteMarker><Key>key</Key><VersionId>private-marker</VersionId><IsLatest>true</IsLatest><LastModified>%s</LastModified></DeleteMarker>`, modified)
+					}
+					// A listing race briefly reports two latest entries.
+					if ambiguous.Load() {
+						_, _ = fmt.Fprintf(w, `<Version><Key>key</Key><VersionId>private-racing</VersionId><IsLatest>true</IsLatest><LastModified>%s</LastModified><Size>1</Size><ETag>"same"</ETag></Version>`, modified)
+					}
+					_, _ = fmt.Fprintf(w, `<Version><Key>key</Key><VersionId>private-current</VersionId><IsLatest>%t</IsLatest><LastModified>%s</LastModified><Size>1</Size><ETag>"same"</ETag></Version></ListVersionsResult>`, deletes.Load() == 0, modified)
+				case r.Method == http.MethodDelete && r.URL.Query().Get("versionId") == "":
+					deletes.Add(1)
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = conn.Close()
+				default:
+					t.Errorf("unexpected provider request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusInternalServerError)
+				}
+			})).(*S3)
+			service := DeletionService{Store: f.st, Provider: provider}
+			req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
+			if _, err := service.StartRequest(ctx, b, req, f.policy); err == nil || errors.Is(err, ErrConflict) {
+				t.Fatalf("an ambiguous head must defer, not decide the precondition: %v", err)
+			}
+			j, err := f.st.GetObjectDeletion(ctx, b.AccountID, b.ID, req.ID)
+			if err != nil || j.State != "prepared" || j.LastErrorCode != "provider_uncertain" || deletes.Load() != 0 {
+				t.Fatalf("transient head check did not defer the journal: %+v, %v", j, err)
+			}
+
+			ambiguous.Store(false)
+			f.expire(req.ID)
+			service.Store = f.reopen()
+			if j, err = service.Recover(ctx, b, req.ID); err == nil || j.State != "dispatched" || deletes.Load() != 1 {
+				t.Fatalf("recovery did not re-prepare and dispatch the deferred deletion: %+v, %v", j, err)
+			}
+			f.expire(req.ID)
+			if j, err = service.Recover(ctx, b, req.ID); err != nil || j.State != "completed" || !j.DeleteMarker || deletes.Load() != 1 {
+				t.Fatalf("recovery did not verify the marker: %+v, %v", j, err)
 			}
 		})
 	}

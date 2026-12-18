@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -111,6 +112,13 @@ func (s DeletionService) start(ctx context.Context, b state.ObjectBucket, req ap
 	if e != nil || !created {
 		return j, e
 	}
+	return s.prepareAndDispatch(ctx, b, j)
+}
+
+// prepareAndDispatch binds a prepared journal's baseline and dispatches it.
+// Recovery re-enters here for guarded journals deferred by a transient
+// head-check error; nothing has reached the provider before dispatch.
+func (s DeletionService) prepareAndDispatch(ctx context.Context, b state.ObjectBucket, j state.ObjectDeletion) (state.ObjectDeletion, error) {
 	baseline, status, e := s.prepare(ctx, b, j)
 	if e != nil {
 		return s.failPreparation(ctx, j, e)
@@ -253,11 +261,17 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	// cannot disappear while preparation binds the complete prior history.
 	entries, e := s.history(ctx, b, j.Key, api.ObjectDeletionHistoryPages)
 	if e != nil {
+		if j.ExpectedCurrentVersionID != "" {
+			return nil, status, deletionPreparationPending{e}
+		}
 		return nil, status, e
 	}
 	if j.ExpectedCurrentVersionID != "" {
-		if err := s.verifyExpectedDeletionHead(ctx, b, j, entries); err != nil {
-			return nil, status, err
+		if err := s.verifyExpectedDeletionHead(ctx, b, j, entries); errors.Is(err, ErrConflict) {
+			return nil, status, fmt.Errorf("%w: %w", errDeletionPreconditionFailed, err)
+		} else if err != nil {
+			// A listing race or store hiccup is not a precondition verdict.
+			return nil, status, deletionPreparationPending{err}
 		}
 	}
 	baseline := []string{}
@@ -389,8 +403,27 @@ func (s DeletionService) failPreparation(ctx context.Context, j state.ObjectDele
 		}
 		return s.fail(ctx, j, "object_protected", cause)
 	}
+	if errors.Is(cause, errDeletionPreconditionFailed) {
+		return s.fail(ctx, j, "precondition_failed", cause)
+	}
+	var pending deletionPreparationPending
+	if errors.As(cause, &pending) {
+		return s.deferAttempt(ctx, j, pending.cause)
+	}
 	return s.fail(ctx, j, "preparation_failed", cause)
 }
+
+// errDeletionPreconditionFailed marks a guarded deletion whose expected
+// current version did not match; it fails as precondition_failed.
+var errDeletionPreconditionFailed = errors.New("object deletion: expected current version does not match")
+
+// deletionPreparationPending defers a guarded deletion whose head check could
+// not reach a verdict. Recovery re-runs preparation within
+// api.ObjectDeletionPreparationRetryWindow.
+type deletionPreparationPending struct{ cause error }
+
+func (e deletionPreparationPending) Error() string { return e.cause.Error() }
+func (e deletionPreparationPending) Unwrap() error { return e.cause }
 func (s DeletionService) fail(ctx context.Context, j state.ObjectDeletion, code string, cause error) (state.ObjectDeletion, error) {
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), api.ObjectDeletionRetry)
 	defer cancel()
@@ -434,6 +467,11 @@ func (s DeletionService) Recover(ctx context.Context, b state.ObjectBucket, id s
 	j, e := s.Store.ClaimObjectDeletion(ctx, id, uuid.NewString())
 	if e != nil {
 		return j, e
+	}
+	if j.State == "prepared" && j.ExpectedCurrentVersionID != "" && j.LastErrorCode == "provider_uncertain" &&
+		s.Provider != nil && j.Lifecycle == nil && !j.ProtectionRequired &&
+		time.Since(j.CreatedAt) < api.ObjectDeletionPreparationRetryWindow {
+		return s.prepareAndDispatch(ctx, b, j)
 	}
 	if j.State == "prepared" {
 		j.State = "failed"
