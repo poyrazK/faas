@@ -15,10 +15,10 @@ import (
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
-const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | cancel <mission-id> [--json]"
+const agentMissionsUsage = "usage: gregale agent mission list [--state STATE] [--before ID] | get <mission-id> | events <mission-id> [--after SEQ] | cancel <mission-id> | budget <mission-id> --set USD [--json]"
 
 func cmdAgentMissions(args []string) int {
-	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "cancel"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"list", "get", "events", "cancel", "budget"}, args[0]) {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
 	}
@@ -26,6 +26,7 @@ func cmdAgentMissions(args []string) int {
 	state := fs.String("state", "", "only missions in this state")
 	before := fs.String("before", "", "continue after this mission ID")
 	after := fs.Int64("after", 0, "continue after this event seq")
+	set := fs.String("set", "", "new budget in US dollars")
 	if err := parseInterspersed(fs, args[1:]); err != nil {
 		return 1
 	}
@@ -34,7 +35,8 @@ func cmdAgentMissions(args []string) int {
 		wantArgs = 0
 	}
 	if fs.NArg() != wantArgs || (*state != "" && !slices.Contains(api.AgentMissionStates, *state)) ||
-		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && flagWasSet(fs, "after")) {
+		(args[0] != "list" && (flagWasSet(fs, "state") || flagWasSet(fs, "before"))) || (args[0] != "events" && flagWasSet(fs, "after")) ||
+		(args[0] == "budget") != flagWasSet(fs, "set") {
 		PrintUsage(os.Stderr, agentMissionsUsage, "agents")
 		return 1
 	}
@@ -50,6 +52,21 @@ func cmdAgentMissions(args []string) int {
 			return printErr("Could not list missions", err)
 		}
 		return printAgentMissions(out)
+	case "budget":
+		cents, err := parseUSDCents(*set)
+		if err != nil || cents < 1 || cents > api.AgentMissionMaxBudgetCents {
+			_, _ = fmt.Fprintf(os.Stderr, "--set must be a dollar amount from 0.01 to %.2f\n", float64(api.AgentMissionMaxBudgetCents)/100)
+			return 1
+		}
+		m, err := client.RaiseAgentMissionBudget(ctx, fs.Arg(0), cents)
+		if err != nil {
+			return printErr("Could not raise the mission's budget", err)
+		}
+		if jsonOutput {
+			return jsonOut(writeJSON(m))
+		}
+		printAgentMission(m)
+		return 0
 	case "events":
 		out, err := client.ListAgentMissionEvents(ctx, fs.Arg(0), *after)
 		if err != nil {
@@ -99,6 +116,21 @@ func printAgentMission(m api.AgentMission) {
 	_, _ = fmt.Fprintf(osStdout, "  Root: %s thread %s\n", terminalSafe(m.RootApp), terminalSafe(m.RootThread))
 	_, _ = fmt.Fprintf(osStdout, "  Live threads %d/%d  handoffs %d/%d  jobs %d/%d  max depth %d\n",
 		m.LiveThreads, l.MaxThreads, m.Handoffs, l.MaxHandoffs, m.Jobs, l.MaxJobs, l.MaxDepth)
+	_, _ = fmt.Fprintf(osStdout, "  Budget %s  spent %s", centsUSD(m.BudgetCents), centsUSD(m.SpentMillicents/api.MillicentsPerCent))
+	if m.BudgetReached {
+		_, _ = fmt.Fprint(osStdout, "  REACHED: new work waits; raise it with gregale agent mission budget "+m.ID+" --set USD")
+	}
+	_, _ = fmt.Fprintf(osStdout, "\n  Model calls count when tagged %s (X-Gregale-AI-Tags)\n", m.AITag)
+	if m.Cost != nil {
+		_, _ = fmt.Fprintf(osStdout, "  Cost now %s\n", centsUSD(m.Cost.TotalMillicents/api.MillicentsPerCent))
+		for _, c := range m.Cost.Items {
+			app := c.App
+			if app == "" {
+				app = "(tagged calls)"
+			}
+			_, _ = fmt.Fprintf(osStdout, "    %-24s %-12s %s\n", terminalSafe(app), c.Source, centsUSD(c.Millicents/api.MillicentsPerCent))
+		}
+	}
 	_, _ = fmt.Fprintf(osStdout, "  Created %s  deadline %s", m.CreatedAt.UTC().Format(time.RFC3339), m.DeadlineAt.UTC().Format(time.RFC3339))
 	if !m.FinishedAt.IsZero() {
 		_, _ = fmt.Fprintf(osStdout, "  ended %s", m.FinishedAt.UTC().Format(time.RFC3339))

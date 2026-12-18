@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS agent_missions (
     max_handoffs integer NOT NULL CHECK (max_handoffs BETWEEN 1 AND 1024),
     max_jobs integer NOT NULL DEFAULT 512 CHECK (max_jobs BETWEEN 1 AND 4096),
     allow_revisits boolean NOT NULL DEFAULT false,
+    budget_cents bigint NOT NULL DEFAULT 1 CHECK (budget_cents BETWEEN 1 AND 100000000),
+    spent_millicents bigint NOT NULL DEFAULT 0 CHECK (spent_millicents >= 0),
+    spend_checked_at timestamptz,
+    budget_reached_at timestamptz,
     created_at timestamptz NOT NULL,
     deadline_at timestamptz NOT NULL CHECK (deadline_at > created_at AND deadline_at <= created_at + interval '30 days'),
     finished_at timestamptz,
@@ -38,6 +42,8 @@ CREATE INDEX IF NOT EXISTS agent_missions_open_idx ON agent_missions (account_id
 CREATE INDEX IF NOT EXISTS agent_missions_account_idx ON agent_missions (account_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS agent_missions_deadline_idx ON agent_missions (deadline_at) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS agent_missions_gc_idx ON agent_missions (finished_at) WHERE finished_at IS NOT NULL;
+-- Slice 1c: the spend sweep refreshes the open missions checked longest ago.
+CREATE INDEX IF NOT EXISTS agent_missions_spend_idx ON agent_missions (spend_checked_at NULLS FIRST) WHERE state = 'open';
 
 CREATE TABLE IF NOT EXISTS agent_mission_threads (
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
@@ -63,7 +69,7 @@ CREATE TABLE IF NOT EXISTS agent_mission_events (
     at timestamptz NOT NULL,
     kind text NOT NULL CHECK (kind IN ('started','handoff_offered','handoff_accepted','handoff_completed',
         'handoff_cancelled','handoff_expired','refused','finished','cancelled','expired',
-        'work_started','job_claimed','work_cancelled')),
+        'work_started','job_claimed','work_cancelled','budget_reached','budget_raised')),
     app text NOT NULL DEFAULT '',
     thread_id text NOT NULL DEFAULT '' CHECK (char_length(thread_id) <= 64),
     depth integer NOT NULL DEFAULT 0 CHECK (depth BETWEEN 0 AND 8),

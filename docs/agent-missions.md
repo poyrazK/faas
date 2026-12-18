@@ -22,12 +22,13 @@ are unavailable until they are released for your account.
 Call `gregale_start_mission` from the thread that will coordinate the work:
 
 ```json
-{"title":"Ship the 2.4 release","max_depth":3,"max_handoffs":40,"expires_in":"48h"}
+{"title":"Ship the 2.4 release","budget_cents":2500,"max_depth":3,"max_handoffs":40,"expires_in":"48h"}
 ```
 
 | Argument | Default | Range | Meaning |
 |---|---|---|---|
 | `title` | required | 1–200 bytes | What the mission is for. Never include secrets. |
+| `budget_cents` | required | 1–100,000 | Spend in US cents after which new work waits for a person ([Budget](#budget)) |
 | `max_depth` | 4 | 1–8 | Longest chain of handoffs below the root |
 | `max_threads` | 32 | 1–128 | Threads working at once, the root included |
 | `max_handoffs` | 128 | 1–1,024 | Handoffs over the mission's life |
@@ -36,7 +37,8 @@ Call `gregale_start_mission` from the thread that will coordinate the work:
 | `expires_in` | `72h` | 1s–`720h` | When the mission ends and its open work is cancelled |
 
 The result describes the mission: `mission_id`, `title`, `state`, `root`,
-`depth`, `limits`, `live_threads`, `handoffs`, `jobs`, `created_at`, `deadline_at`
+`depth`, `limits`, `live_threads`, `handoffs`, `jobs`, `budget_cents`,
+`spent_cents`, `budget_reached`, `ai_tag`, `created_at`, `deadline_at`
 and, once it ended, `finished_at`. A retry with the same call ID returns the
 same mission. A thread belongs to at most one mission. Starting a second one
 from a member thread is refused.
@@ -110,7 +112,9 @@ refused work), for refusals and cancellations a `reason`, and for work
 the work's kind as `reason` and the first ID it created as `ref`. Kinds are
 `started`, `handoff_offered`, `handoff_accepted`, `handoff_completed`,
 `handoff_cancelled`, `handoff_expired`, `work_started`, `job_claimed`,
-`work_cancelled`, `refused`, `finished`, `cancelled` and `expired`. A
+`work_cancelled`, `budget_reached`, `budget_raised`, `refused`, `finished`,
+`cancelled` and `expired`. A budget event's `ref` reads like
+`105/100 cents` or `100->200 cents`. A
 mission records at most 10,000 refusals and events before it stops
 recording refusals.
 
@@ -142,14 +146,57 @@ thread's callback URL:
 | `gregale agent mission get <mission-id>` | `GET /v1/agent-missions/{id}` |
 | `gregale agent mission events <mission-id> [--after SEQ]` | `GET /v1/agent-missions/{id}/events?after=` |
 | `gregale agent mission cancel <mission-id>` | `POST /v1/agent-missions/{id}/cancel` |
+| `gregale agent mission budget <mission-id> --set USD` | `POST /v1/agent-missions/{id}/budget` with `{"budget_cents": N}` |
 
 Lists are newest first; pass `next_before` as `before` to continue. A
 timeline page holds 100 events; pass `next_after` as `after`. Reads need an
 API key that can read; cancel needs one that can deploy. Cancelling works
 like the root's `gregale_cancel_mission`. A mission that already finished
-or expired answers `409`.
+or expired answers `409`. Reading one mission also works out its `cost`
+now: `total_millicents` and `items`, one per agent app and source.
+
+## Budget
+
+Every mission has a budget in US cents. Its cost is what Gregale can tie to
+the mission's work:
+
+| Source | What counts |
+|---|---|
+| `run_model` | Model spend of Runs (`gregale_run`) a member started |
+| `run_compute` | Those Runs' measured VM memory time |
+| `sandbox` | Measured VM memory time of sandbox sessions a member opened, restored or forked |
+| `task`, `pipeline` | Run tasks' and pipeline steps' memory (plus 8 MB) for their wall time |
+| `model_tagged` | AI gateway calls sent with the mission's `ai_tag` |
+
+Memory time is priced at the overage rate, $0.05 per GB-hour, whatever the
+plan includes. Each item belongs to the agent app whose thread started the
+work; tagged calls name no app.
+
+A member thread's own model calls count only when it tags them: send
+`X-Gregale-AI-Tags: mission=<mission_id>` (the `ai_tag` from
+`gregale_get_mission`) on calls through the [AI gateway](ai-gateway.md).
+Untagged calls, calls made outside the gateway and the agents' own app time
+are not counted. An integration records at most 1,000 tags a day; tags
+past that are not counted either.
+
+Gregale records each open mission's spend about every 30 seconds. Once the
+recorded spend reaches the budget:
+
+- The timeline records `budget_reached`.
+- New handoffs, jobs, Runs, Run tasks, pipelines and sandbox sessions from
+  its threads answer `mission_budget_reached`, with the budget and spend.
+- Work already running continues, so a mission can overrun by what was in
+  flight and what ran since the last record.
+- A person raises the budget with `gregale agent mission budget <id> --set USD`
+  or cancels the mission. Work resumes when the spend is below the new
+  budget. A budget can only be raised, and agents cannot raise it.
+
+The account's spend cap still bounds everything.
 
 ## Not yet in missions
 
-Missions have no budget yet. It is planned
-([ADR-20261218143724](adr/20261218143724-agent-missions.md), slice 1c).
+- A thread that hits the budget gets a refusal to act on; it does not wait
+  for the person. No notification is sent yet: watch `budget_reached` on the
+  timeline or `gregale agent mission list`.
+- Tagged model calls are counted, not stopped: the AI gateway does not check
+  the mission before a call.

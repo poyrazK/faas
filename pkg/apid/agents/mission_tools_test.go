@@ -89,7 +89,7 @@ func TestMissionStartJoinAndTimeline(t *testing.T) {
 	if text := f.call(t, "root", "get_mission", "none", map[string]any{}); !strings.Contains(text, "not in a mission") {
 		t.Fatal(text)
 	}
-	args := map[string]any{"title": "Ship the release", "max_handoffs": 2}
+	args := map[string]any{"title": "Ship the release", "budget_cents": 500, "max_handoffs": 2}
 	started := f.call(t, "root", "start_mission", "start", args)
 	m := mission(t, started, "open")
 	if !m.Root || m.Depth != 0 || m.LiveThreads != 1 || m.Limits.MaxHandoffs != 2 || m.Limits.MaxDepth != 4 {
@@ -146,7 +146,7 @@ func TestMissionStartJoinAndTimeline(t *testing.T) {
 
 func TestMissionDepthLimit(t *testing.T) {
 	f := newMissionFixture(t)
-	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Shallow", "max_depth": 1, "allow_revisits": true}), "open")
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Shallow", "max_depth": 1, "allow_revisits": true}), "open")
 	id := handoffID(t, f.call(t, "root", "handoff", "send", map[string]any{"agent": "other-app", "task": "go"}), "pending")
 	text := f.receiveHandoff(t, "handoff-"+id, "handoff", "deeper", map[string]any{"agent": "my-api", "task": "more"})
 	if !strings.HasPrefix(text, "mission_depth_exceeded: the mission's max_depth is 1, observed 2") {
@@ -156,7 +156,7 @@ func TestMissionDepthLimit(t *testing.T) {
 
 func TestMissionCancelStopsWork(t *testing.T) {
 	f := newMissionFixture(t)
-	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Cancel me"}), "open")
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Cancel me"}), "open")
 	before := handoffID(t, f.call(t, "root", "handoff", "early", map[string]any{"agent": "other-app", "task": "x"}), "pending")
 	id := handoffID(t, f.call(t, "root", "handoff", "send", map[string]any{"agent": "other-app", "task": "go"}), "pending")
 	thread := "handoff-" + id
@@ -198,7 +198,7 @@ func TestMissionCancelStopsWork(t *testing.T) {
 
 func TestMissionDeadlineAndRetention(t *testing.T) {
 	f := newMissionFixture(t)
-	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Short", "expires_in": "10s"}), "open")
+	mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Short", "expires_in": "10s"}), "open")
 	id := handoffID(t, f.call(t, "root", "handoff", "send", map[string]any{"agent": "other-app", "task": "go", "expires_in": "1h"}), "pending")
 	f.deliverHandoff(t, 1)
 	f.now = f.now.Add(10 * time.Second)
@@ -221,7 +221,7 @@ func TestMissionDeadlineAndRetention(t *testing.T) {
 func TestMissionsUnreleased(t *testing.T) {
 	f := newMissionFixture(t)
 	f.h.MissionsReleased = func(context.Context, state.Account, string) bool { return false }
-	if text := f.call(t, "root", "start_mission", "start", map[string]any{"title": "No"}); !strings.Contains(text, "not available") {
+	if text := f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "No"}); !strings.Contains(text, "not available") {
 		t.Fatal(text)
 	}
 	f.h.MissionsReleased = nil

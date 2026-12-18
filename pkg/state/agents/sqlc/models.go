@@ -151,6 +151,12 @@ type AgentEventWebhook struct {
 	ExpiresAt      pgtype.Timestamptz
 }
 
+type AgentExecutionWorkflow struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	WorkflowID string
+}
+
 type AgentFileAccess struct {
 	ID             pgtype.UUID
 	EndpointID     pgtype.UUID
@@ -286,26 +292,30 @@ type AgentMemoryCall struct {
 }
 
 type AgentMission struct {
-	ID            pgtype.UUID
-	AccountID     pgtype.UUID
-	OrgID         pgtype.UUID
-	RootAppID     pgtype.UUID
-	RootApp       string
-	RootEndpoint  pgtype.UUID
-	RootThread    string
-	RootCall      string
-	RootOrg       string
-	RootAccount   string
-	Title         string
-	State         string
-	MaxDepth      int32
-	MaxThreads    int32
-	MaxHandoffs   int32
-	MaxJobs       int32
-	AllowRevisits bool
-	CreatedAt     pgtype.Timestamptz
-	DeadlineAt    pgtype.Timestamptz
-	FinishedAt    pgtype.Timestamptz
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	OrgID           pgtype.UUID
+	RootAppID       pgtype.UUID
+	RootApp         string
+	RootEndpoint    pgtype.UUID
+	RootThread      string
+	RootCall        string
+	RootOrg         string
+	RootAccount     string
+	Title           string
+	State           string
+	MaxDepth        int32
+	MaxThreads      int32
+	MaxHandoffs     int32
+	MaxJobs         int32
+	AllowRevisits   bool
+	BudgetCents     int64
+	SpentMillicents int64
+	SpendCheckedAt  pgtype.Timestamptz
+	BudgetReachedAt pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	DeadlineAt      pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
 }
 
 type AgentMissionEvent struct {
@@ -500,6 +510,12 @@ type AgentRun struct {
 	WorkflowEvent          pgtype.Text
 }
 
+type AgentRunAiSpend struct {
+	RunID           pgtype.UUID
+	AccountID       pgtype.UUID
+	SpentMillicents int64
+}
+
 type AgentRunApproval struct {
 	ID               pgtype.UUID
 	RunID            pgtype.UUID
@@ -654,6 +670,14 @@ type Deployment struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type Execution struct {
+	ID         pgtype.UUID
+	AccountID  pgtype.UUID
+	MemoryMb   int32
+	WallTimeMs int64
+	WorkflowID pgtype.Text
+}
+
 type GithubInstallation struct {
 	AccountID      pgtype.UUID
 	InstallationID int64
@@ -717,6 +741,13 @@ type Org struct {
 	PersonalOwnerAccountID pgtype.UUID
 	DeletedPending         bool
 	Plan                   string
+}
+
+type OutboundAiTagUsageDaily struct {
+	IntegrationID  pgtype.UUID
+	UsageDate      pgtype.Date
+	Tag            string
+	CostMillicents int64
 }
 
 type OutboundIntegration struct {

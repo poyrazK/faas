@@ -122,6 +122,9 @@ func (s *Store) admitMissionWork(ctx context.Context, tx pgx.Tx, member sqlc.Age
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed,
 			mission: m.ID, app: app, thread: member.ThreadID, depth: member.Depth, peer: w.Kind}
 	}
+	if m.BudgetReachedAt.Valid {
+		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
+	}
 	// A worker that claims the job joins one level down.
 	if depth := int(member.Depth) + 1; w.Kind == MissionWorkJob && depth > int(m.MaxDepth) {
 		return refuse("mission_depth_exceeded", "max_depth", int(m.MaxDepth), depth)

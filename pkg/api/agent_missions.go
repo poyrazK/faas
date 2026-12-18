@@ -34,6 +34,37 @@ type AgentMission struct {
 	CreatedAt   time.Time          `json:"created_at"`
 	DeadlineAt  time.Time          `json:"deadline_at"`
 	FinishedAt  time.Time          `json:"finished_at,omitzero"`
+	// Budget (slice 1c). SpentMillicents is the spend last recorded, at
+	// SpendCheckedAt; BudgetReached means new work waits until the budget
+	// is raised. AITag is the X-Gregale-AI-Tags tag whose model calls count.
+	BudgetCents     int64     `json:"budget_cents"`
+	SpentMillicents int64     `json:"spent_millicents"`
+	SpendCheckedAt  time.Time `json:"spend_checked_at,omitzero"`
+	BudgetReached   bool      `json:"budget_reached"`
+	AITag           string    `json:"ai_tag"`
+	// Cost is worked out when the mission is read on its own, not in lists.
+	Cost *AgentMissionCost `json:"cost,omitempty"`
+}
+
+// AgentMissionCost is a mission's cost per agent app and source, worked out
+// at read time. Compute is priced at the overage rate.
+type AgentMissionCost struct {
+	TotalMillicents int64                  `json:"total_millicents"`
+	Items           []AgentMissionCostItem `json:"items"`
+}
+
+// AgentMissionCostItem is one app's cost from one source: run_model,
+// run_compute, sandbox, task, pipeline, or model_tagged (AI gateway calls
+// tagged with the mission, with no app).
+type AgentMissionCostItem struct {
+	App        string `json:"app,omitempty"`
+	Source     string `json:"source"`
+	Millicents int64  `json:"millicents"`
+}
+
+// RaiseAgentMissionBudgetRequest raises an open mission's budget.
+type RaiseAgentMissionBudgetRequest struct {
+	BudgetCents int64 `json:"budget_cents"`
 }
 
 // AgentMissionList is a page of missions, newest first; NextBefore
@@ -96,4 +127,9 @@ func (c *Client) ListAgentMissionEvents(ctx context.Context, id string, after in
 func (c *Client) CancelAgentMission(ctx context.Context, id string) (AgentMission, error) {
 	var out AgentMission
 	return out, c.do(ctx, "POST", "/v1/agent-missions/"+url.PathEscape(id)+"/cancel", nil, &out)
+}
+
+func (c *Client) RaiseAgentMissionBudget(ctx context.Context, id string, cents int64) (AgentMission, error) {
+	var out AgentMission
+	return out, c.do(ctx, "POST", "/v1/agent-missions/"+url.PathEscape(id)+"/budget", RaiseAgentMissionBudgetRequest{BudgetCents: cents}, &out)
 }

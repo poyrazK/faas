@@ -21,6 +21,8 @@ type missionOwnerStore interface {
 	AccountMission(ctx context.Context, accountID, id string, now time.Time) (agentstore.MissionView, error)
 	AccountMissionTimeline(ctx context.Context, accountID, id string, after int64, limit int) ([]agentstore.MissionEvent, error)
 	CancelAccountMission(ctx context.Context, accountID, id string, now time.Time) (agentstore.MissionView, error)
+	AccountMissionCosts(ctx context.Context, accountID, id string, now time.Time) (agentstore.MissionView, []agentstore.MissionCost, int64, error)
+	RaiseAccountMissionBudget(ctx context.Context, accountID, id string, cents int64, now time.Time) (agentstore.MissionView, error)
 }
 
 var _ missionOwnerStore = (*agentstore.Store)(nil)
@@ -39,7 +41,9 @@ func missionAPI(v agentstore.MissionView) api.AgentMission {
 	return api.AgentMission{ID: v.ID, Title: v.Title, State: v.State, RootApp: v.RootApp, RootThread: v.RootThread,
 		Limits: api.AgentMissionLimits{MaxDepth: l.MaxDepth, MaxThreads: l.MaxThreads, MaxHandoffs: l.MaxHandoffs, MaxJobs: l.MaxJobs,
 			AllowRevisits: l.AllowRevisits},
-		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt}
+		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt,
+		BudgetCents: v.BudgetCents, SpentMillicents: v.SpentMillicents, SpendCheckedAt: v.SpendCheckedAt, BudgetReached: v.BudgetReached,
+		AITag: agentstore.MissionAITag(v.ID)}
 }
 
 // ListMissions handles GET /v1/agent-missions.
@@ -78,10 +82,46 @@ func (h *Handler) GetMission(w http.ResponseWriter, r *http.Request, acct state.
 	if !ok {
 		return
 	}
-	v, err := store.AccountMission(r.Context(), acct.ID, r.PathValue("id"), h.now())
+	v, costs, total, err := store.AccountMissionCosts(r.Context(), acct.ID, r.PathValue("id"), h.now())
 	if err != nil {
 		api.WriteProblem(w, h.problem(acct, "agent_mission.get", err))
 		return
+	}
+	out := missionAPI(v)
+	out.Cost = &api.AgentMissionCost{TotalMillicents: total, Items: make([]api.AgentMissionCostItem, 0, len(costs))}
+	for _, c := range costs {
+		out.Cost.Items = append(out.Cost.Items, api.AgentMissionCostItem(c))
+	}
+	httpkit.WriteJSON(w, http.StatusOK, out)
+}
+
+// RaiseMissionBudget handles POST /v1/agent-missions/{id}/budget: a person
+// raises the budget of a mission, so new work resumes if the recorded spend
+// is below it (ADR-20261218143724 §1.1).
+func (h *Handler) RaiseMissionBudget(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	store, ok := h.missionOwner(w)
+	if !ok {
+		return
+	}
+	var req api.RaiseAgentMissionBudgetRequest
+	if err := httpkit.DecodeJSON(r, &req); err != nil {
+		api.WriteProblem(w, api.ErrValidation("expected {\"budget_cents\": <integer>}"))
+		return
+	}
+	v, err := store.RaiseAccountMissionBudget(r.Context(), acct.ID, r.PathValue("id"), req.BudgetCents, h.now())
+	switch {
+	case errors.Is(err, agentstore.ErrMissionClosed):
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeConflict, "Mission already ended", err.Error()))
+		return
+	case errors.Is(err, agentstore.ErrMissionBudget):
+		api.WriteProblem(w, api.ErrValidation(err.Error()))
+		return
+	case err != nil:
+		api.WriteProblem(w, h.problem(acct, "agent_mission.budget", err))
+		return
+	}
+	if h.Audit != nil {
+		h.Audit(r.Context(), "agent_mission.budget_raised", acct.ID, map[string]any{"mission_id": v.ID, "budget_cents": v.BudgetCents})
 	}
 	httpkit.WriteJSON(w, http.StatusOK, missionAPI(v))
 }

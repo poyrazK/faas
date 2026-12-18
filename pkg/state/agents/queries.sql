@@ -4292,8 +4292,8 @@ SELECT count(*)::integer FROM agent_missions WHERE account_id = $1 AND state = '
 
 -- name: InsertAgentMission :one
 INSERT INTO agent_missions (account_id, org_id, root_app_id, root_app, root_endpoint, root_thread, root_call,
- root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+ root_org, root_account, title, max_depth, max_threads, max_handoffs, max_jobs, allow_revisits, created_at, deadline_at, budget_cents)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 RETURNING *;
 
 -- name: InsertAgentMissionThread :exec
@@ -4454,3 +4454,62 @@ SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2;
 
 -- name: LockAccountAgentMission :one
 SELECT * FROM agent_missions WHERE id = $1 AND account_id = $2 FOR UPDATE;
+
+-- Slice 1c (ADR-20261218143724 §1.1). What a mission's started work used,
+-- per agent app and source. Compute sources answer MiB·ms, which the store
+-- prices; model sources answer millicents. Model calls a member thread made
+-- itself count only when it tagged them with the mission's usage tag.
+-- name: AgentMissionSpend :many
+WITH w AS (
+    SELECT mw.app, mw.kind, CASE WHEN r.ref ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN r.ref::uuid END AS ref_id
+      FROM agent_mission_work mw, unnest(mw.refs) AS r(ref)
+     WHERE mw.mission_id = sqlc.arg(mission_id) AND mw.state = 'started' AND mw.kind IN ('run','task','pipeline','sandbox')
+)
+SELECT s.app::text AS app, s.source::text AS source, COALESCE(sum(s.mb_ms), 0)::bigint AS mb_ms,
+       COALESCE(sum(s.millicents), 0)::bigint AS millicents
+  FROM (
+    SELECT w.app, 'run_model' AS source, 0::bigint AS mb_ms, x.spent_millicents AS millicents
+      FROM w JOIN agent_run_ai_spend x ON w.kind = 'run' AND x.run_id = w.ref_id AND x.account_id = sqlc.arg(account_id)
+    UNION ALL
+    SELECT w.app, 'run_compute', u.billable_mb_ms, 0::bigint
+      FROM w JOIN agent_run_usage u ON w.kind = 'run' AND u.run_id = w.ref_id AND u.account_id = sqlc.arg(account_id)
+    UNION ALL
+    SELECT w.app, 'sandbox', u.billable_mb_ms, 0::bigint
+      FROM w JOIN sandbox_session_usage u ON w.kind = 'sandbox' AND u.sandbox_id = w.ref_id AND u.account_id = sqlc.arg(account_id)
+    UNION ALL
+    SELECT w.app, 'task', (e.memory_mb + 8)::bigint * e.wall_time_ms, 0::bigint
+      FROM w JOIN executions e ON w.kind = 'task' AND e.id = w.ref_id AND e.account_id = sqlc.arg(account_id)
+    UNION ALL
+    SELECT w.app, 'pipeline', (e.memory_mb + 8)::bigint * e.wall_time_ms, 0::bigint
+      FROM w JOIN agent_execution_workflows f ON w.kind = 'pipeline' AND f.id = w.ref_id AND f.account_id = sqlc.arg(account_id)
+      JOIN executions e ON e.account_id = f.account_id AND e.workflow_id = f.workflow_id
+    UNION ALL
+    SELECT '', 'model_tagged', 0::bigint, t.cost_millicents
+      FROM outbound_ai_tag_usage_daily t JOIN outbound_integrations i ON i.id = t.integration_id AND i.account_id = sqlc.arg(account_id)
+     WHERE t.tag = sqlc.arg(tag)::text AND t.usage_date >= sqlc.arg(since)::date
+  ) s
+ GROUP BY s.app, s.source
+ ORDER BY s.app, s.source;
+
+-- name: DueAgentMissionSpend :many
+SELECT id, account_id, created_at FROM agent_missions
+ WHERE state = 'open' AND (spend_checked_at IS NULL OR spend_checked_at < sqlc.arg(checked_before))
+ ORDER BY spend_checked_at NULLS FIRST
+ LIMIT sqlc.arg(max_rows);
+
+-- name: RecordAgentMissionSpend :one
+UPDATE agent_missions
+   SET spent_millicents = sqlc.arg(spent_millicents), spend_checked_at = sqlc.arg(as_of),
+       budget_reached_at = CASE
+           WHEN budget_reached_at IS NOT NULL THEN budget_reached_at
+           WHEN sqlc.arg(spent_millicents)::bigint >= budget_cents * 1000 THEN sqlc.arg(as_of)
+       END
+ WHERE id = sqlc.arg(id) AND state = 'open'
+RETURNING *;
+
+-- name: SetAgentMissionBudget :one
+UPDATE agent_missions
+   SET budget_cents = sqlc.arg(budget_cents),
+       budget_reached_at = CASE WHEN spent_millicents >= sqlc.arg(budget_cents)::bigint * 1000 THEN budget_reached_at END
+ WHERE id = sqlc.arg(id)
+RETURNING *;

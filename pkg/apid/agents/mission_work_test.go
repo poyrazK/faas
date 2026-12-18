@@ -3,23 +3,25 @@ package agents_test
 // ADR-20261218143724 slice 1b, against migrated Postgres: queued jobs count
 // against the mission, a worker that claims one joins it, and ending the
 // mission cancels the jobs it started. The account owner lists, reads and
-// cancels missions.
+// cancels missions. Slice 1c: budgets.
 import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 )
 
 func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
 	f := newMissionFixture(t)
 	bindAgentTestQueue(t, f)
-	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Fan out", "max_depth": 1, "max_jobs": 2}), "open")
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Fan out", "max_depth": 1, "max_jobs": 2}), "open")
 	if !strings.Contains(f.call(t, "root", "get_mission", "limits", map[string]any{}), `"max_jobs":2`) {
 		t.Fatal("max_jobs not shown")
 	}
@@ -73,9 +75,9 @@ func TestMissionJobsJoinLimitAndCancel(t *testing.T) {
 func TestMissionOwnerRoutes(t *testing.T) {
 	f := newMissionFixture(t)
 	acct := f.caller.Account
-	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"title": "Owner view"}), "open")
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Owner view"}), "open")
 	f.now = f.now.Add(time.Second)
-	mission(t, f.call(t, "other-root", "start_mission", "start", map[string]any{"title": "Second"}), "open")
+	mission(t, f.call(t, "other-root", "start_mission", "start", map[string]any{"budget_cents": 500, "title": "Second"}), "open")
 	serve := func(fn func(http.ResponseWriter, *http.Request, state.Account), method, target, id string, as state.Account) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, target, nil)
 		r.SetPathValue("id", id)
@@ -119,5 +121,87 @@ func TestMissionOwnerRoutes(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &events) != nil || len(events.Events) != 2 ||
 		events.Events[0].Kind != "started" || events.Events[1].Kind != "cancelled" {
 		t.Fatalf("events: %d %s", w.Code, w.Body)
+	}
+}
+
+// Slice 1c: a mission's spend counts its sandbox sessions' VM time and AI
+// gateway calls tagged with the mission. Once the recorded spend reaches the
+// budget, new work waits until the owner raises it.
+func TestMissionBudget(t *testing.T) {
+	f := newMissionFixture(t)
+	bindAgentTestQueue(t, f)
+	if text := f.call(t, "root", "start_mission", "none", map[string]any{"title": "No budget"}); !strings.Contains(text, "budget_cents is required") {
+		t.Fatal(text)
+	}
+	m := mission(t, f.call(t, "root", "start_mission", "start", map[string]any{"budget_cents": 100, "title": "Capped"}), "open")
+	tag := "mission=" + m.ID
+	if text := f.call(t, "root", "get_mission", "read", map[string]any{}); !strings.Contains(text, `"ai_tag":"`+tag+`"`) || !strings.Contains(text, `"budget_cents":100`) {
+		t.Fatal(text)
+	}
+	ctx := t.Context()
+	sb, err := f.store.CreateSandbox(ctx, agentstore.SandboxAdmission{AccountID: callbackAccount, Kind: "ephemeral", Preset: "codex", RAMMB: 1024,
+		NetworkMode: "registries", IdleTimeoutSec: 600, ExpiresAt: f.now.Add(time.Hour), QueuedMax: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One GB-hour of session VM time: 5,000 millicents at the overage rate.
+	f.sql(t, `INSERT INTO sandbox_session_usage (sandbox_id, account_id, method, samples, expected_samples,
+		measured_ms, paused_ms, frozen_ms, private_mb_ms, unpaused_private_mb_ms, billable_mb_ms, peak_private_mb, cold_boot)
+		VALUES ($1, $2, 1, 1, 1, 1000, 0, 0, 3686400000, 3686400000, 3686400000, 1024, true)`, sb.ID, callbackAccount)
+	f.sql(t, `INSERT INTO agent_mission_work (mission_id, kind, endpoint_id, thread_id, call_id, app_id, app, depth, units, refs, issued_at, state, created_at)
+		VALUES ($1, 'sandbox', $2, 'root', 'sb-call', $3, 'my-api', 0, 1, ARRAY[$4::text], $5, 'started', $5)`, m.ID, eventEndpoint, eventApp, sb.ID, f.now)
+	// $1.00 of model calls tagged with the mission, and some that were not.
+	integration := "77777777-7777-4777-8777-777777777777"
+	f.sql(t, `INSERT INTO outbound_integrations (id, account_id, name, origin, token_hash, rate_per_second, burst, max_in_flight,
+		request_timeout_ms, enabled, provider_auth_mode, allowed_methods, allowed_path_prefixes, credential_source, owner_kind)
+		VALUES ($1, $2, 'models', 'https://api.example.com', $3, 1, 1, 1, 1000, true, 'managed', ARRAY['POST']::text[], ARRAY['/v1']::text[], 'operator_env', 'operator')`,
+		integration, callbackAccount, make([]byte, 32))
+	f.sql(t, `INSERT INTO outbound_ai_tag_usage_daily (integration_id, usage_date, tag, requests, cost_millicents)
+		VALUES ($1, $2::date, $3, 4, 100000), ($1, $2::date, 'mission=~other', 9, 900000)`, integration, f.now.UTC().Format(time.DateOnly), tag)
+
+	// Under budget, work is admitted; the sweep then records the spend.
+	handoffID(t, f.call(t, "root", "handoff", "before", map[string]any{"agent": "other-app", "task": "a"}), "pending")
+	f.deliverHandoff(t, 1)
+	got := mission(t, f.call(t, "root", "get_mission", "after", map[string]any{}), "open")
+	if text := f.call(t, "root", "get_mission", "after-2", map[string]any{}); !strings.Contains(text, `"spent_cents":105`) || !strings.Contains(text, `"budget_reached":true`) {
+		t.Fatalf("%+v %s", got, text)
+	}
+	if text := f.call(t, "root", "handoff", "over", map[string]any{"agent": "other-app", "task": "b"}); !strings.HasPrefix(text, "mission_budget_reached") {
+		t.Fatal(text)
+	}
+	if text := f.call(t, "root", "enqueue", "job", map[string]any{"queue": "jobs", "payload": map[string]any{"n": 1}}); !strings.HasPrefix(text, "mission_budget_reached") {
+		t.Fatal(text)
+	}
+
+	acct := f.caller.Account
+	serve := func(fn func(http.ResponseWriter, *http.Request, state.Account), method, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/", strings.NewReader(body))
+		r.SetPathValue("id", m.ID)
+		w := httptest.NewRecorder()
+		fn(w, r, acct)
+		return w
+	}
+	var read api.AgentMission
+	if w := serve(f.h.GetMission, "GET", ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &read) != nil || read.Cost == nil ||
+		read.Cost.TotalMillicents != 105000 || !read.BudgetReached || read.AITag != tag {
+		t.Fatalf("owner read: %d %s", w.Code, w.Body)
+	}
+	want := []api.AgentMissionCostItem{{Source: "model_tagged", Millicents: 100000}, {App: "my-api", Source: "sandbox", Millicents: 5000}}
+	if !slices.Equal(read.Cost.Items, want) {
+		t.Fatalf("cost items %+v", read.Cost.Items)
+	}
+	if w := serve(f.h.RaiseMissionBudget, "POST", `{"budget_cents":100}`); w.Code != 400 {
+		t.Fatalf("same budget: %d %s", w.Code, w.Body)
+	}
+	if w := serve(f.h.RaiseMissionBudget, "POST", `{"budget_cents":200}`); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &read) != nil ||
+		read.BudgetReached || read.BudgetCents != 200 {
+		t.Fatalf("raise: %d %s", w.Code, w.Body)
+	}
+	handoffID(t, f.call(t, "root", "handoff", "resumed", map[string]any{"agent": "other-app", "task": "c"}), "pending")
+	kinds := strings.Join(f.timeline(t, "root"), ",")
+	for _, k := range []string{"budget_reached", "refused:mission_budget_reached", "budget_raised"} {
+		if !strings.Contains(kinds, k) {
+			t.Fatalf("timeline lacks %s: %s", k, kinds)
+		}
 	}
 }

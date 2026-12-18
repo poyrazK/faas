@@ -53,8 +53,12 @@ type MissionRefusal struct {
 }
 
 func (e *MissionRefusal) Error() string {
-	if e.Code == "mission_cycle" {
+	switch e.Code {
+	case "mission_cycle":
 		return "mission_cycle: the receiving agent already worked earlier in this chain; start the mission with allow_revisits to permit it"
+	case MissionBudgetReached:
+		return fmt.Sprintf("%s: the mission's recorded spend reached its budget of %d cents (spent %d); new work waits until a person raises the budget or cancels the mission. Work already running continues.",
+			e.Code, e.Max, e.Observed)
 	}
 	return fmt.Sprintf("%s: the mission's %s is %d, observed %d", e.Code, e.Limit, e.Max, e.Observed)
 }
@@ -67,11 +71,12 @@ type MissionLimits struct {
 
 // MissionStart starts a mission with the calling thread as its root.
 type MissionStart struct {
-	Owner    EventOwner
-	CallID   string
-	Title    string
-	Limits   MissionLimits
-	Lifetime time.Duration
+	Owner       EventOwner
+	CallID      string
+	Title       string
+	Limits      MissionLimits
+	Lifetime    time.Duration
+	BudgetCents int64
 }
 
 // Mission is the shared record. State reads "expired" once the deadline
@@ -80,6 +85,12 @@ type Mission struct {
 	ID, Title, State, RootApp, RootThread string
 	Limits                                MissionLimits
 	CreatedAt, DeadlineAt, FinishedAt     time.Time
+	// Budget (slice 1c): SpentMillicents is the spend the callback worker
+	// last recorded; BudgetReached stops new work until a person raises the
+	// budget.
+	BudgetCents, SpentMillicents int64
+	SpendCheckedAt               time.Time
+	BudgetReached                bool
 }
 
 // MissionView is a mission as one member thread sees it.
@@ -108,7 +119,9 @@ func missionRow(r sqlc.AgentMission, now time.Time) Mission {
 	m := Mission{ID: r.ID.String(), Title: r.Title, State: r.State, RootApp: r.RootApp, RootThread: r.RootThread,
 		Limits: MissionLimits{MaxDepth: int(r.MaxDepth), MaxThreads: int(r.MaxThreads), MaxHandoffs: int(r.MaxHandoffs),
 			MaxJobs: int(r.MaxJobs), AllowRevisits: r.AllowRevisits},
-		CreatedAt: r.CreatedAt.Time.UTC(), DeadlineAt: r.DeadlineAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC()}
+		CreatedAt: r.CreatedAt.Time.UTC(), DeadlineAt: r.DeadlineAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
+		BudgetCents: r.BudgetCents, SpentMillicents: r.SpentMillicents, SpendCheckedAt: r.SpendCheckedAt.Time.UTC(),
+		BudgetReached: r.BudgetReachedAt.Valid}
 	if m.State == MissionOpen && !now.Before(m.DeadlineAt) {
 		m.State, m.FinishedAt = MissionExpired, m.DeadlineAt
 	}
@@ -149,7 +162,7 @@ func (s *Store) retryStart(ctx context.Context, tx pgx.Tx, t sqlc.AgentMissionTh
 	l := in.Limits
 	if m.Title != in.Title || int(m.MaxDepth) != l.MaxDepth || int(m.MaxThreads) != l.MaxThreads ||
 		int(m.MaxHandoffs) != l.MaxHandoffs || int(m.MaxJobs) != l.MaxJobs || m.AllowRevisits != l.AllowRevisits ||
-		m.DeadlineAt.Time.Sub(m.CreatedAt.Time) != in.Lifetime || !rootMatches(m, in.Owner) {
+		m.DeadlineAt.Time.Sub(m.CreatedAt.Time) != in.Lifetime || m.BudgetCents != in.BudgetCents || !rootMatches(m, in.Owner) {
 		return MissionView{}, ErrMissionConflict
 	}
 	return s.missionView(ctx, tx, m, t, now)
@@ -177,7 +190,7 @@ func (s *Store) insertMission(ctx context.Context, tx pgx.Tx, in MissionStart, n
 		RootEndpoint: eventID(o.EndpointID), RootThread: o.ThreadID, RootCall: in.CallID,
 		RootOrg: o.IssuerOrg, RootAccount: o.IssuerAccount, Title: in.Title,
 		MaxDepth: int32(l.MaxDepth), MaxThreads: int32(l.MaxThreads), MaxHandoffs: int32(l.MaxHandoffs), MaxJobs: int32(l.MaxJobs), AllowRevisits: l.AllowRevisits,
-		CreatedAt: eventTime(now), DeadlineAt: eventTime(now.Add(in.Lifetime))})
+		CreatedAt: eventTime(now), DeadlineAt: eventTime(now.Add(in.Lifetime)), BudgetCents: in.BudgetCents})
 	if err != nil {
 		return MissionView{}, err
 	}
@@ -377,6 +390,9 @@ func (s *Store) SweepMissions(ctx context.Context, now time.Time) error {
 	if err := s.q.ReleaseStaleAgentMissionWork(ctx, s.pool, eventTime(now)); err != nil {
 		return err
 	}
+	if err := s.refreshMissionSpend(ctx, now); err != nil {
+		return err
+	}
 	return s.q.DeleteOldAgentMissions(ctx, s.pool, eventTime(now.Add(-missionRetention)))
 }
 
@@ -393,6 +409,9 @@ func (s *Store) admitMissionHandoff(ctx context.Context, tx pgx.Tx, member sqlc.
 	refuse := func(code, limit string, max, observed int) error {
 		return &MissionRefusal{Code: code, Limit: limit, Max: max, Observed: observed,
 			mission: m.ID, app: route.SenderApp, thread: member.ThreadID, depth: member.Depth, peer: recipient}
+	}
+	if m.BudgetReachedAt.Valid {
+		return refuse(MissionBudgetReached, "budget_cents", int(m.BudgetCents), int(m.SpentMillicents/api.MillicentsPerCent))
 	}
 	if depth := int(member.Depth) + 1; depth > int(m.MaxDepth) {
 		return refuse("mission_depth_exceeded", "max_depth", int(m.MaxDepth), depth)

@@ -503,6 +503,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"agent mission get", "agents missions get"},
 	{"agent mission events", "agents missions events"},
 	{"agent mission cancel", "agents missions cancel"},
+	{"agent mission budget", "agents missions budget"},
 
 	// Account.
 	{"account mfa", "mfa"},

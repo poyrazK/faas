@@ -6339,7 +6339,7 @@ var cliCommands = []cliCommand{
 						{Name: "json", Short: "Print JSON", Bool: true},
 					},
 					Examples: []string{"gregale agent mission list --state open"}},
-				{Name: "get", Short: "Read a mission's limits and counts", Positionals: []string{"<mission-id>"},
+				{Name: "get", Short: "Read a mission's limits, counts, budget and cost", Positionals: []string{"<mission-id>"},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
 				{Name: "events", Short: "Page a mission's timeline, oldest first", Positionals: []string{"<mission-id>"},
 					Flags: []cliFlag{
@@ -6350,6 +6350,14 @@ var cliCommands = []cliCommand{
 					Notes: []string{"Open handoffs are cancelled; started jobs, runs and sandbox sessions are stopped.",
 						"Every member thread's further tool calls are then refused. A finished or expired mission is refused."},
 					Flags: []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}}},
+				{Name: "budget", Short: "Raise a mission's budget so new work resumes", Positionals: []string{"<mission-id>"},
+					Notes: []string{"When a mission's recorded spend reaches its budget, its threads' new handoffs, jobs, runs and sandbox sessions wait.",
+						"Raise the budget above the spend to let them resume, or cancel the mission. A budget can only be raised."},
+					Flags: []cliFlag{
+						{Name: "set", Short: "new budget in US dollars", Value: "USD"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent mission budget 0b6f... --set 25"}},
 			}},
 			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},

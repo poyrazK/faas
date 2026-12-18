@@ -1280,6 +1280,10 @@ CREATE TABLE agent_missions (
     max_handoffs integer NOT NULL,
     max_jobs integer NOT NULL DEFAULT 512,
     allow_revisits boolean NOT NULL DEFAULT false,
+    budget_cents bigint NOT NULL DEFAULT 1,
+    spent_millicents bigint NOT NULL DEFAULT 0,
+    spend_checked_at timestamptz,
+    budget_reached_at timestamptz,
     created_at timestamptz NOT NULL,
     deadline_at timestamptz NOT NULL,
     finished_at timestamptz,
@@ -1336,4 +1340,34 @@ CREATE TABLE agent_mission_work (
     cancel_attempt_at timestamptz,
     cancelled_at timestamptz,
     UNIQUE (endpoint_id, thread_id, call_id)
+);
+
+-- Slice 1c (ADR-20261218143724): the usage a mission's spend sums. Only
+-- the columns the mission queries read.
+CREATE TABLE agent_run_ai_spend (
+    run_id uuid PRIMARY KEY,
+    account_id uuid NOT NULL,
+    spent_millicents bigint NOT NULL DEFAULT 0
+);
+
+CREATE TABLE executions (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    memory_mb integer NOT NULL,
+    wall_time_ms bigint NOT NULL DEFAULT 0,
+    workflow_id text
+);
+
+CREATE TABLE agent_execution_workflows (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    account_id uuid NOT NULL,
+    workflow_id text NOT NULL
+);
+
+CREATE TABLE outbound_ai_tag_usage_daily (
+    integration_id uuid NOT NULL,
+    usage_date date NOT NULL,
+    tag text NOT NULL,
+    cost_millicents bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (integration_id, usage_date, tag)
 );

@@ -54,14 +54,15 @@ func missionTools() []rapTool {
 	return []rapTool{
 		objectTool(toolStartMission, "Start a mission with this thread as its root. Handoffs from this thread, and from every thread that receives one, join the mission and count against its limits. So do jobs, Run tasks, pipelines and sandbox sessions a member starts, and a worker thread that claims a member's job joins. A thread belongs to at most one mission.", map[string]any{
 			"title":          map[string]any{"type": "string", "minLength": 1, "maxLength": api.AgentMissionTitleMaxBytes, "description": "What the mission is for. Never include secrets."},
+			"budget_cents":   map[string]any{"type": "integer", "minimum": 1, "maximum": api.AgentMissionMaxBudgetCents, "description": "Spend in US cents after which new work waits for a person to raise the budget. Counts Run model spend and VM time, sandbox VM time, Run task and pipeline compute, and AI gateway calls tagged with the mission's ai_tag."},
 			"max_depth":      limit(api.AgentMissionMaxDepth, api.AgentMissionDefaultDepth, "Longest chain of handoffs below this thread"),
 			"max_threads":    limit(api.AgentMissionMaxThreads, api.AgentMissionDefaultThreads, "Threads working at once, this one included"),
 			"max_handoffs":   limit(api.AgentMissionMaxHandoffs, api.AgentMissionDefaultHandoffs, "Handoffs over the mission's life"),
 			"max_jobs":       limit(api.AgentMissionMaxJobs, api.AgentMissionDefaultJobs, "Jobs, Run tasks, pipelines and sandbox sessions over the mission's life"),
 			"allow_revisits": map[string]any{"type": "boolean", "description": "Allow a handoff to an agent already earlier in the same chain. Off by default, which stops A to B to A loops."},
 			"expires_in":     map[string]any{"type": "string", "description": "Duration in whole seconds up to 720h, default 72h. Open work is cancelled when it passes."},
-		}, "title"),
-		objectTool(toolGetMission, "Show this thread's mission: state, limits, depth and counts.", none),
+		}, "title", "budget_cents"),
+		objectTool(toolGetMission, "Show this thread's mission: state, limits, depth, counts, budget and recorded spend. Send ai_tag in X-Gregale-AI-Tags on AI gateway calls so they count toward the budget.", none),
 		objectTool(toolGetMissionTimeline, "Page the mission's events as its root thread. Pass next_after as after to continue.", map[string]any{
 			"after": map[string]any{"type": "integer", "minimum": 0},
 		}),
@@ -92,13 +93,18 @@ type missionBody struct {
 	CreatedAt   time.Time         `json:"created_at"`
 	DeadlineAt  time.Time         `json:"deadline_at"`
 	FinishedAt  time.Time         `json:"finished_at,omitzero"`
+	BudgetCents int64             `json:"budget_cents"`
+	SpentCents  int64             `json:"spent_cents"`
+	Reached     bool              `json:"budget_reached"`
+	AITag       string            `json:"ai_tag"`
 }
 
 func missionJSON(v agentstore.MissionView) ([]byte, error) {
 	l := v.Limits
 	return json.Marshal(missionBody{ID: v.ID, Title: v.Title, State: v.State, RootApp: v.RootApp, Root: v.Root, Depth: v.Depth,
 		Limits:      missionLimitsBody{MaxDepth: l.MaxDepth, MaxThreads: l.MaxThreads, MaxHandoffs: l.MaxHandoffs, MaxJobs: l.MaxJobs, AllowRevisits: l.AllowRevisits},
-		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt})
+		LiveThreads: v.LiveThreads, Handoffs: v.Handoffs, Jobs: v.Jobs, CreatedAt: v.CreatedAt, DeadlineAt: v.DeadlineAt, FinishedAt: v.FinishedAt,
+		BudgetCents: v.BudgetCents, SpentCents: v.SpentMillicents / api.MillicentsPerCent, Reached: v.BudgetReached, AITag: agentstore.MissionAITag(v.ID)})
 }
 
 var errMissionArgs = errors.New("invalid mission arguments")
@@ -106,6 +112,7 @@ var errMissionArgs = errors.New("invalid mission arguments")
 func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentstore.MissionStart, error) {
 	var args struct {
 		Title         string `json:"title"`
+		BudgetCents   int64  `json:"budget_cents"`
 		MaxDepth      *int   `json:"max_depth"`
 		MaxThreads    *int   `json:"max_threads"`
 		MaxHandoffs   *int   `json:"max_handoffs"`
@@ -115,8 +122,12 @@ func parseMissionStart(inv rapInvocation, owner agentstore.EventOwner) (agentsto
 	}
 	in := agentstore.MissionStart{Owner: owner, CallID: inv.ID}
 	if !eventArgs(inv.Arguments, &args) {
-		return in, fmt.Errorf("%w: supply a title and optionally max_depth, max_threads, max_handoffs, max_jobs, allow_revisits and expires_in", errMissionArgs)
+		return in, fmt.Errorf("%w: supply a title and budget_cents, and optionally max_depth, max_threads, max_handoffs, max_jobs, allow_revisits and expires_in", errMissionArgs)
 	}
+	if args.BudgetCents < 1 || args.BudgetCents > api.AgentMissionMaxBudgetCents {
+		return in, fmt.Errorf("%w: budget_cents is required, 1-%d", errMissionArgs, api.AgentMissionMaxBudgetCents)
+	}
+	in.BudgetCents = args.BudgetCents
 	title := strings.TrimSpace(args.Title)
 	if title == "" || len(title) > api.AgentMissionTitleMaxBytes || !utf8.ValidString(title) || strings.ContainsRune(title, 0) {
 		return in, fmt.Errorf("%w: title must be 1-%d bytes of text", errMissionArgs, api.AgentMissionTitleMaxBytes)

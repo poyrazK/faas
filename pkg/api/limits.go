@@ -14007,6 +14007,15 @@ const (
 	AgentMissionCancelBatch   = 32
 	// The owner's GET /v1/agent-missions/{id}/events page.
 	AgentMissionOwnerEventsPage = 100
+	// Mission budgets (slice 1c), in cents, required at start. Threads act
+	// with workload tokens, not agent keys, so a platform maximum bounds
+	// them instead of a key's budget headroom. The callback worker refreshes
+	// the recorded spend of up to AgentMissionSpendBatch open missions not
+	// refreshed for AgentMissionSpendRefreshSeconds on each pass.
+	AgentMissionMaxBudgetCents      = 100_000 // $1,000
+	AgentMissionSpendRefreshSeconds = 30
+	AgentMissionSpendBatch          = 32
+	AgentMissionAITagKey            = "mission"
 
 	// ADR-20261214104700. The question and response must fit together
 	// in a 4096-byte RAP envelope, including escaping and provider IDs.
