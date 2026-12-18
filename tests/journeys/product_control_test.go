@@ -53,7 +53,7 @@ func TestProductControl(t *testing.T) {
 	s := newStory(t)
 
 	s.step("reserve_app", func(t *testing.T) {
-		tg.ok(t, 2*time.Minute, "deploy", "--name", r.ops.slug, "--create-only", "--yes", "--no-require-authn")
+		tg.ok(t, 2*time.Minute, "deploy", "--name", r.ops.slug, "--create-only", "--no-require-authn")
 		tg.ok(t, 5*time.Minute, "env", "set", "--app", r.ops.slug, "GREGALE_API_URL="+tg.api, "GREGALE_EXPORT_SCOPE=default", "HOST=0.0.0.0")
 	})
 	s.step("publish_catalog", r.publishCatalog)
