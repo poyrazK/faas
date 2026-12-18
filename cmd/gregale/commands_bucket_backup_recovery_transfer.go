@@ -430,6 +430,11 @@ func verifyBackupRecoveryObject(ctx context.Context, client bucketTransferClient
 	if object.UserMetadata != nil && (metadata.UserMetadata == nil || !maps.Equal(metadata.UserMetadata, object.UserMetadata)) {
 		return fmt.Errorf("%w: replacement user metadata differs from the backup manifest", errBackupRecoveryConflict)
 	}
+	if object.Tags != nil && metadata.TagsUnverified {
+		// Not a conflict: the replacement API cannot read tags, so the
+		// object stays pending rather than recorded as different.
+		return errors.New("the replacement bucket API cannot verify stored object tags")
+	}
 	if object.Tags != nil && (metadata.Tags == nil || !maps.Equal(metadata.Tags, object.Tags)) {
 		return fmt.Errorf("%w: replacement object tags differ from the backup manifest", errBackupRecoveryConflict)
 	}

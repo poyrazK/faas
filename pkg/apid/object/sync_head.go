@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -70,16 +71,22 @@ func (s *Service) BatchBucketObjectSyncHead(w http.ResponseWriter, r *http.Reque
 		Entries: make([]api.ObjectSyncHeadResult, len(in.Entries)), HTTPMetadataSupported: true, UserMetadataSupported: true,
 	}
 	record := s.CustomerObjectRequestRecorder(bucket)
+	var tagsUnsupported atomic.Bool
 	workers := min(objectSyncHeadWorkers, len(in.Entries))
 	var group sync.WaitGroup
 	for worker := range workers {
 		group.Go(func() {
 			for i := worker; i < len(in.Entries); i += workers {
-				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, in.Entries[i], record, tagger, scope)
+				result.Entries[i] = s.readSyncHead(ctx, bucket, provider, in.Entries[i], record, tagger, scope, &tagsUnsupported)
 			}
 		})
 	}
 	group.Wait()
+	if tagsUnsupported.Load() {
+		// The backend verified revisions but offers no tag lookup: entries carry
+		// no tags, so callers must not read a nil tag set as "no tags".
+		result.TagsSupported = false
+	}
 	httpkit.WriteJSON(w, http.StatusOK, result)
 }
 
@@ -102,7 +109,7 @@ func validObjectSyncHeadBatch(entries []api.ObjectSyncHeadTarget) bool {
 }
 
 func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, provider objectstorage.Provider, target api.ObjectSyncHeadTarget, record func(context.Context) error,
-	tagger objectstorage.ObjectVersionTagger, scope api.ObjectSyncHeadTagScope,
+	tagger objectstorage.ObjectVersionTagger, scope api.ObjectSyncHeadTagScope, tagsUnsupported *atomic.Bool,
 ) api.ObjectSyncHeadResult {
 	result := api.ObjectSyncHeadResult{ObjectSyncHeadTarget: target, Status: api.ObjectSyncHeadUnverified}
 	ctx, cancel := context.WithTimeout(ctx, objectSyncHeadTimeout)
@@ -157,7 +164,9 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 			switch {
 			case errors.Is(err, objectstorage.ErrUnsupported):
 				// This provider can verify the object revision but offers no tag
-				// lookup: report the revision without tags in either scope.
+				// lookup: report the revision without tags in either scope, and
+				// mark the batch as unable to verify tags.
+				tagsUnsupported.Store(true)
 			case err != nil || out.Tags == nil || out.ProviderVersionID != version ||
 				objectstorage.ValidateObjectMetadata(objectstorage.ObjectMetadata{Tags: out.Tags}) != nil:
 				return result

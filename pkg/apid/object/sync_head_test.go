@@ -309,11 +309,15 @@ func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
 			}
 			tagger := backend.Provider.(objectstorage.ObjectVersionTagger)
 			requests := 0
+			var unsupported atomic.Bool
 			row := (&Service{}).readSyncHead(t.Context(), bucket, backend.Provider, api.ObjectSyncHeadTarget{Key: "object"},
-				func(context.Context) error { requests++; return nil }, tagger, tc.scope)
+				func(context.Context) error { requests++; return nil }, tagger, tc.scope, &unsupported)
 			wantStatus := api.ObjectSyncHeadObserved
 			if tc.unverified {
 				wantStatus = api.ObjectSyncHeadUnverified
+			}
+			if unsupported.Load() != tc.unsupported {
+				t.Fatalf("tag support signal = %t, want %t", unsupported.Load(), tc.unsupported)
 			}
 			if row.Status != wantStatus || requests != tc.requests || (row.Tags == nil) != (tc.want == nil) || !maps.Equal(row.Tags, tc.want) {
 				t.Fatalf("unexpected result %+v after %d metered provider requests", row, requests)

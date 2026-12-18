@@ -411,6 +411,9 @@ type bucketBackupMetadata struct {
 	StoredEncodingAndLanguage bool              `json:"stored_encoding_and_language,omitempty"`
 	UserMetadata              map[string]string `json:"user_metadata,omitzero"`
 	Tags                      map[string]string `json:"tags,omitzero"`
+	// TagsUnverified reports a tag lookup the source API could not perform;
+	// a nil Tags then means unknown, not "no tags". It is never persisted.
+	TagsUnverified bool `json:"-"`
 }
 
 func (m bucketBackupMetadata) valid() bool {
@@ -512,7 +515,9 @@ func readBucketBackupMetadata(ctx context.Context, source bucketTransferClient, 
 				return bucketBackupMetadata{}, errors.New("could not verify the backup object's stored metadata")
 			}
 			if result.HTTPMetadata == nil {
-				return bucketBackupMetadata{}, errors.New("invalid or ambiguous stored backup object metadata")
+				// The source rejects header values Gregale cannot write back: more than
+				// 255 bytes, control characters, or duplicates.
+				return bucketBackupMetadata{}, fmt.Errorf("stored HTTP metadata of %q is ambiguous or exceeds what Gregale can restore (header values are limited to 255 bytes)", options.key)
 			}
 			metadata := bucketBackupMetadata{
 				ObjectHTTPMetadata: *result.HTTPMetadata, StoredHTTPMetadata: true,
@@ -527,6 +532,7 @@ func readBucketBackupMetadata(ctx context.Context, source bucketTransferClient, 
 			if tagScope != "" && batch.TagsSupported {
 				metadata.Tags = result.Tags
 			}
+			metadata.TagsUnverified = tagScope != "" && !batch.TagsSupported
 			if !metadata.valid() {
 				return bucketBackupMetadata{}, errors.New("invalid stored backup object metadata")
 			}
