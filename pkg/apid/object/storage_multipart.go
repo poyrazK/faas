@@ -457,7 +457,9 @@ func (s *Service) ExecuteObjectMultipartOperation(ctx context.Context, store sta
 				var guard *state.ObjectMultipartRepairGuard
 				guard, err = guards.ObjectMultipartRepairGuard(callCtx, upload)
 				if err != nil {
-					break
+					// Match dispatchMultipartResult: a lost or unreadable guard
+					// backs off instead of waiting for the lease to lapse.
+					return s.retryObjectMultipartOperation(ctx, store, upload, err)
 				}
 				if guard != nil {
 					// Repair guards need result-verified completion. Reject the

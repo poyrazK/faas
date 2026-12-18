@@ -261,6 +261,7 @@ func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
 		{name: "unversioned replacement", scope: api.ObjectSyncHeadCurrentTags, requests: 3, want: map[string]string{}},
 		{name: "unversioned overwritten during tag read", scope: api.ObjectSyncHeadCurrentTags, requests: 3, replaced: true, unverified: true},
 		{name: "unsupported provider tags", headVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, unsupported: true},
+		{name: "unsupported current tags", scope: api.ObjectSyncHeadCurrentTags, requests: 2, unsupported: true},
 		{name: "mismatched returned version", headVersion: native, responseVersion: "other", scope: api.ObjectSyncHeadVersionedTags, requests: 2, unverified: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

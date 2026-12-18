@@ -155,8 +155,9 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 			}
 			out, err := tagger.GetObjectVersionTags(ctx, bucket.PhysicalName, target.Key, version)
 			switch {
-			case scope == api.ObjectSyncHeadVersionedTags && errors.Is(err, objectstorage.ErrUnsupported):
-				// This provider can verify the object revision but offers no tag lookup.
+			case errors.Is(err, objectstorage.ErrUnsupported):
+				// This provider can verify the object revision but offers no tag
+				// lookup: report the revision without tags in either scope.
 			case err != nil || out.Tags == nil || out.ProviderVersionID != version ||
 				objectstorage.ValidateObjectMetadata(objectstorage.ObjectMetadata{Tags: out.Tags}) != nil:
 				return result
