@@ -36,7 +36,7 @@ func open(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"20261201193025100_data_api_mcp_keys.sql", "20261205183434100_data_api_mcp_agent_scopes.sql",
-		"20261218195159200_data_api_mcp_environment_keys.sql"} {
+		"20261218222958200_data_api_mcp_environment_keys.sql"} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

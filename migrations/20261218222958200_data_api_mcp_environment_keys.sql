@@ -1,4 +1,4 @@
--- filename: 20261218195159200_data_api_mcp_environment_keys.sql
+-- filename: 20261218222958200_data_api_mcp_environment_keys.sql
 -- migration-compat: expand
 -- ADR-590 amendment 2026-12-18 (slice 4B): a stage's Data API gets its own
 -- MCP key and agent scopes, so a stage never acts with production's key.
