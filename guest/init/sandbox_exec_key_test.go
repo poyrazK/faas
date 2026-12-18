@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -150,9 +151,31 @@ func TestSandboxExecKeyConflictsAndEviction(t *testing.T) {
 		t.Fatalf("failed start reserved key %+v", replacement)
 	}
 	pollUntilExit(t, f, replacement.Handle)
+	// The replacement evicted the original handle. A late retry still
+	// replays its final status instead of launching the command again.
+	if got := keyedStart(t, f, req); !got.Replayed || got.Handle != orig.Handle || got.Running || got.ExitCode == nil || *got.ExitCode != 0 {
+		t.Fatalf("evicted key relaunched %+v", got)
+	}
+	if got := keyedStart(t, f, req); !got.Replayed || got.Handle != orig.Handle {
+		t.Fatalf("second late retry %+v", got)
+	}
+	evicted := req
+	evicted.Argv = []string{"false"}
+	if result := f.call(t, evicted, nil, nil); result.code() != sandboxproto.CodeCommandConflict {
+		t.Fatalf("evicted key reused for a different command: %v", result.err)
+	}
+	if got := len(f.srv.commands.list().Commands); got != 1 {
+		t.Fatalf("late retries launched commands: %d listed", got)
+	}
+	// Only the most recent evicted keys are remembered.
+	for i := range sandboxRetiredKeys {
+		other := req
+		other.CommandKey = fmt.Sprintf("%064x", i+1)
+		pollUntilExit(t, f, keyedStart(t, f, other).Handle)
+	}
 	fresh := keyedStart(t, f, req)
 	if fresh.Replayed || fresh.Handle == orig.Handle {
-		t.Fatalf("key outlived evicted handle %+v", fresh)
+		t.Fatalf("key outlived its retired record %+v", fresh)
 	}
 	pollUntilExit(t, f, fresh.Handle)
 	req.CommandKey = ""

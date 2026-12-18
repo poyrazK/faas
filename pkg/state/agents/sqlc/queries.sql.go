@@ -8862,8 +8862,9 @@ func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows i
 }
 
 const listClaimableSandboxSessions = `-- name: ListClaimableSandboxSessions :many
-WITH heads AS (
-SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbox_sessions sb
+WITH eligible AS (
+SELECT sb.id,sb.account_id,sb.created_at,
+ row_number() OVER (PARTITION BY sb.account_id ORDER BY sb.created_at,sb.id) AS rn FROM sandbox_sessions sb
  WHERE (sb.state='queued' AND sb.expires_at > now()
  AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
  AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
@@ -8879,12 +8880,12 @@ SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbo
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now()))
- ORDER BY sb.account_id,sb.created_at,sb.id
 )
-SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM heads h
+SELECT sb.id::text AS id,sb.account_id::text AS account_id FROM eligible h
 JOIN sandbox_sessions sb ON sb.id=h.id AND sb.account_id=h.account_id
 LEFT JOIN sandbox_dispatch_turns t ON t.account_id=h.account_id
-ORDER BY t.session_at NULLS FIRST,h.created_at,h.id
+WHERE h.rn <= 4
+ORDER BY h.rn,t.session_at NULLS FIRST,h.created_at,h.id
 LIMIT $1::integer FOR UPDATE OF sb SKIP LOCKED
 `
 
@@ -8893,8 +8894,11 @@ type ListClaimableSandboxSessionsRow struct {
 	AccountID string
 }
 
-// One eligible head per account prevents a single backlog from filling
-// the claim window. Rotate accounts, retaining FIFO within each account.
+// Every account's oldest eligible session comes before any account's
+// second, so a single backlog cannot fill the claim window. Rotate accounts,
+// retaining FIFO within each account. Up to four per account keep a claim
+// moving when a concurrent replica holds an account's head: SKIP LOCKED
+// drops the head and the account's next session stays a candidate.
 // A session from a seller image waits until the image-run runner job has
 // its image ready, and one from a template until it has a finished build
 // (ADR-20261027090013).

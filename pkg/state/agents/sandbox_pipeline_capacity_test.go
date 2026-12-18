@@ -146,3 +146,25 @@ func TestSandboxAccountRotation(t *testing.T) {
 		}
 	}
 }
+
+// A replica holding an account's oldest session must not hide the rest of
+// that account's backlog from another replica.
+func TestSandboxClaimSkipsLockedHead(t *testing.T) {
+	ctx := t.Context()
+	pool := open(t)
+	s := agents.New(pool)
+	first := admitSandbox(t, s, agents.SandboxAdmission{})
+	second := admitSandbox(t, s, agents.SandboxAdmission{})
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM sandbox_sessions WHERE id=$1 FOR UPDATE`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	claim, ok, err := s.ClaimSandbox(ctx, "agentd", uuid.NewString(), time.Minute, func(string) int { return 5 })
+	if err != nil || !ok || claim.ID != second.ID {
+		t.Fatalf("want %s behind the locked head, got %s (found %v): %v", second.ID, claim.ID, ok, err)
+	}
+}

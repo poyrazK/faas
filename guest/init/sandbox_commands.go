@@ -33,9 +33,12 @@ type sandboxCommands struct {
 	healthSlots    chan struct{}
 	restartsClosed bool
 	order          []string
-	waits          atomic.Int32
-	editWaits      atomic.Int32
-	samples        atomic.Int32
+	// retired keeps keyed commands' digests and final status after their
+	// handles are evicted, so a late retry still replays (oldest first).
+	retired   []retiredCommand
+	waits     atomic.Int32
+	editWaits atomic.Int32
+	samples   atomic.Int32
 }
 
 type backgroundCommand struct {
@@ -68,6 +71,18 @@ type backgroundCommand struct {
 	// hand it over rather than end the input.
 	linePending bool
 }
+
+// retiredCommand is what a keyed command leaves when its handle is evicted:
+// the two digests and the replay answer, never its argv, env or output.
+type retiredCommand struct {
+	key         string
+	requestHash [sha256.Size]byte
+	result      api.SandboxCommandStartResult
+}
+
+// sandboxRetiredKeys bounds the evicted keys a session remembers, about
+// 150 bytes each.
+const sandboxRetiredKeys = 256
 
 // sandboxInputWriteTimeout bounds one exec_input write, so a command that
 // stops reading its input cannot hold an operation open. Tests shorten it.
@@ -105,6 +120,15 @@ func (c *sandboxCommands) start(spec sandboxCommandSpec, req sandboxproto.Reques
 			info := previous.info()
 			return api.SandboxCommandStartResult{Handle: info.Handle, Replayed: true, Running: info.Running, ExitCode: info.ExitCode, Signal: info.Signal}, nil
 		}
+		for _, previous := range c.retired {
+			if previous.key != req.CommandKey {
+				continue
+			}
+			if previous.requestHash != fingerprint {
+				return nil, sandboxError(sandboxproto.CodeCommandConflict, "idempotency_key already used for a different background command")
+			}
+			return previous.result, nil
+		}
 	}
 	cmd, err := c.launchLocked(spec, req, fingerprint)
 	if err != nil {
@@ -139,6 +163,7 @@ func (c *sandboxCommands) launchLocked(spec sandboxCommandSpec, req sandboxproto
 				svc.snapshotLocked(c)
 			}
 		}
+		c.retireLocked(c.byID[c.order[evict]])
 		delete(c.byID, c.order[evict])
 		c.order = append(c.order[:evict], c.order[evict+1:]...)
 	}
@@ -152,6 +177,20 @@ func (c *sandboxCommands) launchLocked(spec sandboxCommandSpec, req sandboxproto
 	c.emitLocked(api.SandboxEvent{Type: api.EventCommandStarted, Handle: cmd.handle, Service: req.ServiceName})
 	go cmd.run(time.Duration(req.TimeoutMillis)*time.Millisecond, c, req.ServiceName)
 	return cmd, nil
+}
+
+// retireLocked remembers an evicted keyed command's replay answer. It runs
+// only for finished commands.
+func (c *sandboxCommands) retireLocked(cmd *backgroundCommand) {
+	if cmd.key == "" {
+		return
+	}
+	info := cmd.info()
+	c.retired = append(c.retired, retiredCommand{key: cmd.key, requestHash: cmd.requestHash,
+		result: api.SandboxCommandStartResult{Handle: info.Handle, Replayed: true, Running: info.Running, ExitCode: info.ExitCode, Signal: info.Signal}})
+	if n := len(c.retired) - sandboxRetiredKeys; n > 0 {
+		c.retired = append(c.retired[:0], c.retired[n:]...)
+	}
 }
 
 // Leave the original handle and its key intact if the next start fails.

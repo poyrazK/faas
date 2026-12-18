@@ -919,9 +919,13 @@ The gateway binds the key to the authenticated sandbox ID. Refreshing the
 token preserves the scope. A fork or a new session from a checkpoint has
 its own scope. The guest keeps only the key and request digests with each
 command. The command registry holds up to 32 entries, evicting the oldest
-finished command when a replacement starts. **Protection ends when the
-handle is evicted or its session state is lost.** A failed launch neither
-reserves its key nor evicts another command. After an uncertain delay,
+finished command when a replacement starts. An evicted keyed command leaves
+its two digests and final status behind, so a later retry still replays
+`{handle, replayed: true, running: false, exit_code}` (or conflicts) without
+launching it again; the handle's output is gone. The guest remembers the
+256 most recently evicted keys per session. **Protection ends when that
+record is evicted too or the session state is lost.** A failed launch
+neither reserves its key nor evicts another command. After an uncertain delay,
 check the command list and any external side effects before retrying.
 
 Use `StartSandboxCommand` with `SandboxCommandStartRequest.IdempotencyKey`
