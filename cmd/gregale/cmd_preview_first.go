@@ -125,7 +125,7 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 		_, _ = fmt.Fprintf(osStdout, "Personal workspace slots available: %d app, %d developer preview\n", quota.AppSlotsAvailable, quota.DeveloperSlotsAvailable)
 		if out.Status == "quota_blocked" {
 			_, _ = fmt.Fprintln(osStdout, "Make room in the required quota and resume this review.")
-			_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first run --resume %s\n", out.OperationID)
 		}
 	}
 	if out.StartCommand != "" {
@@ -138,10 +138,10 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 		_, _ = fmt.Fprintf(osStdout, "Set %s in %s: %s\n", out.SecretEntry.Key, out.SecretEntry.Scope, out.SecretEntry.EntryURL)
 	}
 	if out.Status == "review_required" || out.Status == "configuration_required" {
-		_, _ = fmt.Fprintf(osStdout, "Apply: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "Apply: gregale preview first run --resume %s%s --yes\n", out.OperationID, action)
 	}
 	if out.Status == "pending" && out.DeploymentState == "pending" && out.OperationID != "" {
-		_, _ = fmt.Fprintf(osStdout, "If submission was interrupted: gregale preview first --resume %s%s --yes\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "If submission was interrupted: gregale preview first run --resume %s%s --yes\n", out.OperationID, action)
 	}
 	if out.Status == "review_stale" {
 		_, _ = fmt.Fprintln(osStdout, "Review the current GitHub source before applying.")
@@ -170,22 +170,22 @@ func renderFirstGitPreview(out api.FirstGitPreview) {
 		_, _ = fmt.Fprintln(osStdout, "Automatic private previews are enabled for this pull request.")
 	} else if out.Production == nil && out.Verified && out.HeadStatus == "current" && api.ValidPreviewReviewPath(out.CheckPath) {
 		if out.PullRequest != "" {
-			_, _ = fmt.Fprintf(osStdout, "Enable automatic private previews with gregale preview first --resume %s --enable-previews\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "Enable automatic private previews with gregale preview first run --resume %s --enable-previews\n", out.OperationID)
 		}
 		if out.RepositoryURL != "" {
-			_, _ = fmt.Fprintf(osStdout, "Review a zero-traffic production stage with gregale preview first --resume %s --stage-production\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "Review a zero-traffic production stage with gregale preview first run --resume %s --stage-production\n", out.OperationID)
 		}
 		if out.BaseBranch != "" {
 			_, _ = fmt.Fprintf(osStdout, "To allow same-repository pull requests into %s to use this app's preview configuration (plan limit %d previews):\n",
 				out.BaseBranch, out.PreviewAppLimit)
-			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --enable-repository-previews\n", out.OperationID)
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first run --resume %s --enable-repository-previews\n", out.OperationID)
 		}
 	}
 	if out.Production != nil && out.Verified {
-		_, _ = fmt.Fprintf(osStdout, "Review public activation with gregale preview first --resume %s --activate-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Review public activation with gregale preview first run --resume %s --activate-production\n", out.OperationID)
 	}
 	if out.Status == "pending" || out.Status == "ready_for_verification" {
-		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s%s\n", out.OperationID, action)
+		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first run --resume %s%s\n", out.OperationID, action)
 	}
 }
 
@@ -197,11 +197,11 @@ func renderFirstGitActivation(out api.FirstGitPreview) {
 	switch out.Status {
 	case api.FirstGitActivationReviewRequired:
 		_, _ = fmt.Fprintln(osStdout, "Approval will make this app public and send 100% of production traffic to this deployment.")
-		_, _ = fmt.Fprintf(osStdout, "Approve: gregale preview first --resume %s --activate-production --activation-review %s --yes\n", out.OperationID, a.ReviewToken)
+		_, _ = fmt.Fprintf(osStdout, "Approve: gregale preview first run --resume %s --activate-production --activation-review %s --yes\n", out.OperationID, a.ReviewToken)
 	case api.FirstGitActivationVerified:
-		_, _ = fmt.Fprintf(osStdout, "Review production branch tracking with gregale preview first --resume %s --track-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Review production branch tracking with gregale preview first run --resume %s --track-production\n", out.OperationID)
 	case api.FirstGitActivationPending:
-		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first --resume %s --activate-production\n", out.OperationID)
+		_, _ = fmt.Fprintf(osStdout, "Resume: gregale preview first run --resume %s --activate-production\n", out.OperationID)
 	case api.FirstGitActivationWithdrawn:
 		_, _ = fmt.Fprintln(osStdout, "The public check failed. The app is private with 0% production traffic.")
 	case api.FirstGitActivationSuperseded:
@@ -225,9 +225,9 @@ func renderFirstGitTracking(out api.FirstGitProductionTracking, err error, opera
 		_, _ = fmt.Fprintf(osStdout, "Reviewed branch tip %s, activation commit %s\n", out.HeadSHA, out.ServingCommitSHA)
 		if out.ReviewToken != "" {
 			_, _ = fmt.Fprintln(osStdout, "Approval enables eligible future GitHub pushes to deploy the production app.")
-			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --tracking-review %s --yes\n", operation, out.ReviewToken)
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first run --resume %s --track-production --tracking-review %s --yes\n", operation, out.ReviewToken)
 		} else if out.Release == nil {
-			_, _ = fmt.Fprintf(osStdout, "gregale preview first --resume %s --track-production --follow-commit COMMIT_SHA\n", operation)
+			_, _ = fmt.Fprintf(osStdout, "gregale preview first run --resume %s --track-production --follow-commit COMMIT_SHA\n", operation)
 		}
 		if release := out.Release; release != nil {
 			_, _ = fmt.Fprintf(osStdout, "Push %s (%s) %s\n", release.CommitSHA, release.Status, release.DeploymentID)

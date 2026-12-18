@@ -16,7 +16,7 @@ func TestDatabaseSwitchAmbiguousPromotionRestoresSource(t *testing.T) {
 	h.runUntil(state.DatabaseSwitchSwitching, 3)
 	lostReply := true
 	h.worker.PromoteRelease = func(ctx context.Context, sw state.DatabaseSwitch, id string) error {
-		if err := h.releases.MarkDeploymentLive(ctx, id); err != nil {
+		if err := h.releases.promoteForSwitch(ctx, sw, id); err != nil {
 			return err
 		}
 		if id == sw.TargetDeploymentID && lostReply {
@@ -44,5 +44,38 @@ func TestDatabaseSwitchUnfencedAbortKeepsAnIndependentRelease(t *testing.T) {
 	h.runUntil(state.DatabaseSwitchCancelled, 4)
 	if h.releases.live["default"] != h.sw.TargetDeploymentID {
 		t.Fatal("abort before fencing replaced an independent release")
+	}
+}
+
+func TestDatabaseSwitchKeepsIndependentlyPromotedTarget(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = "ready"
+	h.runUntil(state.DatabaseSwitchFencing, 12)
+	if err := h.releases.MarkDeploymentLive(t.Context(), h.sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	h.runUntil(state.DatabaseSwitchDraining, 8)
+	h.completeDrain()
+	sw := h.runUntil(state.DatabaseSwitchFailed, 8)
+	if sw.FailureCode != "release_changed" || sw.ActivatedAt != nil {
+		t.Fatalf("independent release was accepted for cutover: %+v", sw)
+	}
+	if live := h.releases.live[sw.Scope]; live != sw.TargetDeploymentID {
+		t.Fatalf("abort replaced an independent release: %s", live)
+	}
+}
+
+func TestDatabaseSwitchResumesItsOwnPromotionAfterLostCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.databases.target.State = "ready"
+	h.runUntil(state.DatabaseSwitchDraining, 10)
+	h.completeDrain()
+	h.runUntil(state.DatabaseSwitchSwitching, 3)
+	if err := h.releases.promoteForSwitch(t.Context(), h.sw, h.sw.TargetDeploymentID); err != nil {
+		t.Fatal(err)
+	}
+	h.runUntil(state.DatabaseSwitchCompleted, 10)
+	if len(h.releases.marked) != 1 {
+		t.Fatalf("promotion was repeated after a lost checkpoint: %v", h.releases.marked)
 	}
 }

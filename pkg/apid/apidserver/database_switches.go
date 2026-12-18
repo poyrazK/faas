@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"os"
 	"slices"
 	"time"
 
@@ -44,11 +45,12 @@ func (s *server) databaseSwitchDrain() (state.DatabaseSwitchDrainStore, bool) {
 func (s *server) databaseSwitchWorker() *databaseswitch.Worker {
 	switches, ok := s.databaseSwitchStore()
 	drain, drainOK := s.databaseSwitchDrain()
-	if !ok || !drainOK || s.managedPostgres == nil || s.managedPostgresCutovers == nil {
+	releases, releaseOK := s.store.(databaseswitch.Releases)
+	if !ok || !drainOK || !releaseOK || s.managedPostgres == nil || s.managedPostgresCutovers == nil {
 		return nil
 	}
 	return &databaseswitch.Worker{
-		Store: switches, Drain: drain, Databases: s.managedPostgres, Cutovers: s.managedPostgresCutovers, Releases: s.store,
+		Store: switches, Drain: drain, Databases: s.managedPostgres, Cutovers: s.managedPostgresCutovers, Releases: releases,
 		MigrationTargets: s.managedPostgres,
 		InvalidateSnapshots: func(ctx context.Context, appID string) error {
 			_, err := state.InvalidateAppSnapshots(ctx, s.store, appID)
@@ -60,6 +62,7 @@ func (s *server) databaseSwitchWorker() *databaseswitch.Worker {
 		Report:         s.reportDatabaseSwitchTick,
 		ReleaseGuard:   s.databaseSwitchReleaseGuard,
 		PromoteRelease: s.databaseSwitchPromoteRelease,
+		CheckHealth:    s.databaseSwitchHealth,
 		Log:            s.log,
 	}
 }
@@ -196,6 +199,12 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, api.ErrEmailVerificationRequired())
 		return
 	}
+	// A retry may see the first switch's own provisioning row. Report the
+	// running operation rather than a collision with the restore name.
+	if latest, err := switches.ListDatabaseSwitches(ctx, acct.ID, app.ID, false, 1); err == nil && len(latest) > 0 && !state.DatabaseSwitchTerminal(latest[0].Phase) {
+		api.WriteProblem(w, databaseSwitchCreateProblem(app, state.ErrConflict))
+		return
+	}
 	plan, problem := s.planRollback(r, acct, app, req)
 	if problem != nil {
 		api.WriteProblem(w, problem)
@@ -211,15 +220,39 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 		api.WriteProblem(w, rollbackDuringTrafficSplitProblem(app.Slug, split))
 		return
 	}
-	restore, problem := s.planRollbackDatabaseRestore(ctx, acct, app, plan, req.AcknowledgeReleases)
+	restore, problem := s.planRollbackDatabaseRestore(ctx, acct, app, plan)
 	if problem != nil {
 		api.WriteProblem(w, problem)
 		return
 	}
+	// At quota the request now buys capacity that previously would have
+	// been refused. Require explicit review of that change even in scripts.
+	if !req.AcknowledgeReleases || restore.preview.CapacityMode == "replacement" && req.RestorePlanHash == nil {
+		api.WriteProblem(w, restore.confirmationProblem())
+		return
+	}
+	if req.RestorePlanHash != nil && *req.RestorePlanHash != restore.preview.RestorePlanHash {
+		api.WriteProblem(w, restorePlanChangedProblem())
+		return
+	}
 	sw := restore.intent
+	policy := api.DefaultDatabaseSwitchHealthPolicy()
+	if req.HealthPolicy != nil {
+		policy = *req.HealthPolicy
+	}
+	sw.Verification = &api.DatabaseSwitchVerification{Policy: policy}
 	sw.RequestedBy = releaseApprovalActorLabel(r, acct)
 	sw.CreatedAt = time.Now().UTC()
-	created, err := switches.CreateDatabaseSwitch(ctx, sw)
+	created, err := s.managedPostgres.ReserveSwitch(ctx, switches, sw, restore.check, restore.preview.RestorePlanHash, restore.reviewHash)
+	if errors.Is(err, state.ErrDatabaseSwitchReviewChanged) {
+		api.WriteProblem(w, restorePlanChangedProblem())
+		return
+	}
+	if errors.Is(err, managedpostgres.ErrConflict) || errors.Is(err, managedpostgres.ErrNotFound) || errors.Is(err, managedpostgres.ErrQuotaExceeded) {
+		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeRestorePlanChanged, "Database restore plan changed",
+			"The source, target or recovery capacity changed during approval. Review a new preview."))
+		return
+	}
 	if errors.Is(err, state.ErrConflict) {
 		api.WriteProblem(w, api.NewProblem(http.StatusConflict, api.CodeDatabaseSwitchInProgress, "Database switch in progress",
 			"This app already has a database switch that has not finished.").
@@ -235,7 +268,7 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 			"Gregale could not record the database switch.", "Retry the request in a moment; if it continues, contact support.", err))
 		return
 	}
-	s.recordDatabaseSwitchRequested(ctx, r, acct, app, plan, created)
+	s.recordDatabaseSwitchRequested(ctx, r, acct, app, plan, created, restore.preview)
 	response := s.deploymentResponse(ctx, plan.target, app)
 	view := s.databaseSwitchView(ctx, created)
 	response.DatabaseSwitch = &view
@@ -244,14 +277,36 @@ func (s *server) startDatabaseSwitch(w http.ResponseWriter, r *http.Request, acc
 
 type rollbackDatabaseRestore struct {
 	intent     state.DatabaseSwitch
-	sourceName string
-	runs       []state.ReleaseRun
+	preview    api.RollbackDatabaseRestorePreview
+	check      managedpostgres.SwitchRestorePlan
+	reviewHash string
+}
+
+func restorePlanChangedProblem() *api.Problem {
+	return api.NewProblem(http.StatusConflict, api.CodeRestorePlanChanged, "Database restore plan changed",
+		"The releases, migration history, database or verified recovery status changed after review. No switch was started.").
+		WithHint("Review the current restore plan and confirm it again.")
+}
+
+func rollbackSourceGrace() time.Duration {
+	d, err := time.ParseDuration(os.Getenv("FAAS_MANAGED_POSTGRES_ROLLBACK_GRACE"))
+	if err != nil || d < time.Second || d > 30*24*time.Hour {
+		return 0
+	}
+	return d
 }
 
 // planRollbackDatabaseRestore checks and describes the copy a rollback needs.
 // The caller records the switch if it is starting a rollback.
-func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Account, app state.App, plan rollbackPlan, acknowledged bool) (rollbackDatabaseRestore, *api.Problem) {
-	runs, err := release.SwitchRuns(ctx, s.store, app.ID, plan.target, plan.crossed)
+func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Account, app state.App, plan rollbackPlan) (rollbackDatabaseRestore, *api.Problem) {
+	reviewStore, ok := s.store.(state.ReservedDatabaseSwitchStore)
+	if !ok {
+		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("This platform cannot reserve recovery capacity.", "")
+	}
+	runs, err := reviewStore.DatabaseSwitchReleaseRuns(ctx, app.ID, plan.target.ID, plan.target.Scope)
+	if errors.Is(err, state.ErrRollbackTargetDatabaseRestored) {
+		return rollbackDatabaseRestore{}, restorePlanChangedProblem()
+	}
 	if err != nil {
 		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "list releases a database switch undoes", "Rollback temporarily unavailable",
 			"Gregale could not list the release commands this rollback would undo.", "Retry the request in a moment.", err)
@@ -275,33 +330,45 @@ func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Acc
 			fmt.Sprintf("The release commands can migrate %d managed databases; a switch restores one.", len(databases)),
 			"Restore each database with gregale postgres restore, then roll back with acknowledge_releases.")
 	}
-	// The rollback guard passed a rollback that crosses nothing, but the
-	// switch still undoes the replacing release's command: the caller must
-	// see and acknowledge it like a crossed one, or the CLI would restore
-	// the database without its confirmation prompt.
-	if !acknowledged && len(runs) > len(plan.crossed) {
-		return rollbackDatabaseRestore{}, release.CrossingProblem(plan.target, runs, databases)
-	}
 	if problem := s.checkRecordedMigrationDatabases(ctx, databases[0], runs); problem != nil {
 		return rollbackDatabaseRestore{}, problem
 	}
-	source, err := s.managedPostgres.Get(ctx, acct.ID, databases[0].ID)
+	point, name := release.SwitchRestore(runs, databases[0])
+	check, err := s.managedPostgres.PreviewSwitchRestore(ctx, acct.ID, databases[0].ID, name, point)
 	if err != nil {
-		s.log.WarnContext(ctx, "database switch: read source database", "app", app.ID, "database", databases[0].ID, "err", err)
-		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The database the release commands migrate cannot be read.", "")
+		return rollbackDatabaseRestore{}, s.switchRestoreProblem(check, name, point, err)
+	}
+	source := check.Source
+	if check.ReusedDatabaseID != "" {
+		// An existing copy needs no new restore, but cutover still requires
+		// a ready source and an unbound target.
+		if source.State != managedpostgres.StateReady || source.ProviderResourceID == "" {
+			return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The source database is not ready for a switch.", "Wait for it to become ready and retry.")
+		}
+		bindings, err := s.managedPostgresBindings.List(ctx, acct.ID, check.ReusedDatabaseID)
+		if err != nil {
+			return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "check existing restore bindings", "Rollback temporarily unavailable",
+				"Gregale could not check the existing copy's bindings.", "Retry the request in a moment.", err)
+		}
+		for _, binding := range bindings {
+			if binding.State != managedpostgres.BindingStateDeleted {
+				return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
+					fmt.Sprintf("The existing copy %s is already bound to an app.", name), "Review its bindings before retrying the switch.")
+			}
+		}
 	}
 	limits, ok := api.ManagedPostgresLimitsFor(acct.Plan)
 	if !ok || limits.DatabasesMax == 0 || !managedPostgresPlanAllows(limits, source.Spec) {
 		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable("The account's plan does not allow restoring this database.", "Upgrade the plan, or restore it another way.")
 	}
-	if problem := s.databaseSwitchRoom(ctx, acct); problem != nil {
-		return rollbackDatabaseRestore{}, problem
-	}
-	point, name := release.SwitchRestore(runs, databases[0])
-	if window := time.Duration(source.Spec.RestoreWindowSeconds) * time.Second; window > 0 && time.Since(point) > window {
-		return rollbackDatabaseRestore{}, api.ErrDatabaseSwitchUnavailable(
-			fmt.Sprintf("The restore point %s is outside %s's %s restore window.", point.Format(time.RFC3339), source.Name, window),
-			"Roll back with acknowledge_releases and repair the database by hand.")
+	if err := s.managedPostgres.CheckSwitchCapacity(ctx, &check, rollbackSourceGrace()); err != nil {
+		if errors.Is(err, managedpostgres.ErrQuotaExceeded) {
+			return rollbackDatabaseRestore{}, api.NewProblem(http.StatusForbidden, "managed_postgres_quota_exceeded", "Managed PostgreSQL quota exceeded",
+				fmt.Sprintf("A replacement is unavailable. The account has %d of %d databases.", check.Used, check.Limit)).
+				WithLimit(int64(check.Limit), check.Used).WithHint("Check for a pending restore or replacement and free capacity before retrying.")
+		}
+		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "check recovery capacity", "Rollback temporarily unavailable",
+			"Gregale could not verify permanent recovery capacity.", "Retry the preview.", err)
 	}
 	undone := make([]string, 0, len(runs))
 	for _, run := range runs {
@@ -312,7 +379,12 @@ func (s *server) planRollbackDatabaseRestore(ctx context.Context, acct state.Acc
 	intent := state.DatabaseSwitch{AccountID: acct.ID, AppID: app.ID, Scope: plan.target.Scope, FromDeploymentID: plan.current.ID,
 		TargetDeploymentID: plan.target.ID, UndoneDeploymentIDs: undone, SourceDatabaseID: source.ID, TargetName: name,
 		RestorePoint: point}
-	return rollbackDatabaseRestore{intent: intent, sourceName: source.Name, runs: runs}, nil
+	preview, err := databaseRestorePreview(intent, check, runs)
+	if err != nil {
+		return rollbackDatabaseRestore{}, customerCapacityProblem(s.log, "prepare database restore review", "Rollback temporarily unavailable",
+			"Gregale could not prepare the database restore plan.", "Retry the request in a moment.", err)
+	}
+	return rollbackDatabaseRestore{intent: intent, preview: preview, check: check, reviewHash: state.DatabaseSwitchReleaseReviewHash(runs)}, nil
 }
 
 // Only inputs recorded for the individual task can prove which database it
@@ -543,12 +615,13 @@ func (s *server) cancelDatabaseSwitch(w http.ResponseWriter, r *http.Request, ac
 	s.writeDatabaseSwitch(w, r, http.StatusAccepted, updated)
 }
 
-func (s *server) recordDatabaseSwitchRequested(ctx context.Context, r *http.Request, acct state.Account, app state.App, plan rollbackPlan, sw state.DatabaseSwitch) {
+func (s *server) recordDatabaseSwitchRequested(ctx context.Context, r *http.Request, acct state.Account, app state.App, plan rollbackPlan, sw state.DatabaseSwitch, review api.RollbackDatabaseRestorePreview) {
 	s.log.Info("app rollback with database switch requested", "app", app.ID, "from", plan.current.ID, "to", plan.target.ID,
 		"switch", sw.ID, "source_database", sw.SourceDatabaseID, "restore_point", sw.RestorePoint)
 	s.audit.Emit(ctx, "app.database_switch_requested", &acct.ID, map[string]any{
 		"app_id": app.ID, "switch_id": sw.ID, "from": plan.current.ID, "to": plan.target.ID, "mode": plan.mode,
 		"source_database_id": sw.SourceDatabaseID, "restore_point": sw.RestorePoint.Format(time.RFC3339),
+		"target_database_id": sw.TargetDatabaseID, "capacity_mode": review.CapacityMode, "restore_plan_hash": review.RestorePlanHash,
 		"undone_deployment_ids": sw.UndoneDeploymentIDs,
 	})
 	s.appendDatabaseSwitchAudit(ctx, sw, "requested")
@@ -565,13 +638,22 @@ func (s *server) recordDatabaseSwitchRequested(ctx context.Context, r *http.Requ
 // observeDatabaseSwitch records the worker's steps in the audit log and on
 // the deployment the switch rolls away from.
 func (s *server) observeDatabaseSwitch(ctx context.Context, sw state.DatabaseSwitch, event databaseswitch.Event) {
+	var verificationID, verificationCode string
+	if sw.Verification != nil && sw.Verification.Current != nil {
+		verificationID, verificationCode = sw.Verification.Current.ID, sw.Verification.Current.Code
+	}
 	s.audit.Emit(ctx, "app.database_switch_"+string(event), &sw.AccountID, map[string]any{
-		"app_id": sw.AppID, "switch_id": sw.ID, "phase": sw.Phase, "failure_code": sw.FailureCode,
+		"app_id": sw.AppID, "switch_id": sw.ID, "phase": databaseswitch.PublicPhase(sw), "failure_code": sw.FailureCode,
+		"health_status": sw.HealthStatus, "verification_id": verificationID, "verification_code": verificationCode,
 		"target_database_id": sw.TargetDatabaseID, "drain": sw.Drain,
 	})
 	s.appendDatabaseSwitchAudit(ctx, sw, string(event))
 	switch event {
-	case databaseswitch.EventCompleted, databaseswitch.EventCancelled, databaseswitch.EventAborting, databaseswitch.EventFailed:
+	case databaseswitch.EventCompleted, databaseswitch.EventHealthFailed, databaseswitch.EventRecheckPassed, databaseswitch.EventRecheckFailed:
+		s.recordRollbackSwitchProof(ctx, sw)
+	}
+	switch event {
+	case databaseswitch.EventCompleted, databaseswitch.EventHealthFailed, databaseswitch.EventRecheckFailed, databaseswitch.EventRecheckPassed, databaseswitch.EventCancelled, databaseswitch.EventAborting, databaseswitch.EventFailed:
 		s.releaseMetrics.Decision(releasemetrics.GuardDatabaseSwitch, string(event))
 	}
 }
@@ -601,7 +683,7 @@ func (s *server) appendDatabaseSwitchAudit(ctx context.Context, sw state.Databas
 	data := safetext.JSONObject(map[string]any{
 		"from": sw.FromDeploymentID, "to": sw.TargetDeploymentID, "phase": "database_switch_" + step,
 		"switch_id": sw.ID, "source_database_id": sw.SourceDatabaseID, "target_database_id": sw.TargetDatabaseID,
-		"restore_point": sw.RestorePoint.Format(time.RFC3339), "failure_code": sw.FailureCode,
+		"restore_point": sw.RestorePoint.Format(time.RFC3339), "failure_code": sw.FailureCode, "health_status": sw.HealthStatus,
 		"crossed_releases": sw.UndoneDeploymentIDs,
 	})
 	if _, err := s.store.AppendDeploymentAudit(ctx, state.DeploymentAudit{

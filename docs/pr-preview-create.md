@@ -14,9 +14,9 @@ private FastAPI preview from its default branch. An open pull request is
 optional.
 
 ```sh
-gregale preview first https://github.com/acme/api
-gregale preview first --resume OPERATION_ID --yes
-gregale preview first --resume OPERATION_ID
+gregale preview first run https://github.com/acme/api
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
 ```
 
 The review shows the exact commit, detected FastAPI root, start command,
@@ -46,9 +46,9 @@ production app and its missing default-scope keys. Review the intended
 production branch and commit before submitting.
 
 ```sh
-gregale preview first --resume OPERATION_ID --stage-production
-gregale preview first --resume OPERATION_ID --stage-production --yes
-gregale preview first --resume OPERATION_ID --stage-production
+gregale preview first run --resume OPERATION_ID --stage-production
+gregale preview first run --resume OPERATION_ID --stage-production --yes
+gregale preview first run --resume OPERATION_ID --stage-production
 ```
 
 In hosted MCP, use `gregale_continue_first_git_preview` with the same
@@ -74,9 +74,9 @@ that deployment. First activation requires an empty production serving set and
 an HTTP app that already allows anonymous requests to the checked path.
 
 ```sh
-gregale preview first --resume OPERATION_ID --activate-production
-gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
-gregale preview first --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+gregale preview first run --resume OPERATION_ID --activate-production
 ```
 
 In hosted MCP, call `gregale_continue_first_git_preview` with the original
@@ -100,9 +100,9 @@ branch to the app. The review shows the branch tip even when it is ahead of
 the serving commit.
 
 ```sh
-gregale preview first --resume OPERATION_ID --track-production
-gregale preview first --resume OPERATION_ID --track-production --tracking-review TOKEN --yes
-gregale preview first --resume OPERATION_ID --track-production --follow-commit FULL_SHA
+gregale preview first run --resume OPERATION_ID --track-production
+gregale preview first run --resume OPERATION_ID --track-production --tracking-review TOKEN --yes
+gregale preview first run --resume OPERATION_ID --track-production --follow-commit FULL_SHA
 ```
 
 In hosted MCP, choose GitHub management when authorizing a deploy connection.
@@ -128,9 +128,9 @@ workspace's regular app and preview quotas. The preview expires after seven
 days. After verifying it, the owner can enable automatic private previews for this pull request.
 
 ```bash
-gregale preview first --check-path /ready https://github.com/acme/api/pull/42
-gregale preview first --resume OPERATION_ID --yes
-gregale preview first --resume OPERATION_ID
+gregale preview first run --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
 ```
 
 For a nested FastAPI app, pass `--source-root DIR` during planning. Review the
@@ -163,7 +163,7 @@ After the first response check succeeds at the current PR head, approve
 automatic private previews for that PR:
 
 ```bash
-gregale preview first --resume OPERATION_ID --enable-previews
+gregale preview first run --resume OPERATION_ID --enable-previews
 ```
 
 In hosted MCP, call `gregale_continue_first_git_preview` with `operation_id`
@@ -185,7 +185,7 @@ approving. The eligible pull requests can use the app's preview configuration
 and test credentials.
 
 ```sh
-gregale preview first --resume OPERATION_ID --enable-repository-previews
+gregale preview first run --resume OPERATION_ID --enable-repository-previews
 ```
 
 In hosted MCP, call `gregale_continue_first_git_preview` with the operation ID
