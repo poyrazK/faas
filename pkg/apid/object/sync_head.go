@@ -156,6 +156,11 @@ func (s *Service) readSyncHead(ctx context.Context, bucket state.ObjectBucket, p
 		if err != nil || native != "" && version != native || len(response.Header.Values("X-Amz-Version-Id")) > 1 {
 			return result
 		}
+		if tagger != nil && scope == api.ObjectSyncHeadVersionedTags && (version == "" || version == "null") {
+			// Versioned scope skips mutable revisions, so this entry's tags are
+			// unknown, not empty: the batch must not claim tag support.
+			tagsUnsupported.Store(true)
+		}
 		if tagger != nil && scope != "" && (scope == api.ObjectSyncHeadCurrentTags || version != "" && version != "null") {
 			if err := record(ctx); err != nil {
 				return result

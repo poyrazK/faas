@@ -255,9 +255,10 @@ func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
 		requests                           int
 		want                               map[string]string
 		unverified, unsupported, replaced  bool
+		tagsUnknown                        bool
 	}{
 		{name: "versioned source", headVersion: native, responseVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, want: map[string]string{"Team": ""}},
-		{name: "mutable source", headVersion: "null", scope: api.ObjectSyncHeadVersionedTags, requests: 1},
+		{name: "mutable source", headVersion: "null", scope: api.ObjectSyncHeadVersionedTags, requests: 1, tagsUnknown: true},
 		{name: "unversioned replacement", scope: api.ObjectSyncHeadCurrentTags, requests: 3, want: map[string]string{}},
 		{name: "unversioned overwritten during tag read", scope: api.ObjectSyncHeadCurrentTags, requests: 3, replaced: true, unverified: true},
 		{name: "unsupported provider tags", headVersion: native, scope: api.ObjectSyncHeadVersionedTags, requests: 2, unsupported: true},
@@ -316,8 +317,8 @@ func TestSyncHeadReadsTagsForSelectedVersion(t *testing.T) {
 			if tc.unverified {
 				wantStatus = api.ObjectSyncHeadUnverified
 			}
-			if unsupported.Load() != tc.unsupported {
-				t.Fatalf("tag support signal = %t, want %t", unsupported.Load(), tc.unsupported)
+			if want := tc.unsupported || tc.tagsUnknown; unsupported.Load() != want {
+				t.Fatalf("tag support signal = %t, want %t", unsupported.Load(), want)
 			}
 			if row.Status != wantStatus || requests != tc.requests || (row.Tags == nil) != (tc.want == nil) || !maps.Equal(row.Tags, tc.want) {
 				t.Fatalf("unexpected result %+v after %d metered provider requests", row, requests)

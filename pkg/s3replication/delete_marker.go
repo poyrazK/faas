@@ -47,8 +47,10 @@ func (w Worker) processDeleteMarker(ctx context.Context, work Work) Outcome {
 	receipt, err := w.Placement.DeleteMarker(ctx, work)
 	if deleteMarkerRefused(err) {
 		// The destination refused before admitting a journal, so the same
-		// request can never succeed. The store re-checks admission first.
-		return Outcome{State: "blocked", Code: "destination_deletion_rejected", RequireUnadmittedDelete: true}
+		// request can never succeed. A resumed attempt's receipt is already
+		// saved, so the store re-checks its admission first; a fresh
+		// attempt's receipt exists only in this pass.
+		return Outcome{State: "blocked", Code: "destination_deletion_rejected", RequireUnadmittedDelete: resuming}
 	}
 	if err != nil {
 		return retry("destination_deletion_unavailable")

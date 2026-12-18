@@ -239,6 +239,11 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 			return nil, status, e
 		}
 		v, e := p.GetBucketVersioning(ctx, b.PhysicalName)
+		if e != nil && j.ExpectedCurrentVersionID != "" && retryableGuardError(e) {
+			// A failed provider call can heal; a guarded deletion defers
+			// rather than failing for good (metering refusals stay above).
+			return nil, status, deletionPreparationPending{e}
+		}
 		if e != nil {
 			return nil, status, e
 		}

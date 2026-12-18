@@ -258,3 +258,32 @@ func TestGuardedMarkerDeletionFailsMeteringRefusalAtOnce(t *testing.T) {
 		t.Fatalf("a metering refusal must fail the guarded deletion at once: %+v, %v", j, err)
 	}
 }
+
+func TestGuardedMarkerDeletionDefersTransientVersioningLookup(t *testing.T) {
+	ctx := t.Context()
+	f := newLifecycleServiceFixture(t, false)
+	f.enableVersioning(t)
+	b := f.bucket
+	refs, err := f.st.RecordObjectVersions(ctx, b.AccountID, b.ID, []state.ObjectVersionIdentity{{Key: "key", ProviderVersionID: "private-current"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("versioning") {
+			// A one-off provider outage on the versioning lookup.
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		t.Errorf("unexpected provider request after the versioning outage: %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusInternalServerError)
+	})).(*S3)
+	service := DeletionService{Store: f.st, Provider: provider}
+	req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
+	if _, err := service.StartRequest(ctx, b, req, f.policy); err == nil {
+		t.Fatal("the versioning outage did not surface")
+	}
+	j, err := f.st.GetObjectDeletion(ctx, b.AccountID, b.ID, req.ID)
+	if err != nil || j.State != "prepared" || j.LastErrorCode != "provider_uncertain" {
+		t.Fatalf("a transient versioning lookup must defer the guarded deletion: %+v, %v", j, err)
+	}
+}
