@@ -4767,8 +4767,10 @@ func (q *Queries) GetAgentRun(ctx context.Context, db DBTX, arg GetAgentRunParam
 
 const getAgentRunApproval = `-- name: GetAgentRunApproval :one
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
-  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at
- FROM agent_run_approvals a LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
+ LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.id=$1::text::uuid AND a.run_id=$2::text::uuid AND a.account_id=$3::text::uuid
 `
 
@@ -4789,6 +4791,7 @@ type GetAgentRunApprovalRow struct {
 	Decision         string
 	Note             string
 	DecidedAt        pgtype.Timestamptz
+	Closed           bool
 }
 
 func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgentRunApprovalParams) (GetAgentRunApprovalRow, error) {
@@ -4805,6 +4808,7 @@ func (q *Queries) GetAgentRunApproval(ctx context.Context, db DBTX, arg GetAgent
 		&i.Decision,
 		&i.Note,
 		&i.DecidedAt,
+		&i.Closed,
 	)
 	return i, err
 }
@@ -6595,11 +6599,17 @@ func (q *Queries) InsertAgentRun(ctx context.Context, db DBTX, arg InsertAgentRu
 }
 
 const insertAgentRunApprovalDecision = `-- name: InsertAgentRunApprovalDecision :execrows
-INSERT INTO agent_run_approval_decisions (approval_id, account_id, decision, note, decided_by)
-SELECT a.id, a.account_id, $1::text, $2::text, $3::text
- FROM agent_run_approvals a
+WITH held AS (
+ SELECT a.id, a.account_id, a.expires_at
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
  WHERE a.id=$4::text::uuid AND a.run_id=$5::text::uuid
-   AND a.account_id=$6::text::uuid AND a.expires_at > now()
+   AND a.account_id=$6::text::uuid AND a.released_at IS NULL
+   AND r.state='running' AND r.cancel_requested_at IS NULL
+ FOR UPDATE OF r, a
+)
+INSERT INTO agent_run_approval_decisions (approval_id, account_id, decision, note, decided_by)
+SELECT h.id, h.account_id, $1::text, $2::text, $3::text
+ FROM held h WHERE h.expires_at > clock_timestamp()
 ON CONFLICT (approval_id) DO NOTHING
 `
 
@@ -6612,7 +6622,8 @@ type InsertAgentRunApprovalDecisionParams struct {
 	AccountID  string
 }
 
-// The decision is written once, and only before the approval expires.
+// Serialize with cancellation and release. Recheck the deadline after
+// acquiring the locks, even when the reviewer opened an older page.
 func (q *Queries) InsertAgentRunApprovalDecision(ctx context.Context, db DBTX, arg InsertAgentRunApprovalDecisionParams) (int64, error) {
 	result, err := db.Exec(ctx, insertAgentRunApprovalDecision,
 		arg.Decision,
@@ -8072,8 +8083,10 @@ func (q *Queries) ListAgentRunApprovalWaits(ctx context.Context, db DBTX, arg Li
 
 const listAgentRunApprovals = `-- name: ListAgentRunApprovals :many
 SELECT a.id::text AS id, a.run_id::text AS run_id, a.tool, a.arguments_sha256, a.arguments_summary, a.created_at, a.expires_at,
-  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at
- FROM agent_run_approvals a LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
+  coalesce(d.decision, '')::text AS decision, coalesce(d.note, '')::text AS note, d.decided_at,
+  (a.released_at IS NOT NULL OR r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)::boolean AS closed
+ FROM agent_run_approvals a JOIN agent_runs r ON r.id=a.run_id AND r.account_id=a.account_id
+ LEFT JOIN agent_run_approval_decisions d ON d.approval_id=a.id
  WHERE a.run_id=$1::text::uuid AND a.account_id=$2::text::uuid
  ORDER BY a.created_at, a.id LIMIT $3::integer
 `
@@ -8095,6 +8108,7 @@ type ListAgentRunApprovalsRow struct {
 	Decision         string
 	Note             string
 	DecidedAt        pgtype.Timestamptz
+	Closed           bool
 }
 
 // ADR-20261027090016 amendment 2: a run's approvals with their decisions, oldest first.
@@ -8118,6 +8132,7 @@ func (q *Queries) ListAgentRunApprovals(ctx context.Context, db DBTX, arg ListAg
 			&i.Decision,
 			&i.Note,
 			&i.DecidedAt,
+			&i.Closed,
 		); err != nil {
 			return nil, err
 		}
@@ -8190,19 +8205,27 @@ SELECT r.id::text AS id,a.name AS agent_name,r.agent_id::text AS agent_id,r.agen
  AND ($2::text::uuid IS NULL OR r.agent_id=$2::text::uuid)
  AND ($3::text IS NULL OR r.state=$3::text)
  AND ($4::text::uuid IS NULL OR r.tenant_id=$4::text::uuid)
- AND ($5::timestamptz IS NULL
-      OR (r.queued_at,r.id)<($5::timestamptz,$6::text::uuid))
- ORDER BY r.queued_at DESC, r.id DESC LIMIT $7::integer
+ AND (NOT $5::boolean OR (
+      r.state='running' AND r.cancel_requested_at IS NULL AND EXISTS (
+        SELECT 1 FROM agent_run_approvals p
+         WHERE p.run_id=r.id AND p.account_id=r.account_id AND p.released_at IS NULL
+           AND p.expires_at > now()
+           AND NOT EXISTS (SELECT 1 FROM agent_run_approval_decisions d WHERE d.approval_id=p.id)
+      )))
+ AND ($6::timestamptz IS NULL
+      OR (r.queued_at,r.id)<($6::timestamptz,$7::text::uuid))
+ ORDER BY r.queued_at DESC, r.id DESC LIMIT $8::integer
 `
 
 type ListAgentRunsParams struct {
-	AccountID      string
-	AgentID        pgtype.Text
-	State          pgtype.Text
-	TenantID       pgtype.Text
-	BeforeQueuedAt pgtype.Timestamptz
-	BeforeID       pgtype.Text
-	MaxRows        int32
+	AccountID        string
+	AgentID          pgtype.Text
+	State            pgtype.Text
+	TenantID         pgtype.Text
+	AwaitingApproval bool
+	BeforeQueuedAt   pgtype.Timestamptz
+	BeforeID         pgtype.Text
+	MaxRows          int32
 }
 
 type ListAgentRunsRow struct {
@@ -8243,6 +8266,7 @@ func (q *Queries) ListAgentRuns(ctx context.Context, db DBTX, arg ListAgentRunsP
 		arg.AgentID,
 		arg.State,
 		arg.TenantID,
+		arg.AwaitingApproval,
 		arg.BeforeQueuedAt,
 		arg.BeforeID,
 		arg.MaxRows,
@@ -10773,6 +10797,28 @@ func (q *Queries) LockSandboxBrowserRecording(ctx context.Context, db DBTX, sand
 	return i, err
 }
 
+const lockSandboxJobWorkflow = `-- name: LockSandboxJobWorkflow :one
+SELECT w.id::text AS id FROM workflow_runs w JOIN apps a ON a.id = w.app_id
+WHERE w.id = $1::text::uuid AND a.account_id = $2::text::uuid
+  AND w.platform_tenant_id IS NULL AND jsonb_typeof(w.definition_snapshot->'code') = 'object'
+  AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
+FOR UPDATE OF w
+`
+
+type LockSandboxJobWorkflowParams struct {
+	RunID     string
+	AccountID string
+}
+
+// Serialize admission and completion with park/cancel. An account sandbox key
+// cannot bind another account's run, a tenant run or a declarative workflow.
+func (q *Queries) LockSandboxJobWorkflow(ctx context.Context, db DBTX, arg LockSandboxJobWorkflowParams) (string, error) {
+	row := db.QueryRow(ctx, lockSandboxJobWorkflow, arg.RunID, arg.AccountID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockSandboxNamedVolume = `-- name: LockSandboxNamedVolume :one
 SELECT v.id::text AS id, v.size_gb, coalesce(v.writer_session_id::text, '')::text AS writer_session_id,
   coalesce(v.latest_version_id::text, '')::text AS latest_version_id,
@@ -13061,6 +13107,11 @@ UPDATE sandbox_jobs
 SET lease_until = now() + make_interval(secs => $1::int)
 WHERE id = $2::text::uuid AND lease_token = $3::text AND lease_until > now()
   AND state = 'saving_archive' AND NOT cancel_requested
+  AND (NOT (request ? 'workflow_run_id') OR EXISTS (
+      SELECT 1 FROM workflow_runs w
+      WHERE w.id = (sandbox_jobs.request->>'workflow_run_id')::uuid
+        AND w.status IN ('pending', 'running', 'awaiting_event') AND w.cancelled_at IS NULL
+  ))
 `
 
 type RenewSandboxJobLeaseParams struct {
@@ -15306,6 +15357,29 @@ func (q *Queries) ShareAgentArtifact(ctx context.Context, db DBTX, arg ShareAgen
 	var expires_at pgtype.Timestamptz
 	err := row.Scan(&expires_at)
 	return expires_at, err
+}
+
+const signalSandboxJobWorkflow = `-- name: SignalSandboxJobWorkflow :exec
+WITH signal AS (
+    INSERT INTO workflow_events (run_id, event_name, payload, received_at)
+    VALUES ($1::text::uuid, 'sandbox.job.' || $2::text,
+            jsonb_build_object('job_id', $2::text), clock_timestamp())
+    RETURNING run_id
+)
+UPDATE workflow_runs w SET status = 'pending', scheduled_for = now(), updated_at = now()
+FROM signal WHERE w.id = signal.run_id AND w.status = 'awaiting_event'
+`
+
+type SignalSandboxJobWorkflowParams struct {
+	RunID string
+	JobID string
+}
+
+// The caller holds the active parent and has just fenced a terminal job save.
+// Store only the job ID. The workflow reads the authoritative job separately.
+func (q *Queries) SignalSandboxJobWorkflow(ctx context.Context, db DBTX, arg SignalSandboxJobWorkflowParams) error {
+	_, err := db.Exec(ctx, signalSandboxJobWorkflow, arg.RunID, arg.JobID)
+	return err
 }
 
 const startAgentRun = `-- name: StartAgentRun :execrows
