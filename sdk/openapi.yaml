@@ -4577,6 +4577,253 @@ paths:
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getAppDataAPIMCP
+      summary: Read whether MCP data tools are on
+      description: Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: MCP data tool settings without the key
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: App lookup or settings storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    put:
+      operationId: enableAppDataAPIMCP
+      summary: Turn MCP data tools on
+      description: |
+        Hands Gregale the Data API server key stored in the app's slot m, which
+        Gregale seals and sends MCP data tool requests with. `gregale data-api
+        configure NAME --mcp on` makes the key, stores its hash in the app's
+        settings and calls this route. An agent key needs a person's approval
+        (credentials).
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPSettingsRequest'}
+      responses:
+        '200':
+          description: MCP data tools are on
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPSettingsResponse'}
+        default:
+          description: Validation, app lookup, sealing or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: disableAppDataAPIMCP
+      summary: Turn MCP data tools off
+      description: Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: MCP data tools are off
+        default:
+          description: App lookup or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/read:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: readAppDataAPIMCP
+      summary: Read data through MCP data tools
+      description: Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/write:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: writeAppDataAPIMCP
+      summary: Write data through MCP data tools
+      description: Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer to the write
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/delete:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: deleteAppDataAPIMCP
+      summary: Delete rows through MCP data tools
+      description: Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPRequest'}
+      responses:
+        '200':
+          description: The Data API's answer to the delete
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPResponse'}
+        default:
+          description: Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: listAppDataAPIMCPAgents
+      summary: List per-agent MCP data scopes
+      description: The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: The agents mode and scopes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: App lookup, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents/{name}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: name
+        in: path
+        required: true
+        schema: {type: string, pattern: '^[a-z][a-z0-9-]{0,62}$'}
+        description: The agent's name on this Data API.
+    put:
+      operationId: putAppDataAPIMCPAgent
+      summary: Give an agent connection its own MCP data scope
+      description: |
+        Adds or replaces the scope named name for one agent connection (the id
+        `gregale mcp connection list` shows; hosted OAuth connections keep it).
+        With neither tables nor functions the agent reaches everything; once
+        either is given both are allowlists. The agent acts as subject and every
+        request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+        Needs deploy:write and MFA; agent credentials are refused with
+        data_api_mcp_agent_credential. At most 20 scopes per Data API.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentScopeRequest'}
+      responses:
+        '200':
+          description: The stored scope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentScope'}
+        default:
+          description: Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+    delete:
+      operationId: deleteAppDataAPIMCPAgent
+      summary: Remove an agent's MCP data scope
+      description: The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      responses:
+        '204':
+          description: The scope is gone
+        default:
+          description: Unknown agent, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/mcp/agents-mode:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    put:
+      operationId: setAppDataAPIMCPAgentsMode
+      summary: Let unlisted agents use MCP data tools, or refuse them
+      description: all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+      tags: [managed_postgres]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIMCPAgentsModeRequest'}
+      responses:
+        '200':
+          description: The new agents mode and the scopes it applies to
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIMCPAgentsResponse'}
+        default:
+          description: Validation, an agent credential, disabled tools or storage failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/connection-budget:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: App whose managed Data API bindings select the shared database reports.
+        schema: {type: string}
+    get:
+      operationId: getAppDataAPIConnectionBudgets
+      summary: Inspect shared database budgets for Data API bindings
+      description: Lists independently sampled planning reports for the app's shared managed Data API databases, including other bindings in the same account. Requires managed PostgreSQL read permission. Reads metadata without waking SQL or changing admission; current adapters retain unknown capacity.
+      tags: [managed_postgres]
+      responses:
+        '200':
+          description: Per-database estimates and unknown coverage for this app's managed Data API bindings
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching the app's independently sampled database reports.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIConnectionBudgets'}
+        default:
+          description: Data API app lookup, permission or budget inventory failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/postgres/app-recovery-rehearsals/check:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -4807,6 +5054,176 @@ paths:
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503':
           description: Rehearsal receipt unavailable.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/runtime:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getDataAPIRuntime
+      summary: Download the current Data API runtime
+      description: |
+        Returns the Data API runtime this control plane serves: its version,
+        and a gzipped tar of the runtime under one `data-api/` directory with
+        its SHA-256. `gregale data-api create` and `gregale data-api deploy`
+        deploy this archive, so an older CLI release does not redeploy an older
+        runtime. A running Data API reports the version it was built from as
+        `runtime_version` on `/healthz`; a different version is not the
+        platform's current runtime.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The current runtime
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching across control-plane releases.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIRuntime'}
+        default:
+          description: App lookup, permission or runtime failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/status:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      operationId: getDataAPIStatus
+      summary: Read a Data API's platform status
+      description: |
+        Returns what the platform knows about the app's Data API without
+        waking it: the runtime version this control plane serves, whether
+        this installation accepts runtime reports, and the change hook
+        delivery the app's runtime last reported. Without runtime reports,
+        usage reports, monthly caps, keyless live reads and change hooks do
+        not reach the platform. `change_hooks` is absent until a runtime with
+        change hooks on has reported.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The Data API's status
+          headers:
+            Cache-Control: {schema: {type: string}, description: Prevents caching; runtimes report while awake.}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIStatus'}
+        default:
+          description: App lookup, permission or status read failure
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/data-api/contract-tasks:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      operationId: createDataAPIContractTask
+      summary: Inspect a Data API app's database contract
+      description: |
+        Runs one fixed schema inspection inside a fresh task VM from the app's
+        live deployment: `types` renders the TypeScript contract, `validators`
+        the table and RPC input validators, and `schema` the JSON contract
+        snapshot. By default the output arrives in `stdout_tail`. With
+        `output=artifact`, the receipt omits the generated output and the
+        owner can download up to 8 MiB while the task's deployment is live.
+        Belongs to the Data API, so it works without the general app-task API.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: output
+          in: query
+          description: Request a downloadable result and the larger export limit.
+          schema: {type: string, enum: [artifact]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateDataAPIContractTaskRequest'}
+      responses:
+        '202':
+          description: Contract inspection admitted and queued.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTaskResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/apps/{slug}/data-api/contract-tasks/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - $ref: '#/components/parameters/AppTaskID'
+    get:
+      operationId: getDataAPIContractTask
+      summary: Get one Data API contract inspection
+      description: Reads the task receipt or downloads a completed artifact for the current serving deployment.
+      tags: [managed_postgres]
+      security: [{bearerAuth: []}]
+      parameters:
+        - name: output
+          in: query
+          description: Download the artifact from a task created with the same option.
+          schema: {type: string, enum: [artifact]}
+      responses:
+        '200':
+          description: Current or terminal contract inspection receipt, or an artifact download.
+          headers:
+            X-Gregale-Artifact-Sha256:
+              description: Hex SHA-256 of the artifact bytes, present only for downloads.
+              schema: {type: string, pattern: '^[a-f0-9]{64}$'}
+            X-Gregale-Deployment-ID:
+              description: The serving deployment that produced the artifact, present only for downloads.
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppTaskResponse'}
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /v1/apps/{slug}/data-api/usage:
+    parameters:
+      - name: slug
+        in: path
+        required: true
+        description: Data API app whose reported usage to read.
+        schema: {type: string}
+    get:
+      operationId: getAppDataAPIUsage
+      summary: Read Data API usage
+      description: Usage that the app's Data API runtime reported, per hour or UTC day, with month-to-date totals that owner caps compare against. Counts come from the app's own runtime and are owner telemetry, not billing records. Apps created before usage reporting, or with it off, have no rows.
+      tags: [managed_postgres]
+      parameters:
+        - name: since
+          in: query
+          required: false
+          description: Lookback in whole hours or days, such as 24h, 7d or 30d (default 7d, at most 90d).
+          schema: {type: string, pattern: '^[1-9][0-9]*[hd]$'}
+        - name: granularity
+          in: query
+          required: false
+          description: Bucket size; hour covers at most 48h. Defaults to hour up to 48h, else day.
+          schema: {type: string, enum: [hour, day]}
+      responses:
+        '200':
+          description: Zero-filled usage buckets, window totals and month-to-date totals
+          headers:
+            Cache-Control: {schema: {type: string}, description: 'Always no-store: runtime reports keep arriving.'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIUsage'}
+        default:
+          description: App lookup, window validation or usage storage failure
           content:
             application/problem+json:
               schema: {$ref: '#/components/schemas/Problem'}
@@ -7954,6 +8371,161 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/runtime/data-api/connection-observations:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIRuntimeConnections
+      summary: Report resident Data API pool configuration
+      description: Private runtime surface. Requires a short-lived gregale:data-api:connections workload assertion for the live instance. Owner API keys and application JWTs are not accepted. Reports are reconciled against current catalog identity and expire within 30 seconds. This does not reserve connections or establish complete demand coverage.
+      x-internal: true
+      security:
+        - dataAPIConnectionsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIRuntimeConnectionReport'}
+      responses:
+        '204': {description: Observation accepted.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422':
+          description: Observation reporting is unsupported by this catalog adapter.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/usage:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIUsage
+      summary: Report Data API usage deltas
+      description: Private runtime surface. Requires a short-lived gregale:data-api:usage workload assertion from a live instance of an active app; account, app and instance come from it, never from the body. Only a production deployment reports; a stage, preview or cloned environment is refused for good with 403 workload_not_production, so its usage never counts against production's caps and its access settings never govern production's live reads. Each report id is applied once, so retried or snapshot-duplicated reports add nothing. Hours must be aligned and at most 48 hours old. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIUsageWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIUsageReport'}
+      responses:
+        '200':
+          description: Report applied, or already applied; month-to-date totals for owner caps.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIUsageReportResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/budget:
+    post:
+      tags: [managed_postgres]
+      operationId: admitDataAPISharedBudget
+      summary: Spend shared Data API request credit
+      description: Private runtime surface. Requires a dedicated gregale:data-api:budget workload assertion. Account and app come from the assertion. The body contains a digest of a verified subject or tenant and owner deployment policy. Admission spends one credit atomically across replicas; a lost reply may spend credit without customer SQL. No automatic replay is permitted.
+      x-internal: true
+      security:
+        - dataAPIBudgetWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, key, requests, window_seconds]
+              properties:
+                version: {type: integer, enum: [1]}
+                key: {type: string, pattern: '^[a-f0-9]{64}$'}
+                requests: {type: integer, minimum: 1, maximum: 1000000}
+                window_seconds: {type: integer, minimum: 1, maximum: 3600}
+      responses:
+        '200':
+          description: Admission decision; a refusal does not dispatch customer SQL.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowed, retry_after_seconds]
+                properties:
+                  allowed: {type: boolean}
+                  retry_after_seconds: {type: integer, minimum: 1, maximum: 3600}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/events:
+    post:
+      tags: [managed_postgres]
+      operationId: publishDataAPIChangeEvents
+      summary: Publish recorded Data API row changes
+      description: Private runtime surface for change hooks. Requires a short-lived gregale:data-api:events workload assertion from a live instance of an active app; account and app come from it, never from the body. Only a production deployment publishes; a stage, preview or cloned environment is refused for good with 403 workload_not_production. Each event publishes as an app-scoped producer-key event under the app's own source with key data-api.change.ID, so a republished change deduplicates while its receipt is retained. Events publish in order; publication stops at the first event that may succeed later, and later events are reported as retryable without being attempted. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIEventsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIChangeEventBatch'}
+      responses:
+        '200':
+          description: Per-event outcomes in input order.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DataAPIChangeEventBatchResponse'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413':
+          description: The publication exceeds 1 MiB.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/change-status:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIChangeStatus
+      summary: Report Data API change hook delivery
+      description: Private runtime surface for change hook delivery. Requires the same gregale:data-api:events workload assertion from a live instance of an active app as publication; account and app come from it, never from the body. The report carries counts the runtime read from its change event table (waiting and rejected changes, when the oldest waiting change was recorded, the latest rejection code, whether publications keep failing) and when it last published; it never carries change data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIEventsWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIChangeHookReport'}
+      responses:
+        '204': {description: The report is stored.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/runtime/data-api/embedding-status:
+    post:
+      tags: [managed_postgres]
+      operationId: reportDataAPIEmbeddingStatus
+      summary: Report Data API embedding progress
+      description: Private runtime surface for embeddings done by the Data API. Requires the gregale:data-api:usage workload assertion from a live instance of an active app; account and app come from it, never from the body. The report carries counts the runtime read from its embedding queue (per embedded table, rows waiting and rows that failed, when the oldest waiting row was queued, the latest failure code) and when it last stored an embedding; it never carries row data. Owners read the latest report in the app's Data API status. Owner API keys and application JWTs are not accepted.
+      x-internal: true
+      security:
+        - dataAPIUsageWorkloadIdentity: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DataAPIEmbeddingReport'}
+      responses:
+        '204': {description: The embedding report is stored.}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/apps/{slug}/workflow-outcomes:
     get:
       tags: [operations]
@@ -8792,6 +9364,149 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/first-git-previews/plan:
+    post:
+      tags: [previews]
+      operationId: planFirstGitPreview
+      summary: Review a private first preview from a GitHub repository or pull request URL.
+      description: Requires account-wide deploy access. Resolves the exact head through the connected installation, reports quota for a repository preview, and inspects one FastAPI workload without allocating an app or build.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewPlanRequest'}
+      responses:
+        '200':
+          description: Reviewed first Git preview source and configuration requirements.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/apply:
+    post:
+      tags: [previews]
+      operationId: applyFirstGitPreview
+      summary: Apply the reviewed preview, production stage, or first activation.
+      description: Requires account-wide deploy access and a current signed review for this account. When a preview key is missing, secret request access lets the caller obtain a signed-in owner entry link. Apply the same operation again after the owner sets the test value. Set stage_production to stage a verified repository preview's commit in the default production scope with zero traffic. Set activate_production with the signed activation_review to publish the exact staged production release after approval. Retries recover the exact accepted deployment or activation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Configuration is required or the review has changed, or the production activation receipt is available. Missing keys include the signed-in owner entry link.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '202':
+          description: The exact deployment was accepted.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentResponse'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/status:
+    post:
+      tags: [previews]
+      operationId: getFirstGitPreviewStatus
+      summary: Review configuration or recover the accepted first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Reports missing keys in the requested scope before acceptance and the retained deployment identity afterward. Set activate_production to review or read the activation receipt without probing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Resumable first Git preview operation and its accepted deployment, when available.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/verify:
+    post:
+      tags: [previews]
+      operationId: verifyFirstGitPreview
+      summary: Verify the response of the exact first Git deployment.
+      description: Requires account-wide deploy access and the operation ID. Runs the reviewed GET against the accepted deployment once it is ready. With stage_production, the result contains the saved production response metadata. With activate_production, returns the activation review or checks the public response against the exact activated deployment. The application request may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Exact preview or production response evidence from the approved check.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/production-tracking:
+    post:
+      tags: [previews]
+      operationId: firstGitProductionTracking
+      summary: Review or follow the production branch after verified first activation.
+      description: Requires account-wide deploy and GitHub management access. Request with the original operation ID to review the repository and branch tip. Submit the review token after explicit approval to enable future production pushes. Supply a commit SHA to see the deployment initiated by that push and check its exact response on the canonical production hostname.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitTrackingRequest'}
+      responses:
+        '200':
+          description: The production tracking review, durable binding receipt, or push and public response evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitProductionTracking'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/first-git-previews/enable-previews:
+    post:
+      tags: [previews]
+      operationId: enableFirstGitPreviewAutomation
+      summary: Enable automatic private previews after verifying the reviewed release.
+      description: Requires account-wide deploy access and explicit approval. Records the verified exact release and enables private builds on subsequent pushes to this pull request. With repository_scope, approves future same-repository pull requests targeting the reviewed base branch. The application check may wake the app.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FirstGitPreviewOperation'}
+      responses:
+        '200':
+          description: Saved approval for future private GitHub pull request previews.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/FirstGitPreview'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/preview/{slug}:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -10578,6 +11293,148 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/analytics/route-resources:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [apps]
+      operationId: getAppRouteResources
+      summary: Which routes the app's memory and CPU peaks come from.
+      description: |
+        Joins each instance's per-minute memory and CPU with the routes that
+        instance served in the same minutes. A memory peak is a minute whose
+        memory rose by at least high_memory_rise_mb above where it started; a
+        CPU peak is a minute whose busiest second reached 80% of the CPU limit.
+        For each route the response gives the share of peaks it was in flight
+        for, how often it ran at all, and the p95 peak in minutes with and
+        without it. This is a correlation over minutes, not a per-request
+        measurement: a route that runs in every minute shares every peak.
+        Available only where route resource peaks are enabled for the account.
+      parameters:
+        - name: since
+          in: query
+          required: false
+          schema: {type: string, default: 24h}
+          description: "Lookback duration, at least 1m and at most 336h."
+      responses:
+        '200':
+          description: Route attribution of the app's memory and CPU peaks.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteResourcesResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/route-splits:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [apps]
+      operationId: createAppRouteSplit
+      summary: Apply the suggested route split.
+      description: |
+        Moves one heavy route to its own app. The body repeats the split the
+        route-resources read suggested; Gregale recomputes it over the same
+        window and answers route_split_changed when it moved. It then creates
+        the route's app from the app's live build with its variables, secrets
+        and runtime and security settings, and in the background routes the
+        path to it with an edge rule once it is live and, for a memory split,
+        sizes the app down. A split that fails before traffic moves deletes
+        the route's app and ends rolled_back. The route's app gets its own
+        Postgres and bucket bindings like the app's; a binding still being
+        set up or rotated refuses the split until it is ready. Apps in a
+        project, previews, apps with app-wide (@app)
+        edge rules, apps with a static egress IP, and apps with a route,
+        rewrite, redirect, respond, async or throttle rule whose path may
+        overlap the route are refused with route_split_unsupported. The
+        route's app is reachable only through the app: its own hostnames get
+        an ip rule that denies every request, so the account must be able to
+        create ip rules.
+        Available only where route resource peaks are enabled for the
+        account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateRouteSplitRequest'}
+      responses:
+        '202':
+          description: The split started; follow its phase.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The suggestion changed (route_split_changed), a split is in flight (route_split_in_flight), or the app has no live build.
+        '422': {$ref: '#/components/responses/ValidationError'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    get:
+      tags: [apps]
+      operationId: listAppRouteSplits
+      summary: The app's route splits, newest first.
+      responses:
+        '200':
+          description: The app's route splits.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplitsResponse'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/apps/{slug}/route-splits/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: The route split's ID.
+        schema: {type: string}
+    get:
+      tags: [apps]
+      operationId: getAppRouteSplit
+      summary: One route split.
+      responses:
+        '200':
+          description: The split.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    delete:
+      tags: [apps]
+      operationId: undoAppRouteSplit
+      summary: Reverse a finished route split.
+      description: |
+        Gives the app its previous size back, removes the split's edge rules
+        and deletes the route's app. A split that is still in flight is
+        refused with route_split_in_flight; a rolled-back or undone split is
+        returned as it is.
+      responses:
+        '200':
+          description: The undone split.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RouteSplit'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The split is still in flight (route_split_in_flight).
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
   /v1/analytics/slow-routes:
     get:
       tags: [apps]
@@ -14058,6 +14915,85 @@ paths:
           $ref: '#/components/responses/RollbackConflict'
           description: 'one of: no_rollback_target | rollback_target_already_live | rollback_target_snapshot_expired | rollback_deployment_changed | rollback_operation_required | rollback_attempt_accepted | rollback_attempt_conflict'
         '429': {$ref: '#/components/responses/TooManyRequests'}
+  /v1/apps/{slug}/rollbacks/targets:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listAppRollbackTargets
+      summary: List recent and protected production rollback targets.
+      description: Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
+      parameters:
+        - name: before_revision
+          in: query
+          description: List candidates older than this revision. Use the cursor parameter for a stable continuation.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+        - name: cursor
+          in: query
+          description: Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+          schema:
+            type: string
+            maxLength: 48
+      responses:
+        '200':
+          description: Current release, previous revisions, health and protection.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRollbackTargets'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The deployment or its artifacts are unavailable or have changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        default:
+          description: The rollback target request failed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/rollbacks/protect:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [deployments]
+      operationId: protectAppRollback
+      summary: Retain a production deployment and its signed cold-boot layers.
+      description: Extends a manual hold without shortening an existing one or changing traffic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppRollbackProtectionRequest'}
+      responses:
+        '200':
+          description: Protected release and retained layer bytes.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRollbackProtection'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The selected target or its retained artifacts changed before protection could be saved.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        default:
+          description: Rollback artifact protection could not be updated.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
   /v1/apps/{slug}/rollbacks/preflight:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -14130,13 +15066,148 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
         '429': {$ref: '#/components/responses/TooManyRequests'}
         '503': {$ref: '#/components/responses/CapacityUnavailable'}
-  /v1/apps/{slug}/rollbacks/{operation}/verify:
+  /v1/apps/{slug}/rollbacks/{operation}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: The checked rollback operation UUID.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [deployments]
+      operationId: cancelCheckedRollback
+      summary: Cancel a pending checked app rollback, including a partial traffic split.
+      description: Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the original receipt. After cutover, use undo if eligible.
+      responses:
+        '200':
+          description: Terminal receipt with status failed and code rollback_cancelled.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RollbackOperation'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: Routing already started or the operation cannot be cancelled.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/rollbacks/{operation}/undo/preview:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - name: operation
         in: path
         required: true
         description: The completed checked rollback operation UUID.
+        schema: {type: string, format: uuid}
+    get:
+      tags: [deployments]
+      operationId: previewAppRollbackUndo
+      summary: Preview the reverse of a checked app rollback.
+      description: Read the exact deployment pair, artifact size, deadline and current blockers. A preview never reserves the undo or changes traffic.
+      responses:
+        '200':
+          description: Inspect ready and any blocker before requesting an undo.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppRollbackUndoPreview'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The reviewed routing audit, deployment pair or undo eligibility changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/rollbacks/{operation}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to reverse.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [deployments]
+      operationId: undoAppRollback
+      summary: Undo a committed checked app rollback.
+      description: Requires deploy access. Accepts one reverse operation while the original rollback still serves all production traffic and the displaced release remains protected. Leaves databases unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AppRollbackUndoRequest'}
+      responses:
+        '202':
+          description: Undo accepted. Poll the returned operation ID for routing and any requested health checks.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RollbackOperation'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/rollbacks/{operation}/recheck:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback whose failed health run will be retried.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [deployments]
+      operationId: recheckRollbackHealth
+      summary: Retry failed production health checks for a code rollback.
+      description: Requires deploy access. Reuses the original verification policy and GET paths. The restored deployment must still serve all production traffic. This operation never changes routing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RollbackHealthRecheckRequest'}
+      responses:
+        '202':
+          description: Verification scheduled. Poll the rollback operation for the new attempt.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RollbackOperation'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409':
+          description: The latest attempt, serving deployment or verification paths changed.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+        default:
+          description: Verification could not be scheduled.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /v1/apps/{slug}/rollbacks/{operation}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to verify against the recorded regression.
         schema: {type: string, format: uuid}
     post:
       tags: [deployments]
@@ -14422,6 +15493,31 @@ paths:
       responses:
         '202':
           description: Cancellation recorded; the worker unwinds the switch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DatabaseSwitch'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '429': {$ref: '#/components/responses/TooManyRequests'}
+        '503': {$ref: '#/components/responses/CapacityUnavailable'}
+  /v1/apps/{slug}/database-switches/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: UUID of the failed database rollback to verify.
+        schema: {type: string, format: uuid}
+    post:
+      tags: [deployments]
+      operationId: verifyDatabaseSwitch
+      summary: Recheck production health after a database rollback.
+      description: "Requires deploy:write. Starts or returns the active recheck of a failed verification. Preserves the original switch result, database bindings and traffic."
+      responses:
+        '202':
+          description: The pending check and original switch receipt.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/DatabaseSwitch'}
@@ -15229,48 +16325,76 @@ paths:
         in: path
         required: true
         schema: {type: string, pattern: '^[a-f0-9]{40}$'}
+      - name: branch
+        in: query
+        description: Pushed branch name. Defaults to the app's production branch.
+        schema: {type: string, maxLength: 255}
+      - name: run_id
+        in: query
+        description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: run_attempt
+        in: query
+        description: Exact attempt of the selected GitHub Actions run.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: deploy_run_id
+        in: query
+        description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
+      - name: deploy_run_attempt
+        in: query
+        description: Exact attempt of the selected downstream deploy run.
+        schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
     get:
       tags: [github]
       operationId: getGitHubPushRelease
+      parameters:
+        - name: deployment_id
+          in: query
+          description: Exact deployment from a previous snapshot or an ambiguous match.
+          schema: {type: string, format: uuid}
       summary: Read the exact production release triggered by a GitHub push.
       description: |
         Follow a branch push through its exact deployment and build. A
         successful HTTP check is the platform's recorded response for that
-        deployment. For a direct push handled by the default Gregale GitHub
+        deployment. When one deployment owns 100% of production traffic, the
+        result identifies it separately. For a direct push handled by the default Gregale GitHub
         Actions workflow, read the workflow attempt and any release it produced.
         With a configured CI gate, read the upstream CI attempt and its downstream
         deploy workflow. Repeat with the branch, deployment ID and exact CI and
         deploy attempts when available. This is a read-only operation.
       security:
         - bearerAuth: ['apps:read']
-      parameters:
-        - name: branch
-          in: query
-          description: Pushed branch name. Defaults to the app's production branch.
-          schema: {type: string, maxLength: 255}
-        - name: deployment_id
-          in: query
-          description: Exact deployment from a previous snapshot or an ambiguous match.
-          schema: {type: string, format: uuid}
-        - name: run_id
-          in: query
-          description: Exact GitHub run ID. Select the upstream run for CI-gated releases. Supply run_attempt too.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: run_attempt
-          in: query
-          description: Exact attempt of the selected GitHub Actions run.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: deploy_run_id
-          in: query
-          description: Exact downstream deploy run ID. Supply both upstream selectors and deploy_run_attempt.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
-        - name: deploy_run_attempt
-          in: query
-          description: Exact attempt of the selected downstream deploy run.
-          schema: {type: string, pattern: '^[1-9][0-9]{0,18}$'}
       responses:
         '200':
           description: GitHub push and its exact production release when available.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GitHubPushRelease'}
+        '400': {$ref: '#/components/responses/ValidationFailed'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+    post:
+      tags: [github]
+      operationId: verifyGitHubPushRelease
+      summary: Verify the production response from the exact release triggered by a GitHub push.
+      description: |
+        Read the same push and verify the pinned deployment at the canonical public
+        production URL. The check may wake the app. Pending traffic and responses
+        without exact gateway attribution do not count as proof.
+      security:
+        - bearerAuth: ['apps:read']
+      parameters:
+        - name: deployment_id
+          in: query
+          required: true
+          description: Exact deployment ID from a previous push read.
+          schema: {type: string, format: uuid}
+      responses:
+        '200':
+          description: Exact push status and its production response verification result.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/GitHubPushRelease'}
@@ -46323,6 +47447,93 @@ components:
         last_error_code: {type: [string, "null"]}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
+    DataAPIRuntime:
+      description: The Data API runtime the control plane serves.
+      type: object
+      additionalProperties: false
+      required: [version, archive_sha256, archive]
+      properties:
+        version: {type: string, pattern: '^[0-9a-f]{16}$', description: Digest of the runtime's image files; running Data APIs report it as runtime_version on /healthz.}
+        archive_sha256: {type: string, pattern: '^[0-9a-f]{64}$', description: Lowercase hex SHA-256 of the decoded archive.}
+        archive: {type: string, format: byte, maxLength: 2796204, description: 'Base64 gzipped tar of the runtime under one data-api/ directory, at most 2 MiB decoded.'}
+    DataAPIStatus:
+      description: What the platform knows about a Data API without waking it.
+      type: object
+      additionalProperties: false
+      required: [runtime_version, runtime_reports]
+      properties:
+        runtime_version: {type: string, pattern: '^[0-9a-f]{16}$', description: The runtime version this control plane serves; running Data APIs report theirs as runtime_version on /healthz.}
+        runtime_reports: {type: string, enum: [available, unavailable], description: 'unavailable when this installation accepts no runtime reports: usage reports, monthly caps, keyless live reads and change hooks then do not reach the platform.'}
+        change_hooks: {$ref: '#/components/schemas/DataAPIChangeHookStatus'}
+        embeddings: {$ref: '#/components/schemas/DataAPIEmbeddingStatus'}
+    DataAPIEmbeddingStatus:
+      description: The embedding progress the app's runtime last reported.
+      type: object
+      additionalProperties: false
+      required: [reported_at, tables]
+      properties:
+        reported_at: {type: string, format: date-time, description: When the platform received the embedding report.}
+        tables: {type: array, maxItems: 64, items: {$ref: '#/components/schemas/DataAPIEmbeddingTableReport'}}
+        last_embedded_at: {type: string, format: date-time, description: When the runtime last stored an embedding.}
+    DataAPIEmbeddingReport:
+      description: A runtime's embedding progress report, read from its embedding queue.
+      type: object
+      additionalProperties: false
+      required: [version, tables]
+      properties:
+        version: {type: integer, enum: [1]}
+        tables: {type: array, maxItems: 64, items: {$ref: '#/components/schemas/DataAPIEmbeddingTableReport'}}
+        last_embedded_at: {type: string, format: date-time}
+    DataAPIEmbeddingTableReport:
+      description: One embedded table's progress. oldest_pending_at is present exactly when rows are pending.
+      type: object
+      additionalProperties: false
+      required: [table, model, pending, failed]
+      properties:
+        table: {type: string, pattern: '^[a-z_][a-z0-9_]{0,62}$'}
+        model: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$', description: The embedding model the table uses.}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Rows waiting to be embedded.}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Rows that failed every attempt, kept until queued again in SQL.'}
+        oldest_pending_at: {type: string, format: date-time, description: When the oldest waiting row was queued.}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$', description: The code of the latest failure.}
+    DataAPIChangeHookStatus:
+      description: The change hook delivery the app's runtime last reported.
+      type: object
+      additionalProperties: false
+      required: [reported_at, pending, failed, publishing]
+      properties:
+        reported_at: {type: string, format: date-time, description: When the platform received the report.}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: Recorded changes waiting to publish.}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000, description: 'Changes the platform rejected, kept until retried or discarded in SQL.'}
+        oldest_pending_at: {type: string, format: date-time, description: When the oldest waiting change was recorded.}
+        last_published_at: {type: string, format: date-time, description: When a runtime last published changes.}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$', description: The code of the latest rejected change.}
+        publishing: {type: string, enum: [ok, retrying], description: retrying when waiting changes are held back by publications that keep failing.}
+        last_dropped_at: {type: string, format: date-time, description: 'When capture last left a change out because the backlog was full; those changes were not recorded.'}
+    DataAPIChangeHookReport:
+      description: A runtime's change hook delivery report, read from its change event table. oldest_pending_at is present exactly when changes are pending.
+      type: object
+      additionalProperties: false
+      required: [version, pending, failed, publishing]
+      properties:
+        version: {type: integer, enum: [1]}
+        pending: {type: integer, format: int64, minimum: 0, maximum: 1000000000000}
+        failed: {type: integer, format: int64, minimum: 0, maximum: 1000000000000}
+        oldest_pending_at: {type: string, format: date-time}
+        last_published_at: {type: string, format: date-time}
+        last_failure_code: {type: string, pattern: '^[a-z0-9_]{1,64}$'}
+        publishing: {type: string, enum: [ok, retrying]}
+        last_dropped_at: {type: string, format: date-time}
+    DataAPIConnectionBudgets:
+      description: Read-only planning snapshots. Not applicable means the app has no visible Data API binding.
+      type: object
+      required: [version, app, state, truncated, databases]
+      properties:
+        version: {type: integer, enum: [1]}
+        app: {type: string}
+        state: {type: string, enum: [not_applicable, unknown, within_budget, over_budget]}
+        truncated: {type: boolean}
+        databases: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/ManagedPostgresConnectionBudget'}}
     ManagedPostgresConnectionBudget:
       description: Canonical pool planning, not live SQL usage or reservation. A comparison requires complete verified capacity and consumer evidence; current adapters report unknown.
       type: object
@@ -46371,6 +47582,224 @@ components:
         migration_headroom: {type: integer, format: int64, minimum: 0}
         modeled_peak_connections: {type: integer, format: int64, minimum: 0}
         runtime_observations: {$ref: '#/components/schemas/ConnectionBudgetRuntimeObservations'}
+    DataAPIRuntimeConnectionReport:
+      description: Private versioned runtime configuration report. Instance, deployment, node and database placement authority are resolved from workload identity and the catalog, never accepted from this body. observed_at bounds replay; unknown invalidates the previous observation.
+      type: object
+      additionalProperties: false
+      required: [version, binding_id, database_identity, database_generation, credential_generation, role, state, runtime_model, engine_connections, refresh_connections, observed_at]
+      properties:
+        version: {type: integer, enum: [1]}
+        binding_id: {type: string, format: uuid}
+        database_identity: {type: string, pattern: '^[a-f0-9]{64}$', description: 'SHA-256 of backend_fingerprint, a colon and the frozen data_resource_id, from operator configuration.'}
+        database_generation: {type: integer, format: int64, minimum: 1}
+        credential_generation: {type: integer, format: int64, minimum: 1}
+        role: {type: string, minLength: 1, maxLength: 63}
+        state: {type: string, enum: [observed, unknown]}
+        runtime_model: {type: string, enum: [postgrest-14.3-pools-v1]}
+        engine_connections: {type: integer, minimum: 1, maximum: 2}
+        refresh_connections: {type: integer, minimum: 0, maximum: 1}
+        observed_at: {type: string, format: date-time}
+    DataAPIUsageCounts:
+      description: Data API usage counts. Admitted requests by access kind, gateway and engine rejections (4xx), errors (5xx), requests refused by owner caps, rows the engine reported and response bytes. Owner telemetry from the app's runtime, not billing records.
+      type: object
+      additionalProperties: false
+      required: [user_requests, anonymous_requests, server_requests, rejected_requests, error_requests, capped_requests, rows_returned, response_bytes]
+      properties:
+        user_requests: {type: integer, format: int64, minimum: 0}
+        anonymous_requests: {type: integer, format: int64, minimum: 0}
+        server_requests: {type: integer, format: int64, minimum: 0}
+        rejected_requests: {type: integer, format: int64, minimum: 0}
+        error_requests: {type: integer, format: int64, minimum: 0}
+        capped_requests: {type: integer, format: int64, minimum: 0}
+        rows_returned: {type: integer, format: int64, minimum: 0}
+        response_bytes: {type: integer, format: int64, minimum: 0}
+    DataAPIUsageHour:
+      description: One UTC hour's usage delta in a runtime report.
+      allOf:
+        - $ref: '#/components/schemas/DataAPIUsageCounts'
+        - type: object
+          required: [hour]
+          properties:
+            hour: {type: string, format: date-time, description: UTC hour the delta belongs to; aligned to the hour.}
+    DataAPIUsageReport:
+      description: Private versioned runtime usage report. A report id names the reporting instance and process and is applied once; hours are unique.
+      type: object
+      additionalProperties: false
+      required: [version, report_id, hours]
+      properties:
+        version: {type: integer, enum: [1]}
+        report_id: {type: string, pattern: '^[A-Za-z0-9._:-]{1,128}$'}
+        hours: {type: array, maxItems: 48, items: {$ref: '#/components/schemas/DataAPIUsageHour'}}
+        access: {$ref: '#/components/schemas/DataAPIAccessConfig'}
+    DataAPIAccessConfig:
+      description: Access settings the runtime reports for live reads, sent after start and hourly. It replaces the stored settings unless the stored ones come from a runtime process that started later; turning usage reporting off forgets them. Holds key hashes, never keys.
+      type: object
+      additionalProperties: false
+      required: [version, schemas]
+      properties:
+        version: {type: integer, enum: [1]}
+        schemas: {type: array, minItems: 1, maxItems: 8, items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}}
+        auth: {$ref: '#/components/schemas/DataAPIUserAuth'}
+        public_read: {type: array, maxItems: 64, items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$'}}
+        server_keys: {type: array, maxItems: 2, items: {$ref: '#/components/schemas/DataAPIServerKey'}}
+        allow_without_rls: {type: array, maxItems: 64, description: 'Relations signed-in users may read without row-level security; live reads apply the same exemptions.', items: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}\.[A-Za-z_][A-Za-z0-9_]{0,62}$'}}
+        started_at: {type: string, format: date-time, description: 'When the reporting runtime process started. A report never replaces settings from a process that started later.'}
+    DataAPIUserAuth:
+      description: The issuer, JWKS URL and audience the Data API verifies user tokens against. Live reads verify user tokens with the same settings.
+      type: object
+      additionalProperties: false
+      required: [issuer, jwks_url, audience]
+      properties:
+        issuer: {type: string, format: uri, maxLength: 2048}
+        jwks_url: {type: string, format: uri, maxLength: 2048}
+        audience: {type: string, minLength: 1, maxLength: 256}
+    DataAPIServerKey:
+      description: One server-key rotation slot as the runtime reports it, the SHA-256 of the key and any permissions.
+      type: object
+      additionalProperties: false
+      required: [slot, sha256]
+      properties:
+        slot: {type: string, enum: [a, b]}
+        sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        permissions: {$ref: '#/components/schemas/DataAPIServerKeyPermissionSet'}
+    DataAPIServerKeyPermissionSet:
+      description: Narrows a server key. Absent fields keep full access; live reads use relations and subjects.
+      type: object
+      additionalProperties: false
+      properties:
+        access: {type: string, enum: [read, write]}
+        relations: {type: array, maxItems: 64, items: {type: string}}
+        rpcs: {type: array, maxItems: 64, items: {type: string}}
+        subjects: {type: boolean}
+    DataAPIUsageMonthToDate:
+      description: Admitted requests in the current UTC calendar month, all and anonymous, which owner caps compare against.
+      type: object
+      required: [month, requests, anonymous_requests]
+      properties:
+        month: {type: string, pattern: '^[0-9]{4}-[0-9]{2}$', description: UTC calendar month as YYYY-MM.}
+        requests: {type: integer, format: int64, minimum: 0}
+        anonymous_requests: {type: integer, format: int64, minimum: 0}
+    DataAPIUsageReportResponse:
+      description: Answer to a runtime usage report.
+      type: object
+      required: [month_to_date]
+      properties:
+        month_to_date: {$ref: '#/components/schemas/DataAPIUsageMonthToDate'}
+    DataAPIChangeEvent:
+      description: One recorded row change. The id is the change's UUID in the database; the platform derives the producer key data-api.change.ID from it.
+      type: object
+      additionalProperties: false
+      required: [id, type, data]
+      properties:
+        schema_version: {type: string, maxLength: 64, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', description: Version captured with this row change; unchanged on retry.}
+        id: {type: string, pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'}
+        type: {type: string, maxLength: 256, pattern: '^[!-~]+\.(inserted|updated|deleted)$', description: "SCHEMA.TABLE.inserted, .updated or .deleted."}
+        time: {type: string, format: date-time, description: When the change was recorded.}
+        data: {description: "The change, at most 64 KiB of JSON."}
+    DataAPIChangeEventBatch:
+      description: A runtime's private publication of recorded changes, in recorded order.
+      type: object
+      additionalProperties: false
+      required: [version, events]
+      properties:
+        version: {type: integer, enum: [1]}
+        events: {type: array, minItems: 1, maxItems: 100, items: {$ref: '#/components/schemas/DataAPIChangeEvent'}}
+    DataAPIChangeEventBatchResponse:
+      description: Per-event outcomes in input order, with the app source the events published under.
+      type: object
+      additionalProperties: false
+      required: [source, results]
+      properties:
+        source: {type: string, description: "The app's producer source, app.APP_UUID."}
+        results: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/PublishEventBatchResult'}}
+    DataAPIUsageBucket:
+      description: One hour or UTC day of an owner usage view.
+      allOf:
+        - $ref: '#/components/schemas/DataAPIUsageCounts'
+        - type: object
+          required: [start]
+          properties:
+            start: {type: string, format: date-time, description: Start of the bucket.}
+    CreateDataAPIContractTaskRequest:
+      description: The contract inspection to run.
+      type: object
+      additionalProperties: false
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [types, validators, schema]
+          description: '`types` (TypeScript contract), `validators` (input validators) or `schema` (JSON contract snapshot).'
+    DataAPIMCPSettingsResponse:
+      description: MCP data tools settings of a Data API app.
+      type: object
+      required: [app, enabled]
+      properties:
+        app: {type: string}
+        enabled: {type: boolean}
+        subject: {type: string, maxLength: 255, description: JWT subject MCP data tools act as; absent for none.}
+        read_only: {type: boolean}
+        updated_at: {type: string, format: date-time}
+    DataAPIMCPSettingsRequest:
+      description: Turns MCP data tools on with a Data API server key, an optional JWT subject and read-only mode.
+      type: object
+      required: [key]
+      properties:
+        key: {type: string, pattern: '^gdsk_[A-Za-z0-9_-]{43}$', description: The Data API server key whose SHA-256 is in the app's slot m.}
+        subject: {type: string, maxLength: 255}
+        read_only: {type: boolean}
+    DataAPIMCPAgentScopeRequest:
+      description: One agent connection's scope on a Data API's MCP data tools. A bare name is in the API's first exposed schema and matches requests naming no schema; schema.name matches requests naming that schema.
+      type: object
+      required: [connection_id]
+      properties:
+        connection_id: {type: string, format: uuid, description: The agent's connection id from gregale mcp connection list.}
+        tables: {type: array, maxItems: 50, items: {type: string}, description: Tables and views the agent may use.}
+        functions: {type: array, maxItems: 50, items: {type: string}, description: Functions the agent may call.}
+        subject: {type: string, maxLength: 255, description: JWT subject the agent acts as; absent for the API-wide one.}
+        read_only: {type: boolean}
+    DataAPIMCPAgentScope:
+      description: A stored agent scope.
+      type: object
+      required: [name, connection_id, connection_live, tables, functions, created_at, updated_at]
+      properties:
+        name: {type: string}
+        connection_id: {type: string, format: uuid}
+        connection_live: {type: boolean, description: Whether a live connection has this id.}
+        tables: {type: array, items: {type: string}}
+        functions: {type: array, items: {type: string}}
+        subject: {type: string}
+        read_only: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    DataAPIMCPAgentsResponse:
+      description: A Data API's agents mode and agent scopes.
+      type: object
+      required: [app, mode, agents]
+      properties:
+        app: {type: string}
+        mode: {type: string, enum: [all, only-listed]}
+        agents: {type: array, items: {$ref: '#/components/schemas/DataAPIMCPAgentScope'}}
+    DataAPIMCPAgentsModeRequest:
+      description: Whether unlisted agents may use the MCP data tools.
+      type: object
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [all, only-listed]}
+    DataAPIMCPRequest:
+      description: One MCP data tool operation forwarded to the Data API.
+      type: object
+      required: [operation]
+      properties:
+        operation: {type: string, enum: [schema, select, rpc, insert, update, write_rpc, delete, indexes, sign_file]}
+        schema: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: Exposed schema (Accept-Profile); omit for the first.}
+        relation: {type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,62}$'}
+        function: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$'}
+        query: {type: string, maxLength: 4096, description: 'PostgREST query string: select=, filters, order=, limit= (select defaults to 100, at most 1000).'}
+        body: {description: "JSON rows or values to write, or a write RPC's arguments; at most 256 KiB. For sign_file, the optional sign options {expires_in, download}, at most 4 KiB."}
+        upsert: {type: boolean}
+        bucket: {type: string, pattern: '^[a-z][a-z0-9_]{0,62}$', description: 'sign_file: the storage bucket name, as in storage_objects.bucket.'}
+        file: {type: string, minLength: 1, maxLength: 1024, description: 'sign_file: the stored file name, as in storage_objects.name.'}
     DataAPISignedLink:
       description: A signed link to a stored file, as a sign_file operation's body carries it. Anyone holding the link can download the file until expires_at.
       type: object
@@ -46378,6 +47807,28 @@ components:
       properties:
         url: {type: string, format: uri}
         expires_at: {type: string, format: date-time}
+    DataAPIMCPResponse:
+      description: The Data API's status and body for an MCP data tool operation.
+      type: object
+      required: [app, status, duration_ms]
+      properties:
+        app: {type: string}
+        status: {type: integer, description: The Data API's HTTP status.}
+        body: {description: The Data API's JSON answer; a non-JSON answer as a string.}
+        content_range: {type: string}
+        duration_ms: {type: integer, format: int64}
+    DataAPIUsage:
+      description: An app's reported Data API usage over a window, zero-filled per bucket.
+      type: object
+      required: [app, from, to, granularity, totals, month_to_date, buckets]
+      properties:
+        app: {type: string}
+        from: {type: string, format: date-time}
+        to: {type: string, format: date-time}
+        granularity: {type: string, enum: [hour, day]}
+        totals: {$ref: '#/components/schemas/DataAPIUsageCounts'}
+        month_to_date: {$ref: '#/components/schemas/DataAPIUsageMonthToDate'}
+        buckets: {type: array, items: {$ref: '#/components/schemas/DataAPIUsageBucket'}}
     ConnectionBudgetRuntimeObservations:
       description: Authenticated workload reports of configured resident Data API pools, including the refresh reader. Not live SQL sessions or independent guest attestation. Parked runtimes and future wakes remain estimates; this does not verify Auth or external consumers.
       type: object
@@ -49905,6 +51356,130 @@ components:
         path: {type: string, maxLength: 2048, description: App-relative GET path.}
         parent_app: {type: string, description: Optional expected parent app slug.}
         deployment_id: {type: string, description: Optional exact deployment UUID. A replacement for the same head returns 409.}
+    FirstGitPreviewPlanRequest:
+      type: object
+      description: Provide exactly one GitHub source selector.
+      properties:
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri, description: Preview the default branch of a connected repository.}
+        source_root: {type: string}
+        check_path: {type: string}
+    FirstGitTrackingRequest:
+      description: Selectors and approval for enabling or following production pushes from the first connected repository.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        review_token: {type: string}
+        commit_sha: {type: string}
+        deployment_id: {type: string, format: uuid}
+    FirstGitProductionTracking:
+      description: The saved production tracking review, repository binding, or exact push and response evidence.
+      type: object
+      required: [status, app, repository, branch, head_sha, serving_commit_sha, activation_deployment_id, production_url]
+      properties:
+        status: {type: string, enum: [review_required, tracking]}
+        app: {type: string}
+        repository: {type: string, description: GitHub repository in owner/name form.}
+        branch: {type: string}
+        head_sha: {type: string}
+        serving_commit_sha: {type: string, description: Commit that was serving when tracking was reviewed.}
+        activation_deployment_id: {type: string, format: uuid}
+        production_url: {type: string, format: uri}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        binding_id: {type: string}
+        enabled_at: {type: string, format: date-time}
+        release: {$ref: '#/components/schemas/GitHubPushRelease'}
+        public_proof: {$ref: '#/components/schemas/PromotionServingVerification'}
+    FirstGitPreviewOperation:
+      description: An exact Git preview operation that a developer or assistant can resume.
+      type: object
+      required: [operation_id]
+      properties:
+        operation_id: {type: string}
+        repository_scope: {type: boolean, description: Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted when enabling previews.}
+        stage_production: {type: boolean, description: Stage or recover a first production build at zero traffic from this verified repository preview.}
+        activate_production: {type: boolean, description: Review or recover first public activation of the verified production stage.}
+        activation_review: {type: string, description: Signed review token required on apply after explicit approval of the public release.}
+    FirstGitPreviewSecretEntry:
+      description: A signed-in owner handoff for a missing private preview configuration key.
+      type: object
+      required: [key, scope, entry_url, expires_at]
+      properties:
+        key: {type: string}
+        scope: {type: string, enum: [pr-preview, default]}
+        entry_url: {type: string, format: uri}
+        expires_at: {type: string, format: date-time}
+    FirstGitPreview:
+      description: The current first Git preview state, with its exact deployment and recorded response evidence.
+      type: object
+      required: [status, commit_sha, source_root, framework, start_command, check_path, app, preview_app, visibility, verified]
+      properties:
+        operation_id: {type: string}
+        status: {type: string}
+        pull_request: {type: string, format: uri}
+        repository_url: {type: string, format: uri}
+        production: {$ref: '#/components/schemas/FirstGitProductionStage'}
+        activation: {$ref: '#/components/schemas/FirstGitProductionActivation'}
+        quota: {$ref: '#/components/schemas/FirstGitPreviewQuota'}
+        commit_sha: {type: string}
+        current_head_sha: {type: string}
+        head_status: {type: string}
+        source_root: {type: string}
+        base_branch: {type: string}
+        preview_app_limit: {type: integer}
+        framework: {type: string}
+        start_command: {type: string}
+        check_path: {type: string}
+        app: {type: string}
+        preview_app: {type: string}
+        visibility: {type: string, enum: [internal, public]}
+        preview_url: {type: string, format: uri}
+        review_url: {type: string, format: uri}
+        missing_keys:
+          type: array
+          items: {type: string}
+        secret_entry:
+          $ref: '#/components/schemas/FirstGitPreviewSecretEntry'
+        review_expires_at: {type: string, format: date-time}
+        deployment_id: {type: string}
+        deployment_status: {type: string}
+        verification:
+          $ref: '#/components/schemas/DeploymentResponseCheckResult'
+        proof: {$ref: '#/components/schemas/PreviewVerificationResponse'}
+        verified: {type: boolean}
+        automatic_previews: {type: boolean}
+        repository_previews: {type: boolean}
+    FirstGitProductionStage:
+      description: The production candidate built from the verified first Git preview.
+      type: object
+      required: [preview_deployment_id, scope, traffic_percent]
+      properties:
+        preview_deployment_id: {type: string, format: uuid}
+        scope: {type: string, enum: [default]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 0}
+    FirstGitProductionActivation:
+      description: The review or retained receipt for activating the first public release.
+      type: object
+      required: [production_url, traffic_percent]
+      properties:
+        production_url: {type: string, format: uri}
+        visibility: {type: string, enum: [internal, public]}
+        traffic_percent: {type: integer, minimum: 0, maximum: 100}
+        review_token: {type: string}
+        review_expires_at: {type: string, format: date-time}
+        accepted_at: {type: string, format: date-time}
+        proof: {$ref: '#/components/schemas/PromotionServingVerification'}
+    FirstGitPreviewQuota:
+      description: The account capacity available to start a first Git preview.
+      type: object
+      required: [app_slots_available, developer_slots_available, needs_app_slot, needs_developer_slot]
+      properties:
+        app_slots_available: {type: integer, minimum: 0}
+        developer_slots_available: {type: integer, minimum: 0}
+        needs_app_slot: {type: boolean}
+        needs_developer_slot: {type: boolean}
     PreviewVerificationResponse:
       description: "The response check recorded against a specific preview deployment and commit."
       type: object
@@ -53103,6 +54678,34 @@ components:
         preview_response_contract_sha256:
           type: string
           description: Digest of the verification contract selected for a PR preview.
+        first_git_production_preview_id:
+          type: string
+          format: uuid
+          description: Private repository preview that supplied this staged production build.
+        first_git_production_proof:
+          $ref: '#/components/schemas/PreviewVerificationResponse'
+        first_git_production_resume_until:
+          type: string
+          format: date-time
+          description: Deadline for resuming an accepted first production stage whose build has not queued.
+        first_git_production_tracking:
+          $ref: '#/components/schemas/FirstGitProductionTracking'
+        first_git_production_activation:
+          type: object
+          description: Saved state of the exact first release activation and its public response check.
+          required: [account_id, app_id, app_slug, deployment_id, commit_sha, path, url, status, accepted_at, next_check_at]
+          properties:
+            account_id: {type: string, format: uuid}
+            app_id: {type: string, format: uuid}
+            app_slug: {type: string}
+            deployment_id: {type: string, format: uuid}
+            commit_sha: {type: string}
+            path: {type: string}
+            url: {type: string, format: uri}
+            status: {type: string, enum: [pending, verified, withdrawn, superseded]}
+            accepted_at: {type: string, format: date-time}
+            next_check_at: {type: string, format: date-time}
+            proof: {$ref: '#/components/schemas/PromotionServingVerification'}
         rebuild:
           type: object
           description: Exact deployment and cache mode selected when this rebuild was accepted.
@@ -53991,11 +55594,378 @@ components:
           type: string
           description: "The deployment_audit row id, stringified for SDK portability."
           example: "42"
+    RollbackPreCutoverHealth:
+      type: object
+      description: Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh evidence for every saved path.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed or failed.
+        started_at:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        probes:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/DatabaseSwitchProbe'
+    AppRollbackUndoPreview:
+      type: object
+      description: The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback.
+      required: [operation_id, app_id, current_deployment_id, target_deployment_id, ready]
+      properties:
+        operation_id: {type: string, format: uuid}
+        app_id: {type: string, format: uuid}
+        audit_id: {type: string}
+        current_deployment_id: {type: string, format: uuid}
+        target_deployment_id: {type: string, format: uuid}
+        current_revision: {type: integer}
+        target_revision: {type: integer}
+        undo_until: {type: string, format: date-time}
+        undo_operation_id: {type: string, format: uuid}
+        layer_bytes: {type: integer, format: int64}
+        ready: {type: boolean}
+        blocker_code: {type: string}
+        blocker: {type: string}
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/BindingCheckFinding'}
+    AppRollbackUndoRequest:
+      type: object
+      description: The reviewed routing audit ID and cutover options for reversing a checked rollback.
+      additionalProperties: false
+      required: [expected_audit_id]
+      properties:
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the cutover period unlimited.
+        expected_audit_id:
+          type: string
+          minLength: 1
+          description: Routing audit ID of the original checked rollback from the preview.
+        verify: {type: boolean}
+        verify_before_cutover:
+          type: boolean
+          description: Probe the prepared revision before moving traffic. Requires verify.
+    RollbackHealthRecheckRequest:
+      type: object
+      description: The failed verification run to retry with its original health policy.
+      required: [expected_run_id]
+      properties:
+        expected_run_id:
+          type: string
+          format: uuid
+          description: ID of the latest failed verification run on this rollback.
+    RollbackRouting:
+      type: object
+      description: Gateway acknowledgement of one routing generation.
+      required: [generation, status, expected_gateways, acknowledged_gateways]
+      properties:
+        generation:
+          type: integer
+          format: int64
+        status:
+          type: string
+          description: One of awaiting_gateways, applied, expired or superseded.
+        expected_gateways:
+          type: integer
+        acknowledged_gateways:
+          type: integer
+        applied_at:
+          type: string
+          format: date-time
+          description: When all expected gateways confirmed the split.
+    RollbackStageComparison:
+      type: object
+      description: Diagnostic comparison of the target and predecessor during a confirmed partial split.
+      required: [route_generation, observe_after, status]
+      properties:
+        route_generation:
+          type: integer
+          format: int64
+        observe_after:
+          type: string
+          format: date-time
+          description: Gateway confirmation that starts the observation period.
+        status:
+          type: string
+          description: Observed or insufficient_evidence. This status is independent of the routing decision.
+        reason:
+          type: string
+        routes:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RollbackRouteComparison'
+    RollbackRouteComparison:
+      type: object
+      description: Paired observations for an exact monitored HTTP method and route.
+      required: [method, path, windows]
+      properties:
+        method:
+          type: string
+        path:
+          type: string
+        windows:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/RollbackComparisonWindow'
+    RollbackComparisonWindow:
+      type: object
+      description: One settled minute shared by both deployments.
+      required: [start, end, target, predecessor, error_status, latency_status]
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        target:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        predecessor:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        error_status:
+          type: string
+          description: Observed when both sides have enough requests to compare 5xx rates.
+        latency_status:
+          type: string
+          description: Observed when both sides have enough eligible latency samples to compare p95.
+    RollbackComparisonMetrics:
+      type: object
+      description: Request and latency metrics for one deployment in the window.
+      required: [requests, server_errors, latency_requests]
+      properties:
+        requests:
+          type: integer
+          format: int64
+        server_errors:
+          type: integer
+          format: int64
+        latency_requests:
+          type: integer
+          format: int64
+        http_5xx_rate_pct:
+          type: number
+          format: double
+          description: Percentage in the range 0 to 100. Absent if fewer than 20 requests were observed.
+        p95_latency_ms:
+          type: number
+          format: double
+          description: Estimated p95 in milliseconds. Absent if fewer than 100 eligible latency samples or the percentile is unavailable.
+    RollbackRegressionGuard:
+      type: object
+      description: Relative comparison decision for an acknowledged partial rollback split.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of checking, passed or failed.
+        reason:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        metric:
+          type: string
+          description: The affected signal, either 5xx or p95, when available.
+        route_generation:
+          type: integer
+          format: int64
+          description: The routing generation whose gateways acknowledged the split.
+        observe_after:
+          type: string
+          format: date-time
+          description: The gateway acknowledgement time that anchors both comparison windows.
+        window_start:
+          type: string
+          format: date-time
+          description: Inclusive start of the extended comparison windows, when used.
+        window_end:
+          type: string
+          format: date-time
+          description: Exclusive end of the extended comparison windows, when used.
+    RollbackStage:
+      type: object
+      description: One partial traffic split in a progressive rollback. The 100% result is recorded on the operation.
+      required: [traffic_percent, started_at, successes, traffic]
+      properties:
+        traffic_percent:
+          type: integer
+          description: Percentage assigned to the target during this stage, either 10 or 50.
+        started_at:
+          type: string
+          format: date-time
+        healthy_since:
+          type: string
+          format: date-time
+        last_healthy_at:
+          type: string
+          format: date-time
+        successes:
+          type: integer
+          description: Consecutive healthy probe rounds on the exact target at this split.
+        traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        comparison:
+          $ref: '#/components/schemas/RollbackStageComparison'
+        regression_guard:
+          $ref: '#/components/schemas/RollbackRegressionGuard'
+        restored_at:
+          type: string
+          format: date-time
+          description: When the gateways confirmed that the predecessor returned to 100%.
+    RollbackLiveTraffic:
+      type: object
+      description: Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a breached route or the route closest to its p95 budget on success.
+      required: [status, monitor_revision]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed, failed, skipped or stopped. A withdrawn stage may be stopped before enough traffic arrives.
+        verify_latency:
+          type: boolean
+          description: Require p95 verification in addition to any configured 5xx budgets.
+        monitor_revision:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        route_generation:
+          type: integer
+          format: int64
+        deadline:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        observe_after:
+          type: string
+          format: date-time
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+        method:
+          type: string
+        path:
+          type: string
+        max_5xx_rate_bps:
+          type: integer
+          format: int64
+        requests:
+          type: array
+          items:
+            type: integer
+            format: int64
+        server_errors:
+          type: array
+          items:
+            type: integer
+            format: int64
+        max_p95_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 86400000
+        p95_latency_ms:
+          type: array
+          description: Estimated p95 in milliseconds for each window, oldest first.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: number
+            format: double
+            minimum: 0
+        latency_requests:
+          type: array
+          description: Eligible request counts corresponding to the two p95 values.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: integer
+            format: int64
+            minimum: 100
     RollbackOperation:
       type: object
       description: Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete, with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for another operation.
       required: [id, app_id, scope, target_deployment_id, current_deployment_id, status, service, created_at, updated_at]
       properties:
+        progressive:
+          type: boolean
+          description: The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets.
+        guard_regressions:
+          type: boolean
+          description: Both partial splits require healthy comparisons against the predecessor.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions when nonzero.
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        restoration:
+          $ref: '#/components/schemas/RollbackRouting'
+        stages:
+          type: array
+          maxItems: 2
+          description: Partial traffic splits in order. The operation stays ready until full cutover.
+          items:
+            $ref: '#/components/schemas/RollbackStage'
+        live_traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the same route again.
+        undo_on_latency_failure:
+          type: boolean
+          description: Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same p95 breach and the predecessor met that route budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: With verify, allow one protected undo after the first production verification fails with a confirmed 5xx from the target revision. Disabled by default.
+        auto_undo_status:
+          type: string
+          description: A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the separate undo result.
+        auto_undo_code:
+          type: string
+          description: Reason automatic undo is pending, skipped or blocked.
+        auto_undo_next_check_at:
+          type: string
+          format: date-time
+          description: Earliest time of the next p95 confirmation check while automatic undo is pending.
+        auto_undo_deadline:
+          type: string
+          format: date-time
+          description: Fixed deadline for p95 confirmation and the protected automatic undo cutover.
+        cutover_deadline:
+          type: string
+          format: date-time
+          description: Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code rollback_cutover_expired.
+        stopped_at:
+          type: string
+          format: date-time
+          description: When cancellation or deadline expiry stopped this operation before cutover.
+        cancelled_by:
+          type: string
+          format: uuid
+          description: Account that cancelled this rollback.
+        undo_of: {type: string, format: uuid}
+        undo_operation_id: {type: string, format: uuid}
+        undo_until: {type: string, format: date-time}
         id: {type: string, format: uuid}
         app_id: {type: string, format: uuid}
         scope: {type: string}
@@ -54017,6 +55987,15 @@ components:
         promotion_attempt_id: {type: string, pattern: '^[0-9a-f]{32}$', description: Failed promotion that supplied the original production GET.}
         comparison_id: {type: string, format: uuid, description: Comparison repair whose failed production GET is being verified on the restored predecessor.}
         restore_last_passing: {type: boolean, description: The target was selected from a confirmed production regression boundary.}
+        pre_cutover_health:
+          $ref: '#/components/schemas/RollbackPreCutoverHealth'
+        verification:
+          $ref: '#/components/schemas/DatabaseSwitchVerification'
+        verification_paths:
+          type: array
+          maxItems: 3
+          items: {type: string, maxLength: 240}
+          description: Production GET paths captured at admission. Routing can be complete while verification is still checking.
         verification_path: {type: string, description: App-relative GET checked against the restored release.}
         serving_verification: {$ref: '#/components/schemas/PromotionServingVerification'}
         trigger:
@@ -54050,10 +56029,109 @@ components:
           type: integer
           minimum: 0
           description: Milliseconds from cutover to the first observed fresh hit, sampled during the first minute.
+    AppRollbackProtectionRequest:
+      type: object
+      description: The deployment to protect and how long to retain its rollback artifacts.
+      required: [target_deployment_id, ttl_seconds]
+      properties:
+        target_deployment_id: {type: string, description: Deployment UUID or vN revision.}
+        ttl_seconds: {type: integer, minimum: 1, maximum: 604800}
+    AppRollbackProtection:
+      type: object
+      description: The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size.
+      required: [deployment_id, manual_until, layer_bytes]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        manual_until: {type: string, format: date-time}
+        automatic_until: {type: string, format: date-time}
+        undo_until: {type: string, format: date-time}
+        layer_bytes: {type: integer, format: int64}
+    AppRollbackTarget:
+      type: object
+      description: A candidate revision with its latest known production health, retention, readiness, and blockers.
+      required: [deployment_id, revision, health, ready, layer_bytes]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        manual_until: {type: string, format: date-time}
+        automatic_until: {type: string, format: date-time}
+        undo_until: {type: string, format: date-time}
+        layer_bytes: {type: integer, format: int64}
+        revision: {type: integer}
+        health:
+          type: string
+          description: Historical production health, one of healthy, failed, stale or unknown.
+        observed_at: {type: string, format: date-time}
+        source: {type: string}
+        ready: {type: boolean}
+        blocker_code: {type: string}
+        blocker: {type: string}
+        warnings:
+          type: array
+          items: {$ref: '#/components/schemas/BindingCheckFinding'}
+    AppRollbackTargets:
+      type: object
+      description: The currently serving revision and the checked rollback targets available for the app.
+      required: [app_id, current_deployment_id, current_revision, targets]
+      properties:
+        app_id: {type: string, format: uuid}
+        current_deployment_id: {type: string, format: uuid}
+        current_revision: {type: integer}
+        last_healthy_deployment_id: {type: string, format: uuid}
+        next_before_revision:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target.
+        next_cursor:
+          type: string
+          description: Continuation token for the next page of rollback targets. Omitted when the list is exhausted.
+        targets:
+          type: array
+          items: {$ref: '#/components/schemas/AppRollbackTarget'}
     RollbackRequest:
       description: "Body for POST /v1/apps/{slug}/rollback. All fields optional. Without a body the handler falls back to rolling back to the most-recent superseded deployment (pre-#976 behaviour). With `target_deployment_id` set, the handler validates that the named deployment belongs to this app and is superseded or live with zero traffic."
       type: object
       properties:
+        progressive:
+          type: boolean
+          description: For an exact checked request-mode code rollback, shift traffic through 10%, 50% and 100%. Enables prepared and production probes, 5xx and p95 verification. Requires both route budgets. A partial failure withdraws the split if still owned. Post-cutover undo requires separate consent.
+        guard_regressions:
+          type: boolean
+          description: Require healthy comparisons against the predecessor during both partial splits. Requires progressive. A sustained relative 5xx or p95 regression or a stage that times out withdraws the split.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires progressive and guard_regressions.
+        verify_live_traffic:
+          type: boolean
+          description: With verify, require two settled windows within configured production route budgets after gateway acknowledgement. By default only 5xx budgets apply.
+        verify_latency:
+          type: boolean
+          description: With verify and verify_live_traffic, also check configured p95 budgets. Requires at least one latency budget and 100 eligible requests per window.
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same route.
+        undo_on_latency_failure:
+          type: boolean
+          description: Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the predecessor was within budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target revision. Requires verify and defaults to false.
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Includes partial stages through 100% for progressive routing. Omit to leave the cutover period unlimited.
+        verify_before_cutover:
+          type: boolean
+          description: Require attributed 2xx responses from the prepared revision at zero traffic before switching. Requires verify.
+        verify:
+          type: boolean
+          description: Verify the exact checked code rollback after routing using the recorded public HTTP paths. Requires a target and expected current deployment. Incompatible with database restore or a promotion selector.
+        last_healthy:
+          type: boolean
+          description: Require the exact current and target UUIDs to still match the most recent verified production rollback pair. Cannot acknowledge release commands or restore databases.
         target_deployment_id:
           type: string
           format: uuid
@@ -54085,10 +56163,15 @@ components:
           description: One-line reason for an exact checked rollback. Cannot be combined with alert_rule_id.
         acknowledge_releases:
           type: boolean
-          description: "Roll back although release commands ran after the target last served. Rollback does not undo them. Without it such a rollback is refused with rollback_crosses_release, which lists them. Automated rollbacks never set it."
+          description: "Confirm the release commands. A code-only rollback leaves their database changes in place."
         restore_databases:
           type: boolean
           description: "Also restore the managed PostgreSQL database the crossed release commands migrated to just before the earliest of them, and switch the app to that copy. Requires acknowledge_releases and the postgres:manage scope; cannot be combined with expected_current_deployment_id. The response carries database_switch; the code rollback happens inside it while the app is fenced."
+        health_policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Require the reviewed restore plan with restore_databases and acknowledge_releases. A change returns 409.
     RollbackCrossedRelease:
       description: "A release command included in rollback impact. Code-only rollback leaves its database changes in place. A managed database restore can roll back past it."
       type: object
@@ -57135,6 +59218,28 @@ components:
             $ref: '#/components/schemas/WorkflowStepSpec'
         code:
           $ref: '#/components/schemas/WorkflowCodeSpec'
+    PublishEventResponse:
+      description: Durable acceptance receipt for a published internal event.
+      type: object
+      additionalProperties: false
+      required: [id, accepted_at, account_id, receipt_url]
+      properties:
+        id: {type: string}
+        client_event_id: {type: string, description: Original caller-chosen event identifier when tenant-scoped publication is used.}
+        accepted_at: {type: string, format: date-time}
+        account_id: {type: string, format: uuid}
+        receipt_url: {type: string, format: uri-reference, description: Account-authenticated relative URL for this event receipt.}
+    PublishEventBatchResult:
+      description: Durable acceptance or failure observation for one batch input position.
+      type: object
+      additionalProperties: false
+      required: [index, status, retryable]
+      properties:
+        index: {type: integer, minimum: 0, description: Zero-based input position.}
+        status: {type: string, enum: [accepted, duplicate, rejected, unknown]}
+        retryable: {type: boolean, description: Retry using exactly the original event identity and content.}
+        receipt: {$ref: '#/components/schemas/PublishEventResponse'}
+        problem: {$ref: '#/components/schemas/Problem'}
     EventExecutionLineageRetryJobControlFilters:
       description: "Exact action and original actor filters applied before control-receipt pagination."
       type: object
@@ -62105,13 +64210,16 @@ components:
         environment: {type: string}
         kind:
           type: string
-          enum: [deploy]
-          description: deploy is a release staged with no traffic that starts once approved.
+          enum: [deploy, rollback, config, scaling, routing]
+          description: deploy is a release staged with no traffic that starts once approved; rollback is a rollback to an earlier release that applies when the requester repeats it once approved, while the release it replaces still serves; config, scaling and routing are held requests (env/secrets/flags, scale, routes) that apply when the developer repeats them once approved.
         state: {type: string, enum: [pending, approved, rejected, superseded, expired]}
         app: {type: string}
         deployment:
           type: string
           description: The staged release a held deploy starts.
+        rollback_to:
+          type: string
+          description: The earlier release a held rollback restores.
         summary:
           type: object
           additionalProperties: true
@@ -64388,6 +66496,7 @@ components:
             - route_monitor_incidents
             - route_health_holds
             - ai_budget_alerts
+            - negative_margin_customers
             - oom_kills
             - boot_failures
             - job_failures
@@ -64512,7 +66621,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -64623,7 +66732,7 @@ components:
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: {type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline]}
         threshold: {type: number, format: double}
         window_spec: {type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d']}
@@ -68462,6 +70571,56 @@ components:
         checked_by: {type: string, description: "The person or API key that recorded the check."}
         note: {type: string, description: "What the person recorded about the database."}
         checked_at: {type: string, format: date-time}
+    DatabaseSwitchHealthPolicy:
+      type: object
+      description: Health criteria fixed at the start of a coordinated rollback. Omit the policy to use the defaults.
+      required: [timeout_seconds, stabilize_seconds, consecutive_successes]
+      properties:
+        timeout_seconds: {type: integer, minimum: 30, maximum: 600, description: "Total verification window in seconds. Defaults to 120."}
+        stabilize_seconds: {type: integer, minimum: 5, maximum: 300, description: "Minimum elapsed time between the first and last passing rounds. Defaults to 30."}
+        consecutive_successes: {type: integer, minimum: 2, maximum: 12, description: "Minimum number of consecutive successful rounds. Defaults to 3."}
+    DatabaseSwitchProbe:
+      type: object
+      description: One HTTP probe and its deployment attribution during production verification.
+      required: [path, status, duration_ms, checked_at]
+      properties:
+        path: {type: string}
+        status: {type: string, description: "Gateway observation. One of verified, failed, unavailable or superseded."}
+        http_status: {type: integer}
+        observed_deployment_id: {type: string, format: uuid}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        checked_at: {type: string, format: date-time}
+    DatabaseSwitchVerificationRun:
+      type: object
+      description: A production verification attempt with its outcome, observation window, and latest probe results.
+      required: [id, status, started_at, rounds, successes]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, description: "One of checking, passed, failed or skipped."}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        stable_since: {type: string, format: date-time}
+        rounds: {type: integer, minimum: 0}
+        successes: {type: integer, minimum: 0, description: "Current streak of successful rounds."}
+        code: {type: string}
+        probes:
+          type: array
+          maxItems: 3
+          description: Observations from the latest round.
+          items: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+        last_failure: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+    DatabaseSwitchVerification:
+      type: object
+      description: The captured verification policy, current attempt, and bounded history of prior attempts.
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        current: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
+        history:
+          type: array
+          maxItems: 5
+          description: Original failed verification and up to four prior rechecks, oldest first.
+          items: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
     DatabaseSwitch:
       description: "A rollback that restores the app's managed PostgreSQL database with the code. The database is restored to restore_point as a new database, and the app moves to it and to the target release while it is fenced."
       type: object
@@ -68472,8 +70631,10 @@ components:
         scope: {type: string, description: "The deployment scope the rollback restores."}
         phase:
           type: string
-          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, aborting, completed, failed, cancelled]
-          description: "From fencing until completed the app does not serve. aborting unwinds everything done before the bindings switched."
+          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, checking_health, aborting, completed, health_failed, failed, cancelled]
+          description: "The app resumes before checking_health. A terminal health_failed result means the database switch committed and serving health could not be confirmed."
+        health_status: {type: string, description: "Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent for older switches and switches that keep the release."}
+        verification: {$ref: '#/components/schemas/DatabaseSwitchVerification'}
         from_deployment_id: {type: string, format: uuid, description: "The release serving when the switch was requested; the switch aborts if another one serves before it switches."}
         from_revision: {type: integer, minimum: 0}
         target_deployment_id: {type: string, format: uuid, description: "The rollback target."}
@@ -68670,6 +70831,18 @@ components:
           type: array
           minItems: 1
           items: {$ref: '#/components/schemas/RollbackCrossedRelease'}
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Pass this hash as restore_plan_hash when confirming this restore.
+        reused_database_id: {type: string, format: uuid, description: Ready permanent copy to reuse instead of creating a database.}
+        restore_readiness: {$ref: '#/components/schemas/ManagedPostgresRestoreReadiness'}
+        databases_used: {type: integer, format: int64, minimum: 0, description: Databases counted against the plan when checking a new copy.}
+        database_limit: {type: integer, minimum: 1, description: Permanent database limit when checking a new copy.}
+        capacity_mode: {type: string, description: "Approval reserves a plan slot (plan), admits one extra copy (replacement) or pins an existing copy (reuse)."}
+        source_grace_seconds: {type: integer, format: int64, minimum: 1, maximum: 2592000, description: "Plan-limit grace for the original database after replacement."}
+        latest_drill_status: {type: string, description: Latest recorded drill outcome for this source.}
+        last_successful_drill_at: {type: string, format: date-time, description: Last successful drill check for this source.}
     DatabaseSwitchList:
       description: "A page of an app's database switches, newest first."
       type: object
@@ -69131,6 +71304,9 @@ components:
           description: Exact native deployments when the commit and branch have multiple matches.
           items: {type: string, format: uuid}
         http_check: {$ref: '#/components/schemas/GitHubPushReleaseCheck'}
+        current_production: {$ref: '#/components/schemas/GitHubPushProduction'}
+        production_check_available: {type: boolean, description: Whether the selected release can be verified on the canonical public URL.}
+        production_proof: {$ref: '#/components/schemas/PromotionServingVerification'}
         actions_run: {$ref: '#/components/schemas/GitHubPushActionsRun'}
         ci_run: {$ref: '#/components/schemas/GitHubPushActionsRun'}
     GitHubPushActionsRun:
@@ -69164,6 +71340,13 @@ components:
         conclusion: {type: string}
         failed_step: {type: string, description: The first failed or timed-out step if GitHub reported one.}
         url: {type: string, description: GitHub link for this exact job.}
+    GitHubPushProduction:
+      description: The exact deployment assigned 100 percent of production traffic.
+      type: object
+      required: [deployment_id]
+      properties:
+        deployment_id: {type: string, format: uuid}
+        commit_sha: {type: string}
     GitHubPushReleaseCheck:
       description: "A recorded HTTP check for the deployment associated with a push."
       type: object
@@ -69207,11 +71390,11 @@ components:
         app: {type: string}
         app_id: {type: string, format: uuid}
         preview_app: {type: string}
-        pr_number: {type: integer, minimum: 1}
+        pr_number: {type: integer, minimum: 0, description: Zero for a repository preview without a pull request.}
         deployment_id: {type: string, format: uuid}
         status: {type: string}
     ReleasePreview:
-      description: "One exact PR preview deployment with its readiness and retained evidence."
+      description: "One exact repository or PR preview deployment with its readiness and retained evidence."
       type: object
       required: [parent_app, parent_app_id, preview_app, preview_app_id, pr_number, deployment_id, commit_sha, status]
       properties:
@@ -69219,7 +71402,7 @@ components:
         parent_app_id: {type: string, format: uuid}
         preview_app: {type: string}
         preview_app_id: {type: string, format: uuid}
-        pr_number: {type: integer, minimum: 1}
+        pr_number: {type: integer, minimum: 0, description: GitHub pull request number with zero reserved for repository-level previews.}
         deployment_id: {type: string, format: uuid}
         commit_sha: {type: string}
         pr_head_sha:
@@ -71192,6 +73375,113 @@ components:
         path: {type: string, description: "JSON pointer to the matched text within the item."}
         excerpt: {type: string, description: "The matched text, escaped and at most 120 characters."}
         text_sha256: {type: string, description: "SHA-256 of the whole field; a review covers exactly this text."}
+    RouteResourcesResponse:
+      type: object
+      description: "Route attribution of an app's memory and CPU peaks over a window."
+      required: [slug, from, until, truncated, resource_minutes, active_minutes, route_minutes_without_resources, mem_peak_p50_mb, mem_peak_p95_mb, mem_peak_max_mb, mem_limit_mb, high_memory_rise_mb, high_memory_minutes, unattributed_high_memory_minutes, cpu_peak_p95_millicores, cpu_limit_millicores, high_cpu_minutes, routes, routes_omitted]
+      properties:
+        slug: {type: string}
+        from: {type: string, format: date-time, description: "Inclusive start of the analysed window."}
+        until: {type: string, format: date-time, description: "Exclusive end of the analysed window."}
+        truncated: {type: boolean, description: "The window held more minutes than one read analyses; the newest were used."}
+        resource_minutes: {type: integer, description: "Instance-minutes with memory and CPU samples."}
+        active_minutes: {type: integer, description: "Instance-minutes with samples that also served requests."}
+        route_minutes_without_resources: {type: integer, description: "Instance-minutes that served requests but have no samples; left out of every share."}
+        mem_peak_p50_mb: {type: integer}
+        mem_peak_p95_mb: {type: integer}
+        mem_peak_max_mb: {type: integer}
+        mem_limit_mb: {type: integer, description: "The app's memory limit; 0 when unknown."}
+        high_memory_rise_mb: {type: integer, description: "Rise above the minute's starting memory that counted as a memory peak in this window."}
+        high_memory_minutes: {type: integer}
+        unattributed_high_memory_minutes: {type: integer, description: "Memory peaks with no request in flight, such as background work."}
+        cpu_peak_p95_millicores: {type: integer}
+        cpu_limit_millicores: {type: integer, description: "The app's CPU limit; 0 when unknown."}
+        high_cpu_minutes: {type: integer}
+        routes:
+          type: array
+          items: {$ref: '#/components/schemas/RouteResourceAttribution'}
+        routes_omitted: {type: integer, description: "Routes past the 50 reported."}
+        split: {$ref: '#/components/schemas/RouteResourceSplit'}
+    CreateRouteSplitRequest:
+      type: object
+      description: "The split the route-resources read suggested, repeated so a split that changed since is refused."
+      required: [kind, route, route_ram_mb, main_ram_mb]
+      properties:
+        kind: {type: string, enum: [memory, cpu]}
+        route: {type: string}
+        method: {type: string}
+        route_ram_mb: {type: integer}
+        main_ram_mb: {type: integer}
+        since: {type: string, description: "The analysed window, as for the route-resources read (default 24h)."}
+    RouteSplit:
+      type: object
+      description: "An applied route split and where it is."
+      required: [id, slug, target_slug, kind, route, path_glob, route_ram_mb, main_ram_mb, previous_ram_mb, main_resized, edge_rule_ids, phase, created_at, updated_at]
+      properties:
+        id: {type: string}
+        slug: {type: string}
+        target_slug: {type: string, description: "The route's app."}
+        kind: {type: string, enum: [memory, cpu]}
+        route: {type: string}
+        method: {type: string}
+        path_glob: {type: string}
+        route_ram_mb: {type: integer}
+        main_ram_mb: {type: integer}
+        previous_ram_mb: {type: integer, description: "The app's size before the split; undo restores it."}
+        main_resized: {type: boolean}
+        edge_rule_ids: {type: array, items: {type: string}}
+        phase: {type: string, enum: [creating, deploying, rule_live, done, rolled_back, undone]}
+        warning: {type: string}
+        error: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    RouteSplitsResponse:
+      description: An app's route splits, newest first.
+      type: object
+      required: [splits]
+      properties:
+        splits: {type: array, items: {$ref: '#/components/schemas/RouteSplit'}}
+    RouteResourceSplit:
+      type: object
+      description: "Present when one route holds at least 80% of at least 3 memory peaks while running in at most 30% of minutes, and the rest of the app would fit in less memory: move that route to its own app and size the app down (kind memory). When no memory split qualifies, the same rule over CPU peaks suggests moving the route for isolation; both apps keep the current size (kind cpu)."
+      required: [kind, route, path_glob, route_ram_mb, current_ram_mb, main_ram_mb, high_memory_share, presence_share, high_memory_minutes, reason]
+      properties:
+        kind: {type: string, enum: [memory, cpu], description: "memory sizes both apps for what they need; cpu isolates a route whose CPU bursts slow the app's other routes."}
+        route: {type: string}
+        method: {type: string}
+        path_glob: {type: string, description: "Edge-rule path match for the route; path parameters become one-segment wildcards."}
+        route_ram_mb: {type: integer, description: "Suggested size of the new app: the route's p95 peak plus 25%, rounded up to 64 MB."}
+        route_ram_over_plan: {type: boolean, description: "The route needs more memory than the plan's largest app."}
+        current_ram_mb: {type: integer}
+        main_ram_mb: {type: integer, description: "Suggested size of the app without the route: its median peak plus the p95 rise without the route, plus 25%, rounded up to 64 MB."}
+        high_memory_share: {type: number}
+        presence_share: {type: number}
+        high_memory_minutes: {type: integer}
+        high_cpu_share: {type: number, description: "Share of attributed CPU peaks the route was in flight for; set on cpu splits."}
+        high_cpu_minutes: {type: integer, description: "CPU peaks the route was in flight for; set on cpu splits."}
+        reason: {type: string}
+    RouteResourceAttribution:
+      type: object
+      description: "One route's share of the window's memory and CPU peaks."
+      required: [route, method, requests, busy_ms, active_minutes, presence_share, high_memory_minutes, high_memory_share, sole_high_memory_minutes, mem_peak_p95_with_mb, mem_peak_p95_without_mb, mem_rise_p95_with_mb, mem_rise_p95_without_mb, high_cpu_minutes, high_cpu_share, cpu_peak_p95_with_millicores, cpu_peak_p95_without_millicores]
+      properties:
+        route: {type: string}
+        method: {type: string}
+        requests: {type: integer, format: int64}
+        busy_ms: {type: integer, format: int64, description: "Time requests of the route were in flight, summed over concurrent requests."}
+        active_minutes: {type: integer}
+        presence_share: {type: number, description: "Share of active minutes the route ran in."}
+        high_memory_minutes: {type: integer}
+        high_memory_share: {type: number, description: "Share of attributed memory peaks the route was in flight for."}
+        sole_high_memory_minutes: {type: integer, description: "Memory peaks the route was the only route in flight for."}
+        mem_peak_p95_with_mb: {type: integer}
+        mem_peak_p95_without_mb: {type: integer, description: "p95 memory peak in active minutes without the route."}
+        mem_rise_p95_with_mb: {type: integer}
+        mem_rise_p95_without_mb: {type: integer}
+        high_cpu_minutes: {type: integer}
+        high_cpu_share: {type: number}
+        cpu_peak_p95_with_millicores: {type: integer}
+        cpu_peak_p95_without_millicores: {type: integer}
     RouteCustomerUsageResponse:
       type: object
       description: "Bounded observed customer usage for one app, deployment and half-open retained telemetry window."
@@ -73273,17 +75563,26 @@ components:
         crossed_releases:
           type: array
           items: {$ref: '#/components/schemas/RollbackCrossedRelease'}
-          description: "rollback_crosses_release: release commands the rollback would not undo."
+          description: "Release commands crossed by a code rollback or undone by a database restore."
         restore_points:
           type: array
           items: {$ref: '#/components/schemas/ReleaseRestorePoint'}
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Review hash for a database restore awaiting confirmation.
         freezes:
           type: array
           items: {$ref: '#/components/schemas/ReleaseFreeze'}
           description: "release_frozen: the freezes refusing the release."
         release_approval:
           $ref: '#/components/schemas/ReleaseApprovalStatus'
+        environment_change:
+          $ref: '#/components/schemas/EnvironmentChange'
+        environment_change_path:
+          type: string
+          description: With environment_change_approval_required, the path to poll for the held change's state; repeat the request once it is approved.
         type: {type: string, format: uri-reference, example: "https://gregale.dev/docs/errors/validation_failed"}
         title: {type: string, example: "Validation failed"}
         status: {type: integer, example: 422}

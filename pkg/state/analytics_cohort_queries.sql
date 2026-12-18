@@ -94,5 +94,18 @@ JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = sqlc.a
 WHERE d.id = sqlc.arg(deployment_id)::uuid
 ORDER BY c.key;
 
+-- name: AnalyticsCohortsForAppEnvironmentCustomer :many
+-- The keys of the cohorts of an app's project environment ("" or "default"
+-- reads production) that contain the customer. Edge-routed flags decide
+-- before a deployment is chosen (ADR 20261119102741 amendment 1).
+SELECT c.key
+FROM apps a
+JOIN project_environments e ON e.project_id = a.project_id
+ AND e.slug = CASE WHEN sqlc.arg(environment)::text IN ('', 'default') THEN 'production' ELSE sqlc.arg(environment)::text END
+JOIN analytics_cohorts c ON c.environment_id = e.id
+JOIN analytics_cohort_members m ON m.cohort_id = c.id AND m.customer_id = sqlc.arg(customer_id)::uuid
+WHERE a.id = sqlc.arg(app_id)::uuid AND a.project_id IS NOT NULL
+ORDER BY c.key;
+
 -- name: NotifyAnalyticsCohortsChanged :exec
 SELECT pg_notify('analytics_cohorts_changed', sqlc.arg(environment_id)::text);

@@ -14,6 +14,7 @@ package gateway
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -113,12 +114,45 @@ func (b *PGBackend) FlagCohortsHeader(ctx context.Context, deploymentID, custome
 	return b.flagCohorts.Header(ctx, deploymentID, customerID)
 }
 
+// FlagEdgeCohortLoader returns the cohort keys of an app's project
+// environment that contain the customer.
+type FlagEdgeCohortLoader func(ctx context.Context, appID, environment, customerID string) ([]string, error)
+
+// WithFlagEdgeCohortLoader lets edge-routed flags see gregale.cohort: they
+// decide before a deployment is chosen, so the cache is keyed by app and
+// environment instead (ADR 20261119102741 amendment 1).
+func (b *PGBackend) WithFlagEdgeCohortLoader(load FlagEdgeCohortLoader) *PGBackend {
+	if load == nil {
+		return b
+	}
+	b.flagEdgeCohorts = NewFlagCohortCache(func(ctx context.Context, key, customerID string) ([]string, error) {
+		appID, environment, _ := strings.Cut(key, "\x00")
+		return load(ctx, appID, environment, customerID)
+	})
+	return b
+}
+
+// FlagEdgeCohortsHeader implements flagEdgeCohortSource.
+func (b *PGBackend) FlagEdgeCohortsHeader(ctx context.Context, appID, environment, customerID string) string {
+	if b == nil || appID == "" {
+		return ""
+	}
+	return b.flagEdgeCohorts.Header(ctx, appID+"\x00"+environment, customerID)
+}
+
 // InvalidateFlagCohorts is called on analytics_cohorts_changed and after
 // missed notifications.
 func (b *PGBackend) InvalidateFlagCohorts() {
 	if b != nil {
 		b.flagCohorts.InvalidateAll()
+		b.flagEdgeCohorts.InvalidateAll()
 	}
+}
+
+// flagEdgeCohortSource is the optional backend capability edge-routed flags
+// read cohorts from.
+type flagEdgeCohortSource interface {
+	FlagEdgeCohortsHeader(ctx context.Context, appID, environment, customerID string) string
 }
 
 // flagCohortSource is the optional backend capability the handler stamps

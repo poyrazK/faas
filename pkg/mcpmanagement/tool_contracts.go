@@ -3,6 +3,7 @@ package mcpmanagement
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
@@ -44,20 +45,24 @@ func registeredToolOutputSchema(name string) *jsonschema.Schema {
 // in gregale://contracts/errors and docs/mcp.md.
 func toolOutputSchema(name string) map[string]any {
 	schema := toolResponseSchema(name, false)
-	compactReleaseDiscovery(name, schema)
+	if !compactReleaseDiscovery(name, schema) && toolsetOf[name] == ToolsetCore {
+		compactCoreDiscovery(schema)
+	}
 	omitSchemaDefaults(schema)
 	return schema
 }
 
 // The Core release tools are always in agent context. Advertise their
 // identities and continuations, and keep detailed evidence in result validation.
-func compactReleaseDiscovery(name string, schema map[string]any) {
+func compactReleaseDiscovery(name string, schema map[string]any) bool {
 	var fields []string
 	switch name {
 	case openReleaseTool:
-		fields = []string{"status", "source_url", "preview", "preview_choices", "choices", "next", "build_logs_next", "inspect_preview", "diagnose_failure"}
+		fields = []string{"status", "source_url", "preview", "preview_choices", "choices", "next", "next_action", "build_logs_next", "inspect_preview", "diagnose_failure"}
 	case getGitHubPushReleaseTool:
-		fields = []string{"status", "terminal", "repository", "commit_sha", "deployment_id", "build_id", "http_check", "ci_run", "rebuild_review"}
+		fields = []string{"status", "terminal", "repository", "commit_sha", "deployment_id", "build_id", "http_check", "ci_run", "rebuild_review", "current_production"}
+	case verifyGitHubPushReleaseTool:
+		fields = []string{"status", "commit_sha", "deployment_id", "current_production", "production_proof"}
 	case getDeploymentRebuildTool:
 		fields = []string{"id", "status", "app", "deployment_id", "build_id", "observation", "release_action"}
 	case getDeploymentCheckRetryTool:
@@ -69,7 +74,7 @@ func compactReleaseDiscovery(name string, schema map[string]any) {
 	case previewRequestEvidenceTool:
 		fields = []string{"deployment_id", "request_id", "commit_sha", "http_status", "logs", "logs_status"}
 	default:
-		return
+		return false
 	}
 
 	original := schema["properties"].(map[string]any)
@@ -83,6 +88,47 @@ func compactReleaseDiscovery(name string, schema map[string]any) {
 		}
 	}
 	schema["properties"] = discovery
+	return true
+}
+
+// Core discovery keeps required fields and the identifiers and continuations
+// used to resume work. The complete contract still validates every response.
+func compactCoreDiscovery(schema map[string]any) {
+	properties, _ := schema["properties"].(map[string]any)
+	required, _ := schema["required"].([]string)
+	strict := schema["additionalProperties"] == false
+	for name, value := range properties {
+		if !strict && !slices.Contains(required, name) && !coreContinuationField(name) {
+			delete(properties, name)
+			continue
+		}
+		field, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		if kind := field["type"]; kind == "object" || kind == "array" {
+			properties[name] = map[string]any{"type": kind}
+		} else if field["$ref"] == "#/$defs/verification" {
+			properties[name] = map[string]any{"type": "object"}
+		}
+	}
+	if defs, ok := schema["$defs"]; ok {
+		delete(schema, "$defs")
+		raw, _ := json.Marshal(schema)
+		if bytes.Contains(raw, []byte("#/$defs/")) {
+			schema["$defs"] = defs
+		}
+	}
+}
+
+func coreContinuationField(name string) bool {
+	switch name {
+	case "id", "app", "app_id", "plan_id", "operation_id", "request_id", "deployment_id", "build_id", "commit_sha",
+		"status", "terminal", "next", "next_action", "next_arguments", "recovery", "verification",
+		"activation", "production", "quota", "secret_entry", "missing_keys", "review_token", "review_expires_at":
+		return true
+	}
+	return false
 }
 
 func toolResponseSchema(name string, detailed bool) map[string]any {
@@ -165,7 +211,7 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		}}
 	case name == openReleaseTool:
 		required = []string{"status"}
-		add("string", "status", "id", "app", "original_deployment_id", "source_url")
+		add("string", "status", "id", "app", "original_deployment_id", "source_url", "next_action")
 		add("object", "observation", "repair", "inspect_preview", "next", "build_logs_next", "diagnose_failure")
 		props["preview_choices"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
 		add("boolean", "more")
@@ -1405,6 +1451,48 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("integer", "tested_postgres_major")
 		add("string", "run_id", "app_id", "source_database_id", "database_id", "status", "step", "base_sha", "head_sha", "created_at", "expires_at", "cleaned_at", "code", "sqlstate")
 		add("object", "base_smoke", "head_smoke")
+	case name == firstGitProductionTrackingTool:
+		required = []string{"status", "app", "repository", "branch", "head_sha", "serving_commit_sha", "activation_deployment_id", "production_url"}
+		add("string", "status", "app", "repository", "branch", "head_sha", "serving_commit_sha", "activation_deployment_id", "production_url",
+			"review_token", "review_expires_at", "binding_id", "enabled_at")
+		add("object", "release", "public_proof")
+	case name == planFirstGitPreviewTool || name == continueFirstGitPreviewTool:
+		required = []string{"status", "commit_sha", "source_root", "framework", "start_command", "check_path", "app", "preview_app", "visibility", "verified"}
+		add("string", "operation_id", "pull_request", "repository_url", "commit_sha", "current_head_sha", "head_status", "source_root", "base_branch", "framework", "start_command",
+			"check_path", "app", "preview_app", "preview_url", "review_url", "review_expires_at", "deployment_id", "deployment_status")
+		add("boolean", "verified", "automatic_previews", "repository_previews")
+		add("integer", "preview_app_limit")
+		add("object", "verification", "proof", "quota")
+		props["activation"] = map[string]any{
+			"type": "object", "required": []string{"production_url", "traffic_percent"},
+			"properties": map[string]any{
+				"production_url":    map[string]any{"type": "string"},
+				"visibility":        map[string]any{"type": "string", "enum": []string{"internal", "public"}},
+				"traffic_percent":   map[string]any{"type": "integer", "enum": []int{0, 100}},
+				"review_token":      map[string]any{"type": "string"},
+				"review_expires_at": map[string]any{"type": "string"},
+				"accepted_at":       map[string]any{"type": "string"},
+				"proof":             map[string]any{"type": "object"},
+			},
+		}
+		props["production"] = map[string]any{
+			"type": "object", "required": []string{"preview_deployment_id", "scope", "traffic_percent"},
+			"properties": map[string]any{
+				"preview_deployment_id": map[string]any{"type": "string"},
+				"scope":                 map[string]any{"type": "string", "const": api.DefaultEnvScope},
+				"traffic_percent":       map[string]any{"type": "integer", "const": 0},
+			},
+		}
+		props["secret_entry"] = map[string]any{
+			"type": "object", "required": []string{"key", "scope", "entry_url", "expires_at"},
+			"properties": map[string]any{
+				"key": map[string]any{"type": "string"}, "scope": map[string]any{"type": "string", "enum": []string{api.PreviewEnvScope, api.DefaultEnvScope}},
+				"entry_url": map[string]any{"type": "string"}, "expires_at": map[string]any{"type": "string"},
+			},
+		}
+		props["missing_keys"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+		props["visibility"] = map[string]any{"type": "string", "enum": []string{"internal", "public"}}
+		props["status"] = map[string]any{"type": "string", "enum": []string{"review_required", "configuration_required", "quota_blocked", "review_expired", "review_stale", "pending", "deployment_failed", "ready_for_verification", "response_failed", "verified", "withdrawn", "superseded"}}
 	case strings.HasPrefix(name, "gregale_plan_"):
 		required = []string{"plan_id", "action", "expires_at"}
 		add("string", "plan_id", "action", "account_id", "app", "app_id", "scope", "traffic_effect", "expires_at")
@@ -1651,7 +1739,7 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 		add("string", "app", "app_id", "deployment_id", "build_id", "commit_sha", "source")
 		add("boolean", "truncated")
 		props["items"] = map[string]any{"type": "array", "items": map[string]any{"type": "object"}}
-	case name == getGitHubPushReleaseTool:
+	case name == getGitHubPushReleaseTool || name == verifyGitHubPushReleaseTool:
 		required = []string{"app", "app_id", "repository", "commit_sha", "branch", "status", "terminal", "message"}
 		add("string", "app", "app_id", "repository", "commit_sha", "branch", "status", "message", "delivery_status",
 			"skip_reason", "deployment_id", "deployment_status", "build_id", "build_status")
@@ -1669,6 +1757,9 @@ func toolSuccessSchema(name string, detailed bool) map[string]any {
 			}
 		}
 		props["actions_run"], props["ci_run"] = run, run
+		add("boolean", "production_check_available")
+		add("string", "verify_production_tool")
+		add("object", "production_proof", "current_production")
 		props["rebuild_review"] = map[string]any{"type": "object", "required": []string{"arguments", "cli_command"},
 			"properties": map[string]any{"tool": map[string]string{"type": "string"}, "cli_command": map[string]string{"type": "string"},
 				"arguments": map[string]any{"type": "object", "required": []string{"app", "deployment_id", "build_id", "commit_sha", "cache_mode"}}}}

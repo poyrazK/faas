@@ -18,7 +18,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/state"
 )
 
-func (s *server) loadRestoreSwitchVerification(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.DatabaseSwitch, state.DatabaseSwitchVerificationStore, bool) {
+func (s *server) loadRestoreSwitchVerification(w http.ResponseWriter, r *http.Request, acct state.Account) (state.App, state.DatabaseSwitch, state.RestoreSwitchVerificationStore, bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !api.ValidDeploymentResponseCheckID(r.PathValue("id")) || r.ContentLength != 0 {
 		api.WriteProblem(w, api.ErrValidation("select a restore switch UUID without a request body"))
@@ -33,7 +33,7 @@ func (s *server) loadRestoreSwitchVerification(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return state.App{}, state.DatabaseSwitch{}, nil, false
 	}
-	receipts, ok := s.store.(state.DatabaseSwitchVerificationStore)
+	receipts, ok := s.store.(state.RestoreSwitchVerificationStore)
 	if !ok {
 		api.WriteProblem(w, api.ErrCapacity("restore switch verification receipts are unavailable"))
 		return state.App{}, state.DatabaseSwitch{}, nil, false

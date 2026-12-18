@@ -370,6 +370,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	"GET /v1/sandboxes":                                         true,
@@ -760,6 +764,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replay-comparisons/{comparison}":          "GetProductionReplayComparison",
 	"GET /v1/apps/{slug}/deployment-promotions/{attempt_id}/replays/{run}":                            "GetProductionReplay",
 	"GET /v1/apps/{slug}/github/pushes/{commit_sha}":                                                  "GetGitHubPushReleaseSelection",
+	"POST /v1/apps/{slug}/github/pushes/{commit_sha}":                                                 "VerifyGitHubPushRelease",
 	"GET /v1/apps/{slug}/preview-fix-tracks/{preview}/{id}/{commit}":                                  "GetAppsSlugPreviewFixTracksPreviewIDCommit",
 	"GET /v1/apps/{slug}/release-automation":                                                          "GetReleaseAutomation",
 	"GET /v1/apps/{slug}/replay-comparisons/{comparison}/draft":                                       "GetProductionReplayDraft",
@@ -1790,6 +1795,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/alert-rollbacks/{fire}":                      "GetAlertRollback",
 	"GET /v1/apps/{slug}/rollbacks/{operation}":                       "GetRollbackOperation",
 	"GET /v1/apps/{slug}/rollbacks/preflight":                         "PreflightCheckedRollback",
+	"GET /v1/apps/{slug}/rollbacks/targets":                           "AppRollbackTargets",
+	"POST /v1/apps/{slug}/rollbacks/protect":                          "ProtectAppRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/cancel":               "CancelCheckedRollback",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/recheck":              "RecheckRollbackHealth",
+	"GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview":          "PreviewAppRollbackUndo",
+	"POST /v1/apps/{slug}/rollbacks/{operation}/undo":                 "UndoAppRollback",
 	"GET /v1/apps/{slug}/operational-summary":                         "GetAppOperationalSummary",
 	// The hyphenated path uses its explicit OpenAPI operationId in the Go SDK.
 	"GET /v1/service-caller-keys": "GetServiceCallerKeys",
@@ -1810,6 +1821,8 @@ var methodRouteMap = map[string]string{
 	"DELETE /v1/orgs/{slug}/invitations/{invitation_id}":                 "RevokeInvitation",
 	"GET /v1/github/repos":                                               "ListGitHubRepositories",
 	"DELETE /v1/keys/{id}":                                               "DeleteKey",
+	"GET /v1/agent-tools/inputs":                                         "ListAgentInputs",
+	"POST /v1/agent-tools/inputs/{id}/answer":                            "AnswerAgentInput",
 	"GET /v1/agent-connections":                                          "ListAgentConnections",
 	"GET /v1/agent-approvals":                                            "ListAgentApprovals",
 	"GET /v1/agent-approvals/{id}":                                       "GetAgentApproval",
@@ -1907,6 +1920,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}":         "GetPostgresAppRehearsal",
 	"GET /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}/probe":   "GetPostgresAppRehearsalProbe",
 	"PUT /v1/apps/{slug}/postgres/app-recovery-rehearsals/{run}":         "StartPostgresAppRehearsal",
+	"POST /v1/apps/{slug}/database-switches/{id}/verify":                 "VerifyDatabaseSwitch",
 	"PUT /v1/apps/{slug}/secrets/{key}":                                  "SetSecret",
 	"POST /v1/apps/{slug}/secrets/{key}/undo":                            "UndoAppSecret",
 	"DELETE /v1/apps/{slug}/secrets/{key}/versions":                      "PurgeAppSecretHistory",
@@ -2369,6 +2383,12 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
+	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
+	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",
+	"POST /v1/first-git-previews/verify":                                           "ContinueFirstGitPreview",
+	"POST /v1/first-git-previews/production-tracking":                              "FirstGitProductionTracking",
+	"POST /v1/first-git-previews/enable-previews":                                  "EnableFirstGitPreviewAutomation",
 	"POST /v1/preview/{slug}/verify":                                               "VerifyPreview",
 	"POST /v1/preview/{slug}/request":                                              "RequestPreview",
 	"POST /v1/apps/{slug}/preview-request":                                         "InspectPreview",

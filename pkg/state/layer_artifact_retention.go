@@ -158,7 +158,7 @@ func (m *MemStore) rollbackWindowRetainsDeploymentLocked(d Deployment) bool {
 }
 
 func (m *MemStore) layerArtifactReferencedLocked(key string) bool {
-	if m.projectRollbackProtectsArtifactLocked(key) || m.projectRollbackUndoHoldsArtifactLocked(key) {
+	if m.appRollbackProtectsArtifactLocked(key) || m.projectRollbackProtectsArtifactLocked(key) || m.projectRollbackUndoHoldsArtifactLocked(key) {
 		return true
 	}
 	for id, root := range m.sourceBuildRootfs {

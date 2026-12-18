@@ -90,6 +90,9 @@ func (s *PostgresStore) ReserveBinding(ctx context.Context, binding Binding) (Bi
 	if database.State != "ready" && database.State != "provisioning" {
 		return Binding{}, false, ErrConflict
 	}
+	if err := checkRecoveryTarget(ctx, tx, binding.DatabaseID, ""); err != nil {
+		return Binding{}, false, err
+	}
 	if binding.Access == CredentialReplicaOnly && database.ServiceClass != string(ClassProduction) {
 		return Binding{}, false, ErrUnsupported
 	}

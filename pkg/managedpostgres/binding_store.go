@@ -52,7 +52,7 @@ func (s *MemoryStore) ReserveBinding(ctx context.Context, binding Binding) (Bind
 		}
 		return cloneBinding(existing), false, nil
 	}
-	if s.databaseCutoverPinned(binding.DatabaseID) {
+	if s.databaseCutoverPinned(binding.DatabaseID) || s.reservedForOtherSwitch(binding.DatabaseID, "") {
 		return Binding{}, false, ErrConflict
 	}
 	// Data API and Auth rely on row-level security (ADR-20261116213000).

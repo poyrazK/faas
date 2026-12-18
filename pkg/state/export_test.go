@@ -420,6 +420,7 @@ var ProductIncludedStartsContract = productIncludedStartsContract
 var ProductDeploymentPilot = productDeploymentPilot
 var ProductHelpContract = productHelpContract
 var ProductCustomerKeysContract = productCustomerKeysContract
+var ProductOwnerWebhooksContract = productOwnerWebhooksContract
 var ProductNotificationAttention = productNotificationAttention
 var ProductNotificationBounds = productNotificationBounds
 var ProductNotificationContract = productNotificationContract

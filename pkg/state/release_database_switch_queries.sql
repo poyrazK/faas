@@ -6,7 +6,7 @@
 INSERT INTO release_database_switches (
   id, account_id, app_id, scope, from_deployment_id, target_deployment_id, undone_deployment_ids,
   source_database_id, target_database_id, target_name, restore_point, migration_operation_id, phase, requested_by,
-  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until, reviewed_source_hash, rehearsal_run_id
+  phase_started_at, retry_at, created_at, updated_at, lease_token, lease_until, verification, reviewed_source_hash, rehearsal_run_id
 )
 SELECT
   sqlc.arg(id)::uuid, sqlc.arg(account_id)::uuid, sqlc.arg(app_id)::uuid, sqlc.arg(scope)::text,
@@ -17,7 +17,7 @@ SELECT
   sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz, sqlc.arg(now)::timestamptz,
   CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NOT NULL THEN 'migration-worker' END,
   CASE WHEN sqlc.narg(migration_operation_id)::uuid IS NOT NULL THEN 'infinity'::timestamptz END,
-  sqlc.arg(reviewed_source_hash)::text, sqlc.narg(rehearsal_run_id)::uuid
+  sqlc.narg(verification)::jsonb, sqlc.arg(reviewed_source_hash)::text, sqlc.narg(rehearsal_run_id)::uuid
  WHERE (SELECT count(*) FROM release_database_switches active
          WHERE active.account_id = sqlc.arg(account_id)::uuid
            AND active.phase NOT IN ('completed', 'failed', 'cancelled')) < sqlc.arg(max_active)::integer
@@ -27,7 +27,7 @@ RETURNING *;
 SELECT * FROM release_database_switches
  WHERE id = sqlc.arg(id)::uuid AND account_id = sqlc.arg(account_id)::uuid;
 
--- name: SaveReleaseDatabaseSwitchVerification :one
+-- name: SaveRestoreSwitchVerificationReceipt :one
 -- Each attempt updates the latest slot and, when passing, the last-pass slot
 -- in one statement. A delayed older attempt can fill the pass slot without
 -- replacing a newer outcome.
@@ -72,7 +72,9 @@ UPDATE release_database_switches sw
        updated_at = sqlc.arg(now)::timestamptz
   FROM (
     SELECT id FROM release_database_switches
-     WHERE phase NOT IN ('completed', 'failed', 'cancelled')
+     WHERE (phase NOT IN ('completed', 'failed', 'cancelled') OR
+            (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+       AND coalesce(sqlc.narg(verification_only)::boolean = (health_status = 'checking' OR phase = 'completed'), true)
        AND retry_at <= sqlc.arg(now)::timestamptz
        AND coalesce(CASE WHEN migration_operation_id IS NULL THEN lease_until ELSE migration_lease_until END
                     <= sqlc.arg(now)::timestamptz, true)
@@ -82,6 +84,15 @@ UPDATE release_database_switches sw
   ) due
  WHERE sw.id = due.id
 RETURNING sw.*;
+
+-- name: RenewReleaseDatabaseSwitchCheckLease :execrows
+UPDATE release_database_switches
+   SET lease_until = greatest(lease_until, sqlc.arg(lease_until)::timestamptz)
+ WHERE id = sqlc.arg(id)::uuid
+   AND migration_operation_id IS NULL
+   AND ((phase = 'resuming' AND health_status = 'checking') OR
+        (phase = 'completed' AND health_status = 'failed' AND verification #>> '{current,status}' = 'checking'))
+   AND lease_token = sqlc.arg(token)::text AND lease_until > sqlc.arg(now)::timestamptz;
 
 -- name: SaveReleaseDatabaseSwitch :one
 -- A cancel the API accepted while the step ran holds the switch in its
@@ -113,8 +124,12 @@ UPDATE release_database_switches
        lease_until = CASE WHEN migration_operation_id IS NOT NULL THEN lease_until END,
        migration_lease_token = NULL,
        migration_lease_until = NULL,
+       health_status = sqlc.arg(health_status)::text,
+       verification = sqlc.narg(verification)::jsonb,
        updated_at = sqlc.arg(now)::timestamptz
  WHERE id = sqlc.arg(id)::uuid
+   AND phase NOT IN ('completed', 'failed', 'cancelled')
+   AND (target_database_id IS NULL OR target_database_id = sqlc.narg(target_database_id)::uuid)
    AND CASE WHEN migration_operation_id IS NULL THEN lease_token ELSE migration_lease_token END = sqlc.arg(token)::text
    AND CASE WHEN migration_operation_id IS NULL THEN lease_until ELSE migration_lease_until END > sqlc.arg(now)::timestamptz
 RETURNING *;
@@ -126,6 +141,24 @@ UPDATE release_database_switches
        updated_at = sqlc.arg(now)::timestamptz
  WHERE id = sqlc.arg(id)::uuid AND account_id = sqlc.arg(account_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
    AND phase IN ('restoring', 'staging', 'verifying', 'fencing', 'settling', 'draining')
+RETURNING *;
+
+-- name: QueueReleaseDatabaseSwitchVerification :one
+UPDATE release_database_switches
+   SET verification = sqlc.arg(verification)::jsonb, retry_at = sqlc.arg(now)::timestamptz, updated_at = sqlc.arg(now)::timestamptz
+ WHERE id = sqlc.arg(id)::uuid AND account_id = sqlc.arg(account_id)::uuid AND app_id = sqlc.arg(app_id)::uuid
+   AND phase = 'completed' AND health_status = 'failed' AND activated_at IS NOT NULL
+   AND migration_operation_id IS NULL AND lease_token IS NULL
+   AND verification IS NOT DISTINCT FROM sqlc.narg(expected)::jsonb
+RETURNING *;
+
+-- name: SaveReleaseDatabaseSwitchVerification :one
+UPDATE release_database_switches
+   SET verification = sqlc.arg(verification)::jsonb, retry_at = sqlc.arg(retry_at)::timestamptz,
+       lease_token = NULL, lease_until = NULL, updated_at = sqlc.arg(now)::timestamptz
+ WHERE id = sqlc.arg(id)::uuid AND phase = 'completed' AND health_status = 'failed'
+   AND verification #>> '{current,status}' = 'checking' AND verification #>> '{current,id}' = sqlc.arg(run_id)::text
+   AND lease_token = sqlc.arg(token)::text AND lease_until > sqlc.arg(now)::timestamptz
 RETURNING *;
 
 -- name: GetReleaseDatabaseSwitchForApp :one
@@ -141,5 +174,5 @@ SELECT * FROM release_database_switches
 -- name: ListReleasesUndoneByDatabaseSwitches :many
 SELECT DISTINCT undone::text AS deployment_id
   FROM release_database_switches sw, unnest(sw.undone_deployment_ids) AS undone
- WHERE sw.app_id = sqlc.arg(app_id)::uuid AND sw.scope = sqlc.arg(scope)::text AND sw.phase = 'completed'
+ WHERE sw.app_id = sqlc.arg(app_id)::uuid AND sw.scope = sqlc.arg(scope)::text AND sw.activated_at IS NOT NULL
  ORDER BY 1;

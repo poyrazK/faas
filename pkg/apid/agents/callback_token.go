@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/agentinbox"
 	"github.com/onebox-faas/faas/pkg/api"
 )
 
@@ -122,21 +123,8 @@ func (s *CallbackSigner) mac(payload string) []byte {
 	return m.Sum(nil)
 }
 
-// ValidCallbackID reports whether id is a thread or message ID: 1 to max
-// bytes of ASCII letters, digits, '.', '_', ':' and '-'.
-func ValidCallbackID(id string, max int) bool {
-	if id == "" || len(id) > max {
-		return false
-	}
-	for _, c := range []byte(id) {
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_', c == ':', c == '-':
-		default:
-			return false
-		}
-	}
-	return true
-}
+// ValidCallbackID reports whether id can be used for inbox routing.
+func ValidCallbackID(id string, max int) bool { return agentinbox.ValidID(id, max) }
 
 // ValidCallbackKinds reports whether kinds are distinct callback kinds.
 func ValidCallbackKinds(kinds []string) bool {

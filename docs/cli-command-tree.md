@@ -143,6 +143,7 @@ touch them. The tables below map each earlier name.
 | `gregale sandbox-desktop` | `gregale sandbox desktop` |
 | `gregale sandbox-egress-policy` | `gregale sandbox egress policy` |
 | `gregale sandbox-jobs` | `gregale sandbox job` |
+| `gregale sandbox-sdk` | `gregale sandbox sdk` |
 | `gregale sandbox-sessions` | `gregale sandbox session` |
 | `gregale sandbox-templates` | `gregale sandbox template` |
 | `gregale sandbox-volumes` | `gregale sandbox volume` |
@@ -181,6 +182,8 @@ touch them. The tables below map each earlier name.
 | `gregale account dpa` | `gregale account dpa get` |
 | `gregale account health` | `gregale account health get` |
 | `gregale account slo` | `gregale alert slo list --account` |
+| `gregale agents inputs list` | `gregale agent input list` |
+| `gregale agents inputs respond` | `gregale agent input respond` |
 | `gregale agents runs approvals` | `gregale agent run approval list` |
 | `gregale agents runs approve` | `gregale agent run approve` |
 | `gregale agents runs deny` | `gregale agent run deny` |
@@ -531,7 +534,8 @@ touch them. The tables below map each earlier name.
 | `gregale mcp config` | `gregale mcp server export` |
 | `gregale mcp connections approvals` | `gregale mcp connection approval get` |
 | `gregale mcp connections approvals` | `gregale mcp connection approval set` |
-| `gregale mcp connections limits` | `gregale mcp connection configure` |
+| `gregale mcp connections limits` | `gregale mcp connection limit get` |
+| `gregale mcp connections limits` | `gregale mcp connection limit set` |
 | `gregale mcp connections` | `gregale mcp connection` |
 | `gregale mcp invocation-run` | `gregale mcp server invocation run` |
 | `gregale mcp monitor provider-check` | `gregale mcp server monitor check` |
@@ -667,6 +671,7 @@ touch them. The tables below map each earlier name.
 | `gregale postgres suspend-timeout` | `gregale postgres suspend-timeout set` |
 | `gregale preview check-build` | `gregale preview build check` |
 | `gregale preview compare-route` | `gregale preview route compare` |
+| `gregale preview first` | `gregale preview first run` |
 | `gregale preview require-browser-check` | `gregale preview browser require` |
 | `gregale preview retry-browser-check` | `gregale preview browser retry` |
 | `gregale preview submit-fix` | `gregale preview fix submit` |
@@ -711,6 +716,7 @@ touch them. The tables below map each earlier name.
 | `gregale redis cli` | `gregale redis exec` |
 | `gregale registry published` | `gregale registry deploy` |
 | `gregale rollback switch` | `gregale release rollback status` |
+| `gregale rollback targets` | `gregale release rollback target list` |
 | `gregale routes awake` | `gregale api route activity` |
 | `gregale routes health profile-history` | `gregale api route health profiles` |
 | `gregale routes health review-release` | `gregale api route health check --review` |

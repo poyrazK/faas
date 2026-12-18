@@ -1,6 +1,7 @@
 package customers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -42,13 +43,26 @@ type gather struct {
 	r    *http.Request
 	acct state.Account
 	in   *Inputs
+	// flagAttrs are the attributes flag decisions use: the tenant plan.
+	flagAttrs map[string]string
 }
 
 // flags evaluates every enabled flag of every project environment for the
-// customer alone: no subject and no request attributes.
+// customer and its tenant plan (ADR-20261217171317 §3): no subject and no
+// other request attributes, so a decision that could differ by request is
+// marked conditional.
 func (g *gather) flags() {
 	if !g.s.Host.FlagsEnabled(g.r, g.acct) {
 		return
+	}
+	g.flagAttrs = map[string]string{}
+	if reader, ok := g.s.Host.Store().(state.FlagCustomerReader); ok {
+		plan, err := reader.FlagTenantPlanForCustomer(g.ctx, g.in.Tenant.ID)
+		if err != nil {
+			g.missing(PartFlags, err)
+			return
+		}
+		g.flagAttrs[flags.AttributeTenantPlan] = cmp.Or(plan, flags.TenantPlanNone)
 	}
 	store, ok := g.s.Host.Store().(state.FeatureFlagStore)
 	if !ok {
@@ -85,7 +99,7 @@ func (g *gather) flags() {
 
 // addFlags reports false once the overview holds api.Customer360MaxFlags.
 func (g *gather) addFlags(project, environment string, b flags.Bundle) bool {
-	c := flags.EvaluationContext{Customer: g.in.Tenant.ID}
+	c := flags.EvaluationContext{Customer: g.in.Tenant.ID, Attributes: g.flagAttrs}
 	for _, f := range b.Flags {
 		if !f.Enabled {
 			continue
@@ -104,9 +118,30 @@ func (g *gather) addFlags(project, environment string, b flags.Bundle) bool {
 			typ = "boolean"
 		}
 		g.in.Flags = append(g.in.Flags, api.Customer360Flag{Project: project, Environment: environment, Key: f.Key, Type: typ,
-			Value: d.Value, Reason: d.Reason, RuleID: d.RuleID, Experiment: f.Type == "variant" && len(f.Variants) > 1})
+			Value: d.Value, Reason: d.Reason, RuleID: d.RuleID, Experiment: f.Type == "variant" && len(f.Variants) > 1,
+			Conditional: flagConditional(f, d.RuleID, g.flagAttrs)})
 	}
 	return true
+}
+
+// flagConditional reports whether a rule up to and including the deciding
+// one (every rule when none matched) depends on something the overview does
+// not know: a subject, or an attribute other than those supplied.
+func flagConditional(f flags.Flag, ruleID string, supplied map[string]string) bool {
+	for _, r := range f.Rules {
+		if len(r.Subjects) > 0 || r.RolloutUnit == "subject" {
+			return true
+		}
+		for _, c := range r.Attributes {
+			if _, ok := supplied[c.Attribute]; !ok {
+				return true
+			}
+		}
+		if r.ID == ruleID {
+			return false
+		}
+	}
+	return false
 }
 
 func (g *gather) missing(part string, err error) {
@@ -204,9 +239,12 @@ func (g *gather) usage() {
 		g.missing(PartHealth, err)
 		return
 	}
-	if g.in.AppCostMillicents, g.in.CostCurrency, err = g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End); err != nil {
+	costs, err := g.s.Host.AppCosts(g.ctx, g.acct, g.in.Start, g.in.End)
+	if err != nil {
 		g.missing(PartCost, err)
+		return
 	}
+	g.in.AppCostMillicents, g.in.AppPlanFeeMillicents, g.in.CostCurrency = costs.Millicents, costs.PlanFeeMillicents, costs.Currency
 }
 
 // ai reads the customer's AI gateway spend. A store without AI reads

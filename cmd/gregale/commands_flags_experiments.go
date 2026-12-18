@@ -43,7 +43,7 @@ func cmdFlagsExperiments(args []string) int {
 	allocation := fs.String("allocation", "", "create: fixed (default) or bandit")
 	denominator := fs.String("denominator-event", "", "create: a ratio metric's denominator event")
 	percentile := fs.Int("percentile", 0, "create: a percentile metric's percentile, 50 to 99")
-	segment := fs.String("segment", "", "results: split the results by a cohort's members")
+	segment := fs.String("segment", "", "results: split the results by a cohort's members, or plan:NAME by tenant plan")
 	var steps repeatedFlag
 	fs.Var(&steps, "step", "create: funnel step event (repeatable, 2 to 6)")
 	window := fs.String("window", "", "create: funnel window after first exposure, 1h to 720h")

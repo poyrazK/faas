@@ -7,6 +7,7 @@ DeletedAppPurgeResponsePendingReason = Literal[
     "managed_postgres_binding",
     "multipart_write",
     "object_bucket",
+    "restore_switch_rehearsal",
     "retained_resources",
     "retry_pending",
 ]
@@ -18,6 +19,7 @@ DELETED_APP_PURGE_RESPONSE_PENDING_REASON_VALUES: set[DeletedAppPurgeResponsePen
     "managed_postgres_binding",
     "multipart_write",
     "object_bucket",
+    "restore_switch_rehearsal",
     "retained_resources",
     "retry_pending",
 }

@@ -13,6 +13,7 @@ import (
 // MemoryStore is useful for unit tests and local wiring. Production adapters
 // should enforce the same transitions transactionally in PostgreSQL.
 type MemoryStore struct {
+	switchRecoveries          map[string]switchRecovery
 	resizes                   map[string]ResizeOperation
 	cutovers                  map[string]Cutover
 	fences                    map[string]CutoverAdmissionFence
