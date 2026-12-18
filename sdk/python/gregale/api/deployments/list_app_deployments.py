@@ -8,6 +8,7 @@ import httpx
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.deployment_list_response import DeploymentListResponse
+from ...models.list_app_deployments_status import ListAppDeploymentsStatus
 from ...models.problem import Problem
 from ...types import UNSET, Response, Unset
 
@@ -16,7 +17,13 @@ def _get_kwargs(
     slug: str,
     *,
     limit: int | Unset = 50,
+    commit_sha: str | Unset = UNSET,
+    status: ListAppDeploymentsStatus | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    since: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
     before: datetime.datetime | str | Unset = UNSET,
+    snapshot: str | Unset = UNSET,
     include_production_graph: bool | Unset = UNSET,
 ) -> dict[str, Any]:
 
@@ -24,12 +31,34 @@ def _get_kwargs(
 
     params["limit"] = limit
 
+    params["commit_sha"] = commit_sha
+
+    json_status: str | Unset = UNSET
+    if not isinstance(status, Unset):
+        json_status = status
+
+    params["status"] = json_status
+
+    params["environment"] = environment
+
+    json_since: str | Unset = UNSET
+    if not isinstance(since, Unset):
+        json_since = since.isoformat()
+    params["since"] = json_since
+
+    json_until: str | Unset = UNSET
+    if not isinstance(until, Unset):
+        json_until = until.isoformat()
+    params["until"] = json_until
+
     json_before: str | Unset = UNSET
     if isinstance(before, str):
         json_before = before
     elif not isinstance(before, Unset):
         json_before = before.isoformat()
     params["before"] = json_before
+
+    params["snapshot"] = snapshot
 
     params["include_production_graph"] = include_production_graph
 
@@ -53,6 +82,11 @@ def _parse_response(
         response_200 = DeploymentListResponse.from_dict(response.json())
 
         return response_200
+
+    if response.status_code == 400:
+        response_400 = Problem.from_dict(response.json())
+
+        return response_400
 
     if response.status_code == 401:
         response_401 = Problem.from_dict(response.json())
@@ -96,21 +130,40 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
+    commit_sha: str | Unset = UNSET,
+    status: ListAppDeploymentsStatus | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    since: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
     before: datetime.datetime | str | Unset = UNSET,
+    snapshot: str | Unset = UNSET,
     include_production_graph: bool | Unset = UNSET,
 ) -> Response[DeploymentListResponse | Problem]:
     """List deployments for an app.
 
-     Paged backwards (newest first) for the app identified by `slug`.
-    `next_before` is an opaque RFC3339Nano cursor from the last row in
-    the page; pass it as `before` to fetch older deployments. Unknown or
+     Newest first for the app identified by `slug`, ordered by creation
+    time and then deployment ID, both descending. Pass `next_cursor` as
+    `before` to include ties. A legacy timestamp excludes the entire
+    timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
+    Filters combine with AND before pagination. Specify each at most
+    once and repeat the same selection with every snapshot. Status is
+    evaluated on each read. Time bounds are inclusive and since must
+    be at or before until. Time-filtered results preserve fractional
+    seconds in created_at.
 
     Args:
         slug (str):
         limit (int | Unset):  Default: 50.
+        commit_sha (str | Unset):
+        status (ListAppDeploymentsStatus | Unset):
+        environment (str | Unset):
+        since (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
         before (datetime.datetime | str | Unset):
+        snapshot (str | Unset):
         include_production_graph (bool | Unset):
 
     Raises:
@@ -124,7 +177,13 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         limit=limit,
+        commit_sha=commit_sha,
+        status=status,
+        environment=environment,
+        since=since,
+        until=until,
         before=before,
+        snapshot=snapshot,
         include_production_graph=include_production_graph,
     )
 
@@ -140,21 +199,40 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
+    commit_sha: str | Unset = UNSET,
+    status: ListAppDeploymentsStatus | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    since: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
     before: datetime.datetime | str | Unset = UNSET,
+    snapshot: str | Unset = UNSET,
     include_production_graph: bool | Unset = UNSET,
 ) -> DeploymentListResponse | Problem | None:
     """List deployments for an app.
 
-     Paged backwards (newest first) for the app identified by `slug`.
-    `next_before` is an opaque RFC3339Nano cursor from the last row in
-    the page; pass it as `before` to fetch older deployments. Unknown or
+     Newest first for the app identified by `slug`, ordered by creation
+    time and then deployment ID, both descending. Pass `next_cursor` as
+    `before` to include ties. A legacy timestamp excludes the entire
+    timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
+    Filters combine with AND before pagination. Specify each at most
+    once and repeat the same selection with every snapshot. Status is
+    evaluated on each read. Time bounds are inclusive and since must
+    be at or before until. Time-filtered results preserve fractional
+    seconds in created_at.
 
     Args:
         slug (str):
         limit (int | Unset):  Default: 50.
+        commit_sha (str | Unset):
+        status (ListAppDeploymentsStatus | Unset):
+        environment (str | Unset):
+        since (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
         before (datetime.datetime | str | Unset):
+        snapshot (str | Unset):
         include_production_graph (bool | Unset):
 
     Raises:
@@ -169,7 +247,13 @@ def sync(
         slug=slug,
         client=client,
         limit=limit,
+        commit_sha=commit_sha,
+        status=status,
+        environment=environment,
+        since=since,
+        until=until,
         before=before,
+        snapshot=snapshot,
         include_production_graph=include_production_graph,
     ).parsed
 
@@ -179,21 +263,40 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
+    commit_sha: str | Unset = UNSET,
+    status: ListAppDeploymentsStatus | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    since: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
     before: datetime.datetime | str | Unset = UNSET,
+    snapshot: str | Unset = UNSET,
     include_production_graph: bool | Unset = UNSET,
 ) -> Response[DeploymentListResponse | Problem]:
     """List deployments for an app.
 
-     Paged backwards (newest first) for the app identified by `slug`.
-    `next_before` is an opaque RFC3339Nano cursor from the last row in
-    the page; pass it as `before` to fetch older deployments. Unknown or
+     Newest first for the app identified by `slug`, ordered by creation
+    time and then deployment ID, both descending. Pass `next_cursor` as
+    `before` to include ties. A legacy timestamp excludes the entire
+    timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
+    Filters combine with AND before pagination. Specify each at most
+    once and repeat the same selection with every snapshot. Status is
+    evaluated on each read. Time bounds are inclusive and since must
+    be at or before until. Time-filtered results preserve fractional
+    seconds in created_at.
 
     Args:
         slug (str):
         limit (int | Unset):  Default: 50.
+        commit_sha (str | Unset):
+        status (ListAppDeploymentsStatus | Unset):
+        environment (str | Unset):
+        since (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
         before (datetime.datetime | str | Unset):
+        snapshot (str | Unset):
         include_production_graph (bool | Unset):
 
     Raises:
@@ -207,7 +310,13 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         limit=limit,
+        commit_sha=commit_sha,
+        status=status,
+        environment=environment,
+        since=since,
+        until=until,
         before=before,
+        snapshot=snapshot,
         include_production_graph=include_production_graph,
     )
 
@@ -221,21 +330,40 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
+    commit_sha: str | Unset = UNSET,
+    status: ListAppDeploymentsStatus | Unset = UNSET,
+    environment: str | Unset = UNSET,
+    since: datetime.datetime | Unset = UNSET,
+    until: datetime.datetime | Unset = UNSET,
     before: datetime.datetime | str | Unset = UNSET,
+    snapshot: str | Unset = UNSET,
     include_production_graph: bool | Unset = UNSET,
 ) -> DeploymentListResponse | Problem | None:
     """List deployments for an app.
 
-     Paged backwards (newest first) for the app identified by `slug`.
-    `next_before` is an opaque RFC3339Nano cursor from the last row in
-    the page; pass it as `before` to fetch older deployments. Unknown or
+     Newest first for the app identified by `slug`, ordered by creation
+    time and then deployment ID, both descending. Pass `next_cursor` as
+    `before` to include ties. A legacy timestamp excludes the entire
+    timestamp from the next page. Unknown or
     cross-account app slugs return the same IDOR-safe 404 surface as the
     other app-scoped endpoints.
+    Cleared deployments are omitted; their audit records are kept.
+    Filters combine with AND before pagination. Specify each at most
+    once and repeat the same selection with every snapshot. Status is
+    evaluated on each read. Time bounds are inclusive and since must
+    be at or before until. Time-filtered results preserve fractional
+    seconds in created_at.
 
     Args:
         slug (str):
         limit (int | Unset):  Default: 50.
+        commit_sha (str | Unset):
+        status (ListAppDeploymentsStatus | Unset):
+        environment (str | Unset):
+        since (datetime.datetime | Unset):
+        until (datetime.datetime | Unset):
         before (datetime.datetime | str | Unset):
+        snapshot (str | Unset):
         include_production_graph (bool | Unset):
 
     Raises:
@@ -251,7 +379,13 @@ async def asyncio(
             slug=slug,
             client=client,
             limit=limit,
+            commit_sha=commit_sha,
+            status=status,
+            environment=environment,
+            since=since,
+            until=until,
             before=before,
+            snapshot=snapshot,
             include_production_graph=include_production_graph,
         )
     ).parsed

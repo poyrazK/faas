@@ -37,6 +37,12 @@ func (out *RecoveryVerification) inconclusiveNextAction(scope appArgs, recapture
 	if out.Verdict != "inconclusive" {
 		return nil
 	}
+	if out.RollbackPlanID != "" {
+		switch out.Reason {
+		case "rollback_pending", "rollback_operation_unavailable", "post_change_window_pending", "insufficient_error_samples", "health_unavailable", "stale_health":
+			return verificationRetry(nil)
+		}
+	}
 	switch out.Reason {
 	case "change_time_unavailable", "saved_rollout_unconfirmed", "rollout_pending", "rollout_aborted", "rollout_failed":
 		if id := out.ChangeDetection.DeploymentToInspect(); validateSegment(id, "deployment_id") == nil {

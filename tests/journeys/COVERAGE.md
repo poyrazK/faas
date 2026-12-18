@@ -114,6 +114,18 @@ revoked customer refused (`revoked_customer_refused`) and unpublishing
 refusal, fetch-mode credential tickets, oauth-proxy sign-in through Gregale
 Auth, and the management MCP tool for seller stats.
 
+Consumer teams (ADR-20261209184216) are not a GA row. `TestConsumerTeams`
+(full tier) skips without the `api_monetization` or `api_consumer_teams`
+flag. On a probe app that requires consumer keys it covers: a plan given
+three seats (`plan_has_seats`), the owner's key calling (`owner_subscribed`),
+the owner inviting with `mcp server team invite` (`member_invited`), the join
+URL posting its token once for the member's own key (`member_joined`), that
+key calling (`member_key_calls`), a member cap refusing only the member with
+`429 consumer_member_limit_exceeded` (`member_cap_refuses`), and removing the
+member revoking their key (`member_removed`). Not covered: the invite email
+(needs a verified inbox), the OAuth join on a verified email, the hosted team
+page and the member webhooks.
+
 Static egress IPs (inventory row 71, preview, behind the `static_egress_ip`
 flag, ADR-20261128090000) are covered by `TestStaticEgressIP` (full tier). It
 skips unless the account is on Scale, has the flag and has an address an

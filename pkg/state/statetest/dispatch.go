@@ -3740,6 +3740,7 @@ var storeDispatched = map[string]bool{
 	"JobTaskMarkClaimed":                            true,
 	"ListAppSecretsInScope":                         true,
 	"ListApps":                                      true,
+	"ListDeploymentsForAccountPage":                 true,
 	"ListDeploymentsForApp":                         true,
 	"ListInstancesForAccount":                       true,
 	"ListMirrorRules":                               true,
@@ -3947,6 +3948,15 @@ func (s *Store) LiveDeployments(p0 context.Context, p1 string) ([]state.Deployme
 		return o.LiveDeployments(p0, p1)
 	}
 	return s.Store.LiveDeployments(p0, p1)
+}
+
+func (s *Store) ListDeploymentsForAccountPage(ctx context.Context, account string, before time.Time, id string, limit int) ([]state.Deployment, error) {
+	if o, ok := s.over.(interface {
+		ListDeploymentsForAccountPage(context.Context, string, time.Time, string, int) ([]state.Deployment, error)
+	}); ok {
+		return o.ListDeploymentsForAccountPage(ctx, account, before, id, limit)
+	}
+	return s.Store.ListDeploymentsForAccountPage(ctx, account, before, id, limit)
 }
 
 func (s *Store) ListDeploymentsForApp(p0 context.Context, p1 string, p2 int, p3 int) ([]state.Deployment, error) {
