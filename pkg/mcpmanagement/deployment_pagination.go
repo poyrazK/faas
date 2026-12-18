@@ -32,16 +32,48 @@ const (
 // and base64 encoding. Keep legacy plaintext cursors at their smaller bound.
 const maxDeploymentCursorBytes = 6 << 10
 
+// deploymentCursorKeyNamespace holds one cursor key per grant in the
+// encrypted bridge state, pruned with the grant's other records.
+const deploymentCursorKeyNamespace = "deployment-cursor-key/"
+
 // A native boundary can name a deployment excluded by app or environment
 // consent. Its ID must not be recoverable from the MCP continuation.
 func newDeploymentCursorCipher() (cipher.AEAD, error) {
 	var key [32]byte
 	rand.Read(key[:])
-	block, err := aes.NewCipher(key[:])
+	return deploymentCursorCipher(key[:])
+}
+
+func deploymentCursorCipher(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
 	if err != nil {
 		return nil, err
 	}
 	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// loadDeploymentCursorCipher keeps the cursor key in the durable bridge state
+// so a continuation survives a restart or a lease handover to another
+// bridge, as restored plans do. Without durable state the key is per process.
+func (m *management) loadDeploymentCursorCipher() (cipher.AEAD, error) {
+	if m.opts.planStore == nil {
+		return newDeploymentCursorCipher()
+	}
+	namespace := deploymentCursorKeyNamespace + m.opts.planNamespace
+	var stored struct {
+		Key []byte `json:"key"`
+	}
+	if err := m.opts.planStore.read(namespace, &stored); err != nil {
+		return nil, err
+	}
+	if len(stored.Key) != 32 {
+		stored.Key = make([]byte, 32)
+		rand.Read(stored.Key)
+		if err := m.opts.planStore.update(namespace, stored); err != nil {
+			return nil, err
+		}
+	}
+	return deploymentCursorCipher(stored.Key)
 }
 
 func (m *management) validDeploymentCursor(s string) bool {

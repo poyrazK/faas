@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 
@@ -71,6 +72,7 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 
 	var rows []state.Deployment
 	var more bool
+	var legacyBoundary *state.Deployment
 	switch {
 	case filter != (api.DeploymentHistoryFilter{}):
 		// Look ahead by one match so even a full final page can terminate.
@@ -90,6 +92,14 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 		rows, err = history.ListAppDeploymentPage(r.Context(), app.ID, before, limit)
 	default:
 		rows, err = s.listDeploymentsForAppBefore(r.Context(), app.ID, before.CreatedAt, limit)
+		// The internal reader keeps cleared deployments; public history
+		// omits them. Page on the unfiltered rows so a full page whose
+		// last rows were cleared still continues.
+		if len(rows) == limit && limit > 0 {
+			last := rows[len(rows)-1]
+			legacyBoundary = &last
+		}
+		rows = slices.DeleteFunc(rows, func(d state.Deployment) bool { return d.DeletedAt != nil })
 	}
 	if err != nil {
 		api.WriteProblem(w, api.ErrCapacity("could not list app deployments"))
@@ -120,7 +130,10 @@ func (s *server) listAppDeployments(w http.ResponseWriter, r *http.Request, acct
 		resp.ProductionGraphDeploymentID = deploymentID
 		resp.ProductionGraphCandidateDeploymentID = candidateID
 	}
-	if more || (filter == (api.DeploymentHistoryFilter{}) && len(rows) == limit) {
+	switch {
+	case legacyBoundary != nil:
+		setDeploymentBoundary(&resp, *legacyBoundary, keyset)
+	case more || (filter == (api.DeploymentHistoryFilter{}) && len(rows) == limit):
 		setDeploymentBoundary(&resp, rows[len(rows)-1], keyset)
 	}
 	writeJSON(w, http.StatusOK, resp)

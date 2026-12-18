@@ -245,7 +245,7 @@ func newManagementServer(client *api.Client, opts Options) (*mcp.Server, *manage
 		opts.docs.embedded = embeddedDocsPages
 	}
 	m := &management{grantLifecycle: NewLifecycle(), lifecycle: opts.Lifecycle, toolWrites: map[string]bool{}, toolNames: map[string]bool{}, admission: newRequestAdmission(opts.Telemetry), client: client, opts: opts, plans: make(map[string]*releasePlan), environmentPlans: make(map[string]*environmentPlan), flagPlans: make(map[string]*flagPlan), budgetPlans: make(map[string]*budgetPlan), reviewedPlans: make(map[string]*reviewedPlan), secretRequests: make(map[string]*secretRequest)}
-	m.deploymentCursors, err = newDeploymentCursorCipher()
+	m.deploymentCursors, err = m.loadDeploymentCursorCipher()
 	if err != nil {
 		return nil, nil, err
 	}

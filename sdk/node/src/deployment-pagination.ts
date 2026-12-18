@@ -126,6 +126,14 @@ function paginate<Params extends CursorParams, Page extends CursorPage, Value>(
       remaining();
       if (!page || !Array.isArray(page.items) || page.items.length > requested ||
           (page.next_before != null && typeof page.next_before !== 'string')) throw new PaginationError('invalid_page');
+      // The server omits the first token when it cannot pin the walk: an
+      // older apid, or a busy cluster whose cut exceeds the token bound.
+      // Continue unpinned, as the MCP client does; a later page must still
+      // echo any token it was given.
+      if (filters.snapshot === 'start' && pages === 0 && page.snapshot == null) {
+        delete filters.snapshot;
+        keyset = rules.keyset && Boolean(before?.startsWith('d1.'));
+      }
       // A timestamp alone would skip unseen deployments tied at the boundary.
       const cursor = rules.keyset ? page.next_cursor : undefined;
       if (cursor !== undefined) {

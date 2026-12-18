@@ -46,6 +46,11 @@ type DeploymentSnapshotStore interface {
 type memDeploymentHistory struct {
 	store   *MemStore
 	through uint64
+	// withCleared keeps soft-deleted rows. Only the legacy timestamp
+	// readers set it: internal callers (served-deployment lookups, preview
+	// regression history) still need cleared rows, while the public keyset
+	// pages hide them as clearing promises.
+	withCleared bool
 }
 
 func (m *MemStore) DeploymentHistorySnapshot(_ context.Context, token string) (DeploymentHistoryStore, string, error) {
@@ -62,12 +67,15 @@ func (m *MemStore) DeploymentHistorySnapshot(_ context.Context, token string) (D
 	return memDeploymentHistory{store: m, through: n}, token, nil
 }
 
+// ListDeploymentsForAppBefore is the internal history reader and, unlike the
+// public pages, includes cleared deployments.
 func (m *MemStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	return m.ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
+	return (memDeploymentHistory{store: m, through: ^uint64(0), withCleared: true}).ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
 }
 
+// ListDeploymentsForAccount includes cleared deployments; callers filter.
 func (m *MemStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	return m.ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
+	return (memDeploymentHistory{store: m, through: ^uint64(0), withCleared: true}).ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
 }
 
 func (m *MemStore) ListAppDeploymentPage(ctx context.Context, appID string, before cursor.Key, limit int) ([]Deployment, error) {
@@ -146,7 +154,7 @@ func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int,
 	h.store.stampDeploymentHistoryLocked()
 	var all []Deployment
 	for _, d := range h.store.deployments {
-		if d.DeletedAt != nil || d.historySequence > h.through || !include(d) {
+		if (d.DeletedAt != nil && !h.withCleared) || d.historySequence > h.through || !include(d) {
 			continue
 		}
 		if !before.CreatedAt.IsZero() && (d.CreatedAt.After(before.CreatedAt) || (d.CreatedAt.Equal(before.CreatedAt) && d.ID >= before.ID)) {
@@ -166,17 +174,23 @@ func (h memDeploymentHistory) deploymentPageLocked(before cursor.Key, limit int,
 	return all
 }
 
+// ListDeploymentsForAppBefore is the internal history reader and, unlike the
+// public pages, includes cleared deployments.
 func (s *PgStore) ListDeploymentsForAppBefore(ctx context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	return s.ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
+	return (pgDeploymentHistory{store: s, withCleared: true}).ListAppDeploymentPage(ctx, appID, cursor.Key{CreatedAt: before}, limit)
 }
 
+// ListDeploymentsForAccount includes cleared deployments; callers filter.
 func (s *PgStore) ListDeploymentsForAccount(ctx context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	return s.ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
+	return (pgDeploymentHistory{store: s, withCleared: true}).ListAccountDeploymentPage(ctx, accountID, cursor.Key{CreatedAt: before}, limit)
 }
 
 type pgDeploymentHistory struct {
 	store    *PgStore
 	snapshot string
+	// withCleared keeps soft-deleted rows for the legacy internal readers;
+	// see memDeploymentHistory.
+	withCleared bool
 }
 
 func (s *PgStore) DeploymentHistorySnapshot(ctx context.Context, token string) (DeploymentHistoryStore, string, error) {
@@ -258,7 +272,9 @@ func deploymentTimeCeil(t time.Time) time.Time {
 func (h pgDeploymentHistory) deploymentPage(ctx context.Context, query, owner string, f api.DeploymentHistoryFilter, before cursor.Key, limit any, appIDs []string) ([]Deployment, error) {
 	// Clearing a deployment takes effect even on a pinned walk. Keep the
 	// audit row in storage but exclude it before applying the page limit.
-	query += " and d.deleted_at is null"
+	if !h.withCleared {
+		query += " and d.deleted_at is null"
+	}
 	args := []any{owner, limit}
 	if cutoff := deploymentTimeCeil(before.CreatedAt); !cutoff.Equal(before.CreatedAt) {
 		// No row can tie the original timestamp. Exclude the entire next

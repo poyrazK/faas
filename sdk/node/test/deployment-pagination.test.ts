@@ -47,6 +47,22 @@ test('deployment iteration rejects a missing or changed snapshot before yielding
   }
 });
 
+test('deployment iteration continues unpinned when the server cannot pin the first page', async () => {
+  for (const first of [
+    { items: [{ id: 'a' }], next_before: '2026-11-14T00:00:00Z', next_cursor: cursor },
+    { items: [{ id: 'a' }], next_before: '2026-11-14T00:00:00Z' },
+  ]) {
+    const calls: URLSearchParams[] = [];
+    const client = createClient('https://pagination.test', { fetch: async url => {
+      calls.push(new URL(String(url)).searchParams);
+      return Response.json(calls.length === 1 ? first : { items: [{ id: 'b' }] });
+    } });
+    const rows = await collect(client.deployments.iterateAppDeployments({ slug: 'api', snapshot: 'start' }));
+    assert.deepEqual(rows.map(row => row.id), ['a', 'b']);
+    assert.deepEqual(calls.map(p => p.get('snapshot')), ['start', null]);
+  }
+});
+
 const cases = [
   {
     name: 'app deployments', path: '/v1/apps/my%2Fapp/deployments',

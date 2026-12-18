@@ -88,13 +88,20 @@ func (m *management) applyNativeScaling(ctx context.Context, p *releasePlan, ret
 		if !errors.As(err, &native) || native.Problem.Status != http.StatusNotFound {
 			return nil, err
 		}
-		// A receipt remains recoverable after a rollout. Only a fresh
-		// write attempt needs to revalidate the incident deployment.
-		if err := m.checkScaleDeployment(ctx, p); err != nil {
-			return nil, err
-		}
+	}
+	// A receipt remains recoverable after a rollout. Every fresh write
+	// attempt, including the first, revalidates the incident deployment
+	// here; the native check below is atomic but an older API lacks it.
+	if err := m.checkScaleDeployment(ctx, p); err != nil {
+		return nil, err
 	}
 	receipt, err := m.client.ApplyAppScaling(ctx, p.App, p.Scope, req)
+	if err != nil && req.ExpectedCurrentDeploymentID != "" && olderScalingAPI(err) {
+		// An N-1 apid rejects the unknown field before committing anything.
+		// The client-side check above already confirmed the deployment.
+		req.ExpectedCurrentDeploymentID = ""
+		receipt, err = m.client.ApplyAppScaling(ctx, p.App, p.Scope, req)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +141,15 @@ func (m *management) verifyScaling(ctx context.Context, t verificationTarget, v 
 	v.Status = "verified"
 	v.Checks = append(v.Checks, verificationCheck{"scaling_configuration_current", "verified", t.appID, "committed_revision_and_settings_current_runtime_convergence_not_assessed"})
 	return v, nil
+}
+
+// olderScalingAPI matches the decode refusal an apid without
+// expected_current_deployment_id returns: its strict decoder rejects the
+// unknown field with this generic validation problem and commits nothing.
+func olderScalingAPI(err error) bool {
+	var native *api.APIError
+	return errors.As(err, &native) && native.Problem.Status == http.StatusBadRequest &&
+		native.Problem.Code == api.CodeValidation && native.Problem.Detail == "invalid scaling request"
 }
 
 func knownScalingRefusal(err error) bool {
