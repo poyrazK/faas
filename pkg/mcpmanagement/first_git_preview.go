@@ -36,10 +36,10 @@ func registerFirstGitPreview(s *mcp.Server, m *management) {
 	if !m.opts.AllowWrites || m.opts.AllowedApps != nil || m.opts.Org != "" {
 		return
 	}
-	register(s, m, listFirstGitPreviewsTool, "Recover by source, commit and deployment. Ask if ambiguous. Continue the original operation_id without apply.", m.listFirstGitPreviews)
-	register(s, m, planFirstGitPreviewTool, "Pin a private preview's commit, config and quota. Give one connected GitHub PR URL or a repository URL for its default branch.", m.planFirstGitPreview)
-	registerTool(s, m, continueFirstGitPreviewTool, "Resume by operation_id. Without flags, verify privately; fresh_probe forces a new GET. Retry apply with the same ID. Report quota blockers. Share secret_entry only with the owner. Get separate owner approval for apply, PR previews, repository previews, 0% staging and activation. Show deployment, commit, host and 100% traffic before activation. Set activation_review to activation.review_token with apply. Verify the response before tracking. GET may wake the app.", false, m.continueFirstGitPreview)
-	registerTool(s, m, firstGitProductionTrackingTool, "Review the verified activation, repo, branch and tip. Enabling push deploys needs GitHub management permission and owner approval. Apply with review_token or track by full SHA.", false, m.firstGitProductionTracking)
+	register(s, m, listFirstGitPreviewsTool, "Find saved reviews by source; ask if ambiguous.", m.listFirstGitPreviews)
+	register(s, m, planFirstGitPreviewTool, "Pin a private preview's commit, config and quota from one connected GitHub PR or repository URL (default branch).", m.planFirstGitPreview)
+	registerTool(s, m, continueFirstGitPreviewTool, "Resume by operation_id; no flags verifies privately (may wake app); retry apply with it. Report quota; secret_entry is owner-only. Apply, previews, 0% stage and activation each need owner approval. Before activation show deployment, commit, host, 100% traffic; activation_review = activation.review_token.", false, m.continueFirstGitPreview)
+	registerTool(s, m, firstGitProductionTrackingTool, "Review the verified activation, repo, branch and tip. Push deploys need GitHub management and owner approval. Apply with review_token or track by full SHA.", false, m.firstGitProductionTracking)
 }
 
 type listFirstGitPreviewsArgs struct {
