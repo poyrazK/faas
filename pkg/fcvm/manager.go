@@ -5726,7 +5726,7 @@ func (m *Manager) wake(ctx context.Context, req WakeRequest, networkReady WakeNe
 	}
 	// IPv6 is decided on the merged allowlist: an IPv4-only operator bundle
 	// closes the ip6 family as surely as an IPv4-only app list.
-	nc.IPv6 = m.tenantIPv6For(req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
+	nc.IPv6 = m.tenantIPv6For(ctx, req) && !allowlistClosesIPv6(nc.EgressAllowlist) && m.ensureTenantIPv6Bridge(ctx)
 	// A restore asks the guest to match the namespace's IPv6 and learns
 	// whether it did (ADR-20261213134629 §8).
 	wakeNet := &resumeNetwork{ipv6: nc.IPv6}

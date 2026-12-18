@@ -295,6 +295,13 @@ func renderManifestAnsibleFiles(m *manifest.Manifest, outputDir string) ([]manif
 					return nil, fmt.Errorf("host %s agent egress gateway: %w", host.Name, ngErr)
 				}
 				body += nodeVars
+				if gw.IPv6 {
+					ipv6Vars, v6Err := renderAgentGatewayIPv6Vars(gw, name)
+					if v6Err != nil {
+						return nil, fmt.Errorf("host %s agent egress gateway: %w", host.Name, v6Err)
+					}
+					body += ipv6Vars
+				}
 			}
 		}
 		if host.Role == roleComputeOnly && m.Egress.SandboxNodeEgress {
@@ -1322,6 +1329,36 @@ func renderAgentNodeGatewayVars(g *manifest.AgentEgressGateway) (string, error) 
 	fmt.Fprintf(&b, "faas_agent_egress_node_prefix: %d\n", g.Prefix())
 	fmt.Fprintf(&b, "faas_agentproxyd_enabled: %t\n", g.Proxy)
 	fmt.Fprintf(&b, "faas_agentproxyd_registration_port: %d\n", manifest.AgentProxyRegistrationPort)
+	return b.String(), nil
+}
+
+// renderAgentGatewayIPv6Vars is a node-placed gateway's IPv6 side, both
+// ends (ADR-20261213134629 amendment 2026-12-18, G2): every IPv4 tunnel and
+// uplink address mapped into its /96. The manifest accepts ipv6 only with a
+// node-placed gateway and the fleet's tenant IPv6, so this host also has
+// faas_tenant_ipv6.
+func renderAgentGatewayIPv6Vars(g *manifest.AgentEgressGateway, nodeName string) (string, error) {
+	slice, node, err := manifest.AgentNodeSlice(g.TunnelCIDR, g.Prefix(), nodeName)
+	if err != nil {
+		return "", err
+	}
+	gw, err := manifest.AgentGatewayAddress(g.TunnelCIDR)
+	if err != nil {
+		return "", err
+	}
+	_, _, upHost, upGateway := manifest.AgentNodeGatewayLinks()
+	tunnel6, up6 := manifest.AgentTunnelIPv6Prefix, manifest.AgentUplinkIPv6Prefix
+	gw6 := manifest.MapIPv4(tunnel6, gw.Addr())
+	var b strings.Builder
+	b.WriteString("faas_agent_egress_ipv6: true\n")
+	fmt.Fprintf(&b, "faas_agent_egress_tunnel_cidr6: %q\n", manifest.MapIPv4Prefix(tunnel6, gw.Masked()).String())
+	fmt.Fprintf(&b, "faas_agent_egress_node_slice6: %q\n", manifest.MapIPv4Prefix(tunnel6, slice).String())
+	fmt.Fprintf(&b, "faas_agent_egress_node_address6: %q\n", manifest.MapIPv4(tunnel6, node).String()+"/128")
+	fmt.Fprintf(&b, "faas_agent_egress_gateway_address6: %q\n", gw6.String())
+	fmt.Fprintf(&b, "faas_agent_egress_node_gateway_tunnel_address6: %q\n", gw6.String()+"/128")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_host6: %q\n", manifest.MapIPv4(up6, upHost).String()+"/126")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_gateway6: %q\n", manifest.MapIPv4(up6, upGateway).String()+"/126")
+	fmt.Fprintf(&b, "faas_agent_egress_node_uplink_network6: %q\n", manifest.MapIPv4Prefix(up6, netip.PrefixFrom(upHost, 30)).String())
 	return b.String(), nil
 }
 

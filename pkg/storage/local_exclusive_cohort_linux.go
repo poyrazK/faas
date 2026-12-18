@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 	"golang.org/x/sys/unix"
+
+	"github.com/onebox-faas/faas/pkg/openat2"
 )
 
 const localRetirementNamespace = ".capture-retirement"
@@ -218,7 +220,7 @@ func verifyQuarantinedCohort(ctx context.Context, cohort *os.File, objects [4]Ex
 	if uint64(parent.Dev) != objects[0].Local.ParentDevice || parent.Ino != objects[0].Local.ParentInode {
 		return ErrArtifactReceiptMismatch
 	}
-	duplicate, err := unix.Openat2(int(cohort.Fd()), ".", &unix.OpenHow{
+	duplicate, err := openat2.Open(int(cohort.Fd()), ".", &unix.OpenHow{
 		Flags:   unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
 	})
@@ -256,7 +258,7 @@ func verifyQuarantinedCohort(ctx context.Context, cohort *os.File, objects [4]Ex
 	}
 	for _, object := range objects {
 		name := path.Base(object.ObjectKey)
-		fd, err := unix.Openat2(int(cohort.Fd()), name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
+		fd, err := openat2.Open(int(cohort.Fd()), name, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_NONBLOCK | unix.O_NOFOLLOW | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV})
 		if errors.Is(err, unix.ENOENT) {
 			continue
 		}
