@@ -430,7 +430,10 @@ Check `patch.truncated` before using the patch. The workflow never pushes change
 
 The SDK requests closure on return and on catchable failures. During waits the
 session can expire after 10 idle minutes or the configured `lifetimeSeconds`
-(default 900). Keep approval waits shorter. A forced workflow stop can bypass
+(default 900). Keep approval waits shorter. A session agent with a workspace
+ends its loop, with stop reason `max_duration`, two minutes before the
+workspace lifetime, so a pending approval times out while the workspace can
+still be saved. A forced workflow stop can bypass
 the close step, leaving the session to expire. Workflow-linked one-off jobs
 retain their worker-driven cancellation behavior.
 
@@ -528,9 +531,15 @@ active turn, cancel the workflow run or wait for it to finish first.
 `maxTokens`, `maxCostUSD`, `maxToolCalls` and `maxSandboxJobs` apply across
 messages. Each turn gets the smaller of the configured per-run limit and
 the remaining session allowance. Configure `agent.budget.pricing` for model
-cost estimates. The last model response may overshoot. These estimates
-exclude compute and storage. Missing usage on a metered turn or an invalid
-receipt leaves the session `incomplete` and prevents further spending.
+cost estimates; a session with `maxCostUSD` fails each turn of an agent
+without pricing, before any model call and without consuming budget. The last
+model response may overshoot. These estimates exclude compute and storage.
+A failed or cancelled turn on a metered session is charged from its journal:
+the usage of every settled model step, every tool call those steps requested
+and every tool that started. The session then stays `ready`, so `retry()`
+works. If a model step had not settled (for example, a cancel during
+generation), or usage is missing on a metered turn, or the receipt is
+invalid, the session becomes `incomplete` and prevents further spending.
 Every turn uses the current deployment. Keep its model, pricing and workspace
 configuration compatible across deployments.
 

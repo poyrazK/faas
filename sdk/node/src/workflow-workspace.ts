@@ -37,6 +37,8 @@ export interface WorkspaceTool extends Tool<unknown> {
 export interface AgentWorkspace {
   readonly id: string;
   readonly workdir: string;
+  /** When the sandbox reaches its lifetime, in epoch milliseconds, as journaled at creation. */
+  readonly expiresAt: number;
   /** Save the working tree as a restorable snapshot. Call from the workflow, outside a step. */
   persist(): Promise<string>;
   readFile(options?: WorkspaceToolOptions): WorkspaceTool;
@@ -130,7 +132,9 @@ export async function withWorkspace<T>(wf: WorkflowContext, name: string, option
     try { return await res.json(); }
     catch { throw new Error('Invalid workspace response'); }
   }
-  const id = await wf.step<string>(prefix + '.create', async ctx => {
+  const { id, expiresAt } = await wf.step<{ id: string; expiresAt: number }>(prefix + '.create', async ctx => {
+    // Taken before the request, so it never falls after the real expiry.
+    const expiresAt = Date.now() + lifetimeSeconds * 1000;
     const session = await json(await request('POST', base, {
       key: ctx.idempotencyKey,
       json: { kind: 'ephemeral', ...(options.template ? { template: options.template } : { preset: 'codex' }),
@@ -138,7 +142,7 @@ export async function withWorkspace<T>(wf: WorkflowContext, name: string, option
         lifetime_s: lifetimeSeconds, idle_timeout_s: Math.min(lifetimeSeconds, 600) },
     }));
     if (!uuid.test(session?.id)) throw new NonRetryableError('Invalid workspace session ID');
-    return session.id;
+    return { id: session.id as string, expiresAt };
   });
   const path = base + '/' + id;
   async function sessionToken(signal?: AbortSignal): Promise<string> {
@@ -207,7 +211,7 @@ export async function withWorkspace<T>(wf: WorkflowContext, name: string, option
     });
     const filePath = (file: string) => encodeURIComponent(workdir + '/' + file);
     const workspace: AgentWorkspace = {
-      id, workdir,
+      id, workdir, expiresAt,
       persist: () => wf.step(prefix + '.persist', async ctx => {
         const { token, signal } = await access();
         const key = hash(ctx.idempotencyKey);

@@ -179,16 +179,29 @@ func (r *record) exhausted() bool {
 		l.MaxToolCalls > 0 && b.MaxToolCalls <= 0 || l.MaxSandboxJobs > 0 && b.MaxSandboxJobs <= 0
 }
 
-func (r *record) finish(turn *Turn, raw []byte) {
+func (b Limits) metered() bool {
+	return b.MaxTokens > 0 || b.MaxCostUSD > 0 || b.MaxToolCalls > 0 || b.MaxSandboxJobs > 0
+}
+
+// spent is what the journal shows a run that did not succeed consumed, or
+// nil when that is unknown. It is ignored for a succeeded run.
+func (r *record) finish(turn *Turn, raw []byte, spent *Usage) {
 	// A failed or malformed run cannot replace the last committed workspace.
 	// Where we cannot account for a metered run, stop admitting paid work.
 	b := r.Budget
-	metered := b.MaxTokens > 0 || b.MaxCostUSD > 0 || b.MaxToolCalls > 0 || b.MaxSandboxJobs > 0
 	r.State = "ready"
 	if turn.Status != "succeeded" {
-		if metered {
-			r.State = "incomplete"
+		if !b.metered() {
+			return
 		}
+		if spent == nil {
+			r.State = "incomplete"
+			return
+		}
+		r.Used.Tokens += spent.Tokens
+		r.Used.EstimatedCostUSD += spent.EstimatedCostUSD
+		r.Used.ToolCalls += spent.ToolCalls
+		r.Used.SandboxJobs += spent.SandboxJobs
 		return
 	}
 	var res receipt
@@ -238,7 +251,15 @@ func (r *record) refresh(ctx context.Context, tx pgx.Tx, scope Scope, expired bo
 			return nil
 		case "missing":
 		default:
-			r.finish(turn, raw)
+			var spent *Usage
+			if turn.Status != "succeeded" && r.Budget.metered() {
+				j, err := journalSpend(ctx, tx, turn.RunID)
+				if err != nil {
+					return err
+				}
+				spent = j.spent(r.Budget)
+			}
+			r.finish(turn, raw, spent)
 		}
 	}
 	r.settle(expired)

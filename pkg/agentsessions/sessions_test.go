@@ -204,9 +204,97 @@ func TestUntrustedSessionReports(t *testing.T) {
 	for _, raw := range []string{`{}`, `{"sessionId":"x","text":"ok","used":{}}`, `{"sessionId":"x","text":"bad","used":{"toolCalls":-1,"sandboxJobs":0}}`} {
 		r := record{Session: Session{ID: "x", SnapshotID: "existing", Budget: Limits{MaxCostUSD: 1}}}
 		turn := Turn{Status: "succeeded"}
-		r.finish(&turn, []byte(raw))
+		r.finish(&turn, []byte(raw), nil)
 		if r.State != "incomplete" || r.SnapshotID != "existing" || r.Used != (Usage{}) {
 			t.Fatal(r)
 		}
+	}
+}
+
+func TestMeteredSessionAccountsFailedTurnsFromJournal(t *testing.T) {
+	h, s := service(t)
+	ctx, pool := t.Context(), h.Sessions.Pool
+	var session Session
+	check(t, call(h, s, "POST", "", "create", `{"budget":{"maxRuns":5,"maxCostUSD":1,"maxTokens":1000,"maxToolCalls":5,"maxSandboxJobs":3}}`), 201, &session)
+	id := session.ID
+	steps := func(run string, rows ...[3]string) {
+		t.Helper()
+		for _, row := range rows {
+			if _, err := pool.Exec(ctx, `INSERT INTO workflow_steps(run_id,step_name,status,output) VALUES($1,$2,$3,$4)`, run, row[0], row[1], row[2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	end := func(run, status string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE workflow_runs SET status=$2, cancelled_at=CASE WHEN $2='cancelled' THEN now() END WHERE id=$1`, run, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Cancelled while waiting for approval: both model turns settled.
+	var first Turn
+	check(t, call(h, s, "POST", id, "one", `{"message":"fix"}`), 202, &first)
+	steps(first.RunID,
+		[3]string{"agent.review.budget.start", "succeeded", `{"limits":{"pricing":{"inputUSDPerMillionTokens":1000,"outputUSDPerMillionTokens":2000}}}`},
+		[3]string{"agent.review.turn.1", "succeeded", `{"tool_calls":[{"id":"a"},{"id":"b"}],"usage":{"input_tokens":100,"output_tokens":50}}`},
+		[3]string{"agent.review.tool.1.0", "succeeded", `{}`},
+		[3]string{"agent.review.tool.1.1.submit", "succeeded", `{}`},
+		[3]string{"agent.review.tool.1.1.status", "succeeded", `{}`},
+		[3]string{"agent.review.turn.2", "succeeded", `{"tool_calls":[{"id":"c"}],"usage":{"input_tokens":10,"output_tokens":5}}`})
+	end(first.RunID, "cancelled")
+	check(t, call(h, s, "GET", id, "", ""), 200, &session)
+	want := Usage{Tokens: 165, EstimatedCostUSD: (110*1000.0 + 55*2000.0) / 1e6, ToolCalls: 3, SandboxJobs: 2}
+	if session.State != "ready" || session.Used != want {
+		t.Fatalf("%+v", session)
+	}
+	var page historyPage
+	check(t, call(h, s, "GET", "", "", ""), 200, &page)
+	if len(page.Items) != 1 || page.Items[0].State != "ready" {
+		t.Fatalf("%+v", page)
+	}
+	// The cancelled turn can be retried, with the journaled spend deducted.
+	retry, _, err := h.Sessions.send(ctx, s, id, "retry", "", first.RunID, func(tx pgx.Tx, input []byte) (string, error) {
+		var c Context
+		if err := json.Unmarshal(input, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Message != "fix" || c.Remaining.MaxTokens != 835 || c.Remaining.MaxToolCalls != 2 || c.Remaining.MaxSandboxJobs != 1 {
+			t.Fatalf("%+v", c)
+		}
+		run := uuid.NewString()
+		_, err := tx.Exec(ctx, `INSERT INTO workflow_runs(id,app_id,workflow_name,status) VALUES($1,$2,$3,'running')`, run, s.App, s.Workflow)
+		return run, err
+	})
+	if err != nil || retry.RetryOf != first.RunID {
+		t.Fatal(retry, err)
+	}
+	// A model step that never settled may have spent anything.
+	steps(retry.RunID, [3]string{"agent.review.turn.1", "running", `null`})
+	end(retry.RunID, "failed")
+	check(t, call(h, s, "GET", id, "", ""), 200, &session)
+	if session.State != "incomplete" || session.Used != want {
+		t.Fatalf("%+v", session)
+	}
+}
+
+func TestJournalSpendFailsClosed(t *testing.T) {
+	priced := Limits{MaxCostUSD: 1}
+	for name, c := range map[string]struct {
+		j journalTally
+		b Limits
+	}{
+		"unsettled turn":       {journalTally{unsettled: 1, usage: []byte(`[]`), prices: []byte(`[]`)}, Limits{MaxToolCalls: 1}},
+		"missing usage":        {journalTally{usage: []byte(`[{"input_tokens":1}]`), prices: []byte(`[]`)}, Limits{MaxTokens: 10}},
+		"no pricing":           {journalTally{usage: []byte(`[{"input_tokens":1,"output_tokens":1}]`), prices: []byte(`[]`)}, priced},
+		"more jobs than calls": {journalTally{calls: 1, started: 2, usage: []byte(`[]`), prices: []byte(`[]`)}, Limits{MaxSandboxJobs: 5}},
+		"negative usage":       {journalTally{usage: []byte(`[{"input_tokens":-1,"output_tokens":1}]`), prices: []byte(`[]`)}, Limits{MaxTokens: 10}},
+	} {
+		if got := c.j.spent(c.b); got != nil {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// No model call ran: nothing was spent, so nothing needs pricing.
+	if got := (journalTally{usage: []byte(`[]`), prices: []byte(`[]`)}).spent(priced); got == nil || *got != (Usage{}) {
+		t.Fatal(got)
 	}
 }

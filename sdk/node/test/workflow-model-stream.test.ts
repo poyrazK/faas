@@ -137,3 +137,81 @@ test('refused uploads do not call a provider', async () => {
   assert.equal(calls, 0);
   assert.match(result.error!, /409/);
 });
+
+function sessionAgent(stream: (url: string) => Response, provider: () => Response, extra: object = {}) {
+  const sessionId = randomUUID();
+  const runId = randomUUID();
+  const agent = defineSessionAgent('review', {
+    app: 'shop', apiKey: 'test', streamText: true, fetch: async (url, init) => {
+      if (init?.method === 'GET') return Response.json({ id: sessionId, state: 'running', turns: [{ runId, message: 'check' }] });
+      assert.ok(String(url).endsWith('/runs/' + runId + '/model-stream'));
+      return stream(String(url));
+    },
+    agent: { name: 'review', model: openai({ model: 'fixture', apiKey: 'provider', fetch: async () => provider() }), ...extra },
+  });
+  return { agent, input: { sessionId, message: 'check', remaining: {}, history: [] }, runId };
+}
+const reply = () => fragmented({ choices: [{ delta: { content: 'all good' }, finish_reason: 'stop' }] },
+  { choices: [], usage: { prompt_tokens: 3, completion_tokens: 2 } }, '[DONE]');
+
+test('a rate-limited or unavailable preview still runs the model, without live text', async () => {
+  for (const status of [429, 503]) {
+    let calls = 0;
+    const { agent, input, runId } = sessionAgent(() => new Response('', { status }), () => { calls++; return reply(); });
+    const result = await runWorkflowLocally(agent, input, { runId });
+    assert.equal(result.status, 'succeeded', result.error);
+    assert.equal(calls, 1);
+    assert.equal((result.output as { text: string }).text, 'all good');
+  }
+});
+
+test('a preview channel that closes mid-generation keeps the paid call and its result', async () => {
+  let calls = 0;
+  let release!: () => void;
+  const closed = new Promise<void>(resolve => { release = resolve; });
+  const { agent, input, runId } = sessionAgent(() => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(Buffer.from('data: ready\n\n'));
+      // The server's stream ends (timeout, deploy) before the model finishes.
+      c.close();
+      setTimeout(release, 20);
+    },
+  }), { headers }), () => {
+    calls++;
+    const sse = reply();
+    return new Response(new ReadableStream({
+      async start(c) {
+        await closed;
+        const reader = sse.body!.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          c.enqueue(value);
+        }
+        c.close();
+      },
+    }), { headers });
+  });
+  const result = await runWorkflowLocally(agent, input, { runId });
+  assert.equal(result.status, 'succeeded', result.error);
+  assert.equal(calls, 1);
+  assert.equal((result.output as { text: string }).text, 'all good');
+});
+
+test('an explicit cancellation still stops the model call', async () => {
+  const { agent, input, runId } = sessionAgent(() => new Response('data: ready\n\ndata: cancelled\n\n', { headers }),
+    () => new Response(new ReadableStream({ start() { /* never answers */ } }), { headers }));
+  const result = await runWorkflowLocally(agent, input, { runId });
+  assert.equal(result.status, 'failed');
+  assert.match(result.error!, /cancelled the model call/);
+});
+
+test('a session cost limit on an agent without pricing fails once, before any model call', async () => {
+  let calls = 0;
+  const { agent, input, runId } = sessionAgent(() => { throw Error('unexpected'); }, () => { calls++; return reply(); });
+  const result = await runWorkflowLocally(agent, { ...input, remaining: { maxCostUSD: 5 } }, { runId });
+  assert.equal(result.status, 'failed');
+  assert.equal(calls, 0);
+  assert.match(result.error!, /no budget.pricing/);
+  assert.equal(result.journal.filter(op => op.status === 'retrying').length, 0);
+});

@@ -96,7 +96,7 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 	rows, err := s.Pool.Query(ctx, `SELECT s.id::text,s.created_at,s.expires_at<=statement_timestamp(),
  jsonb_build_object('state',s.data->'state','budget',s.data->'budget','used',s.data->'used','snapshotId',s.data->'snapshotId'),
  left(coalesce(s.data->'turns'->0->>'message',''),100),jsonb_array_length(s.data->'turns'),
- CASE WHEN r.cancelled_at IS NOT NULL THEN 'cancelled' ELSE coalesce(r.status,'missing') END, r.output
+ CASE WHEN r.cancelled_at IS NOT NULL THEN 'cancelled' ELSE coalesce(r.status,'missing') END, r.output, coalesce(r.id::text,'')
  FROM workflow_agent_sessions s
  LEFT JOIN workflow_runs r ON s.data->>'state'='running' AND r.id=(s.data->'turns'->-1->>'runId')::uuid
  AND r.app_id=s.app_id AND r.workflow_name=s.workflow_name AND r.platform_tenant_id IS NULL
@@ -110,6 +110,13 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 		return out, err
 	}
 	defer rows.Close()
+	type pendingSpend struct {
+		index       int
+		r           *record
+		run, status string
+		expired     bool
+	}
+	var unsettled []pendingSpend
 	for rows.Next() {
 		if len(out.Items) == limit {
 			out.Next = out.Items[limit-1].ID
@@ -118,8 +125,8 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 		var item sessionSummary
 		var expired bool
 		var data, raw []byte
-		var status string
-		if err = rows.Scan(&item.ID, &item.CreatedAt, &expired, &data, &item.Title, &item.Count, &status, &raw); err != nil {
+		var status, run string
+		if err = rows.Scan(&item.ID, &item.CreatedAt, &expired, &data, &item.Title, &item.Count, &status, &raw, &run); err != nil {
 			return out, err
 		}
 		var r record
@@ -132,13 +139,29 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 		if r.State == "running" && !active(status) {
 			if status == "missing" {
 				r.State = "incomplete"
+			} else if status != "succeeded" && r.Budget.metered() {
+				// Account from the journal after the page is read.
+				unsettled = append(unsettled, pendingSpend{len(out.Items), &r, run, status, expired})
 			} else {
-				r.finish(&Turn{Status: status}, raw)
+				r.finish(&Turn{Status: status}, raw, nil)
 			}
 		}
 		r.settle(expired)
 		item.State = r.State
 		out.Items = append(out.Items, item)
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		return out, err
+	}
+	rows.Close()
+	for _, p := range unsettled {
+		j, err := journalSpend(ctx, s.Pool, p.run)
+		if err != nil {
+			return out, err
+		}
+		p.r.finish(&Turn{Status: p.status}, nil, j.spent(p.r.Budget))
+		p.r.settle(p.expired)
+		out.Items[p.index].State = p.r.State
+	}
+	return out, nil
 }

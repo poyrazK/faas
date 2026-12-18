@@ -239,4 +239,10 @@ test('an approved edit, test and saved patch are replayable without repeating a 
     [{ index: 1, tool: 'exec', ok: true, exitCode: 0 }]);
   assert.equal(f.requests.filter(path => path.startsWith('PUT ')).length, 1);
   assert.equal(calls, 2);
+  // Approval waits cannot outlive the 15-minute workspace: the loop ends with
+  // time left to save the patch and persist.
+  const limits = (result.journal.find(s => s.name === 'agent.repair.budget.start')?.output as
+    { limits: { maxDurationMs: number } }).limits;
+  assert.ok(limits.maxDurationMs > 0 && limits.maxDurationMs <= 900_000 - 120_000, String(limits.maxDurationMs));
+  assert.ok(names.includes('agent.repair.budget.approval.1'));
 });

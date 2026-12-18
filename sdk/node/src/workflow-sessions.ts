@@ -6,7 +6,7 @@ import {
   AgentSessionError, sessionEvents, type SessionEvent, type SessionStreamOptions, type SessionApproval, type ApprovalDecision,
 } from './workflow-session-events.js';
 export { AgentSessionError, type SessionEvent, type SessionStreamOptions, type SessionApproval, type ApprovalDecision };
-import { defineWorkflow, NonRetryableError, type WorkflowContext } from './workflows.js';
+import { defineWorkflow, NonRetryableError, parseDuration, type WorkflowContext } from './workflows.js';
 import { defineAgent, runAgent, type Agent, type AgentBudget } from './workflow-agents.js';
 import { withWorkspace, type AgentWorkspace, type WorkspaceOptions } from './workflow-workspace.js';
 
@@ -194,8 +194,28 @@ export function agentSessions(options: SessionConnection & { agent: string }) {
   };
 }
 
+// Time a workspace session keeps after the agent loop to save a patch and
+// persist the workspace.
+const WORKSPACE_SAVE_MARGIN_MS = 120_000;
+
+// A turn parks while it waits for approvals, but the sandbox lifetime keeps
+// running. End the loop (and so every approval wait, which the loop clamps
+// to its deadline) while the workspace can still be saved. The limit is
+// persisted when the loop starts, so a replay never recomputes it.
+function withinWorkspace(agent: Agent, workspace: AgentWorkspace): Agent {
+  const left = Math.max(1, workspace.expiresAt - WORKSPACE_SAVE_MARGIN_MS - Date.now());
+  const configured = agent.budget?.maxDuration === undefined ? Infinity : parseDuration(agent.budget.maxDuration);
+  return { ...agent, budget: { ...agent.budget, maxDuration: Math.min(configured, left) } };
+}
+
 function applyLimits(agent: Agent, remaining: SessionLimits): Agent {
   const budget: AgentBudget = { ...agent.budget };
+  // Fail before any paid work, and without retries: no attempt can succeed.
+  // The run spent nothing, so the session stays usable once this is fixed.
+  if (remaining.maxCostUSD !== undefined && !budget.pricing) {
+    throw new NonRetryableError('This session has a maxCostUSD budget, but agent "' + agent.name +
+      '" has no budget.pricing to estimate cost. Add pricing to the agent or create the session without maxCostUSD.');
+  }
   for (const key of ['maxTokens', 'maxCostUSD', 'maxToolCalls', 'maxSandboxJobs'] as const) {
     const left = remaining[key];
     if (left !== undefined) {
@@ -233,7 +253,8 @@ export function defineSessionAgent(name: string, options: SessionAgentOptions) {
         agent.model.userMessage(t.message), { role: 'assistant', content: t.text || '(no text reply)' },
       ]);
       messages.push(agent.model.userMessage(message));
-      const result = await runAgent(wf, applyLimits(agent, remaining), messages, {
+      const limited = applyLimits(workspace ? withinWorkspace(agent, workspace) : agent, remaining);
+      const result = await runAgent(wf, limited, messages, {
         sessionProgress: protocol === 2 || protocol === 3,
         streamModel: protocol === 3 ? (step, call) => publishModelText(options,
           '/v1/apps/' + part(options.app) + '/workflows/' + part(name) + '/agent-sessions/' + part(sessionId) +
