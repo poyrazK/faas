@@ -2661,3 +2661,24 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261216100339: Product Control usage-based pricing](20261216100339-product-control-usage-pricing.md) — accepted (owner decisions 2026-12-16); a feature declares `usage` {unit, result_field}; grants add `usage_price_millicents`, `included_units`, `monthly_units`; starts carry `max_units`, the run is billed min(reported, max) on success on top of the per-run price; monthly ceiling and included units reserved at start, unused units returned at settlement; missing report bills 0 units (`units_reported: false`); gated by `product_control_plan_pricing_enabled` and, from amendment 1, `product_control_usage_pricing_enabled` (409 `product_usage_pricing_unavailable`)
 - [ADR-20261216185411: Product Control customer API keys](20261216185411-product-control-customer-api-keys.md) — accepted (owner decisions 2026-12-16); workspace `gpk_` keys created by `keys:manage` members (owner+admin by default) or revoked by the product owner; subset of work:read/work:run/billing:read plus optional feature list, cut to the creator role's current permissions; expiry required (90 d default, 365 max) with rotation and 7/1-day notices; optional per-key monthly starts/units caps; receipts record the key
 - [ADR-20261217075549: Product Control owner webhooks](20261217075549-product-control-owner-webhooks.md) — accepted (owner decisions 2026-12-17); product app webhooks may name `product.*` events (no wildcard delivery): ten customer lifecycle events plus run finished, key created/rotated/revoked, statement/credit issued and cap reached; IDs and small facts only; the new events also reach the bus as `gregale.product`; one trigger function publishes the bus event and the deliveries; names visible only where `product_control` releases the account
+
+## Hosted agent tools
+
+- [ADR-20261213215500 · Signed webhook subscriptions for hosted agent threads](20261213215500-agent-event-subscriptions.md) — proposed
+- [ADR-20261214074800 · Platform event subscriptions for hosted agents](20261214074800-native-agent-platform-events.md) — proposed
+- [ADR-20261214085700 · Handoffs between hosted agents](20261214085700-agent-handoffs.md) — proposed
+- [ADR-20261214104700 · Human input for hosted agent threads](20261214104700-agent-human-input.md) — proposed
+- [ADR-20261214124000 · Cooperative resource locks for hosted agents](20261214124000-agent-resource-locks.md) — proposed
+- [ADR-20261214133500 · Workspace checkpoints for hosted agents](20261214133500-agent-workspace-checkpoints.md) — proposed
+- [ADR-20261214153100 · Private files for hosted agent handoffs](20261214153100-agent-artifacts.md) — proposed
+- [ADR-20261214175700 · Recurring wake-ups for hosted agents](20261214175700-agent-schedules.md) — proposed
+- [ADR-20261214191500 · Scoped memory for hosted agents](20261214191500-agent-memory.md) — proposed
+- [ADR-20261214193800 · Hosted agent work queues](20261214193800-agent-work-queues.md) — proposed
+- [ADR-20261214201500 · Collect results from hosted agent queues](20261214201500-agent-work-results.md) — proposed
+- [ADR-20261215071800 · File sharing for queued agent jobs](20261215071800-agent-queue-files.md) — proposed
+- [ADR-20261215074800 · Hosted agent worker pools](20261215074800-agent-worker-pools.md) — proposed
+- [ADR-20261215085200 · Recovery for agent-submitted queue work](20261215085200-agent-work-recovery.md) — proposed
+- [ADR-20261215113800 · Checkpoints for hosted queue jobs](20261215113800-agent-work-checkpoints.md) — proposed
+- [ADR-20261215125900 · Dependencies between agent queue jobs](20261215125900-agent-work-dependencies.md) — proposed
+- [ADR-20261215140800 · Named artifact outputs for dependent queue jobs](20261215140800-agent-work-publications.md) — proposed
+- [ADR-20261215160800 · Output contracts for hosted queue work](20261215160800-agent-work-contracts.md) — proposed

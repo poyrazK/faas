@@ -564,6 +564,7 @@ var templateNames13 = []string{
 	"data-api-teams",
 	"data-api-support-console",
 	"flags-node",
+	"web-watch",
 }
 
 var rolloutRecoverFlags = []cliFlag{
@@ -4133,7 +4134,7 @@ var cliCommands = []cliCommand{
 		DocSlug: "preview",
 		Short:   "Manage preview environments for GitHub repositories and pull requests",
 		Subcommands: []cliSub{
-			{Name: "first", Short: "Review and verify the first private preview of a GitHub repository or pull request", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first --check-path /ready https://github.com/acme/api", "gregale preview first --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first --resume OPERATION_ID --yes", "gregale preview first --resume OPERATION_ID", "gregale preview first --resume OPERATION_ID --enable-previews", "gregale preview first --resume OPERATION_ID --enable-repository-previews", "gregale preview first --resume OPERATION_ID --activate-production", "gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
+			{Name: "first", Short: "Review and verify the first private preview of a GitHub repository or pull request", Positionals: []string{"[GITHUB_URL]"}, Examples: []string{"gregale preview first run --check-path /ready https://github.com/acme/api", "gregale preview first run --check-path /ready https://github.com/acme/api/pull/42", "gregale preview first run --resume OPERATION_ID --yes", "gregale preview first run --resume OPERATION_ID", "gregale preview first run --resume OPERATION_ID --enable-previews", "gregale preview first run --resume OPERATION_ID --enable-repository-previews", "gregale preview first run --resume OPERATION_ID --activate-production", "gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes"}, Flags: []cliFlag{
 				{Name: "source-root", Short: "repository-relative FastAPI root", Value: "DIR"},
 				{Name: "check-path", Short: "application GET path to verify", Value: "PATH"},
 				{Name: "resume", Short: "operation ID from the review", Value: "OPERATION_ID"},
@@ -6300,8 +6301,20 @@ var cliCommands = []cliCommand{
 		// (pkg/productcap/catalog.json) keeps it out of customer discovery.
 		Name:    "agents",
 		DocSlug: "agents",
-		Short:   "Approve or deny the tool calls a hosted agent run waits on",
+		Short:   "Answer hosted agent questions and decide run approvals",
 		Subcommands: []cliSub{
+			{Name: "inputs", Short: "Respond to questions from hosted agents", Subcommands: []cliSub{
+				{Name: subList, Short: "List pending questions, earliest deadline first",
+					Flags:    []cliFlag{{Name: "json", Short: "Print JSON", Bool: true}},
+					Examples: []string{"gregale agent input list"}},
+				{Name: "respond", Short: "Send a non-secret reply to one pending question", Positionals: []string{"<input-id>"},
+					Flags: []cliFlag{
+						{Name: "text", Short: "Text or one exact choice", Value: "TEXT"},
+						{Name: "fields", Short: "JSON object of named string answers", Value: "JSON"},
+						{Name: "json", Short: "Print JSON", Bool: true},
+					},
+					Examples: []string{"gregale agent input respond 37d2c238-b3d1-4079-9371-638e34720fa2 --text staging"}},
+			}},
 			{Name: "runs", Short: "Decide a run's tool calls that need approval", Subcommands: []cliSub{
 				{Name: "approvals", Short: "List a run's approvals, oldest first", Positionals: []string{"<run-id>"},
 					Notes:    []string{"ARGUMENTS is the agent's own summary of the call, shortened to one line; --json prints it whole with the SHA-256 of the exact arguments."},
@@ -9419,7 +9432,7 @@ var cliCommands = []cliCommand{
 		Subcommands: []cliSub{
 			{Name: "targets", Short: "List production rollback targets, health evidence, protection and blockers",
 				Positionals: []string{"[<slug>]"}, FlagsAfterPositionals: true,
-				Examples: []string{"gregale rollback targets my-api"},
+				Examples: []string{"gregale release rollback target list my-api"},
 				Flags: []cliFlag{{Name: "app", Short: "app slug (defaults to the linked app)", Value: "SLUG"},
 					{Name: "cursor", Short: "continuation cursor from the previous page", Value: "TOKEN"},
 					{Name: "before-revision", Short: "list targets older than this revision", Value: "N"},

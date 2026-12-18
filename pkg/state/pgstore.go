@@ -32,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/cursor"
 	"github.com/onebox-faas/faas/pkg/db"
@@ -67,6 +68,7 @@ func newPgCore(pool *pgxpool.Pool) pgCore {
 // PgStore implements Store against Postgres. It holds a connection pool and
 // is safe for concurrent use.
 type PgStore struct {
+	agentPayloads agentpayload.Keys
 	pgCore
 	trafficAppsSuffix                  string
 	trafficScopedBinding               bool

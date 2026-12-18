@@ -119,7 +119,7 @@ Scaffold a project from a built-in template
 
 | Flag | Meaning | |
 |---|---|---|
-| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
+| `--template <NAME>` | template name (required unless --agents) | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
 | `--path <DIR>` | target directory (required unless --agents, which defaults to .) |  |
 | `--deploy` | deploy after scaffolding |  |
 | `--name <SLUG>` | app slug used with --deploy, or the app --agents deploys (default: the linked app, else the directory name) |  |
@@ -186,7 +186,7 @@ Traffic: --rollout MODE. Retry failed: gregale release attempt retry SESSION_ID
 | `--github` | emit a GitHub Actions workflow snippet for the Gregale deploy action |  |
 | `--pinned-sha <SHA>` | with --github only, pin the generated Action to this full 40-character commit SHA |  |
 | `--pin-action` | with --github only, resolve the current v0 Action tag to its commit SHA |  |
-| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` |
+| `--template <NAME>` | scaffold from a built-in template | one of `hello-node` · `hello-python` · `hello-go` · `hello-node-private` · `cron-example` · `function-node` · `function-python` · `function-go` · `function-node24` · `function-python313` · `function-rust` · `event-worker` · `queue-worker` · `s3-uploader` · `object-storage-node` · `object-storage-python` · `slack-bot` · `rest-api-postgres` · `rest-api-postgres-python` · `cron-worker` · `webhook-receiver` · `ai-chat` · `secret-reload-node` · `customer-platform` · `mcp-node` · `mcp-node-tasks` · `mcp-go` · `mcp-go-tasks` · `mcp-python` · `mcp-python-tasks` · `data-api` · `data-api-starter` · `data-api-teams` · `data-api-support-console` · `flags-node` · `web-watch` |
 | `--dockerfile` | build with the supplied Dockerfile inside --tarball |  |
 | `--issue-source-maps <PATH>` | publish a portable manifest from the selected source; requires zero production traffic |  |
 | `--issue-source-map-directory <PATH>` | deployed bundle directory corresponding to the manifest directory |  |
@@ -876,25 +876,6 @@ gregale rollback my-api --to v41 --restore-databases
 gregale release rollback --app my-api --from-promotion ATTEMPT_ID
 gregale release rollback --from-incident INCIDENT_ID
 gregale release rollback --app my-api --from-comparison COMPARISON_ID
-```
-
-### rollback targets
-
-List production rollback targets, health evidence, protection and blockers
-
-`gregale rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--app <SLUG>` | app slug (defaults to the linked app) |  |
-| `--cursor <TOKEN>` | continuation cursor from the previous page |  |
-| `--before-revision <N>` | list targets older than this revision |  |
-| `--json` | machine-readable output |  |
-
-Examples:
-
-```sh
-gregale rollback targets my-api
 ```
 
 ### rollback protect
@@ -1962,7 +1943,7 @@ gregale release runtime v42 --app my-function --target RELEASE_ID --json
 
 Restore a previous deployment, or check an exact historical rollback
 
-`gregale release rollback [status|targets|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
+`gregale release rollback [status|target|protect|check|diagnose|verify|cancel|undo|switches] [--app <SLUG>] [--interactive] [--to <deployment_id|vN>] [--last-healthy] [--expected-current <deployment_id|vN>] [--from-promotion <ATTEMPT_ID>] [--to-last-passing <DEPLOYMENT_ID>] [--from-incident <INCIDENT_ID>] [--from-comparison <COMPARISON_ID>] [--reason <TEXT>] [--yes] [--acknowledge-releases] [--restore-databases] [--verify] [--cutover-within <duration>] [--verify-before-cutover] [--undo-on-health-failure] [--verify-live-traffic] [--progressive] [--guard-regressions] [--traffic-window <duration>] [--verify-latency] [--undo-on-live-traffic-failure] [--undo-on-latency-failure] [--health-timeout <duration>] [--stabilize-for <duration>] [--consecutive-successes <count>] [--restore-plan-hash <SHA256>] [--wait] [--wait-for-recovery] [--no-wait] [--timeout <duration>] [--poll-interval <duration>] [--json] <slug>`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2041,11 +2022,17 @@ A switch can be cancelled until it starts switching the release and the bindings
 
 With --operation UUID in place of a switch ID, it reads a rollback operation, as `gregale rollback status` does.
 
-#### release rollback targets
+#### release rollback target
 
 List production rollback targets, health evidence, protection and blockers
 
-`gregale release rollback targets [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
+`gregale release rollback target <list>`
+
+##### release rollback target list
+
+List production rollback targets, health evidence, protection and blockers
+
+`gregale release rollback target list [<slug>] [--app <SLUG>] [--cursor <TOKEN>] [--before-revision <N>] [--json]`
 
 | Flag | Meaning | |
 |---|---|---|
@@ -2057,7 +2044,7 @@ List production rollback targets, health evidence, protection and blockers
 Examples:
 
 ```sh
-gregale release rollback targets my-api
+gregale release rollback target list my-api
 ```
 
 #### release rollback protect
@@ -2592,6 +2579,76 @@ Manage pull-request preview environments
 
 `gregale preview [<subcommand>]`
 
+### preview first
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first [run] [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first run --check-path /ready https://github.com/acme/api
+gregale preview first run --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
+gregale preview first run --resume OPERATION_ID --enable-previews
+gregale preview first run --resume OPERATION_ID --enable-repository-previews
+gregale preview first run --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
+
+#### preview first run
+
+Review and verify the first private preview of a GitHub repository or pull request
+
+`gregale preview first run [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--source-root <DIR>` | repository-relative FastAPI root |  |
+| `--check-path <PATH>` | application GET path to verify |  |
+| `--resume <OPERATION_ID>` | operation ID from the review |  |
+| `--yes` | submit the reviewed preview, production stage, or activation |  |
+| `--enable-previews` | enable automatic private previews for this pull request |  |
+| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
+| `--activate-production` | review or resume public activation of the exact staged production build |  |
+| `--activation-review <TOKEN>` | review token required when approving public activation |  |
+| `--track-production` | review or follow production branch tracking after verified activation |  |
+| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
+| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
+| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
+| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
+
+Examples:
+
+```sh
+gregale preview first run --check-path /ready https://github.com/acme/api
+gregale preview first run --check-path /ready https://github.com/acme/api/pull/42
+gregale preview first run --resume OPERATION_ID --yes
+gregale preview first run --resume OPERATION_ID
+gregale preview first run --resume OPERATION_ID --enable-previews
+gregale preview first run --resume OPERATION_ID --enable-repository-previews
+gregale preview first run --resume OPERATION_ID --activate-production
+gregale preview first run --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
+```
+
 ### preview build
 
 Replay a recorded npm build failure or build the repair
@@ -2716,41 +2773,6 @@ Compare recorded HTTP checks, browser checks, or builds for a failed preview and
 Reads the stored checks without sending requests to either deployment.
 
 Reuse recheck from --json to compare the same releases after the PR advances. A fix wait returns its latest selectors on timeout or interrupt.
-
-### preview first
-
-Review and verify the first private preview of a GitHub repository or pull request
-
-`gregale preview first [--source-root <DIR>] [--check-path <PATH>] [--resume <OPERATION_ID>] [--yes] [--enable-previews] [--stage-production] [--activate-production] [--activation-review <TOKEN>] [--track-production] [--tracking-review <TOKEN>] [--follow-commit <SHA>] [--follow-deployment <ID>] [--enable-repository-previews] [GITHUB_URL]`
-
-| Flag | Meaning | |
-|---|---|---|
-| `--source-root <DIR>` | repository-relative FastAPI root |  |
-| `--check-path <PATH>` | application GET path to verify |  |
-| `--resume <OPERATION_ID>` | operation ID from the review |  |
-| `--yes` | submit the reviewed preview, production stage, or activation |  |
-| `--enable-previews` | enable automatic private previews for this pull request |  |
-| `--stage-production` | review or resume the first zero-traffic production build from the verified repository preview |  |
-| `--activate-production` | review or resume public activation of the exact staged production build |  |
-| `--activation-review <TOKEN>` | review token required when approving public activation |  |
-| `--track-production` | review or follow production branch tracking after verified activation |  |
-| `--tracking-review <TOKEN>` | review token required when approving production branch tracking |  |
-| `--follow-commit <SHA>` | full SHA of a production push to inspect |  |
-| `--follow-deployment <ID>` | deployment ID to pin when following a production push |  |
-| `--enable-repository-previews` | enable private previews on future pull requests into the reviewed base branch |  |
-
-Examples:
-
-```sh
-gregale preview first --check-path /ready https://github.com/acme/api
-gregale preview first --check-path /ready https://github.com/acme/api/pull/42
-gregale preview first --resume OPERATION_ID --yes
-gregale preview first --resume OPERATION_ID
-gregale preview first --resume OPERATION_ID --enable-previews
-gregale preview first --resume OPERATION_ID --enable-repository-previews
-gregale preview first --resume OPERATION_ID --activate-production
-gregale preview first --resume OPERATION_ID --activate-production --activation-review TOKEN --yes
-```
 
 ### preview create
 
