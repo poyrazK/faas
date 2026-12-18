@@ -68,6 +68,9 @@ func (s *server) configureSandboxes(pool *pgxpool.Pool, getenv func(string) stri
 		Checkpoints: strings.TrimSpace(getenv("FAAS_SANDBOX_CHECKPOINTS")) == "1",
 		// ADR-20261209094558 §2: named volumes, once agentd and vmmd mount them.
 		NamedVolumes: strings.TrimSpace(getenv("FAAS_SANDBOX_NAMED_VOLUMES")) == "1",
+		// ADR-20261218142233: sandbox tools, once agentd, schedd and vmmd
+		// boot a checkpoint's disk only.
+		Tools: strings.TrimSpace(getenv("FAAS_SANDBOX_TOOLS")) == "1",
 		// ADR-20261209094558: each also has an account flag of its own
 		// (pkg/productcap sandbox-checkpoints, sandbox-named-volumes).
 		CapabilityOn: func(acct state.Account, capability string) bool {

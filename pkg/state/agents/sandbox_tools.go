@@ -52,6 +52,10 @@ type SandboxToolProgress struct {
 	Example          int        `json:"example,omitempty"`
 	ExampleSessionID string     `json:"example_session_id,omitempty"`
 	ExampleHandle    string     `json:"example_handle,omitempty"`
+	// ExampleDispatching is set before the command is sent and cleared
+	// with its handle: a worker that finds it set does not know whether the
+	// command runs, so it fails the example rather than run it twice.
+	ExampleDispatching bool `json:"example_dispatching,omitempty"`
 	ExampleStartedAt *time.Time `json:"example_started_at,omitempty"`
 	// ExampleStdout and ExampleStderr hold the running example's output
 	// read so far, bounded by SandboxToolOutputMaxBytes and
@@ -292,15 +296,16 @@ func (s *Store) ClaimSandboxToolVersion(ctx context.Context) (SandboxToolVersion
 }
 
 // SaveSandboxToolVersion records v's state, step, progress and error under
-// its lease and releases it until delay from now.
-func (s *Store) SaveSandboxToolVersion(ctx context.Context, v SandboxToolVersion, delay time.Duration) error {
+// its lease, due again delay from now; release ends the lease, otherwise the
+// worker keeps it (a fence before a call it must not repeat).
+func (s *Store) SaveSandboxToolVersion(ctx context.Context, v SandboxToolVersion, delay time.Duration, release bool) error {
 	progress, err := json.Marshal(v.Progress)
 	if err != nil {
 		return fmt.Errorf("encode tool progress: %w", err)
 	}
 	n, err := s.q.SaveSandboxToolVersion(ctx, s.pool, sqlc.SaveSandboxToolVersionParams{NewState: v.State, NewStep: v.Step,
 		NewProgress: progress, ErrorCode: v.ErrorCode, ErrorMessage: v.ErrorMessage,
-		DelaySeconds: int32(delay / time.Second), VersionID: v.ID, Token: v.Lease}) //nolint:gosec // G115: seconds.
+		DelaySeconds: int32(delay / time.Second), Release: release, VersionID: v.ID, Token: v.Lease}) //nolint:gosec // G115: seconds.
 	if err != nil {
 		return fmt.Errorf("save tool version: %w", err)
 	}

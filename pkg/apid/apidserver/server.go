@@ -4171,6 +4171,12 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetCheckpoint)))))
 	mux.HandleFunc("DELETE /v1/sandbox-checkpoints/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteCheckpoint)))))
 	mux.HandleFunc("POST /v1/sandbox-checkpoints/{id}/start", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.idempotent(s.sandboxRoute((*sandboxes.Handler).StartCheckpoint))))))
+	// Sandbox tools (ADR-20261218142233), dark behind FAAS_SANDBOX_TOOLS.
+	mux.HandleFunc("POST /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PublishTool)))))))
+	mux.HandleFunc("GET /v1/sandbox-tools", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListTools)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTool)))))
+	mux.HandleFunc("GET /v1/sandbox-tools/{name}/versions/{n}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetToolVersion)))))
+	mux.HandleFunc("DELETE /v1/sandbox-tools/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTool)))))
 	mux.HandleFunc("POST /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).CreateVolume)))))))
 	mux.HandleFunc("GET /v1/sandbox-volumes", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).ListVolumes)))))
 	mux.HandleFunc("GET /v1/sandbox-volumes/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetVolume)))))

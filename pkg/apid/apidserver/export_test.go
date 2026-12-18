@@ -3167,9 +3167,9 @@ func ValidateSandboxRunningBillingModeForTest(value json.RawMessage) error {
 // CapabilitiesWithSandboxSwitches runs GET /v1/capabilities for a Pro
 // account with apid's persistent-session, checkpoint and named-volume
 // switches set (ADR-20261209094558).
-func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes bool) *httptest.ResponseRecorder {
+func CapabilitiesWithSandboxSwitches(persistent, checkpoints, volumes, tools bool) *httptest.ResponseRecorder {
 	recorder := httptest.NewRecorder()
-	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes}}
+	s := &server{sandboxAPI: &sandboxes.Handler{Persistent: persistent, Checkpoints: checkpoints, NamedVolumes: volumes, Tools: tools}}
 	s.getCapabilities(recorder, httptest.NewRequest(http.MethodGet, "/v1/capabilities", nil), state.Account{Plan: api.PlanPro})
 	return recorder
 }

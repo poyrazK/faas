@@ -4361,7 +4361,8 @@ SET state=sqlc.arg(new_state)::text, step=sqlc.arg(new_step)::text, progress=sql
   error_code=NULLIF(sqlc.arg(error_code)::text, ''), error_message=NULLIF(sqlc.arg(error_message)::text, ''),
   ready_at=CASE WHEN sqlc.arg(new_state)::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
   next_at=now() + make_interval(secs => sqlc.arg(delay_seconds)::int),
-  lease_token=NULL, lease_until=NULL, updated_at=now()
+  lease_token=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_token END,
+  lease_until=CASE WHEN sqlc.arg(release)::boolean THEN NULL ELSE lease_until END, updated_at=now()
 WHERE id=sqlc.arg(version_id)::text::uuid AND lease_token=sqlc.arg(token)::text AND lease_until > now();
 
 -- name: SetSandboxToolVersionProgress :execrows

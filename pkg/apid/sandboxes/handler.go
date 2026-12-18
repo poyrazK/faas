@@ -181,6 +181,11 @@ type Handler struct {
 	// create {volumes} (ADR-20261209094558 §2), once agentd and vmmd mount
 	// them. They need Persistent too. Off, they are sandbox_unsupported.
 	NamedVolumes bool
+	// Tools is FAAS_SANDBOX_TOOLS: the sandbox tool routes and their
+	// publish worker (ADR-20261218142233), once agentd, schedd and vmmd boot
+	// a checkpoint's disk only. They need Checkpoints too. Off, they are
+	// sandbox_unsupported.
+	Tools bool
 	// CapabilityOn decides a product capability's flag for an account
 	// (ADR-20261023115741); nil decides on. POST /v1/sandboxes belongs to
 	// the agents capability, so a create from a checkpoint or with named

@@ -15327,8 +15327,9 @@ SET state=$1::text, step=$2::text, progress=$3::jsonb,
   error_code=NULLIF($4::text, ''), error_message=NULLIF($5::text, ''),
   ready_at=CASE WHEN $1::text='ready' THEN coalesce(ready_at, now()) ELSE ready_at END,
   next_at=now() + make_interval(secs => $6::int),
-  lease_token=NULL, lease_until=NULL, updated_at=now()
-WHERE id=$7::text::uuid AND lease_token=$8::text AND lease_until > now()
+  lease_token=CASE WHEN $7::boolean THEN NULL ELSE lease_token END,
+  lease_until=CASE WHEN $7::boolean THEN NULL ELSE lease_until END, updated_at=now()
+WHERE id=$8::text::uuid AND lease_token=$9::text AND lease_until > now()
 `
 
 type SaveSandboxToolVersionParams struct {
@@ -15338,6 +15339,7 @@ type SaveSandboxToolVersionParams struct {
 	ErrorCode    string
 	ErrorMessage string
 	DelaySeconds int32
+	Release      bool
 	VersionID    string
 	Token        string
 }
@@ -15351,6 +15353,7 @@ func (q *Queries) SaveSandboxToolVersion(ctx context.Context, db DBTX, arg SaveS
 		arg.ErrorCode,
 		arg.ErrorMessage,
 		arg.DelaySeconds,
+		arg.Release,
 		arg.VersionID,
 		arg.Token,
 	)
