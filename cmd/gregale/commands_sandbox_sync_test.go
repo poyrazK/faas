@@ -13,6 +13,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -127,6 +128,9 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && s.handleChunks(w, r) {
 		return
 	}
+	if s.handleGit(w, r) {
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == commandSandbox+"/files:watch":
 		q := r.URL.Query()
@@ -214,6 +218,63 @@ func (s *syncSandbox) handle(w http.ResponseWriter, r *http.Request) {
 		s.t.Errorf("unexpected request %s %s", r.Method, r.URL)
 		http.NotFound(w, r)
 	}
+}
+
+// workspacePath maps a /workspace path to the fake's directory.
+func (s *syncSandbox) workspacePath(p string) string {
+	if rest, ok := strings.CutPrefix(p, "/workspace"); ok {
+		return filepath.Join(s.root.Name(), filepath.FromSlash(rest))
+	}
+	return p
+}
+
+// handleGit runs /exec commands on this machine with /workspace mapped to
+// the fake's directory, and writes PUT /files there: enough for the git
+// fast path's scripts.
+func (s *syncSandbox) handleGit(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == commandSandbox+"/exec":
+		var req struct {
+			Cmd     []string `json:"cmd"`
+			Workdir string   `json:"workdir"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Cmd) == 0 {
+			s.t.Errorf("exec request %+v, %v", req, err)
+			return true
+		}
+		args := make([]string, len(req.Cmd))
+		for i, a := range req.Cmd {
+			args[i] = a
+			if i > 3 { // the script's arguments, after sh -c SCRIPT sh
+				args[i] = s.workspacePath(a)
+			}
+		}
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = s.workspacePath(req.Workdir)
+		var stdout, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		code := 0
+		if err := cmd.Run(); err != nil {
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) {
+				s.t.Errorf("exec: %v", err)
+			}
+			code = 1
+			if exitErr != nil {
+				code = exitErr.ExitCode()
+			}
+		}
+		_ = json.NewEncoder(w).Encode(api.SandboxForegroundExecResult{Stdout: stdout.String(), Stderr: stderr.String(), ExitCode: code})
+	case r.Method == http.MethodPut && r.URL.Path == commandSandbox+"/files":
+		data, _ := io.ReadAll(r.Body)
+		if err := os.WriteFile(s.workspacePath(r.URL.Query().Get("path")), data, 0o600); err != nil {
+			s.t.Errorf("write: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]int{"bytes": len(data)})
+	default:
+		return false
+	}
+	return true
 }
 
 func writeFiles(t *testing.T, dir string, files map[string]string) {
@@ -551,5 +612,108 @@ func TestSandboxSessionSyncWatch(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the watch did not stop")
+	}
+}
+
+// TestSandboxSessionSyncGitFastPath: a first sync of a repository lets the
+// sandbox fetch origin's commit and sends only local changes; local
+// commits follow as a bundle, so the sandbox's HEAD, branch and status
+// match the local repository's.
+func TestSandboxSessionSyncGitFastPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+		"GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"} {
+		t.Setenv(k, v)
+	}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "init.defaultBranch=main", "-c", "protocol.file.allow=always"}, args...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	work := t.TempDir()
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	git(work, "init", "--bare", origin)
+	git(origin, "config", "uploadpack.allowReachableSHA1InWant", "true")
+	seed := filepath.Join(work, "seed")
+	git(work, "clone", "file://"+origin, seed)
+	writeFiles(t, seed, map[string]string{"a.txt": "a1", "b.txt": "b", "src/c.txt": "c", ".gitignore": "*.log\n"})
+	git(seed, "add", ".")
+	git(seed, "commit", "-qm", "seed")
+	git(seed, "push", "-q", "origin", "HEAD:main")
+	local := filepath.Join(work, "local")
+	git(work, "clone", "-q", "file://"+origin, local)
+	writeFiles(t, local, map[string]string{"a.txt": "a2"})
+	git(local, "commit", "-qam", "local change")
+	writeFiles(t, local, map[string]string{"u.txt": "untracked", "debug.log": "ignored"})
+
+	remote := t.TempDir()
+	root, err := os.OpenRoot(remote)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	sb := &syncSandbox{t: t, root: root}
+	stdout, stderr := commandSandboxCLI(t, sb.handle)
+	sync := func(extra ...string) int {
+		stdout.Reset()
+		stderr.Reset()
+		return main.Run(append([]string{"sandbox", "session", "sync", commandSandboxID, local, "--to", "/workspace/app"}, extra...))
+	}
+	if code := sync("--json"); code != 0 {
+		t.Fatalf("first sync exited %d: %s %s", code, stdout, stderr)
+	}
+	var report struct {
+		Pushed struct{ Written int } `json:"pushed"`
+		Git    struct{ Fetched, Head, Branch, Note string }
+	}
+	if err := json.Unmarshal([]byte(stdout.String()), &report); err != nil {
+		t.Fatalf("report %q: %v", stdout, err)
+	}
+	head := git(local, "rev-parse", "HEAD")
+	if report.Git.Fetched != git(local, "rev-parse", "origin/main") || report.Git.Head != head || report.Git.Branch != "main" || report.Git.Note != "" {
+		t.Fatalf("git report = %+v (stderr %s)", report.Git, stderr)
+	}
+	if report.Pushed.Written != 2 { // a.txt and u.txt; b.txt, src/c.txt and .gitignore came from origin
+		t.Fatalf("pushed %d files, want 2", report.Pushed.Written)
+	}
+	app := filepath.Join(remote, "app")
+	if got := git(app, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("sandbox HEAD = %s, want %s", got, head)
+	}
+	if got := git(app, "status", "--porcelain"); got != "?? u.txt" {
+		t.Fatalf("sandbox status = %q", got)
+	}
+	// A later local commit travels as a bundle.
+	git(local, "add", "u.txt")
+	git(local, "commit", "-qm", "track u")
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "Sandbox Git HEAD: main at") {
+		t.Fatalf("second sync exited %d: %s %s", code, stdout, stderr)
+	}
+	if got := git(app, "rev-parse", "HEAD"); got != git(local, "rev-parse", "HEAD") {
+		t.Fatalf("sandbox HEAD after the bundle = %s", got)
+	}
+	if got := git(app, "status", "--porcelain"); got != "" {
+		t.Fatalf("sandbox status after the bundle = %q", got)
+	}
+	// A sandbox commit of its own keeps its history; the files still sync.
+	git(app, "commit", "-q", "--allow-empty", "-m", "sandbox's own")
+	writeFiles(t, local, map[string]string{"b.txt": "b2"})
+	git(local, "commit", "-qam", "b2")
+	if code := sync(); code != 0 || !strings.Contains(stdout.String(), "the sandbox keeps its HEAD") {
+		t.Fatalf("diverged sync exited %d: %s %s", code, stdout, stderr)
+	}
+	if got, _ := os.ReadFile(filepath.Join(app, "b.txt")); string(got) != "b2" {
+		t.Fatalf("b.txt = %q", got)
 	}
 }
