@@ -1,6 +1,6 @@
 # ADR-20261218082208: Ongoing secret sync from Doppler and 1Password
 
-- Status: Proposed (owner decisions 2026-12-18; plan limits in §8 await owner confirmation)
+- Status: Accepted (owner decisions 2026-12-18; §8 limits taken as proposed when the owner said to start building)
 - Date: 2026-12-18
 - Related: ADR-20261206204353 (import secrets from other secret managers),
   ADR-20261128195037 (one variable model), ADR-1139 (project environment
@@ -22,7 +22,7 @@ copies drift, and the stale copy becomes the one that runs.
 
 ## Decision
 
-### 1. Gregale pulls on the server with a read-only provider token (owner decision)
+### 1. Gregale pulls on the server with a narrow provider token (owner decision)
 
 A sync is a stored object owned by the target's owner (account or org). It
 holds one provider token, sealed at rest the way issue-tracker and Slack
@@ -34,7 +34,7 @@ as each provider allows:
 
 | Provider | Source | Token | Read |
 | --- | --- | --- | --- |
-| Doppler | `doppler:<project>/<config>` | a Doppler **service token**, which is read-only and bound to that one config | `GET https://api.doppler.com/v3/configs/config/secrets/download?format=json` |
+| Doppler | `doppler:<project>/<config>` | a Doppler **service token** (`dp.st.`), bound to that one config; the docs and CLI ask for read access | `GET https://api.doppler.com/v3/configs/config/secrets/download?format=json` |
 | 1Password | `op://<vault>/<item>` | a 1Password **service account** token limited to read on the named vault | the 1Password Go SDK (service-account auth), item fields as in import |
 
 Pairs are read exactly as `env import` reads them (Doppler's own
@@ -42,8 +42,11 @@ Pairs are read exactly as `env import` reads them (Doppler's own
 skipped), through the same pure parsers and their recorded-output tests.
 
 Creating a sync checks the token before saving it: one read must succeed,
-and a Doppler token that can write (a personal or CLI token) is refused with
-a hint to make a service token. Only the two fixed provider hosts are ever
+and a Doppler personal (`dp.pt.`) or CLI (`dp.ct.`) token, which reaches
+every project its user can, is refused with a hint to make a service token.
+Doppler does not report whether a service token was made with read or
+read/write access, so the sync cannot refuse a read/write one. It only ever
+calls the download endpoint, and the docs ask for read access. Only the two fixed provider hosts are ever
 called. There is no customer-supplied URL, so no 1Password Connect server in
 v1 and no SSRF surface. Calls go through apid's existing outbound client
 (timeouts, response cap 8 MiB, no redirects off-host).
@@ -161,7 +164,7 @@ API under `/v1/secret-syncs` with the same shape, plus `POST
 otherwise). MCP tools mirror list/get/run; create and set-token stay CLI and
 API only, so a token is never pasted into an agent transcript.
 
-### 8. Limits and plans (proposed, owner to confirm)
+### 8. Limits and plans
 
 New entries in `pkg/api/limits.go`, never inline:
 
@@ -186,7 +189,7 @@ after the journey in §9.
   synced keys. The capability stays off until every apid runs the release
   that enforces §4.
 - Journey `TestSecretSync` (`tests/journeys`) uses a Doppler test project
-  owned by Gregale. The journey runner gets one read-only service token as a
+  owned by Gregale. The journey runner gets one read-access service token as a
   CI secret, which is a change from the import ADR (the runner held no
   provider accounts). It covers create → change in Doppler → value updated →
   remove in Doppler → key removed → `env set` refused → detach.
@@ -195,7 +198,7 @@ after the journey in §9.
 
 - Gregale stores third-party credentials for secrets, not only for issue
   trackers. They are as narrow as the providers allow (one Doppler config,
-  read-only; one 1Password vault, read), sealed, never returned, and
+  read access asked for; one 1Password vault, read), sealed, never returned, and
   revocable at the provider.
 - The provider is the source of truth for synced keys. A Gregale-side
   emergency change needs a detach first, which is deliberate and audited.
