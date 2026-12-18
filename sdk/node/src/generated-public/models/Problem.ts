@@ -68,13 +68,17 @@ export type Problem = {
   expected_sequence?: number;
   bindings_check?: BindingCheckReport;
   /**
-   * rollback_crosses_release: release commands the rollback would not undo.
+   * Release commands crossed by a code rollback or undone by a database restore.
    */
   crossed_releases?: Array<RollbackCrossedRelease>;
   /**
    * rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases.
    */
   restore_points?: Array<ReleaseRestorePoint>;
+  /**
+   * Review hash for a database restore awaiting confirmation.
+   */
+  restore_plan_hash?: string;
   /**
    * release_frozen: the freezes refusing the release.
    */

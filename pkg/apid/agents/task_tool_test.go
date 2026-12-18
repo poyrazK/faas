@@ -98,11 +98,11 @@ func TestTaskContinuationSurvivesLostAckRestartAndDisabledAgents(t *testing.T) {
 	feed := &taskFeed{link: state.ExecutionTaskInvocation{AccountID: callbackAccount, ExecutionID: "run", Ref: api.ExecutionTaskRef{ID: "version", Name: "report", Version: 1}, Callback: &state.ExecutionTaskCallback{EndpointID: "ep-1", ThreadID: "thread", ToolCallID: "call", IssuedAt: f.h.Now()}}, row: state.Execution{ID: "run", Status: api.ExecutionStatusSucceeded, Result: json.RawMessage(`{"rows":3}`)}, markErr: errors.New("lost commit")}
 	f.h.TaskCallbacks = feed
 	f.h.TaskExecutions = feed
-	f.h.AgentsEnabled = func(context.Context, string) bool { return false }
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return false, nil }
 	if n, err := f.h.DeliverTaskCallbacks(t.Context()); err != nil || n != 0 || feed.done || len(f.inbox.messages) != 0 {
 		t.Fatal("capability disable lost obligation", n, err)
 	}
-	f.h.AgentsEnabled = func(context.Context, string) bool { return true }
+	f.h.AgentsEnabled = func(context.Context, string) (bool, error) { return true, nil }
 	if _, err := f.h.DeliverTaskCallbacks(t.Context()); err == nil || len(f.inbox.messages) != 1 {
 		t.Fatal("lost acknowledgement not exercised", err)
 	}
@@ -199,7 +199,7 @@ func TestTaskContinuationDisabledAccountsCannotStarveNextBatch(t *testing.T) {
 	}
 	f.h.TaskCallbacks = feed
 	f.h.TaskExecutions = feed
-	f.h.AgentsEnabled = func(_ context.Context, account string) bool { return account == callbackAccount }
+	f.h.AgentsEnabled = func(_ context.Context, account string) (bool, error) { return account == callbackAccount, nil }
 	if n, err := f.h.DeliverTaskCallbacks(t.Context()); n != 0 || err != nil {
 		t.Fatal(n, err)
 	}

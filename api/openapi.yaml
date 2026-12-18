@@ -39230,6 +39230,85 @@ paths:
           description: 'one of: no_rollback_target | rollback_target_already_live | rollback_target_snapshot_expired | rollback_deployment_changed | rollback_operation_required | rollback_attempt_accepted | rollback_attempt_conflict'
         '429': { $ref: '#/components/responses/TooManyRequests' }
 
+  /v1/apps/{slug}/rollbacks/targets:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    get:
+      tags: [deployments]
+      operationId: listAppRollbackTargets
+      summary: List recent and protected production rollback targets.
+      description: Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
+      parameters:
+        - name: before_revision
+          in: query
+          description: List candidates older than this revision. Use the cursor parameter for a stable continuation.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+        - name: cursor
+          in: query
+          description: Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+          schema:
+            type: string
+            maxLength: 48
+      responses:
+        '200':
+          description: Current release, previous revisions, health and protection.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackTargets' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The deployment or its artifacts are unavailable or have changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: The rollback target request failed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/rollbacks/protect:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+    post:
+      tags: [deployments]
+      operationId: protectAppRollback
+      summary: Retain a production deployment and its signed cold-boot layers.
+      description: Extends a manual hold without shortening an existing one or changing traffic.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppRollbackProtectionRequest' }
+      responses:
+        '200':
+          description: Protected release and retained layer bytes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackProtection' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The selected target or its retained artifacts changed before protection could be saved.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: Rollback artifact protection could not be updated.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /v1/apps/{slug}/rollbacks/preflight:
     parameters:
       - $ref: '#/components/parameters/Slug'
@@ -39353,13 +39432,148 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
-  /v1/apps/{slug}/rollbacks/{operation}/verify:
+  /v1/apps/{slug}/rollbacks/{operation}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: The checked rollback operation UUID.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: cancelCheckedRollback
+      summary: Cancel a pending checked app rollback, including a partial traffic split.
+      description: Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the original receipt. After cutover, use undo if eligible.
+      responses:
+        '200':
+          description: Terminal receipt with status failed and code rollback_cancelled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Routing already started or the operation cannot be cancelled.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/undo/preview:
     parameters:
       - $ref: '#/components/parameters/Slug'
       - name: operation
         in: path
         required: true
         description: The completed checked rollback operation UUID.
+        schema: { type: string, format: uuid }
+    get:
+      tags: [deployments]
+      operationId: previewAppRollbackUndo
+      summary: Preview the reverse of a checked app rollback.
+      description: Read the exact deployment pair, artifact size, deadline and current blockers. A preview never reserves the undo or changes traffic.
+      responses:
+        '200':
+          description: Inspect ready and any blocker before requesting an undo.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AppRollbackUndoPreview' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The reviewed routing audit, deployment pair or undo eligibility changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/undo:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to reverse.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: undoAppRollback
+      summary: Undo a committed checked app rollback.
+      description: Requires deploy access. Accepts one reverse operation while the original rollback still serves all production traffic and the displaced release remains protected. Leaves databases unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppRollbackUndoRequest' }
+      responses:
+        '202':
+          description: Undo accepted. Poll the returned operation ID for routing and any requested health checks.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+  /v1/apps/{slug}/rollbacks/{operation}/recheck:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback whose failed health run will be retried.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: recheckRollbackHealth
+      summary: Retry failed production health checks for a code rollback.
+      description: Requires deploy access. Reuses the original verification policy and GET paths. The restored deployment must still serve all production traffic. This operation never changes routing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RollbackHealthRecheckRequest' }
+      responses:
+        '202':
+          description: Verification scheduled. Poll the rollback operation for the new attempt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RollbackOperation' }
+        '400': { $ref: '#/components/responses/ValidationFailed' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The latest attempt, serving deployment or verification paths changed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+        default:
+          description: Verification could not be scheduled.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+  /v1/apps/{slug}/rollbacks/{operation}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: operation
+        in: path
+        required: true
+        description: UUID of the completed rollback to verify against the recorded regression.
         schema: { type: string, format: uuid }
     post:
       tags: [deployments]
@@ -39644,6 +39858,32 @@ paths:
       responses:
         '202':
           description: Cancellation recorded; the worker unwinds the switch.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DatabaseSwitch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/apps/{slug}/database-switches/{id}/verify:
+    parameters:
+      - $ref: '#/components/parameters/Slug'
+      - name: id
+        in: path
+        required: true
+        description: UUID of the failed database rollback to verify.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [deployments]
+      operationId: verifyDatabaseSwitch
+      summary: Recheck production health after a database rollback.
+      description: "Requires deploy:write. Starts or returns the active recheck of a failed verification. Preserves the original switch result, database bindings and traffic."
+      responses:
+        '202':
+          description: The pending check and original switch receipt.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DatabaseSwitch' }
@@ -71033,6 +71273,68 @@ paths:
               schema: { $ref: '#/components/schemas/AgentConnectionsResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /v1/agent-tools/inputs:
+    get:
+      tags: [keys]
+      operationId: listAgentInputs
+      summary: List pending hosted agent questions for the signed-in account.
+      description: Requires the agents capability and app access. Use a dashboard session or a non-agent account key with deploy write scope.
+      responses:
+        '200':
+          description: Questions in earliest deadline order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AgentHumanInput' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
+
+  /v1/agent-tools/inputs/{id}/answer:
+    post:
+      tags: [keys]
+      operationId: answerAgentInput
+      summary: Answer one open hosted agent question.
+      description: Requires the same account and app access as listing. A reply supplies data only. It never approves an action.
+      parameters:
+        - name: id
+          description: The input_id returned by listAgentInputs for the pending question.
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              additionalProperties: false
+              properties:
+                answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+      responses:
+        '200':
+          description: The answered question.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AgentHumanInput' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/CapacityUnavailable' }
 
   /v1/agent-approvals:
     get:
@@ -131281,11 +131583,378 @@ components:
         status: { type: string, enum: [pending, breached, healthy, insufficient, unavailable, unsupported, stale, expired] }
         code: { type: string }
 
+    RollbackPreCutoverHealth:
+      type: object
+      description: Attributed GET checks of the prepared revision while its traffic weight is zero. Routing requires fresh evidence for every saved path.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed or failed.
+        started_at:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        probes:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/DatabaseSwitchProbe'
+    AppRollbackUndoPreview:
+      type: object
+      description: The deployment pair, artifact size, deadline, and blockers for an undo of a committed rollback.
+      required: [operation_id, app_id, current_deployment_id, target_deployment_id, ready]
+      properties:
+        operation_id: { type: string, format: uuid }
+        app_id: { type: string, format: uuid }
+        audit_id: { type: string }
+        current_deployment_id: { type: string, format: uuid }
+        target_deployment_id: { type: string, format: uuid }
+        current_revision: { type: integer }
+        target_revision: { type: integer }
+        undo_until: { type: string, format: date-time }
+        undo_operation_id: { type: string, format: uuid }
+        layer_bytes: { type: integer, format: int64 }
+        ready: { type: boolean }
+        blocker_code: { type: string }
+        blocker: { type: string }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingCheckFinding' }
+    AppRollbackUndoRequest:
+      type: object
+      description: The reviewed routing audit ID and cutover options for reversing a checked rollback.
+      additionalProperties: false
+      required: [expected_audit_id]
+      properties:
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Omit to leave the cutover period unlimited.
+        expected_audit_id:
+          type: string
+          minLength: 1
+          description: Routing audit ID of the original checked rollback from the preview.
+        verify: { type: boolean }
+        verify_before_cutover:
+          type: boolean
+          description: Probe the prepared revision before moving traffic. Requires verify.
+    RollbackHealthRecheckRequest:
+      type: object
+      description: The failed verification run to retry with its original health policy.
+      required: [expected_run_id]
+      properties:
+        expected_run_id:
+          type: string
+          format: uuid
+          description: ID of the latest failed verification run on this rollback.
+    RollbackRouting:
+      type: object
+      description: Gateway acknowledgement of one routing generation.
+      required: [generation, status, expected_gateways, acknowledged_gateways]
+      properties:
+        generation:
+          type: integer
+          format: int64
+        status:
+          type: string
+          description: One of awaiting_gateways, applied, expired or superseded.
+        expected_gateways:
+          type: integer
+        acknowledged_gateways:
+          type: integer
+        applied_at:
+          type: string
+          format: date-time
+          description: When all expected gateways confirmed the split.
+    RollbackStageComparison:
+      type: object
+      description: Diagnostic comparison of the target and predecessor during a confirmed partial split.
+      required: [route_generation, observe_after, status]
+      properties:
+        route_generation:
+          type: integer
+          format: int64
+        observe_after:
+          type: string
+          format: date-time
+          description: Gateway confirmation that starts the observation period.
+        status:
+          type: string
+          description: Observed or insufficient_evidence. This status is independent of the routing decision.
+        reason:
+          type: string
+        routes:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/RollbackRouteComparison'
+    RollbackRouteComparison:
+      type: object
+      description: Paired observations for an exact monitored HTTP method and route.
+      required: [method, path, windows]
+      properties:
+        method:
+          type: string
+        path:
+          type: string
+        windows:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/RollbackComparisonWindow'
+    RollbackComparisonWindow:
+      type: object
+      description: One settled minute shared by both deployments.
+      required: [start, end, target, predecessor, error_status, latency_status]
+      properties:
+        start:
+          type: string
+          format: date-time
+        end:
+          type: string
+          format: date-time
+        target:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        predecessor:
+          $ref: '#/components/schemas/RollbackComparisonMetrics'
+        error_status:
+          type: string
+          description: Observed when both sides have enough requests to compare 5xx rates.
+        latency_status:
+          type: string
+          description: Observed when both sides have enough eligible latency samples to compare p95.
+    RollbackComparisonMetrics:
+      type: object
+      description: Request and latency metrics for one deployment in the window.
+      required: [requests, server_errors, latency_requests]
+      properties:
+        requests:
+          type: integer
+          format: int64
+        server_errors:
+          type: integer
+          format: int64
+        latency_requests:
+          type: integer
+          format: int64
+        http_5xx_rate_pct:
+          type: number
+          format: double
+          description: Percentage in the range 0 to 100. Absent if fewer than 20 requests were observed.
+        p95_latency_ms:
+          type: number
+          format: double
+          description: Estimated p95 in milliseconds. Absent if fewer than 100 eligible latency samples or the percentile is unavailable.
+    RollbackRegressionGuard:
+      type: object
+      description: Relative comparison decision for an acknowledged partial rollback split.
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: One of checking, passed or failed.
+        reason:
+          type: string
+        method:
+          type: string
+        path:
+          type: string
+        metric:
+          type: string
+          description: The affected signal, either 5xx or p95, when available.
+        route_generation:
+          type: integer
+          format: int64
+          description: The routing generation whose gateways acknowledged the split.
+        observe_after:
+          type: string
+          format: date-time
+          description: The gateway acknowledgement time that anchors both comparison windows.
+        window_start:
+          type: string
+          format: date-time
+          description: Inclusive start of the extended comparison windows, when used.
+        window_end:
+          type: string
+          format: date-time
+          description: Exclusive end of the extended comparison windows, when used.
+    RollbackStage:
+      type: object
+      description: One partial traffic split in a progressive rollback. The 100% result is recorded on the operation.
+      required: [traffic_percent, started_at, successes, traffic]
+      properties:
+        traffic_percent:
+          type: integer
+          description: Percentage assigned to the target during this stage, either 10 or 50.
+        started_at:
+          type: string
+          format: date-time
+        healthy_since:
+          type: string
+          format: date-time
+        last_healthy_at:
+          type: string
+          format: date-time
+        successes:
+          type: integer
+          description: Consecutive healthy probe rounds on the exact target at this split.
+        traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        comparison:
+          $ref: '#/components/schemas/RollbackStageComparison'
+        regression_guard:
+          $ref: '#/components/schemas/RollbackRegressionGuard'
+        restored_at:
+          type: string
+          format: date-time
+          description: When the gateways confirmed that the predecessor returned to 100%.
+    RollbackLiveTraffic:
+      type: object
+      description: Restored production route checks over two consecutive one-minute windows. Latency evidence identifies a breached route or the route closest to its p95 budget on success.
+      required: [status, monitor_revision]
+      properties:
+        status:
+          type: string
+          description: One of pending, checking, passed, failed, skipped or stopped. A withdrawn stage may be stopped before enough traffic arrives.
+        verify_latency:
+          type: boolean
+          description: Require p95 verification in addition to any configured 5xx budgets.
+        monitor_revision:
+          type: integer
+          format: int64
+        reason:
+          type: string
+        route_generation:
+          type: integer
+          format: int64
+        deadline:
+          type: string
+          format: date-time
+        checked_at:
+          type: string
+          format: date-time
+        observe_after:
+          type: string
+          format: date-time
+        window_start:
+          type: string
+          format: date-time
+        window_end:
+          type: string
+          format: date-time
+        method:
+          type: string
+        path:
+          type: string
+        max_5xx_rate_bps:
+          type: integer
+          format: int64
+        requests:
+          type: array
+          items:
+            type: integer
+            format: int64
+        server_errors:
+          type: array
+          items:
+            type: integer
+            format: int64
+        max_p95_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 86400000
+        p95_latency_ms:
+          type: array
+          description: Estimated p95 in milliseconds for each window, oldest first.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: number
+            format: double
+            minimum: 0
+        latency_requests:
+          type: array
+          description: Eligible request counts corresponding to the two p95 values.
+          minItems: 2
+          maxItems: 2
+          items:
+            type: integer
+            format: int64
+            minimum: 100
     RollbackOperation:
       type: object
       description: Durable progress of a rollback. A checked historical rollback reports its binding gates; a plain rollback (manual, dashboard, alert, or first-wake 5xx auto-rollback) reports preparing until its target serves (complete, with recovery_ms) or fails. This receipt grants no authority to reuse binding evidence or move traffic for another operation.
       required: [id, app_id, scope, target_deployment_id, current_deployment_id, status, service, created_at, updated_at]
       properties:
+        progressive:
+          type: boolean
+          description: The target receives 10%, 50% and then 100% of traffic, subject to health and route budgets.
+        guard_regressions:
+          type: boolean
+          description: Both partial splits require healthy comparisons against the predecessor.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Optional 180-second fallback for sample-starved guarded splits. Requires progressive and guard_regressions when nonzero.
+        routing:
+          $ref: '#/components/schemas/RollbackRouting'
+        restoration:
+          $ref: '#/components/schemas/RollbackRouting'
+        stages:
+          type: array
+          maxItems: 2
+          description: Partial traffic splits in order. The operation stays ready until full cutover.
+          items:
+            $ref: '#/components/schemas/RollbackStage'
+        live_traffic:
+          $ref: '#/components/schemas/RollbackLiveTraffic'
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: With live traffic verification, permit one protected undo after confirming a sustained 5xx breach on the same route again.
+        undo_on_latency_failure:
+          type: boolean
+          description: Opt a guarded progressive rollback into one protected undo after a newer settled window confirms the same p95 breach and the predecessor met that route budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: With verify, allow one protected undo after the first production verification fails with a confirmed 5xx from the target revision. Disabled by default.
+        auto_undo_status:
+          type: string
+          description: A pending decision can become started, blocked or skipped. If started, follow undo_operation_id for the separate undo result.
+        auto_undo_code:
+          type: string
+          description: Reason automatic undo is pending, skipped or blocked.
+        auto_undo_next_check_at:
+          type: string
+          format: date-time
+          description: Earliest time of the next p95 confirmation check while automatic undo is pending.
+        auto_undo_deadline:
+          type: string
+          format: date-time
+          description: Fixed deadline for p95 confirmation and the protected automatic undo cutover.
+        cutover_deadline:
+          type: string
+          format: date-time
+          description: Routing deadline, including partial stages for progressive rollbacks. Expiry yields status failed and code rollback_cutover_expired.
+        stopped_at:
+          type: string
+          format: date-time
+          description: When cancellation or deadline expiry stopped this operation before cutover.
+        cancelled_by:
+          type: string
+          format: uuid
+          description: Account that cancelled this rollback.
+        undo_of: { type: string, format: uuid }
+        undo_operation_id: { type: string, format: uuid }
+        undo_until: { type: string, format: date-time }
         id: { type: string, format: uuid }
         app_id: { type: string, format: uuid }
         scope: { type: string }
@@ -131307,6 +131976,15 @@ components:
         promotion_attempt_id: { type: string, pattern: '^[0-9a-f]{32}$', description: Failed promotion that supplied the original production GET. }
         comparison_id: { type: string, format: uuid, description: Comparison repair whose failed production GET is being verified on the restored predecessor. }
         restore_last_passing: { type: boolean, description: The target was selected from a confirmed production regression boundary. }
+        pre_cutover_health:
+          $ref: '#/components/schemas/RollbackPreCutoverHealth'
+        verification:
+          $ref: '#/components/schemas/DatabaseSwitchVerification'
+        verification_paths:
+          type: array
+          maxItems: 3
+          items: { type: string, maxLength: 240 }
+          description: Production GET paths captured at admission. Routing can be complete while verification is still checking.
         verification_path: { type: string, description: App-relative GET checked against the restored release. }
         serving_verification: { $ref: '#/components/schemas/PromotionServingVerification' }
         trigger:
@@ -131342,10 +132020,109 @@ components:
           minimum: 0
           description: Milliseconds from cutover to the first observed fresh hit, sampled during the first minute.
 
+    AppRollbackProtectionRequest:
+      type: object
+      description: The deployment to protect and how long to retain its rollback artifacts.
+      required: [target_deployment_id, ttl_seconds]
+      properties:
+        target_deployment_id: { type: string, description: Deployment UUID or vN revision. }
+        ttl_seconds: { type: integer, minimum: 1, maximum: 604800 }
+    AppRollbackProtection:
+      type: object
+      description: The manual, automatic, and undo retention deadlines for a rollback target and its retained layer size.
+      required: [deployment_id, manual_until, layer_bytes]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        manual_until: { type: string, format: date-time }
+        automatic_until: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time }
+        layer_bytes: { type: integer, format: int64 }
+    AppRollbackTarget:
+      type: object
+      description: A candidate revision with its latest known production health, retention, readiness, and blockers.
+      required: [deployment_id, revision, health, ready, layer_bytes]
+      properties:
+        deployment_id: { type: string, format: uuid }
+        manual_until: { type: string, format: date-time }
+        automatic_until: { type: string, format: date-time }
+        undo_until: { type: string, format: date-time }
+        layer_bytes: { type: integer, format: int64 }
+        revision: { type: integer }
+        health:
+          type: string
+          description: Historical production health, one of healthy, failed, stale or unknown.
+        observed_at: { type: string, format: date-time }
+        source: { type: string }
+        ready: { type: boolean }
+        blocker_code: { type: string }
+        blocker: { type: string }
+        warnings:
+          type: array
+          items: { $ref: '#/components/schemas/BindingCheckFinding' }
+    AppRollbackTargets:
+      type: object
+      description: The currently serving revision and the checked rollback targets available for the app.
+      required: [app_id, current_deployment_id, current_revision, targets]
+      properties:
+        app_id: { type: string, format: uuid }
+        current_deployment_id: { type: string, format: uuid }
+        current_revision: { type: integer }
+        last_healthy_deployment_id: { type: string, format: uuid }
+        next_before_revision:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Revision boundary for numeric paging. Prefer next_cursor to preserve the pinned target.
+        next_cursor:
+          type: string
+          description: Continuation token for the next page of rollback targets. Omitted when the list is exhausted.
+        targets:
+          type: array
+          items: { $ref: '#/components/schemas/AppRollbackTarget' }
     RollbackRequest:
       description: "Body for POST /v1/apps/{slug}/rollback. All fields optional. Without a body the handler falls back to rolling back to the most-recent superseded deployment (pre-#976 behaviour). With `target_deployment_id` set, the handler validates that the named deployment belongs to this app and is superseded or live with zero traffic."
       type: object
       properties:
+        progressive:
+          type: boolean
+          description: For an exact checked request-mode code rollback, shift traffic through 10%, 50% and 100%. Enables prepared and production probes, 5xx and p95 verification. Requires both route budgets. A partial failure withdraws the split if still owned. Post-cutover undo requires separate consent.
+        guard_regressions:
+          type: boolean
+          description: Require healthy comparisons against the predecessor during both partial splits. Requires progressive. A sustained relative 5xx or p95 regression or a stage that times out withdraws the split.
+        traffic_window_seconds:
+          type: integer
+          format: int32
+          description: Use a 180-second window when a guarded traffic split has too few samples. A nonzero value requires progressive and guard_regressions.
+        verify_live_traffic:
+          type: boolean
+          description: With verify, require two settled windows within configured production route budgets after gateway acknowledgement. By default only 5xx budgets apply.
+        verify_latency:
+          type: boolean
+          description: With verify and verify_live_traffic, also check configured p95 budgets. Requires at least one latency budget and 100 eligible requests per window.
+        undo_on_live_traffic_failure:
+          type: boolean
+          description: Authorize one protected undo if live traffic verification reconfirms a sustained 5xx breach on the same route.
+        undo_on_latency_failure:
+          type: boolean
+          description: Allow one protected undo when a later settled window reconfirms the guarded rollback's p95 breach and the predecessor was within budget in both accepted 50% windows.
+        undo_on_health_failure:
+          type: boolean
+          description: Permit one protected undo if the initial production health check attributes a confirmed 5xx to the target revision. Requires verify and defaults to false.
+        cutover_within_seconds:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
+          description: Server-side time limit in seconds from admission to routing for a checked code rollback. Includes partial stages through 100% for progressive routing. Omit to leave the cutover period unlimited.
+        verify_before_cutover:
+          type: boolean
+          description: Require attributed 2xx responses from the prepared revision at zero traffic before switching. Requires verify.
+        verify:
+          type: boolean
+          description: Verify the exact checked code rollback after routing using the recorded public HTTP paths. Requires a target and expected current deployment. Incompatible with database restore or a promotion selector.
+        last_healthy:
+          type: boolean
+          description: Require the exact current and target UUIDs to still match the most recent verified production rollback pair. Cannot acknowledge release commands or restore databases.
         target_deployment_id:
           type: string
           format: uuid
@@ -131377,10 +132154,15 @@ components:
           description: One-line reason for an exact checked rollback. Cannot be combined with alert_rule_id.
         acknowledge_releases:
           type: boolean
-          description: "Roll back although release commands ran after the target last served. Rollback does not undo them. Without it such a rollback is refused with rollback_crosses_release, which lists them. Automated rollbacks never set it."
+          description: "Confirm the release commands. A code-only rollback leaves their database changes in place."
         restore_databases:
           type: boolean
           description: "Also restore the managed PostgreSQL database the crossed release commands migrated to just before the earliest of them, and switch the app to that copy. Requires acknowledge_releases and the postgres:manage scope; cannot be combined with expected_current_deployment_id. The response carries database_switch; the code rollback happens inside it while the app is fenced."
+        health_policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Require the reviewed restore plan with restore_databases and acknowledge_releases. A change returns 409.
 
     RollbackCrossedRelease:
       description: "A release command included in rollback impact. Code-only rollback leaves its database changes in place. A managed database restore can roll back past it."
@@ -150306,6 +151088,7 @@ components:
             - route_monitor_incidents
             - route_health_holds
             - ai_budget_alerts
+            - negative_margin_customers
             - oom_kills
             - boot_failures
             - job_failures
@@ -150431,7 +151214,7 @@ components:
         metric:
           type: string
           description: 'Selected metric for the existing alert rule. MCP task age reads a fresh app gauge in seconds and degrades when unavailable; mcp_tasks_metrics_stale is 1 when either task gauge is missing, stale, or invalid. Min=0 worker apps also require a fresh observer heartbeat with value 1. mcp_task_promotion_hold_age_seconds reads the oldest active hold directly from state (seconds, zero with no holds); its alerts support webhook action only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison:
           type: string
           enum: [gt, gte, lt, lte, above_baseline, below_baseline]
@@ -150543,7 +151326,7 @@ components:
         metric:
           type: string
           description: 'Cannot cross metric families (e.g. error_rate_pct → failed_invocations) — returns 400. MCP task metrics are notification-only.'
-          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
+          enum: [error_rate_pct, latency_p50_ms, latency_p95_ms, latency_p99_ms, cold_start_pct, request_count, failed_invocations, api_up, account_spend_eur, deployment_failed, cert_expiry_seconds, cert_issuance_failed, queue_depth, new_error_fingerprint, cold_wake_rate_pct, daily_cost_cents, slo_burn_rate, pre_auth_target_threshold, pre_auth_target_signal_gap_pct, pre_auth_pressure, edge_validation_failures, edge_rejections, edge_waf_detections, event_pending_recipients, event_oldest_pending_seconds, event_retry_rate_per_second, event_terminal_failure_pct, event_routing_latency_p95_seconds, event_paused_seconds, event_drain_rate_per_second, event_execution_dead_letters, event_execution_dead_letter_rate_per_second, event_handler_failure_pct, event_completion_latency_p95_seconds, event_recovery_stalled_jobs, event_recovery_expiring_jobs, event_recovery_capacity_wait_jobs, event_recovery_execution_waiting_jobs, event_recovery_execution_prolonged_wait_jobs, event_recovery_execution_unknown_jobs, event_recovery_execution_retention_risk_jobs, event_recovery_notification_admission_overdue_jobs, event_recovery_notification_admission_dead_jobs, event_recovery_notification_admission_unknown_jobs, event_recovery_notification_admission_no_receivers_jobs, event_recovery_notification_execution_overdue_jobs, event_recovery_notification_execution_dead_jobs, event_recovery_notification_execution_unknown_jobs, event_recovery_notification_execution_no_receivers_jobs, event_retention_expiring_receipts, event_storage_utilization_pct, mcp_tasks_oldest_age_seconds, mcp_tasks_metrics_stale, mcp_task_promotion_hold_age_seconds, mcp_policy_unconverged_gateways, mcp_policy_unverified, mcp_readiness_unhealthy, mcp_catalog_drift, mcp_catalog_monitor_unavailable, mcp_oauth_reauthorization_required, mcp_oauth_renewal_failed, mcp_oauth_retirement_expiring, mcp_oauth_issuance_unknown, mcp_protocol_error_rate_pct, mcp_protocol_execution_p95_ms, edge_rule_hits, edge_rule_log_hits, custom_metric, log_error_lines, log_warn_lines, slo_budget_burn, slo_budget_remaining_pct, synthetic_check_consecutive_failures, synthetic_check_latency_p95_ms, edge_rule_activity, cache_refresh_wakes, route_insights_detected, log_search_matches, queue_backlog, queue_oldest_age_seconds, route_monitor_incidents, route_health_holds, ai_budget_alerts, negative_margin_customers, oom_kills, boot_failures, job_failures, cron_missed_runs, cache_memory_used_pct, cache_evicted_keys, cache_resets]
         comparison: { type: string, enum: [gt, gte, lt, lte, above_baseline, below_baseline] }
         threshold: { type: number, format: double }
         window_spec: { type: string, enum: ['5m', '15m', '1h', '6h', '24h', '7d', '15d'] }
@@ -153887,6 +154670,51 @@ components:
         run_id: { type: integer, format: int64, description: "The GitHub Actions run ID." }
         run_attempt: { type: integer, format: int64, description: "The run's attempt, from 1." }
         url: { type: string, format: uri, description: "The run attempt on GitHub." }
+    AgentHumanAnswer:
+      description: A nonblank reply, an exact choice, or a map of field names to string answers. Maximum 1120 bytes after RAP escaping. Do not submit secrets.
+      oneOf:
+        - { type: string, minLength: 1 }
+        - type: object
+          minProperties: 1
+          maxProperties: 8
+          additionalProperties: { type: string, minLength: 1 }
+
+    AgentHumanInput:
+      description: A question from a hosted agent, its deadline and state, and the reply if answered.
+      type: object
+      required: [input_id, app, thread_id, state, created_at, expires_at, question, untrusted]
+      properties:
+        input_id: { type: string, format: uuid }
+        app: { type: string }
+        thread_id: { type: string }
+        state: { type: string, enum: [pending, answered, cancelled, expired] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        question: { type: string }
+        untrusted: { type: boolean }
+        answer: { $ref: '#/components/schemas/AgentHumanAnswer' }
+        choices:
+          type: array
+          minItems: 2
+          maxItems: 8
+          items: { type: string }
+        fields:
+          type: array
+          minItems: 1
+          maxItems: 8
+          items:
+            type: object
+            required: [name, label, type]
+            properties:
+              name: { type: string }
+              label: { type: string }
+              type: { type: string, enum: [text, choice] }
+              required: { type: boolean }
+              choices:
+                type: array
+                items: { type: string }
+
     AgentApprovalResponse:
       description: "One request of an agent connection that needed a person's approval."
       type: object
@@ -154999,6 +155827,56 @@ components:
         verification_id: { type: string, format: uuid, description: UUID of the current write pause and stable switch ID. }
         source_writes_paused: { type: boolean, description: The operator confirms source writers are paused and drained. Must be true. }
         scope: { type: string, default: default }
+    DatabaseSwitchHealthPolicy:
+      type: object
+      description: Health criteria fixed at the start of a coordinated rollback. Omit the policy to use the defaults.
+      required: [timeout_seconds, stabilize_seconds, consecutive_successes]
+      properties:
+        timeout_seconds: {type: integer, minimum: 30, maximum: 600, description: "Total verification window in seconds. Defaults to 120."}
+        stabilize_seconds: {type: integer, minimum: 5, maximum: 300, description: "Minimum elapsed time between the first and last passing rounds. Defaults to 30."}
+        consecutive_successes: {type: integer, minimum: 2, maximum: 12, description: "Minimum number of consecutive successful rounds. Defaults to 3."}
+    DatabaseSwitchProbe:
+      type: object
+      description: One HTTP probe and its deployment attribution during production verification.
+      required: [path, status, duration_ms, checked_at]
+      properties:
+        path: {type: string}
+        status: {type: string, description: "Gateway observation. One of verified, failed, unavailable or superseded."}
+        http_status: {type: integer}
+        observed_deployment_id: {type: string, format: uuid}
+        duration_ms: {type: integer, format: int64, minimum: 0}
+        checked_at: {type: string, format: date-time}
+    DatabaseSwitchVerificationRun:
+      type: object
+      description: A production verification attempt with its outcome, observation window, and latest probe results.
+      required: [id, status, started_at, rounds, successes]
+      properties:
+        id: {type: string, format: uuid}
+        status: {type: string, description: "One of checking, passed, failed or skipped."}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        stable_since: {type: string, format: date-time}
+        rounds: {type: integer, minimum: 0}
+        successes: {type: integer, minimum: 0, description: "Current streak of successful rounds."}
+        code: {type: string}
+        probes:
+          type: array
+          maxItems: 3
+          description: Observations from the latest round.
+          items: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+        last_failure: {$ref: '#/components/schemas/DatabaseSwitchProbe'}
+    DatabaseSwitchVerification:
+      type: object
+      description: The captured verification policy, current attempt, and bounded history of prior attempts.
+      required: [policy]
+      properties:
+        policy: {$ref: '#/components/schemas/DatabaseSwitchHealthPolicy'}
+        current: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
+        history:
+          type: array
+          maxItems: 5
+          description: Original failed verification and up to four prior rechecks, oldest first.
+          items: {$ref: '#/components/schemas/DatabaseSwitchVerificationRun'}
     DatabaseSwitch:
       description: "A rollback that restores the app's managed PostgreSQL database with the code. The database is restored to restore_point as a new database, and the app moves to it and to the target release while it is fenced."
       type: object
@@ -155009,8 +155887,10 @@ components:
         scope: { type: string, description: "The deployment scope the rollback restores." }
         phase:
           type: string
-          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, aborting, completed, failed, cancelled]
-          description: "From fencing until completed the app does not serve. aborting unwinds everything done before the bindings switched."
+          enum: [restoring, staging, verifying, fencing, settling, draining, switching, resuming, checking_health, aborting, completed, health_failed, failed, cancelled]
+          description: "The app resumes before checking_health. A terminal health_failed result means the database switch committed and serving health could not be confirmed."
+        health_status: { type: string, description: "Production HTTP verification after the bindings move. Values are checking, passed, failed or skipped. Absent for older switches and switches that keep the release." }
+        verification: {$ref: '#/components/schemas/DatabaseSwitchVerification'}
         from_deployment_id: { type: string, format: uuid, description: "The release serving when the switch was requested; the switch aborts if another one serves before it switches." }
         from_revision: { type: integer, minimum: 0 }
         target_deployment_id: { type: string, format: uuid, description: "The rollback target." }
@@ -155126,6 +156006,18 @@ components:
           type: array
           minItems: 1
           items: { $ref: '#/components/schemas/RollbackCrossedRelease' }
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Pass this hash as restore_plan_hash when confirming this restore.
+        reused_database_id: { type: string, format: uuid, description: Ready permanent copy to reuse instead of creating a database. }
+        restore_readiness: { $ref: '#/components/schemas/ManagedPostgresRestoreReadiness' }
+        databases_used: { type: integer, format: int64, minimum: 0, description: Databases counted against the plan when checking a new copy. }
+        database_limit: { type: integer, minimum: 1, description: Permanent database limit when checking a new copy. }
+        capacity_mode: { type: string, description: "Approval reserves a plan slot (plan), admits one extra copy (replacement) or pins an existing copy (reuse)." }
+        source_grace_seconds: { type: integer, format: int64, minimum: 1, maximum: 2592000, description: "Plan-limit grace for the original database after replacement." }
+        latest_drill_status: { type: string, description: Latest recorded drill outcome for this source. }
+        last_successful_drill_at: { type: string, format: date-time, description: Last successful drill check for this source. }
     DatabaseSwitchList:
       description: "A page of an app's database switches, newest first."
       type: object
@@ -163646,11 +164538,15 @@ components:
         crossed_releases:
           type: array
           items: { $ref: '#/components/schemas/RollbackCrossedRelease' }
-          description: "rollback_crosses_release: release commands the rollback would not undo."
+          description: "Release commands crossed by a code rollback or undone by a database restore."
         restore_points:
           type: array
           items: { $ref: '#/components/schemas/ReleaseRestorePoint' }
           description: "rollback_crosses_release: how to restore each managed PostgreSQL database to before those releases."
+        restore_plan_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: Review hash for a database restore awaiting confirmation.
         freezes:
           type: array
           items: { $ref: '#/components/schemas/ReleaseFreeze' }

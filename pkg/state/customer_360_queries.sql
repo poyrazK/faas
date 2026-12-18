@@ -52,8 +52,10 @@ LIMIT sqlc.arg(row_limit);
 
 -- name: Customer360TenantUsage :many
 -- The tenant's usage per app over the window.
+-- compute_ms counts unbilled requests' execution time too
+-- (ADR-20261209093623 amendment 1); billing reads compute_ms alone.
 SELECT app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms, sum(response_bytes)::bigint AS response_bytes
 FROM platform_tenant_usage_minutes
 WHERE account_id = sqlc.arg(account_id) AND platform_tenant_id = sqlc.arg(tenant_id)
   AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)
@@ -63,7 +65,7 @@ ORDER BY app_id;
 -- name: Customer360AccountUsage :many
 -- Every tenant's usage per app over the window, for the ranked list.
 SELECT platform_tenant_id, app_id, sum(request_count)::bigint AS requests, sum(error_count)::bigint AS errors,
-       sum(compute_ms)::bigint AS compute_ms
+       sum(compute_ms + unbilled_compute_ms)::bigint AS compute_ms
 FROM platform_tenant_usage_minutes
 WHERE account_id = sqlc.arg(account_id)
   AND window_start >= sqlc.arg(since) AND window_start < sqlc.arg(until)

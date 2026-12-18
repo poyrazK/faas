@@ -177,6 +177,32 @@ func (s *Server) PersistSandboxWorkspace(ctx context.Context, req *vmmdpb.Persis
 		Entries: int64(result.Entries), ExpiresAtUnixMs: grant.GetExpiresAtUnixMs()}, nil
 }
 
+// checkpointAction runs under the session action lock, after prior writes.
+// The action ID fixes the reservation. Only the recorded receipt reaches RAP.
+func (s *Server) checkpointAction(ctx context.Context, wake fcvm.SandboxWakeRequest, id string) *vmmdpb.RunSandboxEvent {
+	result, err := s.PersistSandboxWorkspace(ctx, &vmmdpb.PersistSandboxWorkspaceRequest{
+		Instance: wake.Instance, SandboxId: wake.SandboxID, Path: ".", ArchiveAttemptId: id,
+	})
+	if err != nil {
+		if p, ok := grpcerr.FromStatus(err); ok && p.Status < http.StatusInternalServerError && p.Detail != "" {
+			return actionDone(id, p.Detail)
+		}
+		return actionDone(id, "could not save /workspace, check snapshot capacity and retry")
+	}
+	if result.GetSnapshotId() != sandboxproto.JobArchiveSnapshotID(wake.SandboxID, id) {
+		return actionDone(id, "the workspace reservation did not match the checkpoint")
+	}
+	out, err := json.Marshal(api.PersistSandboxWorkspaceResponse{
+		SnapshotID: result.GetSnapshotId(), Bytes: result.GetBytes(), SHA256: result.GetSha256(),
+		Entries: result.GetEntries(), ExpiresAt: time.UnixMilli(result.GetExpiresAtUnixMs()).UTC(),
+	})
+	if err != nil {
+		return actionDone(id, "could not encode the checkpoint receipt")
+	}
+	return &vmmdpb.RunSandboxEvent{Frame: &vmmdpb.RunSandboxEvent_ActionDone{ActionDone: &vmmdpb.RunSandboxActionDone{
+		ActionId: id, Output: out}}}
+}
+
 // persistGrant asks agentd for a reservation; a refusal is agentd's
 // problem, which reaches the caller as it is.
 func (s *Server) persistGrant(ctx context.Context, act *sandboxActivity, requestID string) (*vmmdpb.RunSandboxPersistGrant, error) {

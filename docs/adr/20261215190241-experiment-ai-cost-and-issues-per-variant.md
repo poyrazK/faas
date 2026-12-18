@@ -5,6 +5,8 @@
 - **Amends:** ADR-20261115163113 (flag experiments),
   ADR-20261116190208 (guardrails and numeric metrics)
 - **Builds on:** ADR-20261212122309 (AI spend per customer)
+- **Amendment 1 (2026-12-17):** issue events fold once their customer
+  attribution has settled (§2)
 
 This record has a date-and-time identifier because numbered ADRs collide
 when parallel changes pick the next number.
@@ -76,12 +78,23 @@ folds values:
 - `flag_experiments` gains `spend_through`, the last folded minute of both.
   A fold advances it only from the value it started from, in the same
   transaction, so two reconcilers never fold one window twice.
-- Each pass folds closed minutes up to `now − FlagExperimentAIFoldLag` (5
+- Each pass folds closed minutes up to `now − FlagExperimentSpendFoldLag` (5
   minutes, so late settlements land) and never past the telemetry cursor, so
   every unit exposed in a folded minute already exists. Folding is
   idempotent per window (the cursor advances in the same transaction).
 - Results read folded values only; they lag by at most the fold lag plus a
   reconciler pass.
+- **Amendment 1 (2026-12-17).** Issue events fold over the same cursor
+  window moved `FlagExperimentIssueFoldLag` earlier (67 minutes:
+  `IssueAttributionRetryWindow` plus two `IssueMaintenanceInterval`s). An
+  occurrence's verified customer is attributed by issue maintenance, or
+  removed on conflicting evidence, for up to an hour after ingestion
+  (ADR-380), and a window folds only once: folded 5 minutes after it closed,
+  a late-attributed occurrence would never count and a removed attribution
+  would stay counted. Issue figures therefore trail live traffic by about
+  70 minutes, and the last hour of a stopped experiment's issue events is
+  not folded. AI minutes keep the 5-minute lag: the gateway names the
+  customer when it records the call.
 
 AI cost is USD millicents at each integration's price list, as the gateway
 records it. Calls with no price count tokens and requests at no cost.
@@ -177,6 +190,7 @@ flag is per account. Flags and experiments stay behind `customer_flags`.
   out across arms, which is the same assumption conversions make.
 - Owners can see that a variant is better but dearer; Gregale still only
   recommends, and acts on its own only through the opt-in guardrail.
-- New limits in `pkg/api/limits.go`: `FlagExperimentAIFoldLag`,
+- New limits in `pkg/api/limits.go`: `FlagExperimentSpendFoldLag`,
+  `FlagExperimentIssueFoldLag` (amendment 1),
   `FlagExperimentAICostGuardrailMinCustomers`,
   `FlagExperimentAICostMaxIncreaseMin`, `FlagExperimentAICostMaxIncreaseMax`.

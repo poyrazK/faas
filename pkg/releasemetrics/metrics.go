@@ -46,7 +46,7 @@ var outcomes = map[string][]string{
 	GuardSchedule:                {"started", "blocked", "ended"},
 	GuardScheduledCacheCandidate: {"already_running", "started", "failed"},
 	// A database switch completed, was cancelled, began aborting or failed.
-	GuardDatabaseSwitch: {"completed", "cancelled", "aborting", "failed"},
+	GuardDatabaseSwitch: {"completed", "cancelled", "aborting", "failed", "health_failed", "recheck_passed", "recheck_failed"},
 	// The post-release watch rolled a regressed release back, or kept it
 	// serving because the rollback would cross release commands (ADR-1448).
 	GuardPostRelease: {"rolled_back", "kept"},

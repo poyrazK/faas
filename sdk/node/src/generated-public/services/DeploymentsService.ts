@@ -29,6 +29,11 @@ import type { APISandboxScenarioResponse } from '../models/APISandboxScenarioRes
 import type { APISandboxScenarioSaveRequest } from '../models/APISandboxScenarioSaveRequest.js';
 import type { APISandboxSuiteResponse } from '../models/APISandboxSuiteResponse.js';
 import type { APISandboxSuiteSaveRequest } from '../models/APISandboxSuiteSaveRequest.js';
+import type { AppRollbackProtection } from '../models/AppRollbackProtection.js';
+import type { AppRollbackProtectionRequest } from '../models/AppRollbackProtectionRequest.js';
+import type { AppRollbackTargets } from '../models/AppRollbackTargets.js';
+import type { AppRollbackUndoPreview } from '../models/AppRollbackUndoPreview.js';
+import type { AppRollbackUndoRequest } from '../models/AppRollbackUndoRequest.js';
 import type { BindingCheckFinding } from '../models/BindingCheckFinding.js';
 import type { BindingPromotionRequest } from '../models/BindingPromotionRequest.js';
 import type { BindingPromotionResponse } from '../models/BindingPromotionResponse.js';
@@ -120,6 +125,7 @@ import type { RepairSubmissionApply } from '../models/RepairSubmissionApply.js';
 import type { RepairSubmissionReport } from '../models/RepairSubmissionReport.js';
 import type { RetryDeploymentRequest } from '../models/RetryDeploymentRequest.js';
 import type { RollbackDatabaseRestorePreview } from '../models/RollbackDatabaseRestorePreview.js';
+import type { RollbackHealthRecheckRequest } from '../models/RollbackHealthRecheckRequest.js';
 import type { RollbackOperation } from '../models/RollbackOperation.js';
 import type { RollbackRequest } from '../models/RollbackRequest.js';
 import type { RolloutTransitionResponse } from '../models/RolloutTransitionResponse.js';
@@ -2031,6 +2037,106 @@ export class DeploymentsService {
     });
   }
   /**
+   * List recent and protected production rollback targets.
+   * Reports known blockers for up to 10 code rollback targets. Health is historical and a manual hold does not provide health evidence. The first page includes the most recently verified target when available, even if it is blocked.
+   * @returns AppRollbackTargets Current release, previous revisions, health and protection.
+   * @returns Problem The rollback target request failed.
+   * @throws ApiError
+   */
+  public static listAppRollbackTargets({
+    slug,
+    beforeRevision,
+    cursor,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * List candidates older than this revision. Use the cursor parameter for a stable continuation.
+     */
+    beforeRevision?: number,
+    /**
+     * Continue from next_cursor with the pinned target from the first page. Supply either cursor or before_revision.
+     */
+    cursor?: string,
+  }): CancelablePromise<AppRollbackTargets | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/rollbacks/targets',
+      path: {
+        'slug': slug,
+      },
+      query: {
+        'before_revision': beforeRevision,
+        'cursor': cursor,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The deployment or its artifacts are unavailable or have changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Retain a production deployment and its signed cold-boot layers.
+   * Extends a manual hold without shortening an existing one or changing traffic.
+   * @returns AppRollbackProtection Protected release and retained layer bytes.
+   * @returns Problem Rollback artifact protection could not be updated.
+   * @throws ApiError
+   */
+  public static protectAppRollback({
+    slug,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    requestBody: AppRollbackProtectionRequest,
+  }): CancelablePromise<AppRollbackProtection | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/rollbacks/protect',
+      path: {
+        'slug': slug,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The selected target or its retained artifacts changed before protection could be saved.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Check an exact rollback pair before admission.
    * Reports known blockers for the current and target revisions. A successful check returns warnings, including any binding verification that requires a prepared target. Admission and routing recheck current conditions.
    * @returns BindingCheckFinding Preflight passed. Returns warnings, or an empty list when there are none.
@@ -2137,6 +2243,199 @@ export class DeploymentsService {
     });
   }
   /**
+   * Cancel a pending checked app rollback, including a partial traffic split.
+   * Requires deploy access. Cancelling at 10% or 50% restores the previous deployment if the split is unchanged. The restoration field reports gateway acknowledgement. Repeated cancellation returns the original receipt. After cutover, use undo if eligible.
+   * @returns RollbackOperation Terminal receipt with status failed and code rollback_cancelled.
+   * @throws ApiError
+   */
+  public static cancelCheckedRollback({
+    slug,
+    operation,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The checked rollback operation UUID.
+     */
+    operation: string,
+  }): CancelablePromise<RollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/rollbacks/{operation}/cancel',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `Routing already started or the operation cannot be cancelled.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Preview the reverse of a checked app rollback.
+   * Read the exact deployment pair, artifact size, deadline and current blockers. A preview never reserves the undo or changes traffic.
+   * @returns AppRollbackUndoPreview Inspect ready and any blocker before requesting an undo.
+   * @throws ApiError
+   */
+  public static previewAppRollbackUndo({
+    slug,
+    operation,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * The completed checked rollback operation UUID.
+     */
+    operation: string,
+  }): CancelablePromise<AppRollbackUndoPreview> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/rollbacks/{operation}/undo/preview',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The reviewed routing audit, deployment pair or undo eligibility changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Undo a committed checked app rollback.
+   * Requires deploy access. Accepts one reverse operation while the original rollback still serves all production traffic and the displaced release remains protected. Leaves databases unchanged.
+   * @returns RollbackOperation Undo accepted. Poll the returned operation ID for routing and any requested health checks.
+   * @throws ApiError
+   */
+  public static undoAppRollback({
+    slug,
+    operation,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the completed rollback to reverse.
+     */
+    operation: string,
+    requestBody: AppRollbackUndoRequest,
+  }): CancelablePromise<RollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/rollbacks/{operation}/undo',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The reviewed audit or serving deployment no longer matches, or the undo is no longer eligible.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Retry failed production health checks for a code rollback.
+   * Requires deploy access. Reuses the original verification policy and GET paths. The restored deployment must still serve all production traffic. This operation never changes routing.
+   * @returns Problem Verification could not be scheduled.
+   * @returns RollbackOperation Verification scheduled. Poll the rollback operation for the new attempt.
+   * @throws ApiError
+   */
+  public static recheckRollbackHealth({
+    slug,
+    operation,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the completed rollback whose failed health run will be retried.
+     */
+    operation: string,
+    requestBody: RollbackHealthRecheckRequest,
+  }): CancelablePromise<Problem | RollbackOperation> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/rollbacks/{operation}/recheck',
+      path: {
+        'slug': slug,
+        'operation': operation,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `The latest attempt, serving deployment or verification paths changed.`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
    * Verify the restored release on the recorded regression route.
    * Requires deploy and debugger access. The incident must match the exact
    * completed rollback and identify a literal GET route of a public HTTP app.
@@ -2156,7 +2455,7 @@ export class DeploymentsService {
      */
     slug: string,
     /**
-     * The completed checked rollback operation UUID.
+     * UUID of the completed rollback to verify against the recorded regression.
      */
     operation: string,
     requestBody: RegressionRollbackVerificationRequest,
@@ -2455,6 +2754,51 @@ export class DeploymentsService {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/database-switches/{id}/cancel',
+      path: {
+        'slug': slug,
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `code: capacity_unavailable — no host headroom.
+        Resource increases can return service_recovery_capacity_unavailable
+        when enabled bare-metal service protection needs more recovery headroom.
+        `,
+      },
+    });
+  }
+  /**
+   * Recheck production health after a database rollback.
+   * Requires deploy:write. Starts or returns the active recheck of a failed verification. Preserves the original switch result, database bindings and traffic.
+   * @returns DatabaseSwitch The pending check and original switch receipt.
+   * @throws ApiError
+   */
+  public static verifyDatabaseSwitch({
+    slug,
+    id,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * UUID of the failed database rollback to verify.
+     */
+    id: string,
+  }): CancelablePromise<DatabaseSwitch> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/database-switches/{id}/verify',
       path: {
         'slug': slug,
         'id': id,
