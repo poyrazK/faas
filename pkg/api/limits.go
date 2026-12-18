@@ -3776,6 +3776,10 @@ const (
 	AnalyticsCohortMaxMinCount = 1000
 	// AnalyticsCohortRefreshInterval is how often a cohort is recomputed.
 	AnalyticsCohortRefreshInterval = time.Hour
+	// AnalyticsCohortEventsPerRefresh bounds the per-customer cohort.entered
+	// and cohort.left events one refresh publishes; a refresh that changes
+	// more members adds one cohort.changed summary (ADR-20261218100941 §5).
+	AnalyticsCohortEventsPerRefresh = 1000
 )
 
 // Saved insights (ADR-20261122190000).

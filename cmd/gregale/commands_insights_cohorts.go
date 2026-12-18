@@ -15,7 +15,7 @@ import (
 // `gregale insight cohort ...` (ADR 20261119102741 §3): saved cohorts that
 // flag rules target with the gregale.cohort attribute.
 
-const insightCohortVerbs = "list|create|get|delete|refresh"
+const insightCohortVerbs = "list|create|get|update|delete|refresh"
 
 func cmdInsightCohorts(args []string) int {
 	if len(args) == 0 {
@@ -31,6 +31,7 @@ func cmdInsightCohorts(args []string) int {
 	days := fs.Int("days", 0, "create: look back this many days")
 	minCount := fs.Int("min-count", 0, "create: did: at least this many events (default 1)")
 	window := fs.String("window", "", "create: funnel: completion window, 1h to 720h")
+	events := fs.Bool("events", false, "create, update: publish gregale.analytics cohort.entered/cohort.left events")
 	var steps, where repeatedFlag
 	fs.Var(&steps, "step", "create: funnel step event (repeatable, 2 to 6)")
 	fs.Var(&where, "where", "create: event property filter KEY:VALUE (repeatable)")
@@ -50,13 +51,25 @@ func cmdInsightCohorts(args []string) int {
 		return 1
 	}
 	var req api.InsightCohortRequest
+	var update api.InsightCohortUpdate
+	if verb == "update" {
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "events" {
+				update.Events = events
+			}
+		})
+		if update.Events == nil {
+			PrintUsage(os.Stderr, fmt.Sprintf("gregale %s needs --events=true or --events=false", cliTreeSpellPath("insights cohorts update")), "insights")
+			return 1
+		}
+	}
 	if verb == "create" {
 		filter, err := parseCohortWhere(where)
 		if err != nil {
 			printCommandValidation(os.Stderr, "gregale %s: %v\n", cliTreeSpellPath("insights cohorts create"), err)
 			return 1
 		}
-		req = api.InsightCohortRequest{Key: positionals[0], Kind: *kind, Event: *event, Where: filter, WithinDays: *days, MinCount: *minCount, Window: *window}
+		req = api.InsightCohortRequest{Key: positionals[0], Kind: *kind, Event: *event, Where: filter, WithinDays: *days, MinCount: *minCount, Window: *window, Events: *events}
 		for _, s := range steps {
 			req.Steps = append(req.Steps, api.InsightStepRequest{Event: s})
 		}
@@ -65,7 +78,7 @@ func cmdInsightCohorts(args []string) int {
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	return runInsightCohorts(context.Background(), client, verb, *project, *environment, positionals, req)
+	return runInsightCohorts(context.Background(), client, verb, *project, *environment, positionals, req, update)
 }
 
 func parseCohortWhere(raw []string) (map[string]string, error) {
@@ -83,7 +96,7 @@ func parseCohortWhere(raw []string) (map[string]string, error) {
 	return out, nil
 }
 
-func runInsightCohorts(ctx context.Context, client *Client, verb, project, environment string, positionals []string, req api.InsightCohortRequest) int {
+func runInsightCohorts(ctx context.Context, client *Client, verb, project, environment string, positionals []string, req api.InsightCohortRequest, update api.InsightCohortUpdate) int {
 	var (
 		c   api.InsightCohort
 		err error
@@ -98,6 +111,8 @@ func runInsightCohorts(ctx context.Context, client *Client, verb, project, envir
 		c, err = client.GetProjectInsightCohort(ctx, project, environment, positionals[0])
 	case "refresh":
 		c, err = client.RefreshProjectInsightCohort(ctx, project, environment, positionals[0])
+	case "update":
+		c, err = client.UpdateProjectInsightCohort(ctx, project, environment, positionals[0], update)
 	case "delete":
 		if err := client.DeleteProjectInsightCohort(ctx, project, environment, positionals[0]); err != nil {
 			return printErr("Cohort operation failed", err)
@@ -168,6 +183,11 @@ func printInsightCohort(c api.InsightCohort, verb string) {
 	_, _ = fmt.Fprintf(osStdout, "Members: %d of at most %d; refreshed: %s\n", c.Members, c.MaxMembers, cohortRefreshed(c))
 	if c.Truncated {
 		_, _ = fmt.Fprintf(osStdout, "More customers matched than the plan keeps; the lowest customer IDs were kept.\n")
+	}
+	if c.Events {
+		_, _ = fmt.Fprintf(osStdout, "Events: on; refreshes publish gregale.analytics cohort.entered and cohort.left (the first computation is the baseline).\n")
+	} else if verb == "update" {
+		_, _ = fmt.Fprintf(osStdout, "Events: off.\n")
 	}
 	if verb == "create" || verb == "refresh" {
 		_, _ = fmt.Fprintf(osStdout, "Members are computed within a minute. Target it with --attr cohort=%s on a flag rule.\n", c.Key)
