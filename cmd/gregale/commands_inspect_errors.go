@@ -12,9 +12,7 @@
 //
 // Wire shape: the apid's DeploymentResponse carries the 4 fields
 // added by commit 6 (pkg/api/dto.go::DeploymentResponse). The
-// SDK's ListDeploymentsAll cursor walks the pages; we read until
-// we find status=failed, including failures with no recorded cause. The latest failed
-// deployment wins (ordered by created_at DESC).
+// first failed deployment wins, including failures with no recorded cause.
 //
 // Exit codes:
 //
@@ -65,14 +63,7 @@ func cmdInspectErrors(slug string) int {
 	if err != nil {
 		return printErr("Could not load app", err)
 	}
-	// Walk deployments until we find a failed one with a typed
-	// error_code. The cursor protocol is RFC3339Nano on
-	// created_at DESC (per the apid's ListDeployments contract).
-	// Most apps have ≤1 failed deployment after a successful
-	// recovery; the cap of 50 (5 pages × 10/page) keeps a
-	// pathological "every deploy failed" loop bounded. Past 50
-	// we tell the customer to use `gregale logs <slug> --explain`
-	// directly.
+	// Bound the search to 50 pages of ten deployments each.
 	dep, err := findLatestFailedDeployment(client, app.Slug, 50)
 	if err != nil {
 		return printErr("Could not reach the API", err)
@@ -108,6 +99,7 @@ func cmdInspectErrors(slug string) int {
 func findLatestFailedDeployment(client *Client, slug string, maxPages int) (*api.DeploymentResponse, error) {
 	ctx := context.Background()
 	before := ""
+	seen := map[string]bool{}
 	pages := 0
 	for {
 		pages++
@@ -124,10 +116,10 @@ func findLatestFailedDeployment(client *Client, slug string, maxPages int) (*api
 				return d, nil
 			}
 		}
-		if resp.NextBefore == "" {
-			return nil, nil
+		before, err = nextDeploymentCursor(resp, before, seen)
+		if err != nil || before == "" {
+			return nil, err
 		}
-		before = resp.NextBefore
 	}
 }
 

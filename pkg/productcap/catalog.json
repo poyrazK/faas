@@ -118,7 +118,7 @@
       "name": "AI access tokens",
       "category": "data",
       "description": "Let callers outside Gregale use the AI gateway with tokens.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -145,7 +145,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway-guardrails",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_content_test.go::TestOutboundAIContentPolicy",
       "parent": "ai-gateway",
       "routes": [
@@ -194,7 +194,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway#managed-prompts",
+      "docs_url": "/docs/ai-gateway-managed-prompts",
       "acceptance_test": "pkg/apid/outboundai/prompts_test.go::TestPromptAPILifecycle",
       "parent": "ai-gateway",
       "routes": [
@@ -216,7 +216,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway#replay-a-call-on-other-models",
+      "docs_url": "/docs/ai-gateway-model-canaries#replay-a-call-on-other-models",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_content_test.go::TestOutboundAIReplay",
       "parent": "ai-gateway",
       "routes": [
@@ -238,7 +238,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway-model-canaries",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_phase3_test.go::TestOutboundAIRouteFormats",
       "parent": "ai-gateway",
       "routes": [

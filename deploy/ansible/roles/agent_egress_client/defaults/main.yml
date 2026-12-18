@@ -19,4 +19,8 @@ faas_agent_egress_proxy_url: ''
 # installs the rules that send it here, and the rule that drops it when the
 # tunnel is gone, so the tunnel's presence never decides fail-closed.
 faas_agent_egress_route_table: 51821
+# ADR-20261213134629 amendment 2026-12-18: IPv6 through a node-placed
+# gateway. The tunnel's IPv6 addresses map the IPv4 ones into fd64:fa01::/96.
+faas_agent_egress_ipv6: false
+faas_agent_egress_node_address6: ''
 faas_agent_egress_mtu: 1420

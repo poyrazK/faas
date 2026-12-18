@@ -413,6 +413,83 @@ func TestEnsurePlanProductsValidatesObjectStorageCatalog(t *testing.T) {
 	}
 }
 
+func sandboxStorageCatalogServer(t *testing.T, withPrice bool, aggregation string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(withOrganization(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/meters/meter-1":
+			_, _ = io.WriteString(w, catalogMeterJSON())
+			return
+		case "/v1/meters/meter-sandbox-storage":
+			_, _ = io.WriteString(w, `{"id":"meter-sandbox-storage","unit":"scalar","archived_at":null,"filter":{"conjunction":"and","clauses":[{"property":"name","operator":"eq","value":"faas_sandbox_storage_usage"}]},"aggregation":{"func":"sum","property":"`+aggregation+`"}}`)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/v1/products/") {
+			id := strings.TrimPrefix(r.URL.Path, "/v1/products/")
+			fixed := int64(1000)
+			switch id {
+			case "pro-product":
+				fixed = 3000
+			case "scale-product":
+				fixed = 9900
+			}
+			product := catalogProductJSON(id, fixed)
+			if withPrice {
+				product = strings.Replace(product, `],"benefits"`, `,{"amount_type":"metered_unit","price_currency":"usd","unit_amount":"0.001","meter_id":"meter-sandbox-storage","cap_amount":null,"is_archived":false}],"benefits"`, 1)
+			}
+			_, _ = io.WriteString(w, product)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func TestEnsurePlanProductsValidatesSandboxStorageCatalog(t *testing.T) {
+	cases := []struct {
+		name        string
+		mode        string
+		withPrice   bool
+		aggregation string
+		wantErr     string
+		wantLive    bool
+	}{
+		{name: "live with price", mode: SandboxStorageBillingLive, withPrice: true, aggregation: "charge_millicents", wantLive: true},
+		{name: "shadow with price", mode: SandboxStorageBillingShadow, withPrice: true, aggregation: "charge_millicents"},
+		{name: "off with price", mode: SandboxStorageBillingOff, withPrice: true, aggregation: "charge_millicents"},
+		{name: "off without price", mode: SandboxStorageBillingOff, aggregation: "charge_millicents"},
+		{name: "live without price", mode: SandboxStorageBillingLive, aggregation: "charge_millicents", wantErr: "one price for each enabled secondary meter"},
+		{name: "live wrong meter property", mode: SandboxStorageBillingLive, withPrice: true, aggregation: "gb_ram_hours", wantErr: "meter-sandbox-storage"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := sandboxStorageCatalogServer(t, tc.withPrice, tc.aggregation)
+			cfg := testConfig(server.URL)
+			cfg.SandboxStorageBillingMode = tc.mode
+			cfg.SandboxStorageBillingFrom = "2027-02-01T00:00:00Z"
+			cfg.SandboxStorageMeterID = "meter-sandbox-storage"
+			p, err := NewProvider(cfg, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.EnsurePlanProducts(context.Background())
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("EnsurePlanProducts error = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("EnsurePlanProducts: %v", err)
+			}
+			if got := p.Capabilities().Has(billing.CapSandboxStorageUsage); got != tc.wantLive {
+				t.Fatalf("sandbox storage capability = %v, want %v", got, tc.wantLive)
+			}
+		})
+	}
+}
+
 func TestEnsurePlanProductsRequiresConfiguredIDs(t *testing.T) {
 	p, err := NewProvider(testConfig("http://example.test"), nil)
 	if err != nil {

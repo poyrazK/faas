@@ -45,6 +45,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/apid/consumercredits"
 	"github.com/onebox-faas/faas/pkg/apid/consumercreds"
 	"github.com/onebox-faas/faas/pkg/apid/consumersignup"
+	"github.com/onebox-faas/faas/pkg/apid/consumerteam"
 	"github.com/onebox-faas/faas/pkg/apid/creditdiscount"
 	"github.com/onebox-faas/faas/pkg/apid/customererrors"
 	"github.com/onebox-faas/faas/pkg/apid/customers"
@@ -288,6 +289,7 @@ type server struct {
 	consumerControls     consumercontrols.Service  // ADR-1314, ADR-1315; Host wired in newServer
 	consumerSignup       consumersignup.Service    // ADR-20261021143000; Host wired in newServer
 	consumerCreds        consumercreds.Service     // ADR-20261206150000; Host wired in newServer
+	consumerTeam         consumerteam.Service      // ADR-20261209184216; Host wired in newServer
 	tenantPlans          tenantplans.Service       // ADR-1307; Host wired in newServer
 	customers            customers.Service         // ADR-20261209093623; Host wired in newServer
 	authCustomers        authcustomers.Service     // ADR-20261209093623 slice 2; Host wired in newServer
@@ -2035,6 +2037,13 @@ func newServerWithDeps(
 			s.consumerCreds.LinkKey = key
 		}
 	}
+	s.consumerTeam.Host = consumerTeamHost{s}
+	// Team page links use their own key from the same secret.
+	if s.sessions != nil {
+		if key, err := consumerteam.LinkKey(s.sessions.BindingKey()); err == nil {
+			s.consumerTeam.LinkKey = key
+		}
+	}
 	s.claim.Host = claimHost{s}
 	s.tenantPlans.Host = tenantPlansHost{s}
 	s.customers.Host = customersHost{s}
@@ -2881,6 +2890,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.listInsightCohorts)))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.createInsightCohort))))
 	mux.HandleFunc("GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getInsightCohort)))
+	mux.HandleFunc("PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.updateInsightCohort))))
 	mux.HandleFunc("DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.deleteInsightCohort))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.refreshInsightCohort))))
 	mux.HandleFunc("POST /v1/projects/{slug}/environments/{environment}/experiments/{key}/ship", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.shipFlagExperiment))))
@@ -5594,6 +5604,10 @@ func (s *server) handler() http.Handler {
 		s.authLimited(s.requireAdminMutation(s.placeAccountAbuseHold)))
 	mux.HandleFunc("DELETE /v1/admin/accounts/{id}/abuse-hold",
 		s.authLimited(s.requireAdminMutation(s.releaseAccountAbuseHold)))
+	// An operator closes every sandbox session of an account, paused ones
+	// included (sandbox beta runbook: revoking the agents flag ends none).
+	mux.HandleFunc("POST /v1/admin/accounts/{id}/sandbox-sessions/close",
+		s.authLimited(s.requireAdminMutation(s.closeAccountSandboxes)))
 
 	// PR-D / ADR-012 §7 amendment: per-tenant GitHub App webhook
 	// secret rotation. Same two-layer gate as issueCredit (scope +
@@ -7074,6 +7088,25 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/consumer-signup/{slug}/credentials/state", s.consumerCreds.PageState)
 	mux.HandleFunc("PUT /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PagePut)
 	mux.HandleFunc("DELETE /v1/consumer-signup/{slug}/credentials/{name}", s.consumerCreds.PageDelete)
+	// ADR-20261209184216: a consumer's team, with a member's consumer key, the
+	// hosted page's signed link, or (to join) the invite's token.
+	mux.Handle("GET /v1/consumer-team/{slug}/members", selfVerified(s.consumerTeam.Members))
+	mux.Handle("POST /v1/consumer-team/{slug}/members", selfVerified(s.consumerTeam.Invite))
+	mux.Handle("PATCH /v1/consumer-team/{slug}/members/{member_id}", selfVerified(s.consumerTeam.Update))
+	mux.Handle("DELETE /v1/consumer-team/{slug}/members/{member_id}", selfVerified(s.consumerTeam.Remove))
+	mux.Handle("POST /v1/consumer-team/{slug}/transfer", selfVerified(s.consumerTeam.Transfer))
+	mux.Handle("GET /v1/consumer-team/{slug}/usage", selfVerified(s.consumerTeam.Usage))
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/join", s.consumerTeam.JoinPage)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/join.js", s.consumerTeam.JoinScript)
+	mux.HandleFunc("POST /v1/consumer-signup/{slug}/join", s.consumerTeam.Join)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/team", s.consumerTeam.Page)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/team.js", s.consumerTeam.Script)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/team/state", s.consumerTeam.PageState)
+	mux.HandleFunc("GET /v1/consumer-signup/{slug}/team/usage", s.consumerTeam.PageUsage)
+	mux.HandleFunc("POST /v1/consumer-signup/{slug}/team/members", s.consumerTeam.PageInvite)
+	mux.HandleFunc("PATCH /v1/consumer-signup/{slug}/team/members/{member_id}", s.consumerTeam.PageUpdate)
+	mux.HandleFunc("DELETE /v1/consumer-signup/{slug}/team/members/{member_id}", s.consumerTeam.PageRemove)
+	mux.HandleFunc("POST /v1/consumer-signup/{slug}/team/transfer", s.consumerTeam.PageTransfer)
 	// Unsubscribe from a server's consumer email (ADR-20261209184217 §5): the
 	// link's signed token is the credential. Outside the monetization gate,
 	// so a link keeps working whatever the feature's state.

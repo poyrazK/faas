@@ -27,14 +27,15 @@ type AppScalingSnapshot struct {
 }
 
 type ApplyAppScalingRequest struct {
-	ExpectedAppID         string `json:"expected_app_id"`
-	ExpectedEnvironmentID string `json:"expected_environment_id,omitempty"`
-	RequestID             string `json:"request_id"`
-	ExpectedRevision      *int64 `json:"expected_revision"`
-	RAMMB                 *int   `json:"ram_mb,omitempty"`
-	CPUMillicores         *int   `json:"cpu_millicores,omitempty"`
-	MaxConcurrency        *int   `json:"max_concurrency,omitempty"`
-	MinInstances          *int   `json:"min_instances,omitempty"`
+	ExpectedAppID               string `json:"expected_app_id"`
+	ExpectedEnvironmentID       string `json:"expected_environment_id,omitempty"`
+	RequestID                   string `json:"request_id"`
+	ExpectedRevision            *int64 `json:"expected_revision"`
+	RAMMB                       *int   `json:"ram_mb,omitempty"`
+	CPUMillicores               *int   `json:"cpu_millicores,omitempty"`
+	MaxConcurrency              *int   `json:"max_concurrency,omitempty"`
+	MinInstances                *int   `json:"min_instances,omitempty"`
+	ExpectedCurrentDeploymentID string `json:"expected_current_deployment_id,omitempty"`
 }
 
 func (r *ApplyAppScalingRequest) Validate() *Problem {
@@ -53,6 +54,13 @@ func (r *ApplyAppScalingRequest) Validate() *Problem {
 			return ErrValidation("expected_environment_id must be a UUID")
 		}
 		r.ExpectedEnvironmentID = envID.String()
+	}
+	if r.ExpectedCurrentDeploymentID != "" {
+		deploymentID, err := uuid.Parse(r.ExpectedCurrentDeploymentID)
+		if err != nil || deploymentID == uuid.Nil {
+			return ErrValidation("expected_current_deployment_id must be a deployment UUID")
+		}
+		r.ExpectedCurrentDeploymentID = deploymentID.String()
 	}
 	r.RequestID = id.String()
 	if r.RAMMB == nil && r.CPUMillicores == nil && r.MaxConcurrency == nil && r.MinInstances == nil {

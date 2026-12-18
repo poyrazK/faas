@@ -1473,6 +1473,8 @@ type AnalyticsCohort struct {
 	CreatedBy           string
 	CreatedAt           pgtype.Timestamptz
 	RefreshClaimedUntil pgtype.Timestamptz
+	Events              bool
+	MembersComputed     bool
 }
 
 type AnalyticsCohortMember struct {
@@ -1665,6 +1667,47 @@ type ApiConsumerIdentity struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	EmailVerified bool
+	MemberID      pgtype.UUID
+}
+
+// People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.
+type ApiConsumerMember struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	ConsumerID      pgtype.UUID
+	Role            string
+	Status          string
+	Email           string
+	IdentityID      pgtype.UUID
+	MonthlyUnitCap  int64
+	InviteTokenHash []byte
+	InviteExpiresAt pgtype.Timestamptz
+	InvitedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	JoinedAt        pgtype.Timestamptz
+	RemovedAt       pgtype.Timestamptz
+}
+
+// Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.
+type ApiConsumerMemberAdmission struct {
+	MemberID   pgtype.UUID
+	ConsumerID pgtype.UUID
+	AccountID  pgtype.UUID
+	MonthStart pgtype.Timestamptz
+	MonthUsed  int64
+}
+
+type ApiConsumerMemberUsageDay struct {
+	ConsumerID    pgtype.UUID
+	MemberID      pgtype.UUID
+	Day           pgtype.Date
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Requests      int64
+	Errors        int64
+	BillableUnits int64
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1702,6 +1745,7 @@ type ApiConsumerPlan struct {
 	AlertThresholdsPercent []int32
 	// Per-route caps keyed by billing route label: {"MCP /tools/search": {"max_requests_per_minute": n, "max_requests_per_month": n}}.
 	RouteLimits []byte
+	MaxMembers  int32
 }
 
 // Cross-replica admission counters for plan limits: requests this minute and weighted units this UTC month.
@@ -4707,6 +4751,7 @@ type ConsumerKey struct {
 	ConsumerID    pgtype.UUID
 	EnvironmentID pgtype.UUID
 	SourceKeyID   pgtype.UUID
+	MemberID      pgtype.UUID
 }
 
 type ContainerHostPortLease struct {
@@ -5918,6 +5963,7 @@ type Deployment struct {
 	CommitChangesAttemptAt     pgtype.Timestamptz
 	RouteProductionServingGaps pgtype.Multirange[pgtype.Range[pgtype.Timestamptz]]
 	ReleaseConfigCapture       bool
+	HistoryInsertXid           pgtype.Uint64
 }
 
 type DeploymentAlias struct {
@@ -20734,6 +20780,30 @@ type SandboxTool struct {
 	CreatedAt pgtype.Timestamptz
 	UpdatedAt pgtype.Timestamptz
 	DeletedAt pgtype.Timestamptz
+}
+
+// ADR-20261218142233 §6: one call of a ready tool version, run in a session from its ready checkpoint.
+type SandboxToolCall struct {
+	ID             pgtype.UUID
+	AccountID      pgtype.UUID
+	ToolID         pgtype.UUID
+	VersionID      pgtype.UUID
+	IdempotencyKey pgtype.Text
+	State          string
+	Input          []byte
+	Progress       []byte
+	Output         []byte
+	ExitCode       pgtype.Int4
+	StderrTail     pgtype.Text
+	ErrorCode      pgtype.Text
+	ErrorMessage   pgtype.Text
+	LeaseToken     pgtype.Text
+	LeaseUntil     pgtype.Timestamptz
+	NextAt         pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	StartedAt      pgtype.Timestamptz
+	FinishedAt     pgtype.Timestamptz
 }
 
 // ADR-20261218142233 §1, §4: one immutable tool version and its publish pipeline.

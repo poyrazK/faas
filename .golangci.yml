@@ -161,6 +161,15 @@ linters:
         - pattern: '^Unmount$'
           pkg: '^golang\.org/x/sys/unix$'
           msg: "DEPLOY-1 / ADR-075: do not call unix.Unmount directly. Use pkg/vmmdmount.UmountOverlayParent from vmmd, or call vmmd via pkg/vmmdgrpc (UmountOverlayParent RPC)."
+        # RestrictSUIDSGID=yes (set by almost every Gregale unit, and implied
+        # by DynamicUser=yes) makes systemd's seccomp filter answer openat2
+        # with ENOSYS. A bare unix.Openat2 therefore works in tests and on
+        # metal but fails under the production unit: rc.411 took bhs-2's
+        # vmmd down that way. pkg/openat2.Open falls back to a userspace
+        # walk with the same resolve restrictions.
+        - pattern: '^Openat2$'
+          pkg: '^golang\.org/x/sys/unix$'
+          msg: "do not call unix.Openat2 directly: systemd's RestrictSUIDSGID answers it with ENOSYS on production units. Use pkg/openat2.Open, which falls back to a userspace walk with the same resolve restrictions."
         # DEPLOY-1 / ADR-075: the architecture invariant is "vmmd is the
         # ONLY component that mounts filesystems" — not "vmmd is the only
         # component that calls unix.Mount(2)". Review of PR #652 (finding
