@@ -3,6 +3,8 @@ package insights_test
 import (
 	"encoding/json"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,37 @@ func (f fixture) saved(t *testing.T, req api.SavedInsightRequest) state.SavedIns
 	}
 	return state.SavedInsight{EnvironmentID: f.scope.EnvironmentID, Key: req.Key, Name: req.Name, Kind: req.Kind,
 		Query: query, RangeDays: req.RangeDays}
+}
+
+func TestNormalizeSavedFunnelRegression(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*api.SavedInsightRequest)
+		valid  bool
+	}{
+		{"valid", func(*api.SavedInsightRequest) {}, true},
+		{"valid entry property", func(req *api.SavedInsightRequest) { req.Alert.SegmentProperty = "signup_source" }, true},
+		{"invalid entry property", func(req *api.SavedInsightRequest) { req.Alert.SegmentProperty = "Signup.Source" }, false},
+		{"complete history required", func(req *api.SavedInsightRequest) { req.RangeDays = 15 }, false},
+		{"positive threshold required", func(req *api.SavedInsightRequest) { req.Alert.Threshold = 0 }, false},
+		{"minimum sample required", func(req *api.SavedInsightRequest) { req.Alert.MinEntrants = 0 }, false},
+		{"only one cohort", func(req *api.SavedInsightRequest) { req.Funnel.ComparisonCohort = "beta" }, false},
+		{"fixed alert cannot specify a sample", func(req *api.SavedInsightRequest) { req.Alert.Comparison = "lt" }, false},
+		{"fixed alert cannot specify a segment", func(req *api.SavedInsightRequest) {
+			req.Alert = &api.SavedInsightAlert{Comparison: "lt", Threshold: 0.2, SegmentProperty: "device"}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := api.SavedInsightRequest{Key: "activation", Kind: "funnel", RangeDays: 7,
+				Funnel:     &api.InsightFunnelRequest{Window: "24h", Cohort: "trial", Steps: []api.InsightStepRequest{{Event: "signup"}, {Event: "activated"}}},
+				Alert:      &api.SavedInsightAlert{Comparison: api.SavedInsightAlertPreviousPeriodDrop, Threshold: 0.05, MinEntrants: 100},
+				ChannelIDs: []string{"6f1c2c55-6a3f-4d7c-9a51-1d0c1f1b8e01"}}
+			tc.mutate(&req)
+			if _, err := insights.NormalizeSaved(&req, 30); (err == nil) != tc.valid {
+				t.Fatalf("expected valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
 }
 
 // ADR-20261122190000: a saved insight's value is an events total (or value
@@ -120,6 +153,76 @@ func TestNormalizeSavedRefuses(t *testing.T) {
 	var back api.InsightEventsQuery
 	if err := json.Unmarshal(query, &back); err != nil || back.Event != "order" {
 		t.Fatalf("query = %s, %v", query, err)
+	}
+}
+
+func TestSavedTrendKeepsSelectedValuesBelowTheFrequencyLimit(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.customer(t, "a"), f.customer(t, "b")
+	track := func(customer string, properties map[string]string) {
+		event := f.ev(customer, "export_completed", time.Hour, nil)
+		event.Properties = properties
+		f.track(t, event)
+	}
+	for i := range api.AnalyticsMaxBreakdownValues {
+		properties := map[string]string{"format": "format-" + strconv.Itoa(i)}
+		track(a, properties)
+		track(a, properties)
+	}
+	track(b, map[string]string{"format": "pdf"})
+	track(b, map[string]string{"format": ""})
+	track(b, nil)
+
+	settings := &api.InsightTrendSettings{Metric: "units", Property: "format", Values: []string{"pdf", ""}}
+	req := api.SavedInsightRequest{Key: "exports", Kind: "events", RangeDays: 14, Events: &api.InsightEventsQuery{
+		Event: "export_completed", Interval: "week", Trend: settings,
+	}}
+	saved := f.saved(t, req)
+	got := insights.SavedRequest(saved)
+	if got.Events.Trend.Metric != settings.Metric || got.Events.Trend.Property != settings.Property ||
+		!slices.Equal(got.Events.Trend.Values, settings.Values) || got.RangeDays != 14 {
+		t.Fatalf("saved trend did not round-trip: %+v", got.Events.Trend)
+	}
+	now := f.now.Add(time.Minute)
+	res, err := insights.RunSaved(f.ctx, f.store, saved, 90, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	series := res.Events
+	if series == nil || series.Interval != "week" || !series.Until.Equal(now) || !series.From.Equal(now.AddDate(0, 0, -14)) ||
+		len(series.Points) != 1 || series.Points[0].Start.Weekday() != time.Monday ||
+		series.Points[0].Events != int64(api.AnalyticsMaxBreakdownValues*2+3) || series.Points[0].Units != 2 ||
+		len(series.PropertySeries) != 2 {
+		t.Fatalf("unexpected saved trend: %+v", series)
+	}
+	for i, want := range []string{"", "pdf"} {
+		line := series.PropertySeries[i]
+		if line.Value != want || len(line.Points) != 1 || line.Points[0].Events != 1 || line.Points[0].Units != 1 {
+			t.Fatalf("value %q: %+v", want, line)
+		}
+	}
+
+	req.RangeDays = 90
+	raw, err := insights.NormalizeSaved(&req, 30)
+	if err != nil || req.RangeDays != 90 {
+		t.Fatalf("requested lookback was not saved: %d, %v", req.RangeDays, err)
+	}
+	saved.Query, saved.RangeDays = raw, req.RangeDays
+	clipped, err := insights.RunSaved(f.ctx, f.store, saved, 30, now)
+	if err != nil || !clipped.From.Equal(now.AddDate(0, 0, -30)) {
+		t.Fatalf("run should use only the plan's retained history: %+v, %v", clipped, err)
+	}
+
+	for _, invalid := range []api.InsightTrendSettings{
+		{Metric: "value"},
+		{Metric: "units", Values: []string{"pdf"}},
+		{Metric: "units", Property: "format", Values: []string{"pdf", "pdf"}},
+		{Metric: "units", Property: "format", Values: []string{"a", "b", "c", "d", "e", "f"}},
+	} {
+		req.Events.Trend = &invalid
+		if _, err := insights.NormalizeSaved(&req, 90); !errors.Is(err, insights.ErrInvalid) {
+			t.Errorf("accepted trend settings %+v: %v", invalid, err)
+		}
 	}
 }
 

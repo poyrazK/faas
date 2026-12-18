@@ -226,6 +226,8 @@ type Querier interface {
 	AlertChannelStandDownPending(ctx context.Context, db DBTX, arg AlertChannelStandDownPendingParams) (bool, error)
 	AlertDeferredFireRecipients(ctx context.Context, db DBTX, arg AlertDeferredFireRecipientsParams) ([]AlertDeferredFireRecipientsRow, error)
 	AlertRuleEpisodeOpen(ctx context.Context, db DBTX, ruleID pgtype.UUID) (bool, error)
+	// Keep the full timestamp and ID in the cursor so events at the same instant paginate in order.
+	AnalyticsAccountActivityPage(ctx context.Context, db DBTX, arg AnalyticsAccountActivityPageParams) ([]AnalyticsAccountActivityPageRow, error)
 	// Analytics cold tier (ADR 20261208165344): raw events older than the hot
 	// window move to the archive bucket one (environment, UTC day) at a time.
 	// (account, environment, UTC day) pairs with raw events in [from_at,
@@ -256,16 +258,36 @@ type Querier interface {
 	AnalyticsEntriesByCustomer(ctx context.Context, db DBTX, arg AnalyticsEntriesByCustomerParams) ([]AnalyticsEntriesByCustomerRow, error)
 	// Each subject's first matching event in the range.
 	AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg AnalyticsEntriesBySubjectParams) ([]AnalyticsEntriesBySubjectRow, error)
+	// Read both sides from one snapshot. The row limit applies independently to each cohort.
+	AnalyticsEntriesFromLiveCohorts(ctx context.Context, db DBTX, arg AnalyticsEntriesFromLiveCohortsParams) ([]AnalyticsEntriesFromLiveCohortsRow, error)
+	// A NULL entry distinguishes an existing cohort with no matches from a
+	// missing or out-of-scope cohort, which returns no rows.
+	AnalyticsEntriesFromSavedCohort(ctx context.Context, db DBTX, arg AnalyticsEntriesFromSavedCohortParams) ([]AnalyticsEntriesFromSavedCohortRow, error)
 	AnalyticsEnvironmentSettings(ctx context.Context, db DBTX, environmentID pgtype.UUID) (AnalyticsEnvironmentSetting, error)
+	// Count accounts and events before applying the cursor. The totals row
+	// survives an empty page so a cursor never changes the reported totals.
+	AnalyticsEventAccountsPage(ctx context.Context, db DBTX, arg AnalyticsEventAccountsPageParams) ([]AnalyticsEventAccountsPageRow, error)
+	// Product analytics (ADR 20261117084505).
+	// One backward index lookup per registered name. Request events bypass name registration.
+	AnalyticsEventCatalog(ctx context.Context, db DBTX, arg AnalyticsEventCatalogParams) ([]AnalyticsEventCatalogRow, error)
+	// Anchor each customer once. Group full paths for the report, or page the
+	// account matches for a literal prefix using the same observed population.
+	AnalyticsEventPaths(ctx context.Context, db DBTX, arg AnalyticsEventPathsParams) ([]AnalyticsEventPathsRow, error)
+	AnalyticsEventPropertyKeys(ctx context.Context, db DBTX, arg AnalyticsEventPropertyKeysParams) ([]string, error)
+	// Keep selected values first, then the most frequent values. Count all units
+	// per bucket independently, including events with missing values.
+	AnalyticsEventPropertySeries(ctx context.Context, db DBTX, arg AnalyticsEventPropertySeriesParams) ([]AnalyticsEventPropertySeriesRow, error)
 	// Events, units and value per time bucket and breakdown value. by_kind is
 	// property, flag or empty; a series breaks down by the event's own value.
 	AnalyticsEventSeries(ctx context.Context, db DBTX, arg AnalyticsEventSeriesParams) ([]AnalyticsEventSeriesRow, error)
+	// At most one event per account. The arrays pair account IDs with their
+	// completed funnel step timestamps.
+	AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error)
 	AnalyticsIngestKeyByHash(ctx context.Context, db DBTX, keyHash []byte) (AnalyticsIngestKeyByHashRow, error)
 	// Each customer's first matching event after its previous step and by its
 	// deadline. The arrays are parallel.
 	AnalyticsNextStepCustomers(ctx context.Context, db DBTX, arg AnalyticsNextStepCustomersParams) ([]AnalyticsNextStepCustomersRow, error)
 	AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg AnalyticsNextStepSubjectsParams) ([]AnalyticsNextStepSubjectsRow, error)
-	// Product analytics (ADR 20261117084505).
 	AnalyticsPropertyKeysKnown(ctx context.Context, db DBTX, arg AnalyticsPropertyKeysKnownParams) ([]string, error)
 	AnalyticsRequestEventEnvironments(ctx context.Context, db DBTX) ([]AnalyticsRequestEventEnvironmentsRow, error)
 	// Requests, server errors and latency histogram buckets (5% log buckets,
@@ -1042,6 +1064,11 @@ type Querier interface {
 	CommitSourceForManagedAdmission(ctx context.Context, db DBTX, arg CommitSourceForManagedAdmissionParams) (CommitSourceForManagedAdmissionRow, error)
 	CommitSourceIdentity(ctx context.Context, db DBTX, arg CommitSourceIdentityParams) (CommitSourceIdentityRow, error)
 	CommitTenantAppScope(ctx context.Context, db DBTX, arg CommitTenantAppScopeParams) (string, error)
+	// Read both cohorts and their events in one statement. Overlapping members
+	// contribute independently to each cohort's series.
+	CompareAnalyticsTrendCohorts(ctx context.Context, db DBTX, arg CompareAnalyticsTrendCohortsParams) ([]CompareAnalyticsTrendCohortsRow, error)
+	// A shared scan aligns both event counts and their distinct accounts.
+	CompareAnalyticsTrendEvents(ctx context.Context, db DBTX, arg CompareAnalyticsTrendEventsParams) ([]CompareAnalyticsTrendEventsRow, error)
 	CompareAndSetTrafficAppStatus(ctx context.Context, db DBTX, arg CompareAndSetTrafficAppStatusParams) (int64, error)
 	CompareAndSwapAppSecretEnvelope(ctx context.Context, db DBTX, arg CompareAndSwapAppSecretEnvelopeParams) (int64, error)
 	CompareAndSwapProjectSecretEnvelope(ctx context.Context, db DBTX, arg CompareAndSwapProjectSecretEnvelopeParams) (int64, error)
@@ -1322,6 +1349,7 @@ type Querier interface {
 	CountRecentUnclaimedAccountsFromNetwork(ctx context.Context, db DBTX, arg CountRecentUnclaimedAccountsFromNetworkParams) (CountRecentUnclaimedAccountsFromNetworkRow, error)
 	CountReleaseEventRoutingHandlerRetryProtectedItems(ctx context.Context, db DBTX, arg CountReleaseEventRoutingHandlerRetryProtectedItemsParams) (int32, error)
 	CountReservedAPIConsumerCreditGrants(ctx context.Context, db DBTX, buyerID pgtype.UUID) (int64, error)
+	CountSavedRetentionFollowUpReturns(ctx context.Context, db DBTX, arg CountSavedRetentionFollowUpReturnsParams) (CountSavedRetentionFollowUpReturnsRow, error)
 	// A link to a deleted app reaches nothing: it neither blocks deleting the
 	// group nor uses up the link limit, and purging the app removes it.
 	CountSecretGroupLinks(ctx context.Context, db DBTX, groupID pgtype.UUID) (int64, error)
@@ -1366,6 +1394,7 @@ type Querier interface {
 	// Analytics cohorts (ADR 20261119102741 §3–4).
 	// Creates a cohort while the environment holds fewer than max_cohorts.
 	CreateAnalyticsCohort(ctx context.Context, db DBTX, arg CreateAnalyticsCohortParams) (AnalyticsCohort, error)
+	CreateAnalyticsDashboard(ctx context.Context, db DBTX, arg CreateAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	CreateAnalyticsExportDestination(ctx context.Context, db DBTX, arg CreateAnalyticsExportDestinationParams) (CreateAnalyticsExportDestinationRow, error)
 	// ADR 20261205221000: analytics event sources and export.
 	// Inserts the key unless the environment already holds max_keys active keys;
@@ -1439,6 +1468,7 @@ type Querier interface {
 	// One automatic freeze per rolled-back deployment; a retried rollback reuses it.
 	CreateRollbackReleaseFreeze(ctx context.Context, db DBTX, arg CreateRollbackReleaseFreezeParams) (int64, error)
 	CreateRoutePolicyRule(ctx context.Context, db DBTX, arg CreateRoutePolicyRuleParams) error
+	CreateSavedAccountCohort(ctx context.Context, db DBTX, arg CreateSavedAccountCohortParams) (SavedAccountCohort, error)
 	// Saved insights (ADR-20261122190000).
 	// Creates a saved insight while the environment holds fewer than max_insights.
 	CreateSavedInsight(ctx context.Context, db DBTX, arg CreateSavedInsightParams) (SavedInsight, error)
@@ -3124,6 +3154,7 @@ type Querier interface {
 	GetAlertRollback(ctx context.Context, db DBTX, arg GetAlertRollbackParams) ([]byte, error)
 	GetAnalyticsArchiveDay(ctx context.Context, db DBTX, arg GetAnalyticsArchiveDayParams) (AnalyticsArchiveDay, error)
 	GetAnalyticsCohort(ctx context.Context, db DBTX, arg GetAnalyticsCohortParams) (AnalyticsCohort, error)
+	GetAnalyticsDashboard(ctx context.Context, db DBTX, arg GetAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	GetAppConfigGuard(ctx context.Context, db DBTX, id pgtype.UUID) (AppConfigGuard, error)
 	GetAppConfigRevision(ctx context.Context, db DBTX, arg GetAppConfigRevisionParams) (GetAppConfigRevisionRow, error)
 	GetAppEgressCircuits(ctx context.Context, db DBTX, appID pgtype.UUID) (GetAppEgressCircuitsRow, error)
@@ -3258,6 +3289,7 @@ type Querier interface {
 	GetFunctionMigrationDestinationIdentity(ctx context.Context, db DBTX, arg GetFunctionMigrationDestinationIdentityParams) (GetFunctionMigrationDestinationIdentityRow, error)
 	GetFunctionMigrationSource(ctx context.Context, db DBTX, arg GetFunctionMigrationSourceParams) (FunctionMigrationSource, error)
 	GetFunctionMigrationSourceByInstance(ctx context.Context, db DBTX, instanceID pgtype.UUID) (FunctionMigrationSource, error)
+	GetFunnelReleaseReview(ctx context.Context, db DBTX, arg GetFunnelReleaseReviewParams) ([]byte, error)
 	GetGitLabOAuthConnection(ctx context.Context, db DBTX, accountID pgtype.UUID) (GitlabOauthConnection, error)
 	// Returns the bytea secret for the given installation_id. The
 	// daemon-side resolver treats pgx.ErrNoRows as fail-closed (the
@@ -3411,7 +3443,10 @@ type Querier interface {
 	GetRuntimeUpgradeOperation(ctx context.Context, db DBTX, id pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeOperationForDeployment(ctx context.Context, db DBTX, deploymentID pgtype.UUID) (RuntimeUpgradeOperation, error)
 	GetRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg GetRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	GetSavedAccountCohort(ctx context.Context, db DBTX, arg GetSavedAccountCohortParams) (SavedAccountCohort, error)
+	GetSavedFunnelAlert(ctx context.Context, db DBTX, arg GetSavedFunnelAlertParams) ([]byte, error)
 	GetSavedInsight(ctx context.Context, db DBTX, arg GetSavedInsightParams) (SavedInsight, error)
+	GetSavedRetentionAlert(ctx context.Context, db DBTX, arg GetSavedRetentionAlertParams) ([]byte, error)
 	GetScheduledRelease(ctx context.Context, db DBTX, id pgtype.UUID) (GetScheduledReleaseRow, error)
 	GetScopedDeploymentRegistryVerificationByID(ctx context.Context, db DBTX, arg GetScopedDeploymentRegistryVerificationByIDParams) (DeploymentRegistryVerification, error)
 	GetSecretGroup(ctx context.Context, db DBTX, arg GetSecretGroupParams) (GetSecretGroupRow, error)
@@ -3914,6 +3949,8 @@ type Querier interface {
 	InsertFeatureFlagVersion(ctx context.Context, db DBTX, arg InsertFeatureFlagVersionParams) (FeatureFlagVersion, error)
 	InsertFreeSharedOrg(ctx context.Context, db DBTX, arg InsertFreeSharedOrgParams) (InsertFreeSharedOrgRow, error)
 	InsertFunctionMigrationDestination(ctx context.Context, db DBTX, arg InsertFunctionMigrationDestinationParams) error
+	InsertFunnelReleaseComparisonReview(ctx context.Context, db DBTX, arg InsertFunnelReleaseComparisonReviewParams) error
+	InsertFunnelReleaseReview(ctx context.Context, db DBTX, arg InsertFunnelReleaseReviewParams) error
 	InsertGitHubWebhookDelivery(ctx context.Context, db DBTX, arg InsertGitHubWebhookDeliveryParams) (int64, error)
 	InsertInstanceApplicationStandardBoot(ctx context.Context, db DBTX, arg InsertInstanceApplicationStandardBootParams) error
 	InsertInstanceApplicationStandardPromotion(ctx context.Context, db DBTX, arg InsertInstanceApplicationStandardPromotionParams) error
@@ -4141,6 +4178,10 @@ type Querier interface {
 	InsertRuntimeUpgradePublicEdgeRoster(ctx context.Context, db DBTX, arg InsertRuntimeUpgradePublicEdgeRosterParams) (RuntimeUpgradePublicEdgeRoster, error)
 	// Private immutable reviewed participants and durable verification (ADR-694).
 	InsertRuntimeUpgradeVerification(ctx context.Context, db DBTX, arg InsertRuntimeUpgradeVerificationParams) (RuntimeUpgradeVerification, error)
+	InsertSavedAccountCohortMembers(ctx context.Context, db DBTX, arg InsertSavedAccountCohortMembersParams) (int64, error)
+	InsertSavedFunnelAlert(ctx context.Context, db DBTX, arg InsertSavedFunnelAlertParams) error
+	InsertSavedRetentionAlert(ctx context.Context, db DBTX, arg InsertSavedRetentionAlertParams) error
+	InsertSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg InsertSavedRetentionMissedAccountsParams) error
 	InsertScenarioActionPolicy(ctx context.Context, db DBTX, arg InsertScenarioActionPolicyParams) error
 	InsertScenarioCapturedEvent(ctx context.Context, db DBTX, arg InsertScenarioCapturedEventParams) error
 	InsertScenarioCapturedPlatformCall(ctx context.Context, db DBTX, arg InsertScenarioCapturedPlatformCallParams) (string, error)
@@ -4873,6 +4914,7 @@ type Querier interface {
 	// archived_before, oldest first.
 	ListAnalyticsArchiveDays(ctx context.Context, db DBTX, arg ListAnalyticsArchiveDaysParams) ([]AnalyticsArchiveDay, error)
 	ListAnalyticsCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsCohort, error)
+	ListAnalyticsDashboards(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]AnalyticsDashboard, error)
 	ListAnalyticsExportDestinations(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsExportDestinationsRow, error)
 	ListAnalyticsIngestKeys(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]ListAnalyticsIngestKeysRow, error)
 	// The newest failed boots a firing boot_failures rule counted, for the
@@ -5309,6 +5351,7 @@ type Querier interface {
 	ListFlagExperiments(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]FlagExperiment, error)
 	ListFreshCustomMetrics(ctx context.Context, db DBTX, arg ListFreshCustomMetricsParams) ([]ListFreshCustomMetricsRow, error)
 	ListFunctionMigrationSourceInstances(ctx context.Context, db DBTX, appID pgtype.UUID) ([]pgtype.UUID, error)
+	ListFunnelReleaseReviews(ctx context.Context, db DBTX, arg ListFunnelReleaseReviewsParams) ([]ListFunnelReleaseReviewsRow, error)
 	ListGitHubCIReleaseHandoffs(ctx context.Context, db DBTX, arg ListGitHubCIReleaseHandoffsParams) ([]ListGitHubCIReleaseHandoffsRow, error)
 	ListGitHubPushReleaseDeliveries(ctx context.Context, db DBTX, arg ListGitHubPushReleaseDeliveriesParams) ([]ListGitHubPushReleaseDeliveriesRow, error)
 	ListGitHubPushReleaseDeployments(ctx context.Context, db DBTX, arg ListGitHubPushReleaseDeploymentsParams) ([]ListGitHubPushReleaseDeploymentsRow, error)
@@ -5665,7 +5708,10 @@ type Querier interface {
 	ListRuntimeUpgradeGatewayDrainRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayDrainRepairAppsParams) ([]string, error)
 	ListRuntimeUpgradeGatewayRepairApps(ctx context.Context, db DBTX, arg ListRuntimeUpgradeGatewayRepairAppsParams) ([]string, error)
 	ListSLOHourStarts(ctx context.Context, db DBTX, arg ListSLOHourStartsParams) ([]pgtype.Timestamptz, error)
+	ListSavedAccountCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedAccountCohort, error)
+	ListSavedFunnelAlerts(ctx context.Context, db DBTX, arg ListSavedFunnelAlertsParams) ([]ListSavedFunnelAlertsRow, error)
 	ListSavedInsights(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedInsight, error)
+	ListSavedRetentionMissedAccounts(ctx context.Context, db DBTX, arg ListSavedRetentionMissedAccountsParams) ([]ListSavedRetentionMissedAccountsRow, error)
 	ListScheduledCacheCandidateStarts(ctx context.Context, db DBTX, arg ListScheduledCacheCandidateStartsParams) ([]ListScheduledCacheCandidateStartsRow, error)
 	ListScheduledCachePrestages(ctx context.Context, db DBTX, arg ListScheduledCachePrestagesParams) ([]ListScheduledCachePrestagesRow, error)
 	// Pending schedules first, soonest first; then the rest, newest first.
@@ -6378,6 +6424,7 @@ type Querier interface {
 	LockSafeProjectReleaseCandidate(ctx context.Context, db DBTX, deploymentID string) (LockSafeProjectReleaseCandidateRow, error)
 	LockSafeProjectReleaseProject(ctx context.Context, db DBTX, arg LockSafeProjectReleaseProjectParams) error
 	LockSafeProjectSubmission(ctx context.Context, db DBTX, arg LockSafeProjectSubmissionParams) (LockSafeProjectSubmissionRow, error)
+	LockSavedAccountCohortCreation(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	// Serializes creates in one environment so the cap holds under concurrency.
 	LockSavedInsightEnvironment(ctx context.Context, db DBTX, environmentID pgtype.UUID) error
 	LockScenarioActionApp(ctx context.Context, db DBTX, arg LockScenarioActionAppParams) (pgtype.Bool, error)
@@ -9436,7 +9483,7 @@ type Querier interface {
 	// served. Any started task counts: a failed migration may still have
 	// committed changes.
 	ReleaseRunsCrossedBy(ctx context.Context, db DBTX, arg ReleaseRunsCrossedByParams) ([]ReleaseRunsCrossedByRow, error)
-	ReleaseSavedInsightLease(ctx context.Context, db DBTX, id pgtype.UUID) error
+	ReleaseSavedInsightLease(ctx context.Context, db DBTX, arg ReleaseSavedInsightLeaseParams) error
 	ReleaseScheduledCachePreparationClaim(ctx context.Context, db DBTX, arg ReleaseScheduledCachePreparationClaimParams) error
 	// Gives a claim back after its send failed, so the next pass retries it.
 	ReleaseSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ReleaseSecretRotationDigestNoticeParams) (int64, error)
@@ -10922,6 +10969,7 @@ type Querier interface {
 	UpdateAccountPlan(ctx context.Context, db DBTX, arg UpdateAccountPlanParams) error
 	UpdateAccountStatus(ctx context.Context, db DBTX, arg UpdateAccountStatusParams) error
 	UpdateAgentPool(ctx context.Context, db DBTX, arg UpdateAgentPoolParams) (AgentWorkerPool, error)
+	UpdateAnalyticsDashboard(ctx context.Context, db DBTX, arg UpdateAnalyticsDashboardParams) (AnalyticsDashboard, error)
 	UpdateApp(ctx context.Context, db DBTX, arg UpdateAppParams) (UpdateAppRow, error)
 	UpdateApplicationStandardApprovedAssignment(ctx context.Context, db DBTX, arg UpdateApplicationStandardApprovedAssignmentParams) (int64, error)
 	UpdateBindingReleasePolicy(ctx context.Context, db DBTX, arg UpdateBindingReleasePolicyParams) ([]byte, error)

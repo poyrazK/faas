@@ -7,9 +7,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/alertchannels"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/insights"
@@ -31,10 +35,16 @@ type Store interface {
 	state.AnalyticsStore
 }
 
+type analyticsProjectReader interface {
+	ProjectByID(context.Context, string) (state.Project, error)
+	OrgByID(context.Context, string) (state.Org, error)
+}
+
 // Runner claims due saved insights, runs them and notifies.
 type Runner struct {
-	Store    Store
-	Channels ChannelSender
+	Store            Store
+	Channels         ChannelSender
+	DashboardBaseURL string
 	// Released reports whether the saved insight's account still has saved
 	// insights and product analytics; nil releases every account.
 	Released func(ctx context.Context, si state.SavedInsight) bool
@@ -95,7 +105,7 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 	for _, si := range due {
 		if r.now().Add(api.SavedInsightItemBudget).After(leaseUntil) {
 			// Not enough lease left: release it unchanged.
-			if err := r.Store.ReleaseSavedInsight(ctx, si.ID); err != nil {
+			if err := r.Store.ReleaseSavedInsight(ctx, si.ID, leaseUntil); err != nil {
 				r.log().Warn("saved insights: release", "insight", si.ID, "err", err)
 			}
 			continue
@@ -103,20 +113,77 @@ func (r *Runner) RunOnce(ctx context.Context) (int, error) {
 		ran++
 		at := r.now().UTC()
 		settle, msgs := r.runOne(ctx, si, at)
+		settle.ClaimedLeaseUntil = &leaseUntil
 		applied, err := r.Store.SettleSavedInsight(ctx, settle)
 		if err != nil {
 			r.log().Warn("saved insights: settle", "insight", si.ID, "err", err)
 			continue
 		}
 		if !applied {
-			// Edited during the run: the next run decides with the new definition.
+			// The definition or lease changed during the run.
 			continue
 		}
+		var dashboardURL string
+		if len(msgs) > 0 {
+			switch {
+			case si.Kind == api.SavedInsightKindFunnel:
+				dashboardURL = r.funnelURL(ctx, si)
+			case settle.RetentionAlert != nil:
+				dashboardURL = r.analyticsDashboardURL(ctx, si, si.Key, "retention")
+			}
+		}
 		for _, m := range msgs {
+			if dashboardURL != "" && settle.RetentionAlert != nil && m.msg.Metric == retentionRegressionMetric {
+				m.msg.DashboardURL = dashboardURL + "&retentionAlert=" + settle.RetentionAlert.ID
+				m.msg.Footer = "You receive this because a Gregale saved Retention report sends alerts to this channel. Open the saved comparison in Product Analytics."
+			} else if dashboardURL != "" && si.Kind == api.SavedInsightKindFunnel {
+				m.msg.DashboardURL = dashboardURL
+				if settle.FunnelAlert != nil && m.msg.Metric == funnelRegressionMetric {
+					m.msg.DashboardURL += "&funnelAlert=" + settle.FunnelAlert.ID
+				}
+				m.msg.Footer = "You receive this because a Gregale saved funnel sends to this channel. Open the report in Product Analytics."
+			}
 			r.send(ctx, m.chans, m.msg, at)
 		}
 	}
 	return ran, nil
+}
+
+func (r *Runner) funnelURL(ctx context.Context, si state.SavedInsight) string {
+	return r.analyticsDashboardURL(ctx, si, si.Key, "")
+}
+
+func (r *Runner) analyticsDashboardURL(ctx context.Context, si state.SavedInsight, report, view string) string {
+	projects, ok := r.Store.(analyticsProjectReader)
+	if !ok || r.DashboardBaseURL == "" || si.ProjectID == "" || si.EnvironmentSlug == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
+	defer cancel()
+	project, err := projects.ProjectByID(ctx, si.ProjectID)
+	if err != nil {
+		return ""
+	}
+	query := url.Values{"tab": {"analytics"}, "env": {si.EnvironmentSlug}}
+	if report != "" {
+		query.Set("report", report)
+	}
+	if view != "" {
+		query.Set("analyticsView", view)
+	}
+	if project.OrgID != "" {
+		org, err := projects.OrgByID(ctx, project.OrgID)
+		if err != nil {
+			return ""
+		}
+		if !org.Personal {
+			query.Set("analyticsOrg", org.Slug)
+		}
+	}
+	if !query.Has("analyticsOrg") {
+		query.Set("analyticsAccount", project.AccountID)
+	}
+	return strings.TrimRight(r.DashboardBaseURL, "/") + "/dashboard/projects/" + url.PathEscape(project.Slug) + "?" + query.Encode()
 }
 
 type outgoing struct {
@@ -141,55 +208,120 @@ func (r *Runner) runOne(ctx context.Context, si state.SavedInsight, now time.Tim
 	}
 	digestDue := si.Digest != "" && (si.NextDigestAt == nil || !si.NextDigestAt.After(now))
 	_, out.NextCheckAt = insights.Schedule("", hasAlert, now)
-	runCtx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
-	res, err := insights.RunSaved(runCtx, r.Store, si, api.Plan(si.Plan).AnalyticsRetentionDays(), now)
-	cancel()
+	var value, digestValue *float64
+	var regression *funnelRegression
+	var retention *insights.RetentionAlertEvaluation
+	var err, digestErr error
+	switch si.AlertComparison {
+	case api.SavedInsightAlertPreviousPeriodDrop:
+		regression, err = r.evaluateFunnelRegression(ctx, si, now)
+		if regression != nil {
+			value = &regression.drop
+		}
+	case api.SavedInsightAlertRetentionPeriodDrop:
+		retention, err = r.evaluateRetentionRegression(ctx, si, now)
+		if retention != nil {
+			value = &retention.Drop
+		}
+	default:
+		value, err = r.savedValue(ctx, si, now)
+		digestValue, digestErr = value, err
+	}
+	if digestDue && (si.AlertComparison == api.SavedInsightAlertPreviousPeriodDrop || si.AlertComparison == api.SavedInsightAlertRetentionPeriodDrop) {
+		digestValue, digestErr = r.savedValue(ctx, si, now)
+	}
+	if err == nil {
+		out.LastValue = value
+		if digestDue {
+			err = digestErr
+		}
+	}
 	if err != nil {
-		// The alert keeps its state, so the next good run sends the right
-		// transition; a due digest is retried at the alert interval.
 		r.count("failed")
 		out.LastError = err.Error()
 		retry := now.Add(api.SavedInsightAlertInterval)
 		out.NextCheckAt = &retry
-		if !digestDue {
-			// A due digest keeps its past time and is retried with the alert.
-			out.NextCheckAt = earliest(out.NextCheckAt, out.NextDigestAt)
-		}
-		return out, nil
+	} else {
+		r.count("ok")
 	}
-	r.count("ok")
-	if digestDue || out.NextDigestAt == nil {
+	if digestErr == nil && (digestDue || out.NextDigestAt == nil) {
 		out.NextDigestAt, _ = insights.Schedule(si.Digest, false, now)
 	}
-	out.NextCheckAt = earliest(out.NextCheckAt, out.NextDigestAt)
-	out.LastValue, out.LastError = res.Value, ""
-	chans := r.channels(ctx, si)
+	if !digestDue || digestErr == nil {
+		out.NextCheckAt = earliest(out.NextCheckAt, out.NextDigestAt)
+	}
+
 	var msgs []outgoing
-	// Without a value (no data in the range) the alert keeps its state.
-	if hasAlert && res.Value != nil {
-		firing := insights.Compare(*res.Value, si.AlertComparison, si.AlertThreshold)
+	// An ineligible comparison or failed query leaves the alert's state intact.
+	if hasAlert && value != nil {
+		op := si.AlertComparison
+		if regression != nil || retention != nil {
+			op = "gte"
+		}
+		firing := insights.Compare(*value, op, si.AlertThreshold)
+		var event string
 		switch {
 		case firing && si.AlertState != state.SavedInsightFiring:
-			msgs = append(msgs, outgoing{chans, r.message(si, alertchannels.EventFire, res.Value, now)})
+			event = alertchannels.EventFire
 		case !firing && si.AlertState == state.SavedInsightFiring:
-			msgs = append(msgs, outgoing{chans, r.message(si, alertchannels.EventResolve, res.Value, now)})
+			event = alertchannels.EventResolve
 		}
 		out.AlertState = state.SavedInsightOK
 		if firing {
 			out.AlertState = state.SavedInsightFiring
 		}
+		if retention != nil && event == alertchannels.EventResolve {
+			// Close the incident so PagerDuty can trigger again on a later breach.
+			chans := slices.DeleteFunc(r.channels(ctx, si), func(ch state.NotificationChannel) bool {
+				return ch.Kind != alertchannels.KindPagerDuty
+			})
+			msgs = append(msgs, outgoing{chans, r.message(si, event, value, now)})
+		} else if event != "" {
+			msg := r.message(si, event, value, now)
+			if regression != nil {
+				regression.describe(&msg)
+				transition := api.FunnelAlertFired
+				if event == alertchannels.EventResolve {
+					transition = api.FunnelAlertRecovered
+				}
+				out.FunnelAlert = &api.FunnelAlertSnapshot{
+					FunnelAlertHistoryEntry: api.FunnelAlertHistoryEntry{
+						ID: uuid.NewString(), OccurredAt: now, Transition: transition, Drop: regression.drop,
+					},
+					ReportName:      si.Name,
+					Alert:           regression.alert,
+					Funnel:          regression.funnel,
+					Comparison:      regression.periods,
+					ReleaseTimeline: r.captureFunnelReleaseTimeline(ctx, si, regression.periods),
+				}
+			}
+			if retention != nil {
+				retention.ID, retention.OccurredAt, retention.Transition = uuid.NewString(), now, "fired"
+				out.RetentionAlert = &retention.RetentionAlertSnapshot
+				out.RetentionMissedAccounts = retention.MissedAccounts
+				describeRetentionRegression(&msg, out.RetentionAlert)
+			}
+			msgs = append(msgs, outgoing{r.channels(ctx, si), msg})
+		}
 	}
-	if digestDue {
+	if digestDue && digestErr == nil {
 		// A digest is a report, not an incident: PagerDuty gets none.
 		var reports []state.NotificationChannel
-		for _, ch := range chans {
+		for _, ch := range r.channels(ctx, si) {
 			if ch.Kind != "pagerduty" {
 				reports = append(reports, ch)
 			}
 		}
-		msgs = append(msgs, outgoing{reports, r.message(si, alertchannels.EventDigest, res.Value, now)})
+		msgs = append(msgs, outgoing{reports, r.message(si, alertchannels.EventDigest, digestValue, now)})
 	}
 	return out, msgs
+}
+
+func (r *Runner) savedValue(ctx context.Context, si state.SavedInsight, now time.Time) (*float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, api.AnalyticsQueryTimeout)
+	defer cancel()
+	res, err := insights.RunSaved(ctx, r.Store, si, api.Plan(si.Plan).AnalyticsRetentionDays(), now)
+	return res.Value, err
 }
 
 // earliest returns the earlier of two optional times.
@@ -227,9 +359,13 @@ func (r *Runner) send(ctx context.Context, chans []state.NotificationChannel, ms
 // a retention rate as a percentage, an events total as a number.
 func FormatValue(kind string, v float64) string {
 	if kind == api.SavedInsightKindFunnel || kind == api.SavedInsightKindRetention {
-		return strconv.FormatFloat(v*100, 'f', 1, 64) + "%"
+		return formatPercent(v)
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+func formatPercent(v float64) string {
+	return strconv.FormatFloat(v*100, 'f', 1, 64) + "%"
 }
 
 var valueLabels = map[string]string{
@@ -240,19 +376,24 @@ var valueLabels = map[string]string{
 
 func (r *Runner) message(si state.SavedInsight, event string, value *float64, now time.Time) alertchannels.Message {
 	label := valueLabels[si.Kind]
+	format := func(v float64) string { return FormatValue(si.Kind, v) }
+	if si.Kind == api.SavedInsightKindEvents {
+		if trend := insights.SavedRequest(si).Events.Trend; trend != nil && trend.Metric == "event_ratio" {
+			label, format = "event ratio", formatPercent
+		}
+	}
 	shown, observed := "no data", 0.0
 	if value != nil {
-		shown, observed = FormatValue(si.Kind, *value), *value
+		shown, observed = format(*value), *value
 	}
 	summary := fmt.Sprintf("The %s over the last %d days in %s: %s.", label, si.RangeDays, si.EnvironmentSlug, shown)
 	switch event {
 	case alertchannels.EventFire:
 		summary = fmt.Sprintf("The %s is %s, %s %s. %s", label, shown, comparisonWords[si.AlertComparison],
-			FormatValue(si.Kind, si.AlertThreshold), summary)
+			format(si.AlertThreshold), summary)
 	case alertchannels.EventResolve:
 		summary = fmt.Sprintf("The %s is back to %s. %s", label, shown, summary)
 	}
-	// No dashboard link: the console has no saved insight page yet.
 	return alertchannels.Message{
 		Event: event, RuleName: fmt.Sprintf("saved insight %q", si.Name), Metric: "saved_insight", Observed: observed,
 		Comparison: si.AlertComparison, Threshold: si.AlertThreshold, Window: strconv.Itoa(si.RangeDays) + "d",

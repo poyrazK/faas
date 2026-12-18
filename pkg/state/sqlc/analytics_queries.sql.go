@@ -33,6 +33,74 @@ func (q *Queries) AddAnalyticsPropertyKey(ctx context.Context, db DBTX, arg AddA
 	return result.RowsAffected(), nil
 }
 
+const analyticsAccountActivityPage = `-- name: AnalyticsAccountActivityPage :many
+SELECT e.id, e.name, e.at, e.properties
+FROM analytics_events e
+WHERE e.account_id = $1::uuid
+  AND e.environment_id = $2::uuid
+  AND e.customer_id = $3::uuid
+  AND e.at >= $4::timestamptz AND e.at < $5::timestamptz
+  AND ($6::text = '' OR e.name = $6::text)
+  AND ($7::timestamptz IS NULL OR (e.at, e.id) < ($7::timestamptz, $8::bigint))
+ORDER BY e.at DESC, e.id DESC
+LIMIT $9::int
+`
+
+type AnalyticsAccountActivityPageParams struct {
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	CustomerID    pgtype.UUID
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	EventName     string
+	BeforeAt      pgtype.Timestamptz
+	BeforeID      int64
+	MaxRows       int32
+}
+
+type AnalyticsAccountActivityPageRow struct {
+	ID         int64
+	Name       string
+	At         pgtype.Timestamptz
+	Properties []byte
+}
+
+// Keep the full timestamp and ID in the cursor so events at the same instant paginate in order.
+func (q *Queries) AnalyticsAccountActivityPage(ctx context.Context, db DBTX, arg AnalyticsAccountActivityPageParams) ([]AnalyticsAccountActivityPageRow, error) {
+	rows, err := db.Query(ctx, analyticsAccountActivityPage,
+		arg.AccountID,
+		arg.EnvironmentID,
+		arg.CustomerID,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.EventName,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsAccountActivityPageRow{}
+	for rows.Next() {
+		var i AnalyticsAccountActivityPageRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.At,
+			&i.Properties,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const analyticsCohortDid = `-- name: AnalyticsCohortDid :many
 SELECT customer_id::uuid AS customer_id
 FROM analytics_events
@@ -312,6 +380,440 @@ func (q *Queries) AnalyticsEntriesBySubject(ctx context.Context, db DBTX, arg An
 	return items, nil
 }
 
+const analyticsEntriesFromLiveCohorts = `-- name: AnalyticsEntriesFromLiveCohorts :many
+SELECT cohort.id AS cohort_id, entry.customer_id, entry.at
+FROM analytics_cohorts cohort
+CROSS JOIN LATERAL (
+    SELECT DISTINCT ON (e.customer_id) e.customer_id, e.at
+    FROM analytics_events e
+    JOIN analytics_cohort_members member ON member.cohort_id = cohort.id AND member.customer_id = e.customer_id
+    WHERE e.environment_id = cohort.environment_id AND e.name = $1::text
+      AND e.at >= $2::timestamptz AND e.at < $3::timestamptz
+      AND e.properties @> $4::jsonb
+    ORDER BY e.customer_id, e.at
+    LIMIT $5::int
+) AS entry
+WHERE cohort.environment_id = $6::uuid AND cohort.id = ANY($7::uuid[])
+ORDER BY cohort.id, entry.customer_id
+`
+
+type AnalyticsEntriesFromLiveCohortsParams struct {
+	Name          string
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	Filter        []byte
+	MaxRows       int32
+	EnvironmentID pgtype.UUID
+	CohortIds     []pgtype.UUID
+}
+
+type AnalyticsEntriesFromLiveCohortsRow struct {
+	CohortID   pgtype.UUID
+	CustomerID pgtype.UUID
+	At         pgtype.Timestamptz
+}
+
+// Read both sides from one snapshot. The row limit applies independently to each cohort.
+func (q *Queries) AnalyticsEntriesFromLiveCohorts(ctx context.Context, db DBTX, arg AnalyticsEntriesFromLiveCohortsParams) ([]AnalyticsEntriesFromLiveCohortsRow, error) {
+	rows, err := db.Query(ctx, analyticsEntriesFromLiveCohorts,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.MaxRows,
+		arg.EnvironmentID,
+		arg.CohortIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsEntriesFromLiveCohortsRow{}
+	for rows.Next() {
+		var i AnalyticsEntriesFromLiveCohortsRow
+		if err := rows.Scan(&i.CohortID, &i.CustomerID, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsEntriesFromSavedCohort = `-- name: AnalyticsEntriesFromSavedCohort :many
+SELECT entry.customer_id, entry.at, entry.properties, entry.flags
+FROM saved_account_cohorts c
+LEFT JOIN LATERAL (
+    SELECT m.customer_id, first_event.at, first_event.properties, first_event.flags
+    FROM saved_account_cohort_members m
+    CROSS JOIN LATERAL (
+        SELECT e.at, e.properties, e.flags
+        FROM analytics_events e
+        WHERE e.environment_id = c.environment_id AND e.customer_id = m.customer_id
+          AND e.name = $1::text
+          AND e.at >= $2::timestamptz AND e.at < $3::timestamptz
+          AND e.properties @> $4::jsonb
+        ORDER BY e.at, e.id
+        LIMIT 1
+    ) first_event
+    WHERE m.cohort_id = c.id
+    ORDER BY m.customer_id
+    LIMIT $5::int
+) entry ON true
+WHERE c.environment_id = $6::uuid AND c.id = $7::uuid
+ORDER BY entry.customer_id
+`
+
+type AnalyticsEntriesFromSavedCohortParams struct {
+	Name          string
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	Filter        []byte
+	MaxRows       int32
+	EnvironmentID pgtype.UUID
+	CohortID      pgtype.UUID
+}
+
+type AnalyticsEntriesFromSavedCohortRow struct {
+	CustomerID pgtype.UUID
+	At         pgtype.Timestamptz
+	Properties []byte
+	Flags      []byte
+}
+
+// A NULL entry distinguishes an existing cohort with no matches from a
+// missing or out-of-scope cohort, which returns no rows.
+func (q *Queries) AnalyticsEntriesFromSavedCohort(ctx context.Context, db DBTX, arg AnalyticsEntriesFromSavedCohortParams) ([]AnalyticsEntriesFromSavedCohortRow, error) {
+	rows, err := db.Query(ctx, analyticsEntriesFromSavedCohort,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.MaxRows,
+		arg.EnvironmentID,
+		arg.CohortID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsEntriesFromSavedCohortRow{}
+	for rows.Next() {
+		var i AnalyticsEntriesFromSavedCohortRow
+		if err := rows.Scan(
+			&i.CustomerID,
+			&i.At,
+			&i.Properties,
+			&i.Flags,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsEventAccountsPage = `-- name: AnalyticsEventAccountsPage :many
+WITH grouped AS (
+    SELECT e.customer_id, count(*)::bigint AS events,
+           min(e.at)::timestamptz AS first_at, max(e.at)::timestamptz AS last_at
+    FROM analytics_events e
+    WHERE e.environment_id = $1::uuid AND e.name = $2::text
+      AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
+      AND e.properties @> $5::jsonb
+      AND ($6::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM analytics_cohort_members m
+          WHERE m.cohort_id = $6::uuid AND m.customer_id = e.customer_id
+      ))
+    GROUP BY e.customer_id
+), page AS (
+    SELECT g.customer_id, g.events, g.first_at, g.last_at FROM grouped g
+    WHERE $7::uuid IS NULL OR g.customer_id > $7::uuid
+    ORDER BY g.customer_id
+    LIMIT $8::int
+), totals AS (
+    SELECT count(*)::bigint AS total_accounts, COALESCE(sum(g.events), 0)::bigint AS total_events
+    FROM grouped g
+)
+SELECT p.customer_id, COALESCE(p.events, 0)::bigint AS events, p.first_at, p.last_at,
+       t.total_accounts, t.total_events
+FROM totals t
+LEFT JOIN page p ON true
+ORDER BY p.customer_id
+`
+
+type AnalyticsEventAccountsPageParams struct {
+	EnvironmentID pgtype.UUID
+	Name          string
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	Filter        []byte
+	CohortID      pgtype.UUID
+	AfterID       pgtype.UUID
+	MaxRows       int32
+}
+
+type AnalyticsEventAccountsPageRow struct {
+	CustomerID    pgtype.UUID
+	Events        int64
+	FirstAt       pgtype.Timestamptz
+	LastAt        pgtype.Timestamptz
+	TotalAccounts int64
+	TotalEvents   int64
+}
+
+// Count accounts and events before applying the cursor. The totals row
+// survives an empty page so a cursor never changes the reported totals.
+func (q *Queries) AnalyticsEventAccountsPage(ctx context.Context, db DBTX, arg AnalyticsEventAccountsPageParams) ([]AnalyticsEventAccountsPageRow, error) {
+	rows, err := db.Query(ctx, analyticsEventAccountsPage,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.CohortID,
+		arg.AfterID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsEventAccountsPageRow{}
+	for rows.Next() {
+		var i AnalyticsEventAccountsPageRow
+		if err := rows.Scan(
+			&i.CustomerID,
+			&i.Events,
+			&i.FirstAt,
+			&i.LastAt,
+			&i.TotalAccounts,
+			&i.TotalEvents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsEventCatalog = `-- name: AnalyticsEventCatalog :many
+
+SELECT names.name, recent.at AS last_seen
+FROM (
+    SELECT name FROM flag_event_names WHERE environment_id = $1::uuid
+    UNION SELECT 'gregale.request'::text AS name
+) names
+CROSS JOIN LATERAL (
+    SELECT e.at FROM analytics_events e
+    WHERE e.environment_id = $1::uuid AND e.name = names.name
+      AND e.at >= $2::timestamptz AND e.at < $3::timestamptz
+    ORDER BY e.at DESC
+    LIMIT 1
+) recent
+ORDER BY recent.at DESC, names.name
+`
+
+type AnalyticsEventCatalogParams struct {
+	EnvironmentID pgtype.UUID
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+}
+
+type AnalyticsEventCatalogRow struct {
+	Name     string
+	LastSeen pgtype.Timestamptz
+}
+
+// Product analytics (ADR 20261117084505).
+// One backward index lookup per registered name. Request events bypass name registration.
+func (q *Queries) AnalyticsEventCatalog(ctx context.Context, db DBTX, arg AnalyticsEventCatalogParams) ([]AnalyticsEventCatalogRow, error) {
+	rows, err := db.Query(ctx, analyticsEventCatalog, arg.EnvironmentID, arg.RangeFrom, arg.RangeUntil)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsEventCatalogRow{}
+	for rows.Next() {
+		var i AnalyticsEventCatalogRow
+		if err := rows.Scan(&i.Name, &i.LastSeen); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsEventPropertyKeys = `-- name: AnalyticsEventPropertyKeys :many
+SELECT DISTINCT jsonb_object_keys(e.properties)::text AS property_key
+FROM analytics_events e
+WHERE e.environment_id = $1::uuid AND e.name = $2::text
+  AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
+  AND e.properties @> $5::jsonb
+  AND ($6::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND ($7::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = $7::uuid AND m.customer_id = e.customer_id
+  ))
+ORDER BY 1
+`
+
+type AnalyticsEventPropertyKeysParams struct {
+	EnvironmentID pgtype.UUID
+	Name          string
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	Filter        []byte
+	Unit          string
+	CohortID      pgtype.UUID
+}
+
+func (q *Queries) AnalyticsEventPropertyKeys(ctx context.Context, db DBTX, arg AnalyticsEventPropertyKeysParams) ([]string, error) {
+	rows, err := db.Query(ctx, analyticsEventPropertyKeys,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.Unit,
+		arg.CohortID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var property_key string
+		if err := rows.Scan(&property_key); err != nil {
+			return nil, err
+		}
+		items = append(items, property_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsEventPropertySeries = `-- name: AnalyticsEventPropertySeries :many
+WITH popular AS (
+    SELECT counts.property_value
+    FROM (
+        SELECT e.properties->>$4::text AS property_value, count(*) AS events
+        FROM analytics_events e
+        WHERE e.environment_id = $5::uuid AND e.name = $6::text
+          AND e.at >= $7::timestamptz AND e.at < $8::timestamptz
+          AND e.properties @> $9::jsonb AND e.properties ? $4::text
+          AND ($3::text <> 'subject' OR e.subject_hash IS NOT NULL)
+          AND ($10::uuid IS NULL OR EXISTS (
+              SELECT 1 FROM analytics_cohort_members m
+              WHERE m.cohort_id = $10::uuid AND m.customer_id = e.customer_id
+          ))
+        GROUP BY 1
+    ) counts
+    ORDER BY COALESCE(counts.property_value = ANY($11::text[]), false) DESC,
+             counts.events DESC, counts.property_value COLLATE "C"
+    LIMIT $12::int
+)
+SELECT date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::timestamptz AS bucket_start,
+       (GROUPING(p.property_value) = 1)::boolean AS overall,
+       COALESCE(p.property_value, '')::text AS property_value,
+       count(*)::bigint AS events,
+       count(DISTINCT CASE WHEN $3::text = 'subject' THEN encode(e.subject_hash, 'hex') ELSE e.customer_id::text END)::bigint AS units,
+       COALESCE(sum(e.value), 0)::bigint AS value_sum
+FROM analytics_events e
+LEFT JOIN popular p ON p.property_value = e.properties->>$4::text
+WHERE e.environment_id = $5::uuid AND e.name = $6::text
+  AND e.at >= $7::timestamptz AND e.at < $8::timestamptz
+  AND e.properties @> $9::jsonb
+  AND ($3::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND ($10::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = $10::uuid AND m.customer_id = e.customer_id
+  ))
+GROUP BY GROUPING SETS ((1), (1, p.property_value))
+HAVING GROUPING(p.property_value) = 1 OR p.property_value IS NOT NULL
+ORDER BY 1, 2 DESC, 3
+`
+
+type AnalyticsEventPropertySeriesParams struct {
+	BucketSeconds  float64
+	Origin         pgtype.Timestamptz
+	Unit           string
+	PropertyKey    string
+	EnvironmentID  pgtype.UUID
+	Name           string
+	RangeFrom      pgtype.Timestamptz
+	RangeUntil     pgtype.Timestamptz
+	Filter         []byte
+	CohortID       pgtype.UUID
+	SelectedValues []string
+	MaxValues      int32
+}
+
+type AnalyticsEventPropertySeriesRow struct {
+	BucketStart   pgtype.Timestamptz
+	Overall       bool
+	PropertyValue string
+	Events        int64
+	Units         int64
+	ValueSum      int64
+}
+
+// Keep selected values first, then the most frequent values. Count all units
+// per bucket independently, including events with missing values.
+func (q *Queries) AnalyticsEventPropertySeries(ctx context.Context, db DBTX, arg AnalyticsEventPropertySeriesParams) ([]AnalyticsEventPropertySeriesRow, error) {
+	rows, err := db.Query(ctx, analyticsEventPropertySeries,
+		arg.BucketSeconds,
+		arg.Origin,
+		arg.Unit,
+		arg.PropertyKey,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.CohortID,
+		arg.SelectedValues,
+		arg.MaxValues,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsEventPropertySeriesRow{}
+	for rows.Next() {
+		var i AnalyticsEventPropertySeriesRow
+		if err := rows.Scan(
+			&i.BucketStart,
+			&i.Overall,
+			&i.PropertyValue,
+			&i.Events,
+			&i.Units,
+			&i.ValueSum,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const analyticsEventSeries = `-- name: AnalyticsEventSeries :many
 SELECT date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::timestamptz AS bucket_start,
        (CASE $3::text
@@ -327,6 +829,10 @@ WHERE e.environment_id = $6::uuid
   AND e.at >= $8::timestamptz AND e.at < $9::timestamptz
   AND e.properties @> $10::jsonb
   AND ($5::text <> 'subject' OR e.subject_hash IS NOT NULL)
+  AND ($11::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = $11::uuid AND m.customer_id = e.customer_id
+  ))
 GROUP BY 1, 2
 ORDER BY 1, 2
 `
@@ -342,6 +848,7 @@ type AnalyticsEventSeriesParams struct {
 	RangeFrom     pgtype.Timestamptz
 	RangeUntil    pgtype.Timestamptz
 	Filter        []byte
+	CohortID      pgtype.UUID
 }
 
 type AnalyticsEventSeriesRow struct {
@@ -366,6 +873,7 @@ func (q *Queries) AnalyticsEventSeries(ctx context.Context, db DBTX, arg Analyti
 		arg.RangeFrom,
 		arg.RangeUntil,
 		arg.Filter,
+		arg.CohortID,
 	)
 	if err != nil {
 		return nil, err
@@ -381,6 +889,63 @@ func (q *Queries) AnalyticsEventSeries(ctx context.Context, db DBTX, arg Analyti
 			&i.Units,
 			&i.ValueSum,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const analyticsFirstCustomerEventsAfter = `-- name: AnalyticsFirstCustomerEventsAfter :many
+SELECT u.customer_id::uuid AS customer_id, following_event.name, following_event.at
+FROM (
+    SELECT unnest($1::uuid[]) AS customer_id,
+           unnest($2::timestamptz[]) AS after_at
+) u
+CROSS JOIN LATERAL (
+    SELECT e.name, e.at
+    FROM analytics_events e
+    WHERE e.environment_id = $3::uuid
+      AND e.customer_id = u.customer_id
+      AND e.at > u.after_at AND e.at <= $4::timestamptz
+    ORDER BY e.at, e.id
+    LIMIT 1
+) following_event
+`
+
+type AnalyticsFirstCustomerEventsAfterParams struct {
+	CustomerIds   []pgtype.UUID
+	AfterAts      []pgtype.Timestamptz
+	EnvironmentID pgtype.UUID
+	UntilAt       pgtype.Timestamptz
+}
+
+type AnalyticsFirstCustomerEventsAfterRow struct {
+	CustomerID pgtype.UUID
+	Name       string
+	At         pgtype.Timestamptz
+}
+
+// At most one event per account. The arrays pair account IDs with their
+// completed funnel step timestamps.
+func (q *Queries) AnalyticsFirstCustomerEventsAfter(ctx context.Context, db DBTX, arg AnalyticsFirstCustomerEventsAfterParams) ([]AnalyticsFirstCustomerEventsAfterRow, error) {
+	rows, err := db.Query(ctx, analyticsFirstCustomerEventsAfter,
+		arg.CustomerIds,
+		arg.AfterAts,
+		arg.EnvironmentID,
+		arg.UntilAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AnalyticsFirstCustomerEventsAfterRow{}
+	for rows.Next() {
+		var i AnalyticsFirstCustomerEventsAfterRow
+		if err := rows.Scan(&i.CustomerID, &i.Name, &i.At); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -502,7 +1067,6 @@ func (q *Queries) AnalyticsNextStepSubjects(ctx context.Context, db DBTX, arg An
 }
 
 const analyticsPropertyKeysKnown = `-- name: AnalyticsPropertyKeysKnown :many
-
 SELECT key FROM analytics_property_keys
 WHERE environment_id = $1::uuid AND key = ANY($2::text[])
 `
@@ -512,7 +1076,6 @@ type AnalyticsPropertyKeysKnownParams struct {
 	Keys          []string
 }
 
-// Product analytics (ADR 20261117084505).
 func (q *Queries) AnalyticsPropertyKeysKnown(ctx context.Context, db DBTX, arg AnalyticsPropertyKeysKnownParams) ([]string, error) {
 	rows, err := db.Query(ctx, analyticsPropertyKeysKnown, arg.EnvironmentID, arg.Keys)
 	if err != nil {
@@ -549,6 +1112,10 @@ WHERE t.account_id = $1::uuid
   AND t.received_at < $5::timestamptz
   AND decision.e->>'flag' = $6::text
   AND decision.e->>'value' IS NOT NULL
+  AND ($7::bigint = 0 OR (
+    coalesce(a.preview_of_slug, '') = ''
+    AND decision.e->>'config_version' = $7::bigint::text
+  ))
 GROUP BY 1, 2
 ORDER BY 1, 2
 `
@@ -560,6 +1127,7 @@ type AnalyticsRequestsByFlagParams struct {
 	ReceivedFrom    pgtype.Timestamptz
 	ReceivedUntil   pgtype.Timestamptz
 	Flag            string
+	ConfigVersion   int64
 }
 
 type AnalyticsRequestsByFlagRow struct {
@@ -580,6 +1148,7 @@ func (q *Queries) AnalyticsRequestsByFlag(ctx context.Context, db DBTX, arg Anal
 		arg.ReceivedFrom,
 		arg.ReceivedUntil,
 		arg.Flag,
+		arg.ConfigVersion,
 	)
 	if err != nil {
 		return nil, err
@@ -850,6 +1419,238 @@ func (q *Queries) AnalyticsUnitFlagSubjects(ctx context.Context, db DBTX, arg An
 	return items, nil
 }
 
+const compareAnalyticsTrendCohorts = `-- name: CompareAnalyticsTrendCohorts :many
+SELECT m.cohort_id,
+       date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::timestamptz AS bucket_start,
+       count(*)::bigint AS events,
+       count(DISTINCT e.customer_id)::bigint AS units,
+       COALESCE(sum(e.value), 0)::bigint AS value_sum
+FROM analytics_events e
+JOIN analytics_cohort_members m ON m.customer_id = e.customer_id
+  AND m.cohort_id IN ($3::uuid, $4::uuid)
+WHERE e.environment_id = $5::uuid
+  AND e.name = $6::text
+  AND e.at >= $7::timestamptz AND e.at < $8::timestamptz
+  AND e.properties @> $9::jsonb
+GROUP BY 1, 2
+ORDER BY 1, 2
+`
+
+type CompareAnalyticsTrendCohortsParams struct {
+	BucketSeconds float64
+	Origin        pgtype.Timestamptz
+	PrimaryID     pgtype.UUID
+	ComparisonID  pgtype.UUID
+	EnvironmentID pgtype.UUID
+	Name          string
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	Filter        []byte
+}
+
+type CompareAnalyticsTrendCohortsRow struct {
+	CohortID    pgtype.UUID
+	BucketStart pgtype.Timestamptz
+	Events      int64
+	Units       int64
+	ValueSum    int64
+}
+
+// Read both cohorts and their events in one statement. Overlapping members
+// contribute independently to each cohort's series.
+func (q *Queries) CompareAnalyticsTrendCohorts(ctx context.Context, db DBTX, arg CompareAnalyticsTrendCohortsParams) ([]CompareAnalyticsTrendCohortsRow, error) {
+	rows, err := db.Query(ctx, compareAnalyticsTrendCohorts,
+		arg.BucketSeconds,
+		arg.Origin,
+		arg.PrimaryID,
+		arg.ComparisonID,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CompareAnalyticsTrendCohortsRow{}
+	for rows.Next() {
+		var i CompareAnalyticsTrendCohortsRow
+		if err := rows.Scan(
+			&i.CohortID,
+			&i.BucketStart,
+			&i.Events,
+			&i.Units,
+			&i.ValueSum,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const compareAnalyticsTrendEvents = `-- name: CompareAnalyticsTrendEvents :many
+SELECT e.name,
+       date_bin(make_interval(secs => $1::float8), e.at, $2::timestamptz)::timestamptz AS bucket_start,
+       count(*)::bigint AS events,
+       count(DISTINCT e.customer_id)::bigint AS units,
+       COALESCE(sum(e.value), 0)::bigint AS value_sum
+FROM analytics_events e
+WHERE e.environment_id = $3::uuid
+  AND e.name IN ($4::text, $5::text)
+  AND e.at >= $6::timestamptz AND e.at < $7::timestamptz
+  AND e.properties @> $8::jsonb
+  AND ($9::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = $9::uuid AND m.customer_id = e.customer_id
+  ))
+GROUP BY 1, 2
+ORDER BY 1, 2
+`
+
+type CompareAnalyticsTrendEventsParams struct {
+	BucketSeconds   float64
+	Origin          pgtype.Timestamptz
+	EnvironmentID   pgtype.UUID
+	Name            string
+	ComparisonEvent string
+	RangeFrom       pgtype.Timestamptz
+	RangeUntil      pgtype.Timestamptz
+	Filter          []byte
+	CohortID        pgtype.UUID
+}
+
+type CompareAnalyticsTrendEventsRow struct {
+	Name        string
+	BucketStart pgtype.Timestamptz
+	Events      int64
+	Units       int64
+	ValueSum    int64
+}
+
+// A shared scan aligns both event counts and their distinct accounts.
+func (q *Queries) CompareAnalyticsTrendEvents(ctx context.Context, db DBTX, arg CompareAnalyticsTrendEventsParams) ([]CompareAnalyticsTrendEventsRow, error) {
+	rows, err := db.Query(ctx, compareAnalyticsTrendEvents,
+		arg.BucketSeconds,
+		arg.Origin,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.ComparisonEvent,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.CohortID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CompareAnalyticsTrendEventsRow{}
+	for rows.Next() {
+		var i CompareAnalyticsTrendEventsRow
+		if err := rows.Scan(
+			&i.Name,
+			&i.BucketStart,
+			&i.Events,
+			&i.Units,
+			&i.ValueSum,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countSavedRetentionFollowUpReturns = `-- name: CountSavedRetentionFollowUpReturns :one
+SELECT count(*)::bigint AS available, count(*) FILTER (WHERE EXISTS (
+    SELECT 1 FROM analytics_events e
+    WHERE e.environment_id = c.environment_id AND e.customer_id = m.customer_id
+      AND e.name = $1::text AND e.properties @> $2::jsonb
+      AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
+))::bigint AS returned
+FROM saved_account_cohorts c
+JOIN saved_account_cohort_members m ON m.cohort_id = c.id
+JOIN platform_tenants t ON t.id = m.customer_id AND t.account_id = $5::uuid
+WHERE c.environment_id = $6::uuid AND c.id = $7::uuid
+`
+
+type CountSavedRetentionFollowUpReturnsParams struct {
+	Name          string
+	Filter        []byte
+	RangeFrom     pgtype.Timestamptz
+	RangeUntil    pgtype.Timestamptz
+	AccountID     pgtype.UUID
+	EnvironmentID pgtype.UUID
+	CohortID      pgtype.UUID
+}
+
+type CountSavedRetentionFollowUpReturnsRow struct {
+	Available int64
+	Returned  int64
+}
+
+func (q *Queries) CountSavedRetentionFollowUpReturns(ctx context.Context, db DBTX, arg CountSavedRetentionFollowUpReturnsParams) (CountSavedRetentionFollowUpReturnsRow, error) {
+	row := db.QueryRow(ctx, countSavedRetentionFollowUpReturns,
+		arg.Name,
+		arg.Filter,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.AccountID,
+		arg.EnvironmentID,
+		arg.CohortID,
+	)
+	var i CountSavedRetentionFollowUpReturnsRow
+	err := row.Scan(&i.Available, &i.Returned)
+	return i, err
+}
+
+const createSavedAccountCohort = `-- name: CreateSavedAccountCohort :one
+INSERT INTO saved_account_cohorts (environment_id, name, source, captured_at, accounts)
+SELECT $1::uuid, $2::text, $3::jsonb,
+       $4::timestamptz, $5::int
+WHERE (SELECT count(*) FROM saved_account_cohorts c WHERE c.environment_id = $1::uuid) < $6::bigint
+RETURNING id, environment_id, name, source, captured_at, accounts
+`
+
+type CreateSavedAccountCohortParams struct {
+	EnvironmentID pgtype.UUID
+	Name          string
+	Source        []byte
+	CapturedAt    pgtype.Timestamptz
+	Accounts      int32
+	MaxCohorts    int64
+}
+
+func (q *Queries) CreateSavedAccountCohort(ctx context.Context, db DBTX, arg CreateSavedAccountCohortParams) (SavedAccountCohort, error) {
+	row := db.QueryRow(ctx, createSavedAccountCohort,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.Source,
+		arg.CapturedAt,
+		arg.Accounts,
+		arg.MaxCohorts,
+	)
+	var i SavedAccountCohort
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.Name,
+		&i.Source,
+		&i.CapturedAt,
+		&i.Accounts,
+	)
+	return i, err
+}
+
 const deleteAnalyticsEventsOutsidePlans = `-- name: DeleteAnalyticsEventsOutsidePlans :execrows
 DELETE FROM analytics_events
 WHERE id IN (
@@ -901,4 +1702,90 @@ func (q *Queries) DeleteExpiredAnalyticsEventsForPlan(ctx context.Context, db DB
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getSavedAccountCohort = `-- name: GetSavedAccountCohort :one
+SELECT id, environment_id, name, source, captured_at, accounts FROM saved_account_cohorts WHERE environment_id = $1 AND id = $2
+`
+
+type GetSavedAccountCohortParams struct {
+	EnvironmentID pgtype.UUID
+	ID            pgtype.UUID
+}
+
+func (q *Queries) GetSavedAccountCohort(ctx context.Context, db DBTX, arg GetSavedAccountCohortParams) (SavedAccountCohort, error) {
+	row := db.QueryRow(ctx, getSavedAccountCohort, arg.EnvironmentID, arg.ID)
+	var i SavedAccountCohort
+	err := row.Scan(
+		&i.ID,
+		&i.EnvironmentID,
+		&i.Name,
+		&i.Source,
+		&i.CapturedAt,
+		&i.Accounts,
+	)
+	return i, err
+}
+
+const insertSavedAccountCohortMembers = `-- name: InsertSavedAccountCohortMembers :execrows
+INSERT INTO saved_account_cohort_members (cohort_id, customer_id)
+SELECT $1::uuid, t.id
+FROM platform_tenants t
+WHERE t.account_id = $2::uuid AND t.id = ANY($3::uuid[])
+`
+
+type InsertSavedAccountCohortMembersParams struct {
+	CohortID    pgtype.UUID
+	AccountID   pgtype.UUID
+	CustomerIds []pgtype.UUID
+}
+
+func (q *Queries) InsertSavedAccountCohortMembers(ctx context.Context, db DBTX, arg InsertSavedAccountCohortMembersParams) (int64, error) {
+	result, err := db.Exec(ctx, insertSavedAccountCohortMembers, arg.CohortID, arg.AccountID, arg.CustomerIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listSavedAccountCohorts = `-- name: ListSavedAccountCohorts :many
+SELECT id, environment_id, name, source, captured_at, accounts FROM saved_account_cohorts
+WHERE environment_id = $1::uuid
+ORDER BY captured_at DESC, id DESC
+`
+
+func (q *Queries) ListSavedAccountCohorts(ctx context.Context, db DBTX, environmentID pgtype.UUID) ([]SavedAccountCohort, error) {
+	rows, err := db.Query(ctx, listSavedAccountCohorts, environmentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SavedAccountCohort{}
+	for rows.Next() {
+		var i SavedAccountCohort
+		if err := rows.Scan(
+			&i.ID,
+			&i.EnvironmentID,
+			&i.Name,
+			&i.Source,
+			&i.CapturedAt,
+			&i.Accounts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockSavedAccountCohortCreation = `-- name: LockSavedAccountCohortCreation :exec
+SELECT pg_advisory_xact_lock(hashtextextended('saved-account-cohorts:' || $1::uuid::text, 0))
+`
+
+func (q *Queries) LockSavedAccountCohortCreation(ctx context.Context, db DBTX, environmentID pgtype.UUID) error {
+	_, err := db.Exec(ctx, lockSavedAccountCohortCreation, environmentID)
+	return err
 }

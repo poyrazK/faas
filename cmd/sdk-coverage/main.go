@@ -740,6 +740,14 @@ var sdkMethodExclude = map[string]bool{
 //
 // Key = "<METHOD> <path>"; value = SDK method name.
 var methodRouteMap = map[string]string{
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}":                                                          "GetProjectSavedRetentionAlert",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}":                                      "GetOrgProjectSavedRetentionAlert",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/missed-accounts":                       "ListProjectSavedRetentionMissedAccounts",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/missed-accounts":   "ListOrgProjectSavedRetentionMissedAccounts",
+	"POST /v1/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/follow-up-cohort":                     "SaveProjectRetentionFollowUpCohort",
+	"POST /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved/{key}/retention-alert-history/{alert_id}/segments/{segment}/follow-up-cohort": "SaveOrgProjectRetentionFollowUpCohort",
+	"GET /v1/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}/retention-follow-up":                                                           "GetProjectRetentionFollowUp",
+	"GET /v1/orgs/{organization}/projects/{slug}/environments/{environment}/insights/saved-cohorts/{cohort_id}/retention-follow-up":                                       "GetOrgProjectRetentionFollowUp",
 	// Customer email (ADR-20261209094951): domain-named client methods.
 	"GET /v1/email/domains":                         "ListEmailDomains",
 	"POST /v1/email/domains":                        "CreateEmailDomain",

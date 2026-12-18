@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 )
 
 // Product analytics client (ADR 20261117084505 §4).
@@ -105,6 +106,87 @@ func (c *Client) SaveProjectInsight(ctx context.Context, project, environment st
 func (c *Client) GetProjectSavedInsight(ctx context.Context, project, environment, key string) (SavedInsight, error) {
 	var out SavedInsight
 	err := c.do(ctx, http.MethodGet, savedInsightsPath(project, environment)+"/"+url.PathEscape(key), nil, &out)
+	return out, err
+}
+
+// GetProjectSavedRetentionAlert reads the comparison saved when a retention alert fired.
+func (c *Client) GetProjectSavedRetentionAlert(ctx context.Context, project, environment, key, id string) (RetentionAlertSnapshot, error) {
+	return c.getSavedRetentionAlert(ctx, savedInsightsPath(project, environment), key, id)
+}
+
+// GetOrgProjectSavedRetentionAlert reads the comparison for an organization project.
+func (c *Client) GetOrgProjectSavedRetentionAlert(ctx context.Context, org, project, environment, key, id string) (RetentionAlertSnapshot, error) {
+	return c.getSavedRetentionAlert(ctx, orgSavedInsightsPath(org, project, environment), key, id)
+}
+
+func (c *Client) getSavedRetentionAlert(ctx context.Context, path, key, id string) (RetentionAlertSnapshot, error) {
+	var out RetentionAlertSnapshot
+	err := c.do(ctx, http.MethodGet, savedRetentionAlertPath(path, key, id), nil, &out)
+	return out, err
+}
+
+func orgSavedInsightsPath(org, project, environment string) string {
+	return orgInsightsPath(org, project, environment) + "/saved"
+}
+
+func orgInsightsPath(org, project, environment string) string {
+	return orgProjectPath(org) + "/" + url.PathEscape(project) + "/environments/" + url.PathEscape(environment) + "/insights"
+}
+
+func savedRetentionAlertPath(path, key, id string) string {
+	return path + "/" + url.PathEscape(key) + "/retention-alert-history/" + url.PathEscape(id)
+}
+
+// ListProjectSavedRetentionMissedAccounts lists one saved segment's missed accounts.
+func (c *Client) ListProjectSavedRetentionMissedAccounts(ctx context.Context, project, environment, key, id string, segment int, after string) (RetentionAlertAccountsPage, error) {
+	return c.listSavedRetentionMissedAccounts(ctx, savedInsightsPath(project, environment), key, id, segment, after)
+}
+
+// ListOrgProjectSavedRetentionMissedAccounts lists missed accounts for an organization project.
+func (c *Client) ListOrgProjectSavedRetentionMissedAccounts(ctx context.Context, org, project, environment, key, id string, segment int, after string) (RetentionAlertAccountsPage, error) {
+	return c.listSavedRetentionMissedAccounts(ctx, orgSavedInsightsPath(org, project, environment), key, id, segment, after)
+}
+
+func (c *Client) listSavedRetentionMissedAccounts(ctx context.Context, path, key, id string, segment int, after string) (RetentionAlertAccountsPage, error) {
+	path = savedRetentionAlertPath(path, key, id) + "/segments/" + strconv.Itoa(segment) + "/missed-accounts"
+	if after != "" {
+		path += "?" + url.Values{"after": {after}}.Encode()
+	}
+	var out RetentionAlertAccountsPage
+	err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+// SaveProjectRetentionFollowUpCohort captures the saved missed accounts as a reusable cohort.
+func (c *Client) SaveProjectRetentionFollowUpCohort(ctx context.Context, project, environment, key, alertID string, segment int, req SaveRetentionFollowUpRequest) (InsightSavedAccountCohort, error) {
+	return c.saveRetentionFollowUpCohort(ctx, savedInsightsPath(project, environment), key, alertID, segment, req)
+}
+
+// SaveOrgProjectRetentionFollowUpCohort captures a follow-up cohort in an organization project.
+func (c *Client) SaveOrgProjectRetentionFollowUpCohort(ctx context.Context, org, project, environment, key, alertID string, segment int, req SaveRetentionFollowUpRequest) (InsightSavedAccountCohort, error) {
+	return c.saveRetentionFollowUpCohort(ctx, orgSavedInsightsPath(org, project, environment), key, alertID, segment, req)
+}
+
+func (c *Client) saveRetentionFollowUpCohort(ctx context.Context, path, key, id string, segment int, req SaveRetentionFollowUpRequest) (InsightSavedAccountCohort, error) {
+	var out InsightSavedAccountCohort
+	path = savedRetentionAlertPath(path, key, id) + "/segments/" + strconv.Itoa(segment) + "/follow-up-cohort"
+	err := c.do(ctx, http.MethodPost, path, req, &out)
+	return out, err
+}
+
+// GetProjectRetentionFollowUp reads return counts for a saved follow-up cohort.
+func (c *Client) GetProjectRetentionFollowUp(ctx context.Context, project, environment, cohortID string) (RetentionFollowUpProgress, error) {
+	return c.getRetentionFollowUp(ctx, insightsPath(project, environment), cohortID)
+}
+
+// GetOrgProjectRetentionFollowUp reads return counts in an organization project.
+func (c *Client) GetOrgProjectRetentionFollowUp(ctx context.Context, org, project, environment, cohortID string) (RetentionFollowUpProgress, error) {
+	return c.getRetentionFollowUp(ctx, orgInsightsPath(org, project, environment), cohortID)
+}
+
+func (c *Client) getRetentionFollowUp(ctx context.Context, path, id string) (RetentionFollowUpProgress, error) {
+	var out RetentionFollowUpProgress
+	err := c.do(ctx, http.MethodGet, path+"/saved-cohorts/"+url.PathEscape(id)+"/retention-follow-up", nil, &out)
 	return out, err
 }
 

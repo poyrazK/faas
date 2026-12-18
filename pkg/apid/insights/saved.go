@@ -21,6 +21,7 @@ import (
 // Default ranges of a saved insight, the same as the ad hoc queries'.
 const (
 	savedDefaultDays          = 7
+	savedTrendDefaultDays     = 28
 	savedRetentionDefaultDays = 28
 )
 
@@ -45,8 +46,17 @@ func NormalizeSaved(req *api.SavedInsightRequest, retentionDays int) (json.RawMe
 	if req.RangeDays == 0 {
 		req.RangeDays = min(defaultDays, retentionDays)
 	}
-	if req.RangeDays < 1 || req.RangeDays > min(api.AnalyticsQueryMaxDays, retentionDays) {
-		return nil, invalid("range_days is 1 to %d on this plan", min(api.AnalyticsQueryMaxDays, retentionDays))
+	maxDays := min(api.AnalyticsQueryMaxDays, retentionDays)
+	if req.Kind == api.SavedInsightKindEvents && req.Events.Trend != nil && retentionDays > 0 {
+		// A trend keeps the selected lookback. Its live range is clipped to
+		// the plan's retention on every run.
+		maxDays = api.AnalyticsQueryMaxDays
+	}
+	if req.RangeDays < 1 || req.RangeDays > maxDays {
+		return nil, invalid("range_days is 1 to %d on this plan", maxDays)
+	}
+	if req.Kind == api.SavedInsightKindEvents && req.Events.Trend != nil && req.Events.Trend.ComparePreviousPeriod && req.Events.Interval == "week" && req.RangeDays < 7 {
+		return nil, invalid("the lookback must cover at least one complete UTC week")
 	}
 	if req.Kind == api.SavedInsightKindEvents && req.Events.Interval == "hour" && req.RangeDays > 7 {
 		return nil, invalid("an hourly series covers at most 7 days")
@@ -56,8 +66,8 @@ func NormalizeSaved(req *api.SavedInsightRequest, retentionDays int) (json.RawMe
 	default:
 		return nil, invalid("digest is daily or weekly")
 	}
-	if req.Alert != nil && !slices.Contains(savedComparisons, req.Alert.Comparison) {
-		return nil, invalid("alert comparison is gt, gte, lt or lte")
+	if err := validSavedAlert(req, retentionDays); err != nil {
+		return nil, err
 	}
 	if len(req.ChannelIDs) > api.SavedInsightMaxChannels {
 		return nil, invalid("a saved insight sends to at most %d channels", api.SavedInsightMaxChannels)
@@ -75,6 +85,65 @@ func NormalizeSaved(req *api.SavedInsightRequest, retentionDays int) (json.RawMe
 		return nil, invalid("channel_ids needs a digest or an alert")
 	}
 	return query, nil
+}
+
+func validSavedAlert(req *api.SavedInsightRequest, retentionDays int) error {
+	alert := req.Alert
+	if alert == nil {
+		return nil
+	}
+	if alert.Comparison == api.SavedInsightAlertRetentionPeriodDrop {
+		if req.Kind != api.SavedInsightKindRetention || req.Retention.ComparisonCohort != "" {
+			return invalid("a retention drop alert needs a retention report with at most one saved cohort filter")
+		}
+		if !(alert.Threshold > 0 && alert.Threshold <= 1) {
+			return invalid("a retention drop threshold must be greater than 0 and at most 1")
+		}
+		if alert.MinEntrants < 1 || alert.MinEntrants > api.AnalyticsQueryMaxUnits {
+			return invalid("min_entrants is 1 to %d eligible units per retention cohort", api.AnalyticsQueryMaxUnits)
+		}
+		if alert.SegmentProperty != "" && !ValidPropertyKey(alert.SegmentProperty) {
+			return invalid("segment_property must be a valid event property key")
+		}
+		_, checkpoint, days := retentionAlertCheckpoint(*req.Retention)
+		if (checkpoint+2)*days > min(retentionDays, api.AnalyticsHotDays) {
+			return invalid("retained history must cover both completed retention cohorts at the selected checkpoint")
+		}
+		return nil
+	}
+	if alert.Comparison != api.SavedInsightAlertPreviousPeriodDrop {
+		if !slices.Contains(savedComparisons, alert.Comparison) {
+			return invalid("alert comparison is gt, gte, lt, lte, previous_period_drop or retention_period_drop")
+		}
+		if alert.MinEntrants != 0 {
+			return invalid("min_entrants applies to a previous-period drop alert")
+		}
+		if alert.SegmentProperty != "" {
+			return invalid("segment_property applies to a previous-period drop alert")
+		}
+		return nil
+	}
+	if req.Kind != api.SavedInsightKindFunnel || req.Funnel.ComparisonCohort != "" {
+		return invalid("a previous-period drop alert needs a funnel with at most one cohort")
+	}
+	if !(alert.Threshold > 0 && alert.Threshold <= 1) {
+		return invalid("a previous-period drop threshold must be greater than 0 and at most 1")
+	}
+	if alert.MinEntrants < 1 || alert.MinEntrants > api.AnalyticsQueryMaxUnits {
+		return invalid("min_entrants is 1 to %d per period", api.AnalyticsQueryMaxUnits)
+	}
+	if alert.SegmentProperty != "" && !ValidPropertyKey(alert.SegmentProperty) {
+		return invalid("segment_property must be a valid event property key")
+	}
+	window, err := funnelWindow(req.Funnel.Window)
+	if err != nil {
+		return err
+	}
+	history := time.Duration(min(retentionDays, api.AnalyticsHotDays)) * 24 * time.Hour
+	if time.Duration(2*req.RangeDays)*24*time.Hour+window > history {
+		return invalid("retained history must cover both full entry periods and the full conversion window")
+	}
+	return nil
 }
 
 // savedQuery validates the query of req's kind and returns it encoded with
@@ -100,6 +169,9 @@ func savedQuery(req *api.SavedInsightRequest) (json.RawMessage, int, error) {
 			return nil, 0, invalid("an events insight sets events")
 		}
 		v, err = req.Events, validEvents(req.Events)
+		if req.Events.Trend != nil {
+			defaultDays = savedTrendDefaultDays
+		}
 	case api.SavedInsightKindFunnel:
 		if req.Funnel == nil {
 			return nil, 0, invalid("a funnel insight sets funnel")
@@ -126,6 +198,44 @@ func savedQuery(req *api.SavedInsightRequest) (json.RawMessage, int, error) {
 func validEvents(q *api.InsightEventsQuery) error {
 	if err := validStep(api.InsightStepRequest{Event: q.Event, Where: q.Where}); err != nil {
 		return err
+	}
+	if q.Trend != nil {
+		if q.Interval != "" && q.Interval != "day" && q.Interval != "week" {
+			return invalid("a trend interval is day or week")
+		}
+		if q.By != "" || q.Unit != "" && q.Unit != state.AnalyticsUnitCustomer || q.Measure != "" && q.Measure != "events" {
+			return invalid("a trend uses account events and an optional property breakdown")
+		}
+		if q.Trend.ComparePreviousPeriod && (q.Trend.ComparisonCohort != "" || q.Trend.Property != "" || len(q.Trend.Values) > 0) {
+			return invalid("a previous-period trend uses one overall population")
+		}
+		if q.Trend.ComparisonEvent != "" {
+			if err := validTrendEventPair(q.Event, q.Trend.ComparisonEvent); err != nil {
+				return err
+			}
+			if q.Trend.Metric != "events" && q.Trend.Metric != "units" && q.Trend.Metric != "event_ratio" {
+				return invalid("a two-event trend uses event counts, unique accounts or event ratio")
+			}
+			if q.Trend.ComparisonCohort != "" || q.Trend.Property != "" || len(q.Trend.Values) > 0 {
+				return invalid("a two-event trend uses one overall population")
+			}
+		} else if q.Trend.ComparisonCohort != "" {
+			if err := validLiveCohortPair(q.Trend.Cohort, q.Trend.ComparisonCohort); err != nil {
+				return err
+			}
+			if q.Trend.Metric != "units" && q.Trend.Metric != "cohort_percent" {
+				return invalid("a cohort comparison uses unique accounts or percentage of cohort")
+			}
+			if q.Trend.Property != "" || len(q.Trend.Values) > 0 {
+				return invalid("a cohort comparison uses the overall event series")
+			}
+		} else if q.Trend.Metric != "events" && q.Trend.Metric != "units" {
+			return invalid("a trend metric is events or units")
+		}
+		if q.Trend.Cohort != "" && !flags.ValidKey(q.Trend.Cohort) {
+			return invalid("choose a valid cohort key")
+		}
+		return validSeriesProperty(q.Trend.Property, q.Trend.Values, q.By)
 	}
 	if _, err := Unit(q.Unit); err != nil {
 		return err
@@ -164,8 +274,10 @@ func validFunnel(q *api.InsightFunnelRequest) error {
 	if _, err := Unit(q.Unit); err != nil {
 		return err
 	}
-	_, err := ParseBreakdown(q.By)
-	return err
+	if _, err := ParseBreakdown(q.By); err != nil {
+		return err
+	}
+	return validFunnelCohorts(*q)
 }
 
 func validRetention(q *api.InsightRetentionRequest) error {
@@ -177,7 +289,14 @@ func validRetention(q *api.InsightRetentionRequest) error {
 			return err
 		}
 	}
-	if _, err := Unit(q.Unit); err != nil {
+	unit, err := Unit(q.Unit)
+	if err != nil {
+		return err
+	}
+	if _, err := retentionCohortID(q.CohortID, unit); err != nil {
+		return err
+	}
+	if err := validLiveRetentionCohorts(*q, unit); err != nil {
 		return err
 	}
 	if _, err := ParseBreakdown(q.By); err != nil {
@@ -210,7 +329,12 @@ func SavedRequest(s state.SavedInsight) api.SavedInsightRequest {
 		_ = json.Unmarshal(s.Query, req.Retention)
 	}
 	if s.AlertComparison != "" {
-		req.Alert = &api.SavedInsightAlert{Comparison: s.AlertComparison, Threshold: s.AlertThreshold}
+		req.Alert = &api.SavedInsightAlert{
+			Comparison: s.AlertComparison, Threshold: s.AlertThreshold, MinEntrants: s.AlertMinEntrants,
+		}
+		if s.AlertComparison == api.SavedInsightAlertPreviousPeriodDrop || s.AlertComparison == api.SavedInsightAlertRetentionPeriodDrop {
+			req.Alert.SegmentProperty = s.AlertSegmentProperty
+		}
 	}
 	return req
 }
@@ -227,10 +351,52 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 	switch s.Kind {
 	case api.SavedInsightKindEvents:
 		q := req.Events
-		series, err := Series(ctx, store, SeriesQuery{EnvironmentID: s.EnvironmentID, Event: q.Event, Where: q.Where,
-			Interval: q.Interval, Unit: q.Unit, By: q.By, Range: rng})
-		if err != nil {
-			return api.SavedInsightResult{}, err
+		query := SeriesQuery{EnvironmentID: s.EnvironmentID, Event: q.Event, Where: q.Where,
+			Interval: q.Interval, Unit: q.Unit, By: q.By, Range: rng}
+		if q.Trend != nil {
+			query.Align = "calendar"
+			query.Property = q.Trend.Property
+			query.PropertyValues = q.Trend.Values
+			query.Cohort = q.Trend.Cohort
+		}
+		var series api.InsightEventSeries
+		switch {
+		case q.Trend != nil && q.Trend.ComparePreviousPeriod:
+			periods, err := CompareTrendPeriods(ctx, store, s.EnvironmentID, api.InsightTrendPeriodRequest{
+				Event: q.Event, ComparisonEvent: q.Trend.ComparisonEvent, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort, RangeDays: req.RangeDays,
+			}, retentionDays, now)
+			if err != nil {
+				return api.SavedInsightResult{}, err
+			}
+			out.PeriodComparison = &periods
+			series, out.ComparisonEvents = periods.Current.Events, periods.Current.ComparisonEvents
+			out.From, out.Until = series.From, series.Until
+		case q.Trend != nil && q.Trend.ComparisonEvent != "":
+			paired, err := CompareTrendEvents(ctx, store, s.EnvironmentID, api.InsightTrendEventPairRequest{
+				Event: q.Event, ComparisonEvent: q.Trend.ComparisonEvent, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort,
+			}, rng)
+			if err != nil {
+				return api.SavedInsightResult{}, err
+			}
+			series, out.ComparisonEvents = paired.Primary, &paired.Comparison
+		case q.Trend != nil && q.Trend.ComparisonCohort != "":
+			paired, err := CompareEventTrendCohorts(ctx, store, s.EnvironmentID, api.InsightTrendComparisonRequest{
+				Event: q.Event, Where: q.Where, Interval: q.Interval, Cohort: q.Trend.Cohort, ComparisonCohort: q.Trend.ComparisonCohort,
+			}, rng)
+			if err != nil {
+				return api.SavedInsightResult{}, err
+			}
+			series, out.ComparisonEvents = paired.Primary, &paired.Comparison
+		default:
+			series, err = Series(ctx, store, query)
+			if err != nil {
+				return api.SavedInsightResult{}, err
+			}
+		}
+		if q.Trend != nil {
+			series.PropertySeries = slices.DeleteFunc(series.PropertySeries, func(s api.InsightEventPropertySeries) bool {
+				return !slices.Contains(q.Trend.Values, s.Value)
+			})
 		}
 		out.Events = &series
 		total := 0.0
@@ -241,8 +407,18 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 				total += float64(p.Events)
 			}
 		}
-		// No events is a real zero.
-		out.Value = &total
+		if q.Trend != nil && q.Trend.Metric == "event_ratio" && out.ComparisonEvents != nil {
+			var denominator float64
+			for _, p := range out.ComparisonEvents.Points {
+				denominator += float64(p.Events)
+			}
+			if denominator > 0 {
+				ratio := total / denominator
+				out.Value = &ratio
+			}
+		} else {
+			out.Value = &total
+		}
 	case api.SavedInsightKindFunnel:
 		f, err := Funnel(ctx, store, FunnelQuery{EnvironmentID: s.EnvironmentID, Request: *req.Funnel, Range: rng})
 		if err != nil {

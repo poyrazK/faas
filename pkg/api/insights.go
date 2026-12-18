@@ -2,6 +2,18 @@ package api
 
 import "time"
 
+// InsightEventCatalog lists event names observed in the current discovery window.
+type InsightEventCatalog struct {
+	From   time.Time          `json:"from"`
+	Until  time.Time          `json:"until"`
+	Events []InsightEventName `json:"events"`
+}
+
+type InsightEventName struct {
+	Name     string    `json:"name"`
+	LastSeen time.Time `json:"last_seen"`
+}
+
 // Product analytics (ADR 20261117084505): event series, flag breakdowns,
 // funnels and retention over track() events, under
 // /v1/projects/{slug}/environments/{environment}/insights.
@@ -26,13 +38,16 @@ type InsightEventPoint struct {
 
 // InsightEventSeries is GET .../insights/events.
 type InsightEventSeries struct {
-	Event    string              `json:"event"`
-	Unit     string              `json:"unit"`
-	Interval string              `json:"interval"`
-	By       string              `json:"by,omitempty"`
-	From     time.Time           `json:"from"`
-	Until    time.Time           `json:"until"`
-	Points   []InsightEventPoint `json:"points"`
+	Event          string                       `json:"event"`
+	Unit           string                       `json:"unit"`
+	Interval       string                       `json:"interval"`
+	By             string                       `json:"by,omitempty"`
+	From           time.Time                    `json:"from"`
+	Until          time.Time                    `json:"until"`
+	Points         []InsightEventPoint          `json:"points"`
+	PropertyKeys   []string                     `json:"property_keys,omitempty"`
+	PropertySeries []InsightEventPropertySeries `json:"property_series,omitempty"`
+	Cohort         *InsightTrendCohort          `json:"cohort,omitempty"`
 }
 
 // InsightStepRequest is one funnel step: an event name and property values
@@ -46,20 +61,31 @@ type InsightStepRequest struct {
 // unit's first step to its last (Go duration, 1h to 720h; default 168h).
 // Unit is customer (default) or subject; By is flag:KEY or property:KEY.
 type InsightFunnelRequest struct {
-	Steps  []InsightStepRequest `json:"steps"`
-	From   *time.Time           `json:"from,omitempty"`
-	Until  *time.Time           `json:"until,omitempty"`
-	Window string               `json:"window,omitempty"`
-	Unit   string               `json:"unit,omitempty"`
-	By     string               `json:"by,omitempty"`
+	Steps            []InsightStepRequest `json:"steps"`
+	From             *time.Time           `json:"from,omitempty"`
+	Until            *time.Time           `json:"until,omitempty"`
+	Window           string               `json:"window,omitempty"`
+	Unit             string               `json:"unit,omitempty"`
+	By               string               `json:"by,omitempty"`
+	Cohort           string               `json:"cohort,omitempty"`
+	ComparisonCohort string               `json:"comparison_cohort,omitempty"`
 }
 
 // InsightFunnelStep is one step's units and conversion.
 type InsightFunnelStep struct {
-	Event               string  `json:"event"`
-	Units               int64   `json:"units"`
-	ConversionFromFirst float64 `json:"conversion_from_first"`
-	ConversionFromPrev  float64 `json:"conversion_from_previous"`
+	Event               string                   `json:"event"`
+	Units               int64                    `json:"units"`
+	ConversionFromFirst float64                  `json:"conversion_from_first"`
+	ConversionFromPrev  float64                  `json:"conversion_from_previous"`
+	Timing              *InsightFunnelStepTiming `json:"timing,omitempty"`
+}
+
+// InsightFunnelStepTiming measures the matched transition from the preceding
+// step among the units that completed both steps.
+type InsightFunnelStepTiming struct {
+	Samples int64   `json:"samples"`
+	P50MS   float64 `json:"p50_ms"`
+	P90MS   float64 `json:"p90_ms"`
 }
 
 // InsightFunnelBreakdown is a funnel for one breakdown value.
@@ -68,31 +94,99 @@ type InsightFunnelBreakdown struct {
 	Steps []InsightFunnelStep `json:"steps"`
 }
 
+// InsightFunnelCohortComparison holds the second cohort's steps under the same funnel settings.
+type InsightFunnelCohortComparison struct {
+	Cohort    InsightTrendCohort  `json:"cohort"`
+	Steps     []InsightFunnelStep `json:"steps"`
+	Truncated bool                `json:"truncated"`
+}
+
 // InsightFunnel is a funnel's result. Truncated says the query read
 // AnalyticsQueryMaxUnits units and left the rest out.
 type InsightFunnel struct {
-	Unit       string                   `json:"unit"`
-	Window     string                   `json:"window"`
-	By         string                   `json:"by,omitempty"`
-	From       time.Time                `json:"from"`
-	Until      time.Time                `json:"until"`
-	Steps      []InsightFunnelStep      `json:"steps"`
-	Breakdowns []InsightFunnelBreakdown `json:"breakdowns,omitempty"`
-	Truncated  bool                     `json:"truncated"`
+	Unit       string                         `json:"unit"`
+	Window     string                         `json:"window"`
+	By         string                         `json:"by,omitempty"`
+	From       time.Time                      `json:"from"`
+	Until      time.Time                      `json:"until"`
+	Steps      []InsightFunnelStep            `json:"steps"`
+	Breakdowns []InsightFunnelBreakdown       `json:"breakdowns,omitempty"`
+	Truncated  bool                           `json:"truncated"`
+	Cohort     *InsightTrendCohort            `json:"cohort,omitempty"`
+	Comparison *InsightFunnelCohortComparison `json:"comparison,omitempty"`
+}
+
+// InsightFunnelPeriodRequest compares consecutive entry windows with full conversion time.
+type InsightFunnelPeriodRequest struct {
+	Funnel          InsightFunnelRequest `json:"funnel"`
+	RangeDays       int                  `json:"range_days"`
+	SegmentProperty string               `json:"segment_property,omitempty"`
+}
+
+type InsightFunnelPeriodComparison struct {
+	Current            InsightFunnel                `json:"current"`
+	Previous           InsightFunnel                `json:"previous"`
+	RangeDays          int                          `json:"range_days"`
+	RequestedRangeDays int                          `json:"requested_range_days"`
+	Segments           *InsightFunnelPeriodSegments `json:"segments,omitempty"`
+}
+
+// InsightFunnelReleaseComparison compares fully observed entry periods around a saved activation.
+type InsightFunnelReleaseComparison struct {
+	Activation         ProjectReleaseActivation      `json:"activation"`
+	Comparison         InsightFunnelPeriodComparison `json:"comparison"`
+	ObservationUntil   time.Time                     `json:"observation_until"`
+	OverlappingRelease *ProjectReleaseActivation     `json:"overlapping_release,omitempty"`
+}
+
+// InsightFunnelSegmentFilter selects a bucket by the property of the matched entry event.
+type InsightFunnelSegmentFilter struct {
+	Property      string   `json:"property"`
+	Kind          string   `json:"kind"`
+	Value         *string  `json:"value,omitempty"`
+	ExcludeValues []string `json:"exclude_values,omitempty"`
+}
+
+type InsightFunnelPeriodSegmentCounts struct {
+	Entrants  int64 `json:"entrants"`
+	Converted int64 `json:"converted"`
+}
+
+// InsightFunnelSegmentImpact expresses the change in overall conversion as fractions.
+type InsightFunnelSegmentImpact struct {
+	Contribution   float64 `json:"contribution"`
+	ConversionRate float64 `json:"conversion_rate_effect"`
+	EntrantMix     float64 `json:"entrant_mix_effect"`
+}
+
+type InsightFunnelPeriodSegment struct {
+	Filter   InsightFunnelSegmentFilter       `json:"filter"`
+	Current  InsightFunnelPeriodSegmentCounts `json:"current"`
+	Previous InsightFunnelPeriodSegmentCounts `json:"previous"`
+	Impact   *InsightFunnelSegmentImpact      `json:"impact,omitempty"`
+}
+
+type InsightFunnelPeriodSegments struct {
+	Property string                       `json:"property"`
+	Rows     []InsightFunnelPeriodSegment `json:"rows"`
+	Impact   *InsightFunnelSegmentImpact  `json:"impact,omitempty"`
 }
 
 // InsightRetentionRequest is POST .../insights/retention: units whose first
 // start event falls in a period's cohort, and whether they sent the return
 // event in each following period. Period is day (default) or week.
 type InsightRetentionRequest struct {
-	Start   InsightStepRequest `json:"start"`
-	Return  InsightStepRequest `json:"return"`
-	From    *time.Time         `json:"from,omitempty"`
-	Until   *time.Time         `json:"until,omitempty"`
-	Period  string             `json:"period,omitempty"`
-	Periods int                `json:"periods,omitempty"`
-	Unit    string             `json:"unit,omitempty"`
-	By      string             `json:"by,omitempty"`
+	Start            InsightStepRequest `json:"start"`
+	Return           InsightStepRequest `json:"return"`
+	From             *time.Time         `json:"from,omitempty"`
+	Until            *time.Time         `json:"until,omitempty"`
+	Period           string             `json:"period,omitempty"`
+	Periods          int                `json:"periods,omitempty"`
+	Unit             string             `json:"unit,omitempty"`
+	By               string             `json:"by,omitempty"`
+	CohortID         string             `json:"cohort_id,omitempty"`
+	Cohort           string             `json:"cohort,omitempty"`
+	ComparisonCohort string             `json:"comparison_cohort,omitempty"`
 }
 
 // InsightRetentionRow is a cohort or a breakdown value. Returned[k-1] and
@@ -110,16 +204,19 @@ type InsightRetentionRow struct {
 
 // InsightRetention is a retention query's result.
 type InsightRetention struct {
-	Unit       string                `json:"unit"`
-	Period     string                `json:"period"`
-	Periods    int                   `json:"periods"`
-	By         string                `json:"by,omitempty"`
-	From       time.Time             `json:"from"`
-	Until      time.Time             `json:"until"`
-	Overall    InsightRetentionRow   `json:"overall"`
-	Cohorts    []InsightRetentionRow `json:"cohorts"`
-	Breakdowns []InsightRetentionRow `json:"breakdowns,omitempty"`
-	Truncated  bool                  `json:"truncated"`
+	Unit       string                      `json:"unit"`
+	Period     string                      `json:"period"`
+	Periods    int                         `json:"periods"`
+	By         string                      `json:"by,omitempty"`
+	From       time.Time                   `json:"from"`
+	Until      time.Time                   `json:"until"`
+	Overall    InsightRetentionRow         `json:"overall"`
+	Cohorts    []InsightRetentionRow       `json:"cohorts"`
+	Breakdowns []InsightRetentionRow       `json:"breakdowns,omitempty"`
+	Truncated  bool                        `json:"truncated"`
+	AsOf       *time.Time                  `json:"as_of,omitempty"`
+	Cohort     *InsightTrendCohort         `json:"cohort,omitempty"`
+	Comparison *InsightRetentionComparison `json:"comparison,omitempty"`
 }
 
 // InsightCohortRequest creates a cohort (ADR 20261119102741 §3). Kind is
@@ -194,19 +291,33 @@ const (
 // GET .../insights/events and the measure its value totals (events, the
 // default, or value).
 type InsightEventsQuery struct {
-	Event    string            `json:"event"`
-	Where    map[string]string `json:"where,omitempty"`
-	Interval string            `json:"interval,omitempty"`
-	Unit     string            `json:"unit,omitempty"`
-	By       string            `json:"by,omitempty"`
-	Measure  string            `json:"measure,omitempty"`
+	Event    string                `json:"event"`
+	Where    map[string]string     `json:"where,omitempty"`
+	Interval string                `json:"interval,omitempty"`
+	Unit     string                `json:"unit,omitempty"`
+	By       string                `json:"by,omitempty"`
+	Measure  string                `json:"measure,omitempty"`
+	Trend    *InsightTrendSettings `json:"trend,omitempty"`
 }
 
-// SavedInsightAlert fires when the insight's value compares to Threshold
-// (gt, gte, lt, lte).
+// SavedInsightAlertPreviousPeriodDrop compares overall funnel conversion across
+// adjacent entry periods. Its threshold is a drop expressed as a fraction.
+const SavedInsightAlertPreviousPeriodDrop = "previous_period_drop"
+
+// SavedInsightAlert compares an insight's value or its previous-period drop
+// to Threshold. MinEntrants applies to both funnel periods in drop mode.
 type SavedInsightAlert struct {
-	Comparison string  `json:"comparison"`
-	Threshold  float64 `json:"threshold"`
+	Comparison      string  `json:"comparison"`
+	Threshold       float64 `json:"threshold"`
+	MinEntrants     int     `json:"min_entrants,omitempty"`
+	SegmentProperty string  `json:"segment_property,omitempty"`
+}
+
+// SavedInsightChannel is a delivery option in the saved insight's account namespace.
+type SavedInsightChannel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
 }
 
 // SavedInsightRequest creates or replaces a saved insight. Exactly the
@@ -226,8 +337,8 @@ type SavedInsightRequest struct {
 }
 
 // SavedInsight is a saved insight and its last scheduled run. Value is the
-// number digests report and alerts compare: an events insight's total,
-// a funnel's overall conversion and a retention query's first-period rate.
+// number the alert compares: an events insight's total or ratio, a funnel's
+// overall conversion or its drop from the previous period, or first-period retention.
 type SavedInsight struct {
 	SavedInsightRequest
 	AlertState   string     `json:"alert_state"`
@@ -247,14 +358,16 @@ type SavedInsightList struct {
 
 // SavedInsightResult is one run of a saved insight: its value and the
 // result of its kind. Value is absent when there is no data to compute it
-// from: a funnel without entrants or retention before a period has ended.
+// from, such as a zero denominator, no funnel entrants, or no ended retention period.
 type SavedInsightResult struct {
-	Key       string              `json:"key"`
-	Kind      string              `json:"kind"`
-	Value     *float64            `json:"value,omitempty"`
-	From      time.Time           `json:"from"`
-	Until     time.Time           `json:"until"`
-	Events    *InsightEventSeries `json:"events,omitempty"`
-	Funnel    *InsightFunnel      `json:"funnel,omitempty"`
-	Retention *InsightRetention   `json:"retention,omitempty"`
+	Key              string                        `json:"key"`
+	Kind             string                        `json:"kind"`
+	Value            *float64                      `json:"value,omitempty"`
+	From             time.Time                     `json:"from"`
+	Until            time.Time                     `json:"until"`
+	Events           *InsightEventSeries           `json:"events,omitempty"`
+	ComparisonEvents *InsightEventSeries           `json:"comparison_events,omitempty"`
+	PeriodComparison *InsightTrendPeriodComparison `json:"period_comparison,omitempty"`
+	Funnel           *InsightFunnel                `json:"funnel,omitempty"`
+	Retention        *InsightRetention             `json:"retention,omitempty"`
 }
