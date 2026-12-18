@@ -10449,3 +10449,53 @@ restored copy, issued through the provider.
 Verification: `TestPGDatabaseFullCloneCopiesSessionLogins`,
 `TestPGCheckpointCloneRefusesMigrationLogins` (now also session logins),
 `TestPGDatabaseFullCloneNamesUnsupportedLogin` (pkg/apid/apidserver).
+
+## Amendment 2026-12-18: a clone copies Data API and Auth logins safely
+
+Status: accepted (decisions 2026-12-18); built in three slices.
+
+A full clone refuses `data_api` and `auth` logins (`postgres_access_unsupported`).
+The logins could be issued on the restored copy the same way session logins are,
+because their privileges live in the database that the restore copies. What is
+unsafe is the configuration the clone already copies with them:
+
+- Gregale Auth signs with `AUTH_JWT_KEY_<ID>` secrets. A copied key lets the
+  stage issue tokens that production accepts.
+- Auth's `AUTH_EXTERNAL_URL` and `AUTH_SITE_URL`, and the Data API's
+  `DATA_API_JWKS_URL`, `DATA_API_ISSUER` and `DATA_API_AUTH_URL`, name
+  production hosts. The stage's Data API would trust production's Auth, and the
+  stage's Auth would send its links to production.
+- The restored database holds real users' addresses and phone numbers, so a
+  stage Auth with production's mail or SMS provider writes to real people.
+- Data API MCP keys and agent scopes are stored per app, so a stage would share
+  production's.
+
+Decisions:
+
+1. **Fresh signing keys.** The stage gets one new ES256 key and signer instead
+   of the source's `AUTH_JWT_KEY_*`/`AUTH_JWT_SIGNER_*`. Tokens do not cross
+   between the stage and production, so users sign in again on the stage.
+2. **In-project URLs are rewritten.** In the five keys above, a URL whose host
+   is a production host of an app in the same project (its default host or one
+   of its domains) is rewritten to that app's stage host
+   (`gateway.BuildEnvironmentHost`). Any other URL is copied unchanged.
+3. **Outbound messages are held.** The stage's Auth starts without the email
+   provider (`AUTH_EMAIL_PROVIDER`, `AUTH_EMAIL_FROM`, `AUTH_EMAIL_API_KEY`) or
+   an SMS provider. Flows that send fail with `email_provider_unconfigured`
+   until the owner configures the stage's provider (`gregale auth email` on the
+   stage). SMS is held too: it writes to real users in the same way.
+4. **Per-environment MCP keys.** Data API MCP keys and agent scopes gain an
+   environment, and the clone issues the stage its own key. Agent scopes are
+   copied to the stage's key.
+
+Slices:
+
+- **4A, value transforms:** apid opens the captured secrets that name one of
+  these keys, transforms them and reseals them before the stage's values are
+  written. No schema change.
+- **4B, per-environment MCP keys:** expand `data_api_mcp_keys` and
+  `data_api_mcp_agent_scopes` with an environment, add routes and the CLI. The
+  app-wide uniqueness is contracted in the following release.
+- **4C, admission:** `data_api` and `auth` logins become cloneable, and the
+  clone issues the stage's MCP key. Until 4C ships, both are still refused, so
+  4A and 4B alone change nothing a customer can reach.
