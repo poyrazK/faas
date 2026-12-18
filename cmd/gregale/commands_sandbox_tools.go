@@ -1,16 +1,19 @@
 package main
 
 // `gregale sandbox tool` (ADR-20261218142233): publish a sandbox session's
-// disk as a versioned tool other agents call, then list, read and delete
-// tools.
+// disk as a versioned tool other agents call, call it, then list, read and
+// delete tools.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +21,13 @@ import (
 )
 
 const (
-	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|list|get|rm> [args]"
+	sandboxToolsUsage       = "usage: gregale sandbox tool <publish|call|list|get|rm> [args]"
 	sandboxToolPublishUsage = "usage: gregale sandbox tool publish <session-id> --name NAME (--entrypoint FILE | --command CMD) --description TEXT --schema FILE --example NAME=FILE... [--output-schema FILE] [--timeout D] [--no-wait] [--wait-timeout D]"
 	sandboxToolWaitDefault  = 30 * time.Minute
+	sandboxToolCallUsage    = "usage: gregale sandbox tool call <name>[@N] (--input FILE | --input-json JSON | --input - ) [--key KEY] [--no-wait] [--wait-timeout D]"
+	// sandboxToolCallWait is the server-side wait of each poll, below the
+	// client's request timeout.
+	sandboxToolCallWait = 20
 )
 
 func cmdSandboxTools(args []string) int {
@@ -32,6 +39,8 @@ func cmdSandboxTools(args []string) int {
 	switch args[0] {
 	case "publish":
 		return cmdSandboxToolPublish(args[1:])
+	case "call":
+		return cmdSandboxToolCall(args[1:])
 	case subList:
 		return cmdSandboxToolList(args[1:])
 	case subGet:
@@ -262,5 +271,117 @@ func cmdSandboxToolRm(args []string) int {
 	if !jsonOutput {
 		_, _ = fmt.Fprintf(osStdout, "deleted sandbox tool %s and its versions\n", args[0])
 	}
+	return 0
+}
+
+// cmdSandboxToolCall calls a tool with one input and, unless --no-wait,
+// prints its result: the output object, or the tool's error (exit 1).
+func cmdSandboxToolCall(args []string) int {
+	flags, positional := splitArgsForFlags(args, "no-wait")
+	fs := newFlagSet("sandbox tool call", flag.ContinueOnError)
+	inputFile := fs.String("input", "", "JSON file of the input; - reads stdin")
+	inputJSON := fs.String("input-json", "", "the input as inline JSON")
+	key := fs.String("key", "", "Idempotency-Key: a repeated call with the same key answers with the first call")
+	noWait := fs.Bool("no-wait", false, "return once the call is queued")
+	waitTimeout := fs.Duration("wait-timeout", 15*time.Minute, "maximum time to wait")
+	if err := fs.Parse(flags); err != nil {
+		return 1
+	}
+	if rejectUnexpectedFlagArgs(fs) || len(positional) != 1 || (*inputFile == "") == (*inputJSON == "") {
+		PrintUsage(os.Stderr, sandboxToolCallUsage, "sandbox-tools")
+		return 1
+	}
+	name, version, err := sandboxToolRef(positional[0])
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	input, err := sandboxToolCallInput(*inputFile, *inputJSON)
+	if err != nil {
+		printCommandValidation(os.Stderr, "%v\n", err)
+		return 1
+	}
+	client, err := authedClient()
+	if err != nil {
+		return printErr("Not logged in", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), *waitTimeout)
+	defer cancel()
+	wait := sandboxToolCallWait
+	if *noWait {
+		wait = 0
+	}
+	call, err := client.CallSandboxTool(ctx, name, api.CallSandboxToolRequest{Input: input, Version: version}, *key, wait)
+	if err != nil {
+		return printErr("Could not call the sandbox tool", err)
+	}
+	for !*noWait && !call.Done() {
+		if call, err = client.GetSandboxToolCall(ctx, name, call.ID, sandboxToolCallWait); err != nil {
+			return printErr("Could not read the sandbox tool call", err)
+		}
+	}
+	return printSandboxToolCall(call)
+}
+
+// sandboxToolRef splits name[@N].
+func sandboxToolRef(ref string) (string, int, error) {
+	name, n, pinned := strings.Cut(ref, "@")
+	if !pinned {
+		return name, 0, nil
+	}
+	version, err := strconv.Atoi(n)
+	if err != nil || version < 1 {
+		return "", 0, fmt.Errorf("%q: give a tool as NAME or NAME@N with N a version from 1", ref)
+	}
+	return name, version, nil
+}
+
+func sandboxToolCallInput(file, inline string) (json.RawMessage, error) {
+	var data []byte
+	switch {
+	case inline != "":
+		data = []byte(inline)
+	case file == "-":
+		var err error
+		if data, err = io.ReadAll(io.LimitReader(os.Stdin, int64(api.SandboxToolInputMaxBytes)+1)); err != nil {
+			return nil, fmt.Errorf("--input -: %w", err)
+		}
+	default:
+		raw, err := readJSONFile("--input", file)
+		return raw, err
+	}
+	if !json.Valid(data) {
+		return nil, errors.New("the input is not JSON")
+	}
+	return json.RawMessage(data), nil
+}
+
+func printSandboxToolCall(c api.SandboxToolCall) int {
+	if jsonOutput {
+		if code := jsonOut(writeJSON(c)); code != 0 || c.State != api.SandboxToolCallFailed {
+			return code
+		}
+		return 1
+	}
+	switch c.State {
+	case api.SandboxToolCallSucceeded:
+		var pretty bytes.Buffer
+		if json.Indent(&pretty, c.Output, "", "  ") != nil {
+			pretty.Reset()
+			pretty.Write(c.Output)
+		}
+		_, _ = fmt.Fprintln(osStdout, pretty.String())
+		return 0
+	case api.SandboxToolCallFailed:
+		msg := "failed"
+		if c.Error != nil {
+			msg = c.Error.Code + ": " + c.Error.Message
+		}
+		if c.StderrTail != "" {
+			msg += "\nstderr:\n" + strings.TrimRight(c.StderrTail, "\n")
+		}
+		return printErr(fmt.Sprintf("%s@%d failed", c.Tool, c.Version), errors.New(msg))
+	}
+	_, _ = fmt.Fprintf(osStdout, "call:     %s\ntool:     %s@%d\nstate:    %s\n", c.ID, c.Tool, c.Version, c.State)
 	return 0
 }

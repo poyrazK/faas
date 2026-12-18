@@ -22,6 +22,13 @@ type fakeSandboxToolsAPI struct {
 	mu    sync.Mutex
 	reqs  []api.PublishSandboxToolRequest
 	polls int
+	// calls are the call requests with their Idempotency-Key and wait;
+	// callFails makes the call end as a tool error.
+	calls     []api.CallSandboxToolRequest
+	callKeys  []string
+	callWaits []string
+	callReads int
+	callFails bool
 }
 
 func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
@@ -44,6 +51,23 @@ func (f *fakeSandboxToolsAPI) serve(t *testing.T) {
 				v.Results = []api.SandboxToolExampleResult{{Name: "acme", Passed: true, Output: json.RawMessage(`{"score":1}`)}}
 			}
 			_ = json.NewEncoder(w).Encode(v)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/sandbox-tools/analyze-report/calls":
+			var req api.CallSandboxToolRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.calls, f.callKeys = append(f.calls, req), append(f.callKeys, r.Header.Get("Idempotency-Key"))
+			f.callWaits = append(f.callWaits, r.URL.Query().Get("wait"))
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(api.SandboxToolCall{ID: "call-1", Tool: "analyze-report", Version: 2, State: api.SandboxToolCallRunning})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/sandbox-tools/analyze-report/calls/call-1":
+			f.callReads++
+			c := api.SandboxToolCall{ID: "call-1", Tool: "analyze-report", Version: 2, State: api.SandboxToolCallSucceeded,
+				Output: json.RawMessage(`{"score":0.9}`)}
+			if f.callFails {
+				code := 3
+				c.State, c.Output, c.ExitCode, c.StderrTail = api.SandboxToolCallFailed, nil, &code, "Traceback: boom\n"
+				c.Error = &api.SandboxToolError{Code: api.SandboxToolCallErrTool, Message: "the command exited 3"}
+			}
+			_ = json.NewEncoder(w).Encode(c)
 		default:
 			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
 		}
@@ -117,5 +141,62 @@ func TestSandboxToolPublishRefusesBadExampleBeforeRequest(t *testing.T) {
 	}
 	if len(f.reqs) != 0 {
 		t.Fatalf("sent %d publishes for refused input", len(f.reqs))
+	}
+}
+
+func TestSandboxToolCallPrintsTheResult(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-tools", "call", "analyze-report@2", "--input-json", `{"ticker":"ACME"}`, "--key", "k-1"})
+	restore()
+	if code != 0 {
+		t.Fatalf("call = %d:\n%s", code, stdout)
+	}
+	if len(f.calls) != 1 || f.calls[0].Version != 2 || string(f.calls[0].Input) != `{"ticker":"ACME"}` || f.callKeys[0] != "k-1" ||
+		f.callWaits[0] == "" || f.callReads != 1 {
+		t.Fatalf("calls %+v keys %q waits %q reads %d", f.calls, f.callKeys, f.callWaits, f.callReads)
+	}
+	var out map[string]float64
+	if err := json.Unmarshal([]byte(stdout.String()), &out); err != nil || out["score"] != 0.9 {
+		t.Fatalf("printed %q (%v)", stdout, err)
+	}
+}
+
+func TestSandboxToolCallToolErrorExitsOneWithJSON(t *testing.T) {
+	f := &fakeSandboxToolsAPI{callFails: true}
+	f.serve(t)
+	*main.JsonOutput = true
+	stdout, restore := main.CaptureStdout(t)
+	code := main.Run([]string{"sandbox-tools", "call", "analyze-report", "--input-json", `{"ticker":"ACME"}`})
+	restore()
+	var c api.SandboxToolCall
+	if code != 1 || json.Unmarshal([]byte(stdout.String()), &c) != nil || c.Error == nil || c.Error.Code != api.SandboxToolCallErrTool ||
+		c.ExitCode == nil || *c.ExitCode != 3 {
+		t.Fatalf("call = %d %q", code, stdout)
+	}
+	if f.calls[0].Version != 0 {
+		t.Fatalf("unpinned call sent version %d", f.calls[0].Version)
+	}
+}
+
+func TestSandboxToolCallRefusesBadArgumentsBeforeRequest(t *testing.T) {
+	f := &fakeSandboxToolsAPI{}
+	f.serve(t)
+	for name, args := range map[string][]string{
+		"no input":    {"analyze-report"},
+		"both inputs": {"analyze-report", "--input-json", "{}", "--input", "x.json"},
+		"bad version": {"analyze-report@0", "--input-json", "{}"},
+		"not json":    {"analyze-report", "--input-json", "{nope"},
+	} {
+		_, restore := main.CaptureStdout(t)
+		code := main.Run(append([]string{"sandbox-tools", "call"}, args...))
+		restore()
+		if code == 0 {
+			t.Errorf("%s: call succeeded", name)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("sent %d calls for refused arguments", len(f.calls))
 	}
 }

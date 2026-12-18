@@ -20663,6 +20663,32 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_tool_calls",
+    "columns": [
+      "account_id",
+      "created_at",
+      "error_code",
+      "error_message",
+      "exit_code",
+      "finished_at",
+      "id",
+      "idempotency_key",
+      "input",
+      "lease_token",
+      "lease_until",
+      "next_at",
+      "output",
+      "progress",
+      "started_at",
+      "state",
+      "stderr_tail",
+      "tool_id",
+      "updated_at",
+      "version_id"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_tool_versions",
     "columns": [
       "account_id",

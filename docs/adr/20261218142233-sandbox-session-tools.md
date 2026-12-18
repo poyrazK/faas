@@ -119,7 +119,7 @@ The previous release never writes the new columns, so it runs beside this one.
 ## Slices
 
 1. Publish: checks, pipeline, disk-only starts, `GET`/`DELETE`, CLI `gregale sandbox tool publish|list|get|delete`. Dark behind `FAAS_SANDBOX_TOOLS`.
-2. Calls: API, CLI, receipts, output files.
+2. Calls: API, CLI, receipts (built, see below); output files (2b).
 3. MCP toolset, dynamic `tools/list`, grants.
 4. Checkpoint cache warming and the start metric.
 5. Price and listing through MCP seller billing.
@@ -154,3 +154,15 @@ Known gaps in slice 1:
 - **Orphaned pipeline session.** A worker that dies between starting a pipeline session and saving its id leaves that session running until its expiry: the publish window plus a minute.
 - **Metrics.** The ADR's metrics are not emitted yet.
 - **Metal run.** The disk-only cold boot fetches the capture's drive1 from the snapshot store when no restore ran first; only a metal run proves it.
+
+## As built (slice 2, calls)
+
+- **API.** `POST /v1/sandbox-tools/{name}/calls {input, version?}` checks the input against the version's input schema (`sandbox_tool_input_invalid`, 422) and answers `202` with the queued call, or `409 sandbox_tool_not_ready` when the tool has no ready version (or the one named is not ready). `GET /v1/sandbox-tools/{name}/calls/{id}` reads a call. Both take `?wait=N` (at most `SandboxToolCallWaitMaxSec`, 60): the answer comes once the call is done or after N seconds. A call is `queued`, `running`, `succeeded` (with `output`) or `failed` (with `error.code`, and the exit code and stderr tail when its command ran).
+- **Failure codes.** `tool_error` is the command's own failure: a non-zero exit, a kill, or a result that is not one JSON object or fails `output_schema`. The MCP tool of slice 3 maps it to `isError: true`. The platform's failures are `start_failed`, `dispatch_failed`, `call_timeout` and `deleted`.
+- **Receipts (amends §6.5).** A call is recorded in its own table, `sandbox_tool_calls`, not in `pkg/toolinvocation`. That journal is shaped for app-hosted MCP servers (deployment, catalog and endpoint digests), none of which a sandbox tool has. A repeated `Idempotency-Key` answers with the call the first request made (unique per account), so a lost reply is not run twice. The worker fences the command's dispatch as publish does, so a reclaimed call fails rather than run its command twice.
+- **One run loop.** `pkg/apid/sandboxes/tools_run.go` runs a version's command once: start a session from the ready checkpoint (a normal fork restore, never disk only), send the command with the input on stdin, poll, judge, close. Publish runs each example through it and every call is one run, so an example passes exactly when the same call would succeed.
+- **Worker.** `RunToolCalls` leases one call step at a time, like the publish worker. A call that has not finished within `SandboxToolCallStartSec` (300) plus its timeout fails with `call_timeout`. A call of a deleted tool that has not sent its command fails with `deleted`; one already running finishes. Finished calls are kept `SandboxToolCallRetentionDays` (7), then pruned hourly.
+- **Limits.** `SandboxToolCallsActiveMax` 0/5/20/100 bounds an account's queued and running calls, checked under its agent lock. Each running call is also one ephemeral session, under the account's session limits.
+- **CLI.** `gregale sandbox tool call <name>[@N] (--input FILE | --input-json JSON | --input -) [--key KEY] [--no-wait]` prints the output object; a tool error exits 1 with the exit code and the stderr tail.
+
+Not in this slice: files under `/workspace/.gregale/out/` returned as signed links (slice 2b), the MCP toolset and grants (slice 3).
