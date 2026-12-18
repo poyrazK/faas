@@ -133,7 +133,7 @@ func TestDataAPIConfigureMCPRejectsInvalidCombinations(t *testing.T) {
 		{"--mcp", "maybe"},
 		{"--mcp", "off", "--mcp-subject", "x"},
 		{"--mcp-read-only"},
-		{"--mcp", "on", "--scope", "preview"},
+		{"--mcp", "on", "--scope", "pr-preview"},
 		{"--mcp", "on", "--mcp-subject", "a\nb"},
 	} {
 		if code := main.CmdDataAPI(append([]string{"configure", "shop-data", "--no-restart"}, args...)); code == 0 {
