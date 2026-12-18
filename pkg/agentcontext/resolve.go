@@ -18,14 +18,7 @@ import (
 var ErrNotFound = errors.New("agentcontext: not found")
 
 // FileInfo is a stored file's metadata, without its bytes.
-type FileInfo struct {
-	Path        string `json:"path"`
-	SHA256      string `json:"sha256"`
-	Size        int    `json:"size"`
-	Tokens      int    `json:"tokens"`
-	Title       string `json:"title,omitempty"`
-	Description string `json:"description,omitempty"`
-}
+type FileInfo = api.AgentContextFile
 
 // Infos returns the bundle's files as metadata.
 func (b Bundle) Infos() []FileInfo {
@@ -49,18 +42,10 @@ type VersionInfo struct {
 type Lookup func(Ref) (VersionInfo, error)
 
 // ResolvedPackage is one exact package version in a resolution.
-type ResolvedPackage struct {
-	Name    string `json:"name"`
-	Version int    `json:"version"`
-}
+type ResolvedPackage = api.AgentContextPackageRef
 
 // ResolvedFile is one file of a resolution, with the package that supplies it.
-type ResolvedFile struct {
-	FileInfo
-	Package string `json:"package"`
-	Version int    `json:"version"`
-	Pinned  bool   `json:"pinned,omitempty"`
-}
+type ResolvedFile = api.AgentContextResolvedFile
 
 // Resolution is a package and its dependencies pinned to exact versions,
 // with the merged file list (ADR-20261218233807 §1). Packages are in
@@ -79,15 +64,15 @@ func Resolve(root VersionInfo, lookup Lookup) (Resolution, error) {
 	if err := r.visit(root, 0, nil); err != nil {
 		return Resolution{}, err
 	}
-	res := Resolution{Root: ResolvedPackage{root.Name, root.Version}}
+	res := Resolution{Root: ResolvedPackage{Name: root.Name, Version: root.Version}}
 	for _, v := range r.order {
-		res.Packages = append(res.Packages, ResolvedPackage{v.Name, v.Version})
+		res.Packages = append(res.Packages, ResolvedPackage{Name: v.Name, Version: v.Version})
 	}
 	owners := map[string][]ResolvedFile{}
 	for _, v := range r.order {
-		pinned := v.Manifest.PinnedGlobs()
+		pinned := PinnedGlobs(v.Manifest)
 		for _, f := range v.Files {
-			owners[f.Path] = append(owners[f.Path], ResolvedFile{FileInfo: f, Package: v.Name, Version: v.Version, Pinned: MatchAny(pinned, f.Path)})
+			owners[f.Path] = append(owners[f.Path], ResolvedFile{AgentContextFile: f, Package: v.Name, Version: v.Version, Pinned: MatchAny(pinned, f.Path)})
 		}
 	}
 	for p, list := range owners {

@@ -53,14 +53,7 @@ func problem(code, path, format string, args ...any) *Problem {
 }
 
 // Manifest is context.yaml.
-type Manifest struct {
-	Name         string   `yaml:"name" json:"name"`
-	Description  string   `yaml:"description,omitempty" json:"description,omitempty"`
-	Requires     []string `yaml:"requires,omitempty" json:"requires,omitempty"`
-	Pinned       []string `yaml:"pinned,omitempty" json:"pinned,omitempty"`
-	Overrides    []string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
-	BudgetTokens int      `yaml:"budget_tokens,omitempty" json:"budget_tokens,omitempty"`
-}
+type Manifest = api.AgentContextManifest
 
 // File is one checked file of a bundle.
 type File struct {
@@ -292,7 +285,7 @@ func parseManifest(name string, raw []byte) (Manifest, error) {
 }
 
 // PinnedGlobs returns the manifest's pinned globs, or the default.
-func (m Manifest) PinnedGlobs() []string {
+func PinnedGlobs(m Manifest) []string {
 	if len(m.Pinned) == 0 {
 		return DefaultPinned
 	}

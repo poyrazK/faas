@@ -90,7 +90,7 @@ func TestReadArchiveChecksFilesAndManifest(t *testing.T) {
 		if b.Manifest.BudgetTokens != 8000 || len(b.Manifest.Requires) != 2 || len(b.Digest) != 64 {
 			t.Fatalf("bundle = %+v", b)
 		}
-		if got := b.Manifest.PinnedGlobs(); len(got) != 1 || got[0] != "instructions/**" {
+		if got := agentcontext.PinnedGlobs(b.Manifest); len(got) != 1 || got[0] != "instructions/**" {
 			t.Fatalf("default pinned = %v", got)
 		}
 	}
@@ -299,8 +299,8 @@ func TestSearchAndIndex(t *testing.T) {
 		Root:     agentcontext.ResolvedPackage{Name: "frontend", Version: 7},
 		Packages: []agentcontext.ResolvedPackage{{Name: "base", Version: 2}, {Name: "frontend", Version: 7}},
 		Files: []agentcontext.ResolvedFile{
-			{FileInfo: agentcontext.FileInfo{Path: "context-notes.md", Tokens: 3}, Package: "frontend", Version: 7},
-			{FileInfo: agentcontext.FileInfo{Path: "instructions/a.md", Tokens: 10, Title: "Rules"}, Package: "base", Version: 2, Pinned: true},
+			{AgentContextFile: agentcontext.FileInfo{Path: "context-notes.md", Tokens: 3}, Package: "frontend", Version: 7},
+			{AgentContextFile: agentcontext.FileInfo{Path: "instructions/a.md", Tokens: 10, Title: "Rules"}, Package: "base", Version: 2, Pinned: true},
 		},
 	}
 	idx := agentcontext.RenderIndex(res)

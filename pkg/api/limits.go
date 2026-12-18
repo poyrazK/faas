@@ -14053,6 +14053,7 @@ const (
 	AgentContextSearchHitsMax         = 50
 	AgentContextSearchLineMaxLen      = 240
 	AgentContextFileReadMaxBytes      = 1 << 20
+	AgentContextSearchBytesMax        = 32 << 20
 
 	// Hosted pull queue tools (ADR-20261214193800). Bound parked claims,
 	// replay storage and the escaped JSON carried by one RAP result.
