@@ -368,7 +368,7 @@ gregale debug issue frequency set --app exports --rules-file frequency.json
 Webhook deliveries are signed and retried at least once; deduplicate them by
 delivery ID.
 
-**Slack (preview).** Slack alerts belong to the `issue-trackers` preview and
+**Slack (preview).** Slack alerts are a preview (`issue-slack`) and
 appear only for accounts in it. Choose **Connect Slack** on the Issues page, pick a channel per team,
 and select which alerts to send. Slack messages carry the alert and a link to
 the issue, never stack traces or titles. Responders can acknowledge or snooze an
@@ -377,7 +377,7 @@ backup team. See [Slack alerts](issues-reference.md#slack-alerts).
 
 ## GitHub and Linear
 
-> **Preview.** Slack and the GitHub and Linear integrations are a preview
+> **Preview.** The GitHub and Linear integrations are a preview
 > (`issue-trackers`) and appear only for accounts in it. App webhooks carry
 > every Issues alert.
 

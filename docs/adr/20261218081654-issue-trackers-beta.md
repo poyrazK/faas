@@ -77,17 +77,18 @@ What production has on 2026-12-18:
    The customer guide names both Linear paths (OAuth Connect, API key).
 5. **Production evidence gates the flip.** A journey `TestIssueTrackers`
    (tier full) runs on production with Gregale-owned test accounts:
-   - GitHub: an app bound to a `gregale-dev` test repository with the Gregale
-     GitHub App installed; link an issue to an existing GitHub issue, create a
-     native ticket, enable sync, close the ticket and see the issue stay open
-     without a fixing deployment (ADR-1480), reopen it, check sync health.
+   - GitHub: an app bound to the fixture repository the Gregale GitHub App
+     can see; link an existing GitHub issue, create a native ticket, close it
+     on GitHub and see the Gregale issue stay open without a fixing
+     deployment (ADR-1480), reopen it.
    - Linear: connect with the test workspace's API key, create a native Linear
-     ticket, deliver a signed Linear callback and see the lifecycle change,
-     disconnect.
+     ticket, deliver a signed Linear callback (accepted once, a replay answers
+     duplicate, a forged signature is refused), disconnect.
    - The journey skips each provider when its secrets are absent.
-     Secrets: `GREGALE_E2E_GITHUB_TRACKER_REPO`, `GREGALE_E2E_LINEAR_API_KEY`,
-     `GREGALE_E2E_LINEAR_TEAM_ID`, `GREGALE_E2E_LINEAR_WEBHOOK_SECRET`, plus the
-     existing `GREGALE_E2E_TOTP_SECRET` for session MFA.
+     Secrets: the existing `GREGALE_E2E_GITHUB_REPO` fixture repository (with
+     the `gh` CLI), plus `GREGALE_E2E_LINEAR_API_KEY`,
+     `GREGALE_E2E_LINEAR_TEAM_ID` and `GREGALE_E2E_LINEAR_WEBHOOK_SECRET`. The
+     journey's API key is a bearer credential, so no session MFA step is needed.
    OAuth consent needs a person in a browser, so the owner connects Linear
    through OAuth once on production and the result (connection metadata, a
    native ticket created through it) is recorded as evidence beside the

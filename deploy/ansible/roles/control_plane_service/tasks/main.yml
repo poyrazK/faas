@@ -1176,6 +1176,32 @@
       PostgreSQL Unix-socket DSN (postgres:///faas?host=/run/postgresql...);
       127.0.0.1:5432 is not a valid control-plane database endpoint.
 
+# Issues tracker OAuth applications (ADR-20261218081654): apid refuses to
+# boot on a partial Linear or Slack OAuth configuration. Count the non-empty
+# keys (never their values) and fail the converge before apid restarts.
+- name: control_plane_service — count Issues OAuth application keys
+  ansible.builtin.shell: |
+    count() { n=0; for k in "$@"; do grep -Eq "^${k}=['\"]?[^'\"[:space:]]" /etc/faas/sealed.env && n=$((n+1)); done; echo "$n"; }
+    printf '%s %s\n' \
+      "$(count FAAS_LINEAR_OAUTH_CLIENT_ID FAAS_LINEAR_OAUTH_CLIENT_SECRET FAAS_LINEAR_OAUTH_REDIRECT_URI)" \
+      "$(count FAAS_ISSUE_SLACK_CLIENT_ID FAAS_ISSUE_SLACK_CLIENT_SECRET FAAS_ISSUE_SLACK_REDIRECT_URI FAAS_ISSUE_SLACK_APP_ID FAAS_ISSUE_SLACK_SIGNING_SECRET)"
+  args:
+    executable: /bin/sh
+  register: faas_issue_oauth_keys
+  changed_when: false
+  failed_when: faas_issue_oauth_keys.rc != 0
+
+- name: control_plane_service — refuse a partial Issues OAuth application
+  ansible.builtin.assert:
+    that:
+      - (faas_issue_oauth_keys.stdout.split()[0] | int) in [0, 3]
+      - (faas_issue_oauth_keys.stdout.split()[1] | int) in [0, 5]
+    fail_msg: >-
+      /etc/faas/sealed.env sets {{ faas_issue_oauth_keys.stdout.split()[0] }}/3
+      FAAS_LINEAR_OAUTH_* and {{ faas_issue_oauth_keys.stdout.split()[1] }}/5
+      FAAS_ISSUE_SLACK_* keys. Set all of an application's keys or none:
+      apid refuses to boot on a partial set (docs/ops/issues-operator-notes.md).
+
 # Status page HTML (spec §12, M8 acceptance). apid reads this file at
 # /status; without it the handler returns the embedded "source
 # unavailable" fallback and the alert-driven degraded pill never
