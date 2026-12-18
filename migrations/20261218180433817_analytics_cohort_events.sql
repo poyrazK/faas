@@ -1,4 +1,4 @@
--- filename: 20261218101224098_analytics_cohort_events.sql
+-- filename: 20261218180433817_analytics_cohort_events.sql
 -- Cohort membership changes on the event bus (ADR-20261218100941). A cohort
 -- publishes gregale.analytics cohort.entered / cohort.left / cohort.changed
 -- from its refresh transaction only when events is on (opt-in, default off).
