@@ -48,11 +48,9 @@ func TestWorkflowSandboxGateAndResume(t *testing.T) {
 	})
 }
 
-func testWorkflowSandboxResume(t *testing.T, store interface {
-	state.Store
-	state.WorkflowResumeStore
-}, jobs *agentstore.Store) {
+func testWorkflowSandboxResume(t *testing.T, store state.Store, jobs *agentstore.Store) {
 	ctx := t.Context()
+	resumes := store.(state.WorkflowResumeStore)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -133,7 +131,7 @@ func testWorkflowSandboxResume(t *testing.T, store interface {
 	}
 	send(1, false)
 	dispatch(2, state.WorkflowRunStatusFailed)
-	_, _, _, err = store.ResumeWorkflowRun(ctx, state.WorkflowResumeOptions{AppID: app.ID, AccountID: acct.ID, RunID: run.ID})
+	_, _, _, err = resumes.ResumeWorkflowRun(ctx, state.WorkflowResumeOptions{AppID: app.ID, AccountID: acct.ID, RunID: run.ID})
 	check(err)
 	dispatch(3, state.WorkflowRunStatusAwaitingEvent)
 	retry := queue.stages[2]
@@ -158,7 +156,7 @@ func testWorkflowSandboxResume(t *testing.T, store interface {
 	if !expired {
 		t.Fatal("stage did not expire")
 	}
-	_, _, _, err = store.ResumeWorkflowRun(ctx, state.WorkflowResumeOptions{AppID: app.ID, AccountID: acct.ID, RunID: run.ID, ExpectedResumeCount: 1})
+	_, _, _, err = resumes.ResumeWorkflowRun(ctx, state.WorkflowResumeOptions{AppID: app.ID, AccountID: acct.ID, RunID: run.ID, ExpectedResumeCount: 1})
 	check(err)
 	steps, err := store.GetWorkflowSteps(ctx, run.ID)
 	check(err)
