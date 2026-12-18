@@ -25,6 +25,16 @@ up)
   ip -n "$ns" link set {{ faas_agent_egress_node_uplink_peer_iface }} up
   ip -n "$ns" route replace default via {{ faas_agent_egress_node_uplink_host | regex_replace('/.*$', '') }} dev {{ faas_agent_egress_node_uplink_peer_iface }}
   ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
+{% if (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+  # ADR-20261213134629 amendment 2026-12-18: the uplink's IPv6 link. The
+  # host forwards it out the public interface and masquerades it to the
+  # node's IPv6 address (vmmd FAAS_AGENT_GATEWAY_UPLINK_CIDR6).
+  sysctl -qw net.ipv6.conf.{{ faas_agent_egress_node_uplink_iface }}.accept_dad=0
+  ip netns exec "$ns" sysctl -qw net.ipv6.conf.{{ faas_agent_egress_node_uplink_peer_iface }}.accept_dad=0 net.ipv6.conf.all.forwarding=1
+  ip addr replace {{ faas_agent_egress_node_uplink_host6 }} dev {{ faas_agent_egress_node_uplink_iface }} nodad
+  ip -n "$ns" addr replace {{ faas_agent_egress_node_uplink_gateway6 }} dev {{ faas_agent_egress_node_uplink_peer_iface }} nodad
+  ip -n "$ns" -6 route replace default via {{ faas_agent_egress_node_uplink_host6 | regex_replace('/.*$', '') }} dev {{ faas_agent_egress_node_uplink_peer_iface }}
+{% endif %}
   ;;
 down)
   ip netns del "$ns" 2>/dev/null || true
