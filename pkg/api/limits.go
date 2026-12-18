@@ -13968,6 +13968,9 @@ const (
 	// escaping so a complete record fits in one RAP tool result.
 	AgentHandoffBodyMaxBytes = 1280
 	AgentHandoffMaxArtifacts = 8
+	// AgentHandoffDeclineReasonBytes bounds gregale_decline_handoff's reason
+	// (ADR-20261218143724 §2.3).
+	AgentHandoffDeclineReasonBytes = 500
 	// Agent artifact transfers are bounded independently of inbox messages.
 	AgentArtifactMaxBytes            = 8 << 20
 	AgentArtifactMaxNameBytes        = 128

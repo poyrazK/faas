@@ -52,7 +52,7 @@ func needsInboxReservation(tool string) bool {
 	switch tool {
 	case toolCreateSchedule, toolCancelSchedule,
 		toolCreateWebhook, toolSubscribeEvent, toolCancelSubscription,
-		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff,
+		toolHandoff, toolAcceptHandoff, toolCompleteHandoff, toolCancelHandoff, toolDeclineHandoff,
 		toolAskHuman, toolCancelInput, toolAcquireLock, toolRenewLock, toolReleaseLock,
 		toolRemember, toolForget, toolShareArtifact, toolDeleteArtifact:
 		return true

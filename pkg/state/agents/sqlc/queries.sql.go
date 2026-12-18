@@ -16,7 +16,7 @@ UPDATE agent_handoffs SET state = 'accepted', accepted_at = $1::timestamptz,
  recipient_call = $2, recipient_issued_at = $3, recipient_org = $4,
  recipient_account = $5, recipient_revision = $6, next_attempt_at = $1
  WHERE id = $7 AND state = 'pending' AND expires_at > $1
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts
 `
 
 type AcceptAgentHandoffParams struct {
@@ -69,6 +69,8 @@ func (q *Queries) AcceptAgentHandoff(ctx context.Context, db DBTX, arg AcceptAge
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }
@@ -397,7 +399,7 @@ func (q *Queries) AgentArtifactDownload(ctx context.Context, db DBTX, arg AgentA
 }
 
 const agentArtifactHandoff = `-- name: AgentArtifactHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts FROM agent_handoffs WHERE id=$1 AND account_id=$2 AND state='accepted' AND expires_at>now()
  FOR UPDATE
 `
 
@@ -438,6 +440,8 @@ func (q *Queries) AgentArtifactHandoff(ctx context.Context, db DBTX, arg AgentAr
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }
@@ -673,7 +677,7 @@ func (q *Queries) AgentGitHubSubscriptionByCall(ctx context.Context, db DBTX, ar
 }
 
 const agentHandoffByCall = `-- name: AgentHandoffByCall :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts FROM agent_handoffs WHERE sender_endpoint = $1 AND sender_thread = $2 AND sender_call = $3
 `
 
 type AgentHandoffByCallParams struct {
@@ -714,6 +718,8 @@ func (q *Queries) AgentHandoffByCall(ctx context.Context, db DBTX, arg AgentHand
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }
@@ -2047,7 +2053,7 @@ WITH due AS (
 )
 UPDATE agent_handoffs SET next_attempt_at = $1::timestamptz + interval '30 seconds'
  WHERE id IN (SELECT due.id FROM due)
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts
 `
 
 type ClaimAgentHandoffsParams struct {
@@ -2093,6 +2099,8 @@ func (q *Queries) ClaimAgentHandoffs(ctx context.Context, db DBTX, arg ClaimAgen
 			&i.AcceptedAt,
 			&i.FinishedAt,
 			&i.NextAttemptAt,
+			&i.ResultSchema,
+			&i.RequiredArtifacts,
 		); err != nil {
 			return nil, err
 		}
@@ -4770,7 +4778,7 @@ func (q *Queries) FindAgentEventWebhookCall(ctx context.Context, db DBTX, arg Fi
 }
 
 const findAgentHandoff = `-- name: FindAgentHandoff :one
-SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at FROM agent_handoffs h WHERE h.id = $1 AND h.account_id = $2
+SELECT id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts FROM agent_handoffs h WHERE h.id = $1 AND h.account_id = $2
  AND (h.sender_endpoint = $3::uuid OR h.recipient_endpoint = $3)
  AND (h.finished_at IS NULL OR h.finished_at > $4::timestamptz)
 `
@@ -4819,6 +4827,8 @@ func (q *Queries) FindAgentHandoff(ctx context.Context, db DBTX, arg FindAgentHa
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }
@@ -4994,8 +5004,8 @@ const finishAgentHandoff = `-- name: FinishAgentHandoff :one
 UPDATE agent_handoffs SET state = $1, result_body = $2,
  finished_at = $3::timestamptz, next_attempt_at = $3
  WHERE id = $4 AND expires_at > $3
- AND (state = 'accepted' OR (state = 'pending' AND $1::text = 'cancelled'))
- RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at
+ AND (state = 'accepted' OR (state = 'pending' AND $1::text IN ('cancelled','declined')))
+ RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts
 `
 
 type FinishAgentHandoffParams struct {
@@ -5042,6 +5052,8 @@ func (q *Queries) FinishAgentHandoff(ctx context.Context, db DBTX, arg FinishAge
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }
@@ -7086,9 +7098,9 @@ func (q *Queries) InsertAgentGitHubSubscription(ctx context.Context, db DBTX, ar
 const insertAgentHandoff = `-- name: InsertAgentHandoff :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
- request_body, created_at, expires_at, next_attempt_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$16)
-RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at
+ request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$16,$18,$19::text[])
+RETURNING id, account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call, sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint, recipient_call, recipient_issued_at, recipient_org, recipient_account, recipient_revision, request_body, result_body, state, created_at, expires_at, accepted_at, finished_at, next_attempt_at, result_schema, required_artifacts
 `
 
 type InsertAgentHandoffParams struct {
@@ -7109,6 +7121,8 @@ type InsertAgentHandoffParams struct {
 	RequestBody       []byte
 	CreatedAt         pgtype.Timestamptz
 	ExpiresAt         pgtype.Timestamptz
+	ResultSchema      []byte
+	RequiredArtifacts []string
 }
 
 func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAgentHandoffParams) (AgentHandoff, error) {
@@ -7130,6 +7144,8 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 		arg.RequestBody,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.ResultSchema,
+		arg.RequiredArtifacts,
 	)
 	var i AgentHandoff
 	err := row.Scan(
@@ -7161,6 +7177,8 @@ func (q *Queries) InsertAgentHandoff(ctx context.Context, db DBTX, arg InsertAge
 		&i.AcceptedAt,
 		&i.FinishedAt,
 		&i.NextAttemptAt,
+		&i.ResultSchema,
+		&i.RequiredArtifacts,
 	)
 	return i, err
 }

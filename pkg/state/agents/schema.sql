@@ -1021,7 +1021,7 @@ CREATE TABLE agent_handoffs (
     recipient_revision bigint NOT NULL DEFAULT 0,
     request_body bytea NOT NULL CHECK (octet_length(request_body) BETWEEN 1 AND 2304),
     result_body bytea CHECK (octet_length(result_body) BETWEEN 1 AND 2304),
-    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired')),
+    state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','accepted','completed','cancelled','expired','declined')),
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL CHECK (expires_at > created_at AND expires_at <= created_at + interval '24 hours'),
     accepted_at timestamptz,
@@ -1029,8 +1029,10 @@ CREATE TABLE agent_handoffs (
     next_attempt_at timestamptz,
     UNIQUE (sender_endpoint, sender_thread, sender_call),
     CHECK (sender_app_id <> recipient_app_id),
-    CHECK ((state IN ('completed','expired','cancelled')) = (finished_at IS NOT NULL)),
-    CHECK ((state = 'completed') = (result_body IS NOT NULL)),
+    result_schema jsonb,
+    required_artifacts text[] NOT NULL DEFAULT '{}',
+    CHECK ((state IN ('completed','expired','cancelled','declined')) = (finished_at IS NOT NULL)),
+    CHECK ((state IN ('completed','declined')) = (result_body IS NOT NULL)),
     CHECK ((accepted_at IS NOT NULL) = (recipient_issued_at IS NOT NULL AND recipient_call <> '')),
     CHECK (state NOT IN ('accepted','completed') OR accepted_at IS NOT NULL)
 );

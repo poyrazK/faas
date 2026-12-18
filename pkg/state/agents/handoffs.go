@@ -6,11 +6,17 @@ package agents
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/onebox-faas/faas/pkg/agentcard"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
@@ -21,6 +27,9 @@ const (
 	HandoffCompleted = "completed"
 	HandoffCancelled = "cancelled"
 	HandoffExpired   = "expired"
+	// HandoffDeclined is the receiver refusing the work (ADR-20261218143724
+	// §2.3), A2A's "rejected".
+	HandoffDeclined  = "declined"
 	handoffRetention = api.AgentHandoffRetentionSeconds * time.Second
 )
 
@@ -37,6 +46,9 @@ type Handoff struct {
 	Sender, Recipient                            HandoffParty
 	CreatedAt, ExpiresAt, AcceptedAt, FinishedAt time.Time
 	Request, Result                              []byte
+	// The output contract completion must meet (ADR-20261218143724 §2.3).
+	ResultSchema      []byte
+	RequiredArtifacts []string
 }
 
 type HandoffOffer struct {
@@ -44,6 +56,8 @@ type HandoffOffer struct {
 	Agent    string
 	Request  []byte
 	Lifetime time.Duration
+	// Contract is the output contract; see agentcard.HandoffContract.
+	Contract api.AgentSkillOutput
 }
 
 func handoffRow(r sqlc.AgentHandoff) Handoff {
@@ -51,6 +65,7 @@ func handoffRow(r sqlc.AgentHandoff) Handoff {
 		ID: r.ID.String(), State: r.State,
 		CreatedAt: r.CreatedAt.Time.UTC(), ExpiresAt: r.ExpiresAt.Time.UTC(),
 		AcceptedAt: r.AcceptedAt.Time.UTC(), FinishedAt: r.FinishedAt.Time.UTC(),
+		ResultSchema: r.ResultSchema, RequiredArtifacts: r.RequiredArtifacts,
 	}
 	h.Sender = HandoffParty{App: r.SenderApp, CallID: r.SenderCall, IssuedAt: r.SenderIssuedAt.Time.UTC(),
 		EventOwner: EventOwner{AccountID: r.AccountID.String(), EndpointID: r.SenderEndpoint.String(), ThreadID: r.SenderThread,
@@ -101,7 +116,8 @@ func (s *Store) CreateHandoff(ctx context.Context, in HandoffOffer, now time.Tim
 				return err
 			}
 			if !out.Sender.matches(o.EventOwner) || out.Recipient.App != in.Agent ||
-				out.ExpiresAt.Sub(out.CreatedAt) != in.Lifetime || !bytes.Equal(out.Request, in.Request) {
+				out.ExpiresAt.Sub(out.CreatedAt) != in.Lifetime || !bytes.Equal(out.Request, in.Request) ||
+				!bytes.Equal(out.ResultSchema, in.Contract.ResultSchema) || !slices.Equal(out.RequiredArtifacts, nonNil(in.Contract.Publications)) {
 				return ErrHandoffConflict
 			}
 			return nil
@@ -156,7 +172,8 @@ func (s *Store) insertHandoff(ctx context.Context, tx pgx.Tx, in HandoffOffer, n
 		SenderEndpoint: eventID(o.EndpointID), SenderThread: o.ThreadID, SenderCall: o.CallID,
 		SenderIssuedAt: eventTime(o.IssuedAt), SenderOrg: o.IssuerOrg, SenderAccount: o.IssuerAccount, SenderRevision: o.IssuerRevision,
 		RecipientAppID: route.RecipientID, RecipientApp: in.Agent, RecipientEndpoint: route.RecipientEndpoint, RequestBody: request,
-		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime))})
+		CreatedAt: eventTime(now), ExpiresAt: eventTime(now.Add(in.Lifetime)),
+		ResultSchema: in.Contract.ResultSchema, RequiredArtifacts: nonNil(in.Contract.Publications)})
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -210,6 +227,22 @@ type HandoffAction struct {
 	Actor     HandoffParty
 	ID, State string
 	Result    []byte
+	// Output is the completion's result value, checked against the
+	// contract's result_schema. Files maps each required file name to an
+	// artifact the receiving thread owns; completion shares them.
+	Output json.RawMessage
+	Files  map[string]string
+}
+
+// HandoffContractError is a completion that does not meet the handoff's
+// output contract. The handoff stays accepted until its deadline.
+type HandoffContractError struct {
+	Errors    []string
+	ExpiresAt time.Time
+}
+
+func (e *HandoffContractError) Error() string {
+	return "the result does not meet the handoff's output contract: " + strings.Join(e.Errors, "; ")
 }
 
 // ApplyHandoff uses conditional updates. A concurrent cancellation wins
@@ -221,7 +254,7 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 		return Handoff{}, err
 	}
 	switch a.State {
-	case HandoffAccepted, HandoffCompleted:
+	case HandoffAccepted, HandoffCompleted, HandoffDeclined:
 		if !h.Recipient.matches(o.EventOwner) {
 			return Handoff{}, ErrNotFound
 		}
@@ -240,14 +273,24 @@ func (s *Store) ApplyHandoff(ctx context.Context, a HandoffAction, now time.Time
 		if a.State == HandoffCompleted && h.State != HandoffAccepted {
 			return Handoff{}, ErrHandoffConflict
 		}
+		if a.State == HandoffCompleted {
+			if err := checkContract(h, a); err != nil {
+				return Handoff{}, err
+			}
+		}
 		if result, err = s.payloads.Seal("handoff-result", a.Result, 1280, o.AccountID, h.ID); err != nil {
 			return Handoff{}, err
 		}
 	}
 	var r sqlc.AgentHandoff
 	// The transition and its mission timeline entry commit together.
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = s.handoffTx(ctx, a, func(tx pgx.Tx) error {
 		var e error
+		if a.State == HandoffCompleted && len(a.Files) > 0 {
+			if e = s.shareHandoffFiles(ctx, tx, h, a); e != nil {
+				return e
+			}
+		}
 		if a.State == HandoffAccepted {
 			r, e = s.q.AcceptAgentHandoff(ctx, tx, sqlc.AcceptAgentHandoffParams{
 				ID: eventID(h.ID), AsOf: eventTime(now), CallID: o.CallID, IssuedAt: eventTime(o.IssuedAt),
@@ -304,4 +347,73 @@ func (s *Store) ClaimHandoffs(ctx context.Context, now time.Time, limit int32) (
 
 func (s *Store) MarkHandoffDelivered(ctx context.Context, id, state string) error {
 	return s.q.MarkAgentHandoffDelivered(ctx, s.pool, sqlc.MarkAgentHandoffDeliveredParams{ID: eventID(id), State: state})
+}
+
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
+}
+
+// checkContract checks a completion against the handoff's contract. The
+// contract never changes after the offer, so this check before the row
+// lock gives the same answer as one under it.
+func checkContract(h Handoff, a HandoffAction) error {
+	var errs []string
+	if msg := agentcard.CheckResult(h.ResultSchema, a.Output); msg != "" {
+		errs = append(errs, "result: "+msg)
+	}
+	for _, name := range h.RequiredArtifacts {
+		if a.Files[name] == "" {
+			errs = append(errs, fmt.Sprintf("files: %q is required; name an artifact you saved", name))
+		}
+	}
+	for name := range a.Files {
+		if !slices.Contains(h.RequiredArtifacts, name) {
+			errs = append(errs, fmt.Sprintf("files: %q is not a required file; share other files with gregale_share_artifact", name))
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	slices.Sort(errs)
+	return &HandoffContractError{Errors: errs, ExpiresAt: h.ExpiresAt}
+}
+
+// handoffTx runs a transition. A completion that shares files takes the
+// account's agent lock first, the same order as gregale_share_artifact.
+func (s *Store) handoffTx(ctx context.Context, a HandoffAction, fn func(pgx.Tx) error) error {
+	if a.State == HandoffCompleted && len(a.Files) > 0 {
+		return s.locked(ctx, a.Actor.AccountID, fn)
+	}
+	return pgx.BeginFunc(ctx, s.pool, fn)
+}
+
+// shareHandoffFiles grants the sender read access to each required file in
+// the completing transaction, while the handoff is still accepted. A file
+// the receiver already shared on this handoff keeps its existing grant.
+func (s *Store) shareHandoffFiles(ctx context.Context, tx pgx.Tx, h Handoff, a HandoffAction) error {
+	o := a.Actor
+	route, err := s.q.AgentLockRoute(ctx, tx, sqlc.AgentLockRouteParams{EndpointID: eventID(o.EndpointID), AccountID: eventID(o.AccountID),
+		ThreadID: o.ThreadID, IssuedAt: eventTime(o.IssuedAt)})
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(a.Files))
+	for _, name := range names {
+		in := ArtifactRequest{Owner: o.EventOwner, IssuedAt: o.IssuedAt, CallID: o.CallID, Operation: "get", ID: a.Files[name],
+			HandoffID: h.ID, TTLSeconds: api.AgentArtifactShareMaxSeconds}
+		files, err := s.readArtifacts(ctx, tx, in)
+		if errors.Is(err, ErrNotFound) || err == nil && !files[0].Owned {
+			return &HandoffContractError{Errors: []string{fmt.Sprintf("files: %q names no artifact this thread owns", name)}, ExpiresAt: h.ExpiresAt}
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := s.grantArtifact(ctx, tx, route, in, files[0]); err != nil && !errors.Is(err, ErrArtifactConflict) {
+			return err
+		}
+	}
+	return nil
 }

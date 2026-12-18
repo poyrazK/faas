@@ -3598,8 +3598,8 @@ SELECT count(*)::integer FROM agent_handoffs WHERE account_id = $1 AND created_a
 -- name: InsertAgentHandoff :one
 INSERT INTO agent_handoffs (account_id, org_id, sender_app_id, sender_app, sender_endpoint, sender_thread, sender_call,
  sender_issued_at, sender_org, sender_account, sender_revision, recipient_app_id, recipient_app, recipient_endpoint,
- request_body, created_at, expires_at, next_attempt_at)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$16)
+ request_body, created_at, expires_at, next_attempt_at, result_schema, required_artifacts)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$16,sqlc.narg(result_schema),sqlc.arg(required_artifacts)::text[])
 RETURNING *;
 
 -- name: AgentHandoffByCall :one
@@ -3621,7 +3621,7 @@ UPDATE agent_handoffs SET state = 'accepted', accepted_at = sqlc.arg(as_of)::tim
 UPDATE agent_handoffs SET state = sqlc.arg(final_state), result_body = sqlc.narg(result_body),
  finished_at = sqlc.arg(as_of)::timestamptz, next_attempt_at = sqlc.arg(as_of)
  WHERE id = sqlc.arg(id) AND expires_at > sqlc.arg(as_of)
- AND (state = 'accepted' OR (state = 'pending' AND sqlc.arg(final_state)::text = 'cancelled'))
+ AND (state = 'accepted' OR (state = 'pending' AND sqlc.arg(final_state)::text IN ('cancelled','declined')))
  RETURNING *;
 
 -- name: SweepAgentHandoffs :exec

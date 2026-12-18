@@ -68,7 +68,7 @@ CREATE TABLE IF NOT EXISTS agent_mission_events (
     mission_id uuid NOT NULL REFERENCES agent_missions(id) ON DELETE CASCADE,
     at timestamptz NOT NULL,
     kind text NOT NULL CHECK (kind IN ('started','handoff_offered','handoff_accepted','handoff_completed',
-        'handoff_cancelled','handoff_expired','refused','finished','cancelled','expired',
+        'handoff_cancelled','handoff_expired','handoff_declined','refused','finished','cancelled','expired',
         'work_started','job_claimed','work_cancelled','budget_reached','budget_raised')),
     app text NOT NULL DEFAULT '',
     thread_id text NOT NULL DEFAULT '' CHECK (char_length(thread_id) <= 64),

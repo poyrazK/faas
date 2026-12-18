@@ -192,40 +192,40 @@ func (h *Handler) directoryReleased(ctx context.Context, g CallbackToken, caller
 // checkHandoffSkill refuses a handoff to a skill the receiving agent's live
 // card does not declare, or whose context does not match the skill's
 // input schema. A handoff without a skill passes.
-func (h *Handler) checkHandoffSkill(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) error {
+func (h *Handler) checkHandoffSkill(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller) (*api.AgentCardSkill, error) {
 	var args struct {
 		Agent   string          `json:"agent"`
 		Skill   string          `json:"skill"`
 		Context json.RawMessage `json:"context"`
 	}
 	if json.Unmarshal(inv.Arguments, &args) != nil || args.Skill == "" {
-		return nil
+		return nil, nil
 	}
 	store := h.directoryStore()
 	if store == nil {
-		return fmt.Errorf("%w: handoffs to a skill are not available", errHandoffArgs)
+		return nil, fmt.Errorf("%w: handoffs to a skill are not available", errHandoffArgs)
 	}
 	released, err := h.directoryReleased(ctx, g, caller)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !released {
-		return fmt.Errorf("%w: handoffs to a skill are not available for this account yet", errHandoffArgs)
+		return nil, fmt.Errorf("%w: handoffs to a skill are not available for this account yet", errHandoffArgs)
 	}
 	entries, err := store.AgentDirectory(ctx, agentstore.DirectoryQuery{AccountID: g.AccountID, CallerEndpoint: g.EndpointID,
 		App: strings.TrimSpace(args.Agent), Limit: 1})
 	if err != nil && !errors.Is(err, agentstore.ErrNotFound) {
-		return err
+		return nil, err
 	}
 	if len(entries) == 0 {
-		return fmt.Errorf("%w: agent %q has no card in this account and organization; hand off without skill", errHandoffArgs, args.Agent)
+		return nil, fmt.Errorf("%w: agent %q has no card in this account and organization; hand off without skill", errHandoffArgs, args.Agent)
 	}
 	s, ok := agentcard.Skill(entries[0].Card, args.Skill)
 	if !ok {
-		return fmt.Errorf("%w: agent %q has no skill %q in its live card; see gregale_find_agent", errHandoffArgs, args.Agent, args.Skill)
+		return nil, fmt.Errorf("%w: agent %q has no skill %q in its live card; see gregale_find_agent", errHandoffArgs, args.Agent, args.Skill)
 	}
 	if err := agentcard.CheckInput(s, args.Context); err != nil {
-		return fmt.Errorf("%w: %w", errHandoffArgs, err)
+		return nil, fmt.Errorf("%w: %w", errHandoffArgs, err)
 	}
-	return nil
+	return &s, nil
 }

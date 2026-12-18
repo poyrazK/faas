@@ -222,6 +222,8 @@ type AgentHandoff struct {
 	AcceptedAt        pgtype.Timestamptz
 	FinishedAt        pgtype.Timestamptz
 	NextAttemptAt     pgtype.Timestamptz
+	ResultSchema      []byte
+	RequiredArtifacts []string
 }
 
 type AgentHumanInput struct {

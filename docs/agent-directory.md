@@ -106,8 +106,10 @@ handoff that fails answers `invalid handoff arguments` with the reason. The
 receiving thread sees `skill` with the task in `gregale_get_handoff` and
 `gregale_accept_handoff`.
 
-The skill's output contract is shown in the card but not yet enforced on
-`gregale_complete_handoff`.
+The skill's `output` becomes the handoff's output contract:
+`gregale_complete_handoff` refuses a result that does not match its
+`result_schema` or lacks its files. See
+[Require outputs](agent-handoffs.md#require-outputs).
 
 ## Read the directory as the account owner
 
