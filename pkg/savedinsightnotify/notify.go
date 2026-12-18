@@ -378,8 +378,15 @@ func (r *Runner) message(si state.SavedInsight, event string, value *float64, no
 	label := valueLabels[si.Kind]
 	format := func(v float64) string { return FormatValue(si.Kind, v) }
 	if si.Kind == api.SavedInsightKindEvents {
-		if trend := insights.SavedRequest(si).Events.Trend; trend != nil && trend.Metric == "event_ratio" {
-			label, format = "event ratio", formatPercent
+		if trend := insights.SavedRequest(si).Events.Trend; trend != nil {
+			switch trend.Metric {
+			case "event_ratio":
+				label, format = "event ratio", formatPercent
+			case "units":
+				label = "unique accounts"
+			case "cohort_percent":
+				label, format = "share of cohort", formatPercent
+			}
 		}
 	}
 	shown, observed := "no data", 0.0

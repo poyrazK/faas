@@ -19,6 +19,8 @@ type memReleaseRecoveryCloseout struct {
 	nextCheckAt, leaseUntil   time.Time
 	final                     ReleaseRecoveryCloseout
 	dispatched                bool
+	dispatchRetryAt           time.Time
+	dispatchAttempts          int
 	validationNextCheckAt     time.Time
 	validationLeaseUntil      time.Time
 	validationUnavailable     string
@@ -168,7 +170,7 @@ func (m *MemStore) CompleteReleaseRecoveryCloseout(_ context.Context, claim Rele
 	return nil
 }
 
-func (m *MemStore) ClaimReleaseRecoveryCloseoutNotification(_ context.Context, _ time.Time) (ReleaseRecoveryCloseoutNotification, error) {
+func (m *MemStore) ClaimReleaseRecoveryCloseoutNotification(_ context.Context, now time.Time) (ReleaseRecoveryCloseoutNotification, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var notice ReleaseRecoveryCloseoutNotification
@@ -176,7 +178,7 @@ func (m *MemStore) ClaimReleaseRecoveryCloseoutNotification(_ context.Context, _
 	events := m.flagEventsLocked()
 	for key, job := range events.recoveryCloseouts {
 		entry := events.savedAccountCohorts[key.cohortID]
-		if entry.recoveryFixID != key.fixID || job.monitorRevision == "" || job.dispatched ||
+		if entry.recoveryFixID != key.fixID || job.monitorRevision == "" || job.dispatched || job.dispatchRetryAt.After(now) ||
 			(job.validation == nil && job.validationUnavailable == "") ||
 			(next != nil && !job.final.ClosedAt.Before(next.final.ClosedAt)) {
 			continue
@@ -191,6 +193,7 @@ func (m *MemStore) ClaimReleaseRecoveryCloseoutNotification(_ context.Context, _
 			CohortID: key.cohortID, ReviewID: job.reviewID, FixID: key.fixID, Name: entry.cohort.Name, AccountID: env.AccountID,
 			ProjectID: env.ProjectID, EnvironmentSlug: env.Slug, ChannelID: monitor.ChannelID, Closeout: cloneReleaseRecoveryCloseout(job.final),
 			Validation: bytes.Clone(job.validation), ValidationUnavailable: job.validationUnavailable,
+			Attempts: job.dispatchAttempts,
 		}
 	}
 	if next == nil {
@@ -265,4 +268,18 @@ func cloneReleaseRecoveryCloseout(final ReleaseRecoveryCloseout) ReleaseRecovery
 		final.Counts = &counts
 	}
 	return final
+}
+
+func (m *MemStore) RetryReleaseRecoveryCloseoutNotification(_ context.Context, notice ReleaseRecoveryCloseoutNotification, retryAt time.Time, attempted bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	job := m.flagEventsLocked().recoveryCloseouts[recoveryCloseoutKey{notice.CohortID, notice.FixID}]
+	if job == nil || !job.dispatched {
+		return nil
+	}
+	job.dispatched, job.dispatchRetryAt = false, retryAt
+	if attempted {
+		job.dispatchAttempts++
+	}
+	return nil
 }

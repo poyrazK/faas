@@ -97,7 +97,7 @@ func TestTrendCohortComparisonCountsBothCohortsAndReopensSavedReport(t *testing.
 	result, err := insights.RunSaved(f.ctx, f.store, saved, 30, f.now)
 	if err != nil || result.Events == nil || result.ComparisonEvents == nil ||
 		result.ComparisonEvents.Cohort.Members != 0 || len(result.ComparisonEvents.Points) != 0 ||
-		len(result.Events.Points) != 1 || result.Value == nil || *result.Value != 3 {
+		len(result.Events.Points) != 1 || result.Value == nil || *result.Value != 2.0/3 {
 		t.Fatalf("reopened comparison did not use current membership: %+v, %v", result, err)
 	}
 	result.ComparisonEvents = &got.Comparison

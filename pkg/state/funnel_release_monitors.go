@@ -40,10 +40,13 @@ type FunnelReleaseMonitorCheck struct {
 }
 
 type FunnelReleaseMonitorNotification struct {
+	EnvironmentID, ActivationID           string
 	AccountID, ProjectID, EnvironmentSlug string
 	ChannelID                             string
 	Threshold                             float64
 	Review                                api.AnalyticsReleaseReview
+	// Attempts counts earlier claims that failed before any provider call.
+	Attempts int
 }
 
 type FunnelReleaseMonitorStore interface {
@@ -55,6 +58,10 @@ type FunnelReleaseMonitorStore interface {
 	DeferFunnelReleaseMonitor(ctx context.Context, claim FunnelReleaseMonitorClaim, next time.Time) error
 	CompleteFunnelReleaseMonitorCheck(ctx context.Context, claim FunnelReleaseMonitorClaim, check FunnelReleaseMonitorCheck) (bool, error)
 	ClaimFunnelReleaseMonitorNotification(ctx context.Context, now time.Time) (FunnelReleaseMonitorNotification, error)
+	// RetryFunnelReleaseMonitorNotification returns a claimed notification
+	// that made no provider call to the queue until retryAt. attempted counts
+	// the claim against the notification's attempts.
+	RetryFunnelReleaseMonitorNotification(ctx context.Context, notice FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error
 }
 
 func (s *PgStore) GetFunnelReleaseMonitor(ctx context.Context, environmentID string) (FunnelReleaseMonitor, error) {
@@ -215,22 +222,37 @@ func (s *PgStore) ClaimFunnelReleaseMonitorNotification(ctx context.Context, now
 	var snapshot []byte
 	err := s.pool.QueryRow(ctx, `
 WITH next AS (
-    SELECT c.environment_id, c.activation_id, e.account_id, e.project_id, e.slug,
+    SELECT c.environment_id, c.activation_id, c.dispatch_attempts, e.account_id, e.project_id, e.slug,
            m.channel_id, m.threshold, r.snapshot
     FROM funnel_release_monitor_checks c
     JOIN funnel_release_monitors m ON m.environment_id = c.environment_id AND m.revision = c.monitor_revision
     JOIN project_environments e ON e.id = c.environment_id
     JOIN funnel_release_comparison_reviews r ON r.id = c.review_id
     WHERE c.notify AND c.dispatch_started_at IS NULL AND c.review_id IS NOT NULL
+      AND (c.dispatch_retry_at IS NULL OR c.dispatch_retry_at <= $1)
     ORDER BY c.checked_at, c.environment_id, c.activation_id LIMIT 1 FOR UPDATE OF c, m SKIP LOCKED
 )
 UPDATE funnel_release_monitor_checks c SET dispatch_started_at = $1
 FROM next WHERE c.environment_id = next.environment_id AND c.activation_id = next.activation_id
-RETURNING next.account_id::text, next.project_id::text, next.slug, next.channel_id::text, next.threshold, next.snapshot`, now).
-		Scan(&notification.AccountID, &notification.ProjectID, &notification.EnvironmentSlug, &notification.ChannelID, &notification.Threshold, &snapshot)
+RETURNING next.environment_id::text, next.activation_id::text, next.dispatch_attempts,
+          next.account_id::text, next.project_id::text, next.slug, next.channel_id::text, next.threshold, next.snapshot`, now).
+		Scan(&notification.EnvironmentID, &notification.ActivationID, &notification.Attempts, &notification.AccountID, &notification.ProjectID, &notification.EnvironmentSlug, &notification.ChannelID, &notification.Threshold, &snapshot)
 	if err != nil {
 		return notification, mapErr(err)
 	}
 	err = json.Unmarshal(snapshot, &notification.Review)
 	return notification, err
+}
+
+func (s *PgStore) RetryFunnelReleaseMonitorNotification(ctx context.Context, notice FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error {
+	attempts := 0
+	if attempted {
+		attempts = 1
+	}
+	_, err := s.pool.Exec(ctx, `
+UPDATE funnel_release_monitor_checks
+SET dispatch_started_at = NULL, dispatch_retry_at = $3, dispatch_attempts = dispatch_attempts + $4
+WHERE environment_id = $1::uuid AND activation_id = $2::uuid AND dispatch_started_at IS NOT NULL`,
+		uuidToPgtype(notice.EnvironmentID), uuidToPgtype(notice.ActivationID), retryAt.UTC(), attempts)
+	return err
 }

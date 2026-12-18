@@ -26819,6 +26819,8 @@
     "columns": [
       "activation_id",
       "checked_at",
+      "dispatch_attempts",
+      "dispatch_retry_at",
       "dispatch_started_at",
       "environment_id",
       "monitor_revision",
@@ -26861,6 +26863,8 @@
       "closed_at",
       "cohort_id",
       "counts",
+      "dispatch_attempts",
+      "dispatch_retry_at",
       "dispatch_started_at",
       "fix_activation_id",
       "lease_until",

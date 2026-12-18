@@ -65,7 +65,45 @@ func (r *Runner) RunReleaseMonitorsOnce(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("claim release monitor notification: %w", err)
 		}
-		r.sendReleaseMonitorNotification(ctx, notice)
+		outcome := r.sendReleaseMonitorNotification(ctx, notice)
+		if err := r.settleReleaseDispatch(ctx, outcome, notice.Attempts, "funnel release monitoring", notice.Review.ID,
+			func(at time.Time, attempted bool) error {
+				return store.RetryFunnelReleaseMonitorNotification(ctx, notice, at, attempted)
+			}); err != nil {
+			return fmt.Errorf("retry release monitor notification: %w", err)
+		}
+	}
+	return nil
+}
+
+// releaseDispatch is what happened to a claimed release notification.
+type releaseDispatch int
+
+const (
+	// releaseDispatchDone covers a provider call, whatever its result, and a
+	// notification that can never be sent. Neither is claimed again.
+	releaseDispatchDone releaseDispatch = iota
+	// releaseDispatchNotReleased waits for the feature without using an attempt.
+	releaseDispatchNotReleased
+	// releaseDispatchRetry is a temporary failure before any provider call.
+	releaseDispatchRetry
+)
+
+const releaseDispatchMaxAttempts = 6
+
+// settleReleaseDispatch puts a claimed notification back in the queue when
+// nothing was sent and a later attempt can still send it.
+func (r *Runner) settleReleaseDispatch(ctx context.Context, outcome releaseDispatch, attempts int, what, id string, retry func(time.Time, bool) error) error {
+	now := r.now().UTC()
+	switch outcome {
+	case releaseDispatchNotReleased:
+		return retry(now.Add(api.SavedInsightNotReleasedRetry), false)
+	case releaseDispatchRetry:
+		if attempts+1 >= releaseDispatchMaxAttempts {
+			r.log().Warn(what+": notification abandoned after temporary failures", "id", id, "attempts", attempts+1)
+			return nil
+		}
+		return retry(now.Add(time.Minute<<attempts), true)
 	}
 	return nil
 }
@@ -143,20 +181,28 @@ func monitoredReleaseDrop(comparison api.InsightFunnelPeriodComparison) float64 
 	return conversionDrop(current[len(current)-1], current[0], previous[len(previous)-1], previous[0])
 }
 
-func (r *Runner) sendReleaseMonitorNotification(ctx context.Context, notice state.FunnelReleaseMonitorNotification) {
+func (r *Runner) sendReleaseMonitorNotification(ctx context.Context, notice state.FunnelReleaseMonitorNotification) releaseDispatch {
 	report := state.SavedInsight{
 		AccountID: notice.AccountID, ProjectID: notice.ProjectID, EnvironmentSlug: notice.EnvironmentSlug,
 		ChannelIDs: []string{notice.ChannelID},
 	}
 	if r.Released != nil && !r.Released(ctx, report) {
-		return
+		return releaseDispatchNotReleased
 	}
 	review := notice.Review
+	channels, err := r.Store.SavedInsightChannels(ctx, report.AccountID, report.ChannelIDs)
+	if err != nil {
+		r.log().Warn("funnel release monitoring: list channels", "review", review.ID, "err", err)
+		return releaseDispatchRetry
+	}
+	if len(channels) == 0 {
+		r.log().Warn("funnel release monitoring: channel removed", "review", review.ID)
+		return releaseDispatchDone
+	}
 	link := r.analyticsDashboardURL(ctx, report, review.ID, "release-reviews")
-	channels := r.channels(ctx, report)
-	if link == "" || len(channels) == 0 {
-		r.log().Warn("funnel release monitoring: missing review link or channel", "review", review.ID)
-		return
+	if link == "" {
+		r.log().Warn("funnel release monitoring: review link unavailable", "review", review.ID)
+		return releaseDispatchRetry
 	}
 	evidence := review.ReleaseComparison
 	regression := funnelRegression{periods: evidence.Comparison, drop: monitoredReleaseDrop(evidence.Comparison)}
@@ -175,4 +221,5 @@ func (r *Runner) sendReleaseMonitorNotification(ctx context.Context, notice stat
 	if delivered == 0 {
 		r.log().Warn("funnel release monitoring: notification not delivered", "review", review.ID)
 	}
+	return releaseDispatchDone
 }

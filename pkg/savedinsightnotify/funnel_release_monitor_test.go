@@ -1,9 +1,12 @@
 package savedinsightnotify_test
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,7 +104,8 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 	}
 	clock := at.Add(48*time.Hour - time.Second)
 	sender := &fakeSender{}
-	runner := &savedinsightnotify.Runner{Store: store, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
+	projects := &flakyProjects{MemStore: store}
+	runner := &savedinsightnotify.Runner{Store: projects, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
 	run := func() {
 		t.Helper()
 		if err := runner.RunReleaseMonitorsOnce(ctx); err != nil {
@@ -113,12 +117,20 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 		t.Fatalf("early reviews = %+v, %v", reviews, err)
 	}
 	clock = followup.RecordedAt.Add(49 * time.Hour)
+	// The first dashboard link lookup fails: nothing is sent, and the
+	// notification goes back to the queue instead of being lost.
+	projects.failures.Store(1)
 	var workers sync.WaitGroup
 	for range 4 {
 		workers.Go(run)
 	}
 	workers.Wait()
 	run()
+	run()
+	if projects.failures.Load() > 0 || len(sender.take()) != 0 {
+		t.Fatal("expected the failed link lookup to hold the notification")
+	}
+	clock = clock.Add(2 * time.Minute)
 	run()
 	reviews, err := store.ListFunnelReleaseReviews(ctx, env.ID, true)
 	if err != nil || len(reviews) != 2 {
@@ -150,4 +162,17 @@ func TestReleaseMonitorSavesMatureComparisonsAndNotifiesOnce(t *testing.T) {
 	if err != nil || notified.ReleaseID != activation.ReleaseID {
 		t.Fatalf("notified release = %+v, %v", notified, err)
 	}
+}
+
+// flakyProjects fails the next failures project lookups.
+type flakyProjects struct {
+	*state.MemStore
+	failures atomic.Int32
+}
+
+func (s *flakyProjects) ProjectByID(ctx context.Context, id string) (state.Project, error) {
+	if s.failures.Add(-1) >= 0 {
+		return state.Project{}, errors.New("project lookup timed out")
+	}
+	return s.MemStore.ProjectByID(ctx, id)
 }

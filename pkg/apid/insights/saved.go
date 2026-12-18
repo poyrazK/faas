@@ -3,6 +3,7 @@ package insights
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -393,12 +394,30 @@ func RunSaved(ctx context.Context, store Store, s state.SavedInsight, retentionD
 				return api.SavedInsightResult{}, err
 			}
 		}
-		if q.Trend != nil {
+		// With no selected values the series shows the most frequent ones.
+		if q.Trend != nil && len(q.Trend.Values) > 0 {
 			series.PropertySeries = slices.DeleteFunc(series.PropertySeries, func(s api.InsightEventPropertySeries) bool {
 				return !slices.Contains(q.Trend.Values, s.Value)
 			})
 		}
 		out.Events = &series
+		if q.Trend != nil && (q.Trend.Metric == "units" || q.Trend.Metric == "cohort_percent") {
+			// Unique accounts across the whole range: per-bucket counts
+			// cannot be added up.
+			accounts, err := savedTrendAccounts(ctx, store, s.EnvironmentID, q, out.From, out.Until)
+			if err != nil {
+				return api.SavedInsightResult{}, err
+			}
+			v := float64(accounts)
+			if q.Trend.Metric == "cohort_percent" {
+				if series.Cohort == nil || series.Cohort.Members == 0 {
+					break
+				}
+				v /= float64(series.Cohort.Members)
+			}
+			out.Value = &v
+			break
+		}
 		total := 0.0
 		for _, p := range series.Points {
 			if q.Measure == "value" {
@@ -483,4 +502,26 @@ func Compare(value float64, comparison string, threshold float64) bool {
 		return value <= threshold
 	}
 	return false
+}
+
+// savedTrendAccounts counts the distinct accounts that sent a saved trend's
+// event, in its cohort when it has one, between from and until.
+func savedTrendAccounts(ctx context.Context, store Store, environmentID string, q *api.InsightEventsQuery, from, until time.Time) (int64, error) {
+	cohort, err := liveAnalyticsCohort(ctx, store, environmentID, q.Trend.Cohort)
+	if err != nil {
+		return 0, err
+	}
+	match := state.AnalyticsMatch{EnvironmentID: environmentID, Name: q.Event, From: from, Until: until, Properties: q.Where}
+	if cohort != nil {
+		match.LiveCohortID = cohort.ID
+	}
+	accounts, ok := store.(state.AnalyticsEventAccountsStore)
+	if !ok {
+		return 0, errors.New("analytics event accounts unavailable")
+	}
+	res, err := accounts.AnalyticsEventAccountsPage(ctx, match, "", 1)
+	if err != nil {
+		return 0, err
+	}
+	return res.TotalAccounts, nil
 }

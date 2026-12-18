@@ -201,6 +201,20 @@ func TestSavedTrendKeepsSelectedValuesBelowTheFrequencyLimit(t *testing.T) {
 			t.Fatalf("value %q: %+v", want, line)
 		}
 	}
+	// A units trend reports distinct accounts, not events.
+	if res.Value == nil || *res.Value != 2 {
+		t.Fatalf("units value = %v, want 2 accounts", res.Value)
+	}
+
+	// Without selected values the saved trend keeps the most frequent ones.
+	topReq := req
+	topReq.Key = "exports-top"
+	topReq.Events = &api.InsightEventsQuery{Event: "export_completed", Interval: "week",
+		Trend: &api.InsightTrendSettings{Metric: "events", Property: "format"}}
+	top, err := insights.RunSaved(f.ctx, f.store, f.saved(t, topReq), 90, now)
+	if err != nil || top.Events == nil || len(top.Events.PropertySeries) == 0 {
+		t.Fatalf("saved trend without values lost its breakdown: %+v, %v", top.Events, err)
+	}
 
 	req.RangeDays = 90
 	raw, err := insights.NormalizeSaved(&req, 30)

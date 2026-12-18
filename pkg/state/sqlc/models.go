@@ -8718,6 +8718,8 @@ type FunnelReleaseMonitorCheck struct {
 	ReviewID          pgtype.UUID
 	Notify            bool
 	DispatchStartedAt pgtype.Timestamptz
+	DispatchAttempts  int32
+	DispatchRetryAt   pgtype.Timestamptz
 }
 
 type FunnelReleaseReview struct {
@@ -18784,6 +18786,8 @@ type ReleaseRecoveryCloseout struct {
 	ValidationNextCheckAt pgtype.Timestamptz
 	ValidationLeaseUntil  pgtype.Timestamptz
 	ValidationUnavailable pgtype.Text
+	DispatchAttempts      int32
+	DispatchRetryAt       pgtype.Timestamptz
 }
 
 type ReleaseRecoveryRetentionCapture struct {

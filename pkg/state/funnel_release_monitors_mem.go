@@ -19,8 +19,9 @@ type memFunnelReleaseMonitor struct {
 
 type memFunnelReleaseMonitorCheck struct {
 	revision, reviewID string
-	checkedAt          time.Time
+	checkedAt, retryAt time.Time
 	pending            bool
+	attempts           int
 }
 
 func (m *MemStore) GetFunnelReleaseMonitor(_ context.Context, environmentID string) (FunnelReleaseMonitor, error) {
@@ -169,7 +170,7 @@ func (m *MemStore) CompleteFunnelReleaseMonitorCheck(_ context.Context, claim Fu
 	return true, nil
 }
 
-func (m *MemStore) ClaimFunnelReleaseMonitorNotification(_ context.Context, _ time.Time) (FunnelReleaseMonitorNotification, error) {
+func (m *MemStore) ClaimFunnelReleaseMonitorNotification(_ context.Context, now time.Time) (FunnelReleaseMonitorNotification, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var environmentID, activationID string
@@ -180,7 +181,7 @@ func (m *MemStore) ClaimFunnelReleaseMonitorNotification(_ context.Context, _ ti
 			continue
 		}
 		for activation, check := range checks {
-			if check.pending && check.reviewID != "" && check.revision == monitor.revision &&
+			if check.pending && check.reviewID != "" && check.revision == monitor.revision && !check.retryAt.After(now) &&
 				(activationID == "" || check.checkedAt.Before(next.checkedAt)) {
 				environmentID, activationID, next = id, activation, check
 			}
@@ -194,9 +195,25 @@ func (m *MemStore) ClaimFunnelReleaseMonitorNotification(_ context.Context, _ ti
 	env := m.projectEnvironments[environmentID]
 	monitor := m.funnelReleaseMonitors[environmentID]
 	notice := FunnelReleaseMonitorNotification{
+		EnvironmentID: environmentID, ActivationID: activationID, Attempts: next.attempts,
 		AccountID: env.AccountID, ProjectID: env.ProjectID, EnvironmentSlug: env.Slug,
 		ChannelID: monitor.ChannelID, Threshold: monitor.Threshold,
 	}
 	err := json.Unmarshal(m.funnelReleaseReviews[environmentID][next.reviewID].snapshot, &notice.Review)
 	return notice, err
+}
+
+func (m *MemStore) RetryFunnelReleaseMonitorNotification(_ context.Context, notice FunnelReleaseMonitorNotification, retryAt time.Time, attempted bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	check, ok := m.funnelReleaseMonitorChecks[notice.EnvironmentID][notice.ActivationID]
+	if !ok || check.pending {
+		return nil
+	}
+	check.pending, check.retryAt = true, retryAt
+	if attempted {
+		check.attempts++
+	}
+	m.funnelReleaseMonitorChecks[notice.EnvironmentID][notice.ActivationID] = check
+	return nil
 }

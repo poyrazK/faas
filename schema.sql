@@ -54633,7 +54633,10 @@ CREATE TABLE public.funnel_release_monitor_checks (
     checked_at timestamp with time zone NOT NULL,
     review_id uuid,
     notify boolean NOT NULL,
-    dispatch_started_at timestamp with time zone
+    dispatch_started_at timestamp with time zone,
+    dispatch_attempts integer DEFAULT 0 NOT NULL,
+    dispatch_retry_at timestamp with time zone,
+    CONSTRAINT funnel_release_monitor_checks_dispatch_attempts_chk CHECK ((dispatch_attempts >= 0))
 );
 
 
@@ -72478,7 +72481,10 @@ CREATE TABLE public.release_recovery_closeouts (
     dispatch_started_at timestamp with time zone DEFAULT '-infinity'::timestamp with time zone,
     validation_next_check_at timestamp with time zone,
     validation_lease_until timestamp with time zone,
-    validation_unavailable text
+    validation_unavailable text,
+    dispatch_attempts integer DEFAULT 0 NOT NULL,
+    dispatch_retry_at timestamp with time zone,
+    CONSTRAINT release_recovery_closeouts_dispatch_attempts_chk CHECK ((dispatch_attempts >= 0))
 );
 
 

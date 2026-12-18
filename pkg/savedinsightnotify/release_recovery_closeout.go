@@ -62,7 +62,13 @@ func (r *Runner) runReleaseRecoveryCloseouts(ctx context.Context, store state.Re
 		if err != nil {
 			return fmt.Errorf("claim recovery closeout notification: %w", err)
 		}
-		r.sendReleaseRecoveryCloseout(ctx, notice)
+		outcome := r.sendReleaseRecoveryCloseout(ctx, notice)
+		if err := r.settleReleaseDispatch(ctx, outcome, notice.Attempts, "release recovery closeout", notice.CohortID,
+			func(at time.Time, attempted bool) error {
+				return store.RetryReleaseRecoveryCloseoutNotification(ctx, notice, at, attempted)
+			}); err != nil {
+			return fmt.Errorf("retry recovery closeout notification: %w", err)
+		}
 	}
 	return nil
 }
@@ -102,17 +108,29 @@ func (r *Runner) closeReleaseRecovery(ctx context.Context, store state.ReleaseRe
 	})
 }
 
-func (r *Runner) sendReleaseRecoveryCloseout(ctx context.Context, notice state.ReleaseRecoveryCloseoutNotification) {
+func (r *Runner) sendReleaseRecoveryCloseout(ctx context.Context, notice state.ReleaseRecoveryCloseoutNotification) releaseDispatch {
 	report := state.SavedInsight{AccountID: notice.AccountID, ProjectID: notice.ProjectID, EnvironmentSlug: notice.EnvironmentSlug,
 		ChannelIDs: []string{notice.ChannelID}}
 	if r.Released != nil && !r.Released(ctx, report) {
-		return
+		return releaseDispatchNotReleased
+	}
+	counts := notice.Closeout.Counts
+	if counts == nil {
+		return releaseDispatchDone
+	}
+	channels, err := r.Store.SavedInsightChannels(ctx, report.AccountID, report.ChannelIDs)
+	if err != nil {
+		r.log().Warn("release recovery closeout: list channels", "cohort", notice.CohortID, "err", err)
+		return releaseDispatchRetry
+	}
+	channels = slices.DeleteFunc(channels, func(channel state.NotificationChannel) bool { return channel.Kind == "pagerduty" })
+	if len(channels) == 0 {
+		return releaseDispatchDone
 	}
 	link := r.analyticsDashboardURL(ctx, report, notice.ReviewID, "release-reviews")
-	channels := slices.DeleteFunc(r.channels(ctx, report), func(channel state.NotificationChannel) bool { return channel.Kind == "pagerduty" })
-	counts := notice.Closeout.Counts
-	if link == "" || len(channels) == 0 || counts == nil {
-		return
+	if link == "" {
+		r.log().Warn("release recovery closeout: review link unavailable", "cohort", notice.CohortID)
+		return releaseDispatchRetry
 	}
 	link += "&releaseRecovery=" + url.QueryEscape(notice.CohortID)
 	summary := "No cohort accounts were available at closeout."
@@ -133,4 +151,5 @@ func (r *Runner) sendReleaseRecoveryCloseout(ctx context.Context, notice state.R
 	if _, delivered := r.Channels.SendToChannels(ctx, channels, msg, r.now().UTC()); delivered == 0 {
 		r.log().Warn("release recovery closeout: notification not delivered", "cohort", notice.CohortID)
 	}
+	return releaseDispatchDone
 }

@@ -51,7 +51,9 @@ type ReleaseRecoveryCloseoutNotification struct {
 	Closeout                              ReleaseRecoveryCloseout
 	Validation                            json.RawMessage
 	ValidationUnavailable                 string
-	ValidationTarget                      *api.ReleaseRecoveryValidationTarget
+	// Attempts counts earlier claims that failed before any provider call.
+	Attempts         int
+	ValidationTarget *api.ReleaseRecoveryValidationTarget
 }
 
 type ReleaseRecoveryCloseoutStore interface {
@@ -60,6 +62,10 @@ type ReleaseRecoveryCloseoutStore interface {
 	DeferReleaseRecoveryCloseout(ctx context.Context, claim ReleaseRecoveryCloseoutClaim, next time.Time) error
 	CompleteReleaseRecoveryCloseout(ctx context.Context, claim ReleaseRecoveryCloseoutClaim, final ReleaseRecoveryCloseout) error
 	ClaimReleaseRecoveryCloseoutNotification(ctx context.Context, now time.Time) (ReleaseRecoveryCloseoutNotification, error)
+	// RetryReleaseRecoveryCloseoutNotification returns a claimed summary that
+	// made no provider call to the queue until retryAt. attempted counts the
+	// claim against the summary's attempts.
+	RetryReleaseRecoveryCloseoutNotification(ctx context.Context, notice ReleaseRecoveryCloseoutNotification, retryAt time.Time, attempted bool) error
 	ClaimReleaseRecoveryValidations(ctx context.Context, now, leaseUntil time.Time, limit int) ([]ReleaseRecoveryCloseoutClaim, error)
 	DeferReleaseRecoveryValidation(ctx context.Context, claim ReleaseRecoveryCloseoutClaim, next time.Time) error
 	MarkReleaseRecoveryValidationUnavailable(ctx context.Context, claim ReleaseRecoveryCloseoutClaim, now time.Time, reason string) error
@@ -167,7 +173,7 @@ func (s *PgStore) ClaimReleaseRecoveryCloseoutNotification(ctx context.Context, 
 	var counts, target []byte
 	err := s.pool.QueryRow(ctx, `
 WITH next AS (
-    SELECT r.cohort_id, r.fix_activation_id, r.closed_at, r.counts, c.name,
+    SELECT r.cohort_id, r.fix_activation_id, r.closed_at, r.counts, c.name, r.dispatch_attempts,
            c.source #>> '{release_recovery,review_id}' AS review_id,
            e.account_id, e.project_id, e.slug, m.channel_id, COALESCE(r.validation_unavailable, '') AS validation_unavailable,
            c.source #> ARRAY['release_recovery', 'validations', r.fix_activation_id::text] AS validation,
@@ -177,6 +183,7 @@ WITH next AS (
     JOIN project_environments e ON e.id = c.environment_id
     JOIN notification_channels ch ON ch.id = m.channel_id AND ch.account_id = e.account_id AND ch.kind <> 'pagerduty'
     WHERE r.monitor_revision IS NOT NULL AND r.dispatch_started_at = '-infinity'::timestamptz
+      AND (r.dispatch_retry_at IS NULL OR r.dispatch_retry_at <= $1)
       AND c.source #>> '{release_recovery,fix,id}' = r.fix_activation_id::text
       AND (r.validation_unavailable IS NOT NULL OR c.source #> ARRAY['release_recovery', 'validations', r.fix_activation_id::text] IS NOT NULL)
     ORDER BY r.closed_at, r.cohort_id, r.fix_activation_id LIMIT 1 FOR UPDATE OF r, m SKIP LOCKED
@@ -185,9 +192,10 @@ UPDATE release_recovery_closeouts r SET dispatch_started_at = $1 FROM next
 WHERE r.cohort_id = next.cohort_id AND r.fix_activation_id = next.fix_activation_id
 RETURNING next.cohort_id::text, next.review_id, next.fix_activation_id::text, next.name, next.account_id::text,
           next.project_id::text, next.slug, next.channel_id::text, next.closed_at, next.counts,
-          next.validation, next.validation_unavailable, next.validation_target`, now).
+          next.validation, next.validation_unavailable, next.validation_target, next.dispatch_attempts`, now).
 		Scan(&notice.CohortID, &notice.ReviewID, &notice.FixID, &notice.Name, &notice.AccountID, &notice.ProjectID,
-			&notice.EnvironmentSlug, &notice.ChannelID, &notice.Closeout.ClosedAt, &counts, &notice.Validation, &notice.ValidationUnavailable, &target)
+			&notice.EnvironmentSlug, &notice.ChannelID, &notice.Closeout.ClosedAt, &counts, &notice.Validation, &notice.ValidationUnavailable, &target,
+			&notice.Attempts)
 	if err != nil {
 		return notice, mapErr(err)
 	}
@@ -196,4 +204,17 @@ RETURNING next.cohort_id::text, next.review_id, next.fix_activation_id::text, ne
 		err = json.Unmarshal(target, &notice.ValidationTarget)
 	}
 	return notice, err
+}
+
+func (s *PgStore) RetryReleaseRecoveryCloseoutNotification(ctx context.Context, notice ReleaseRecoveryCloseoutNotification, retryAt time.Time, attempted bool) error {
+	attempts := 0
+	if attempted {
+		attempts = 1
+	}
+	_, err := s.pool.Exec(ctx, `
+UPDATE release_recovery_closeouts
+SET dispatch_started_at = '-infinity'::timestamptz, dispatch_retry_at = $3, dispatch_attempts = dispatch_attempts + $4
+WHERE cohort_id = $1::uuid AND fix_activation_id = $2::uuid AND dispatch_started_at <> '-infinity'::timestamptz`,
+		uuidToPgtype(notice.CohortID), uuidToPgtype(notice.FixID), retryAt.UTC(), attempts)
+	return err
 }

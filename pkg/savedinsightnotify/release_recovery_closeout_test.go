@@ -96,7 +96,8 @@ func TestReleaseRecoveryClosesOnceAndWaitsForAutomaticValidation(t *testing.T) {
 	unmonitored, unmonitoredReviewID := capture("other-funnel")
 	clock := end.Add(30 * time.Minute)
 	sender := &fakeSender{}
-	runner := savedinsightnotify.Runner{Store: store, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
+	projects := &flakyProjects{MemStore: store}
+	runner := savedinsightnotify.Runner{Store: projects, Channels: sender, DashboardBaseURL: "https://gregale.test", Now: func() time.Time { return clock }}
 	run := func() {
 		if err := runner.RunReleaseRecoveryCloseoutsOnce(ctx); err != nil {
 			t.Error(err)
@@ -175,11 +176,16 @@ func TestReleaseRecoveryClosesOnceAndWaitsForAutomaticValidation(t *testing.T) {
 		t.Fatalf("summary before the configured window closed = %+v", messages)
 	}
 	clock = readyAt
+	// The first summary's dashboard link lookup fails; the summary is retried.
+	projects.failures.Store(1)
 	var workers sync.WaitGroup
 	for range 4 {
 		workers.Go(run)
 	}
 	workers.Wait()
+	if projects.failures.Load() > 0 || len(sender.take()) != 0 {
+		t.Fatal("expected the failed link lookup to hold the summary")
+	}
 	stored, step := readRecovery(reviewID, cohort.ID)
 	ready, err := insights.RecoveryValidationSchedule(ctx, store, env.ID, stored)
 	if err != nil || ready.Status != "ready" || stored.Validation == nil || stored.Validation.Before.HitPath != 1 ||
