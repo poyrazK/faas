@@ -4,6 +4,7 @@ package daemonunitspec
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -173,4 +174,131 @@ func TestComputeScheddUnitCarriesScheddSandbox(t *testing.T) {
 			t.Errorf("%s: missing %q", path, want)
 		}
 	}
+	assertSandboxLinesEqual(t, path, string(raw), UnitSchedd())
+}
+
+// boundingSetExceptions names the non-root daemons whose bounding set is
+// allowed to be wider than their ambient set, and why.
+var boundingSetExceptions = map[string]string{
+	"gatewayd-public":      "CAP_NET_BIND_SERVICE stays grantable; the unit itself raises nothing",
+	"gatewayd-public-edge": "the edge role's drop-in raises CAP_NET_BIND_SERVICE for :80",
+	"imaged":               "the e2e harness starts imaged as root inside this bounding set",
+}
+
+// TestNonRootUnitsBoundCapabilitiesAndHideKernelLog holds every daemon that
+// does not run as root to two rules: it cannot read the kernel log, and its
+// bounding set is exactly what it is granted. A non-root unit with
+// NoNewPrivileges holds only its ambient capabilities, so a wider bounding
+// set changes nothing today and only widens what a later mistake hands out.
+//
+// vmmd is the only unit allowed to run as root (spec §11), so it is the only
+// one this test may skip: a unit that leaves User= out is root and fails here.
+func TestNonRootUnitsBoundCapabilitiesAndHideKernelLog(t *testing.T) {
+	entries := append(append([]Entry(nil), Registry...), OptionalRegistry...)
+	if len(entries) == 0 {
+		t.Fatal("the daemon registry is empty")
+	}
+	var root []string
+	for _, e := range entries {
+		u := e.Unit()
+		if u.User == "" || u.User == "root" {
+			root = append(root, e.Name)
+			continue
+		}
+		t.Run(e.Name, func(t *testing.T) {
+			var bounding, ambient []string
+			hasBounding, hidesKernelLog := false, false
+			for _, line := range strings.Split(string(u.Render()), "\n") {
+				switch {
+				case line == "ProtectKernelLogs=yes":
+					hidesKernelLog = true
+				case strings.HasPrefix(line, "CapabilityBoundingSet="):
+					hasBounding = true
+					bounding = capabilitySet(strings.TrimPrefix(line, "CapabilityBoundingSet="))
+				case strings.HasPrefix(line, "AmbientCapabilities="):
+					ambient = capabilitySet(strings.TrimPrefix(line, "AmbientCapabilities="))
+				}
+			}
+			if !hidesKernelLog {
+				t.Errorf("faas-%s.service: missing %q", e.Name, "ProtectKernelLogs=yes")
+			}
+			if !u.NoNewPrivileges {
+				t.Errorf("faas-%s.service: NoNewPrivileges is off, so the bounding set is no longer the limit this test assumes", e.Name)
+			}
+			if !hasBounding {
+				t.Fatalf("faas-%s.service: no CapabilityBoundingSet= line; an unset bounding set is the full set", e.Name)
+			}
+			// systemd drops an ambient capability the bounding set lacks,
+			// without an error, so this holds for the exceptions too.
+			for _, c := range ambient {
+				if !slices.Contains(bounding, c) {
+					t.Errorf("faas-%s.service: ambient %s is outside the bounding set %v and would be dropped", e.Name, c, bounding)
+				}
+			}
+			if _, ok := boundingSetExceptions[e.Name]; ok {
+				return
+			}
+			if !slices.Equal(bounding, ambient) {
+				t.Errorf("faas-%s.service: bounding set %v, ambient set %v; make them equal or add the daemon to boundingSetExceptions with the reason", e.Name, bounding, ambient)
+			}
+		})
+	}
+	if !slices.Equal(root, []string{"vmmd"}) {
+		t.Errorf("units running as root (User= unset or root): %v, want only vmmd", root)
+	}
+}
+
+// capabilitySet returns the capabilities named in a directive body,
+// upper-cased and sorted, so two spellings of one set compare equal.
+func capabilitySet(body string) []string {
+	set := strings.Fields(strings.ToUpper(body))
+	slices.Sort(set)
+	return slices.Compact(set)
+}
+
+// TestRealtimedRoleCopyCarriesGeneratedSandbox covers the realtimed unit the
+// generator does not write: the gatewayd-internal role ships a hand-kept copy,
+// and it is the copy nodes run.
+func TestRealtimedRoleCopyCarriesGeneratedSandbox(t *testing.T) {
+	const path = "../../deploy/ansible/roles/gatewayd_internal_service/files/faas-realtimed.service"
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read role copy of the realtimed unit: %v", err)
+	}
+	assertSandboxLinesEqual(t, path, string(raw), UnitRealtimed())
+}
+
+// assertSandboxLinesEqual fails unless a hand-kept unit file carries the same
+// sandbox directives as the generated unit, in the same order. Presence alone
+// is not enough: systemd lets a later assignment win, so one extra line
+// (`PrivateDevices=no`) would undo a directive that is still there.
+func assertSandboxLinesEqual(t *testing.T, path, handKept string, generated daemonunit.Unit) {
+	t.Helper()
+	want := sandboxLines(string(generated.Render()))
+	if len(want) < 15 {
+		t.Fatalf("generated unit renders %d sandbox lines, want at least 15: %v", len(want), want)
+	}
+	got := sandboxLines(handKept)
+	if !slices.Equal(got, want) {
+		t.Errorf("%s: sandbox directives differ from the generated unit\n got: %v\nwant: %v", path, got, want)
+	}
+}
+
+func sandboxLines(unit string) []string {
+	var out []string
+	for _, line := range strings.Split(unit, "\n") {
+		if name, _, ok := strings.Cut(line, "="); ok && isSandboxDirective(name) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+func isSandboxDirective(name string) bool {
+	switch name {
+	case "CapabilityBoundingSet", "AmbientCapabilities", "NoNewPrivileges",
+		"PrivateTmp", "PrivateDevices", "SystemCallArchitectures", "LockPersonality":
+		return true
+	}
+	return strings.HasPrefix(name, "Protect") || strings.HasPrefix(name, "Restrict")
 }
