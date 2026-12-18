@@ -94,3 +94,29 @@ func TestDataAPIMCPRequestRoutesRequireMFA(t *testing.T) {
 		}
 	}
 }
+
+// ?environment names a stage of the app's project, whose own key the route
+// then uses (ADR-590 amendment 2026-12-18); any other name is not found, and
+// production is the app itself.
+func TestDataAPIMCPRoutesResolveTheEnvironment(t *testing.T) {
+	env := apidserver.NewSourceRefTestServer(t, api.PlanPro, "mcp-api", 9005)
+	serve := func(method, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(`{"operation":"select","relation":"notes"}`))
+		r.Header.Set("Authorization", "Bearer "+*env.Key())
+		w := httptest.NewRecorder()
+		(*env.H()).ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{"/v1/apps/mcp-api/data-api/mcp?environment=staging", "/v1/apps/mcp-api/data-api/mcp/agents?environment=staging"} {
+		if w := serve(http.MethodGet, path); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "no such environment") {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body)
+		}
+	}
+	production := serve(http.MethodGet, "/v1/apps/mcp-api/data-api/mcp")
+	for _, name := range []string{"production", "default"} {
+		w := serve(http.MethodGet, "/v1/apps/mcp-api/data-api/mcp?environment="+name)
+		if w.Code != production.Code {
+			t.Fatalf("?environment=%s = %d %s, production = %d %s", name, w.Code, w.Body, production.Code, production.Body)
+		}
+	}
+}
