@@ -47,8 +47,11 @@ func (e *ProjectEnvironmentCloneBindingAccessError) Unwrap() error {
 // read_write and read_only. Data API and Auth logins copy the same way: the
 // provider issues the stage's own login with the same access, and the
 // materialization's value transform gives the stage its own signing keys,
-// URLs and MCP key. Any other value, such as an empty access from an
-// incomplete row, is a binding that is not ready.
+// URLs and MCP key. The previous release refuses data_api and auth when it
+// decodes the captured workload records (decodeCloneWorkloadRecord), which
+// materialization and publication both do, so an older copier never copies
+// these values without the transform. Any other value, such as an empty
+// access from an incomplete row, is a binding that is not ready.
 func cloneablePostgresAccess(access string) bool {
 	switch access {
 	case "read_write", "read_only", "migration", "session", "replica_only", "data_api", "auth":

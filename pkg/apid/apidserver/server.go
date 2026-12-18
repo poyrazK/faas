@@ -2424,6 +2424,19 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
 	mux.HandleFunc("DELETE /v1/apps/{slug}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
+	// A stage's own MCP key and agent scopes (ADR-590 am. 2026-12-18): the
+	// environment is in the path, so an older apid answers 404 rather than
+	// serving production.
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Settings))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Enable)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Disable)))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/read", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("read"))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/write", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("write")))))))
+	mux.HandleFunc("POST /v1/apps/{slug}/environments/{environment}/data-api/mcp/delete", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireScope(api.ScopesDataReadSurface...)(s.dataAPIMCPApp(dataAPIMCPRoute("delete")))))))
+	mux.HandleFunc("GET /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.Agents))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.PutAgent)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.DeleteAgent)))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.dataAPIMCPApp(dataapimcp.Handler.SetAgentsMode)))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/connection-budget", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIConnectionBudget))))
 	mux.HandleFunc("GET /v1/apps/{slug}/data-api/pool-evidence/{binding}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesManagedPostgresReadSurface...)(s.appDataAPIPoolEvidence))))
 	// ADR-20261031095954: the CLI deploys the runtime apid serves.

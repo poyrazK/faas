@@ -8,29 +8,21 @@ from ...client import AuthenticatedClient, Client
 from ...models.data_apimcp_request import DataAPIMCPRequest
 from ...models.data_apimcp_response import DataAPIMCPResponse
 from ...models.problem import Problem
-from ...types import UNSET, Response, Unset
+from ...types import Response
 
 
 def _get_kwargs(
     slug: str,
     *,
     body: DataAPIMCPRequest,
-    environment: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-
-    params: dict[str, Any] = {}
-
-    params["environment"] = environment
-
-    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "post",
         "url": "/v1/apps/{slug}/data-api/mcp/delete".format(
             slug=quote(str(slug), safe=""),
         ),
-        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -68,7 +60,6 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Delete rows through MCP data tools
 
@@ -78,7 +69,6 @@ def sync_detailed(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPRequest): One MCP data tool operation forwarded to the Data API.
 
     Raises:
@@ -92,7 +82,6 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
-        environment=environment,
     )
 
     response = client.get_httpx_client().request(
@@ -107,7 +96,6 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPResponse | Problem | None:
     """Delete rows through MCP data tools
 
@@ -117,7 +105,6 @@ def sync(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPRequest): One MCP data tool operation forwarded to the Data API.
 
     Raises:
@@ -132,7 +119,6 @@ def sync(
         slug=slug,
         client=client,
         body=body,
-        environment=environment,
     ).parsed
 
 
@@ -141,7 +127,6 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPResponse | Problem]:
     """Delete rows through MCP data tools
 
@@ -151,7 +136,6 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPRequest): One MCP data tool operation forwarded to the Data API.
 
     Raises:
@@ -165,7 +149,6 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
-        environment=environment,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -178,7 +161,6 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPResponse | Problem | None:
     """Delete rows through MCP data tools
 
@@ -188,7 +170,6 @@ async def asyncio(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPRequest): One MCP data tool operation forwarded to the Data API.
 
     Raises:
@@ -204,6 +185,5 @@ async def asyncio(
             slug=slug,
             client=client,
             body=body,
-            environment=environment,
         )
     ).parsed

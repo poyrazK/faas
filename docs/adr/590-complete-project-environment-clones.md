@@ -10473,8 +10473,11 @@ unsafe is the configuration the clone already copies with them:
 Decisions:
 
 1. **Fresh signing keys.** The stage gets one new ES256 key and signer instead
-   of the source's `AUTH_JWT_KEY_*`/`AUTH_JWT_SIGNER_*`. Tokens do not cross
-   between the stage and production, so users sign in again on the stage.
+   of the source's `AUTH_JWT_KEY_*`/`AUTH_JWT_SIGNER_*`, and its own
+   `AUTH_JWT_SECRET` (GoTrue's HS256 secret). Tokens do not cross between the
+   stage and production, so users sign in again on the stage. An app is Auth
+   when it holds either kind of key, so an Auth app made before signing keys
+   existed gets its own secret and held providers too.
 2. **In-project URLs are rewritten.** In the five keys above, a URL whose host
    is a production host of an app in the same project (its default host or one
    of its domains) is rewritten to that app's stage host
@@ -10483,7 +10486,9 @@ Decisions:
    provider (`AUTH_EMAIL_PROVIDER`, `AUTH_EMAIL_FROM`, `AUTH_EMAIL_API_KEY`) or
    an SMS provider. Flows that send fail with `email_provider_unconfigured`
    until the owner configures the stage's provider (`gregale auth email` on the
-   stage). SMS is held too: it writes to real users in the same way.
+   stage). SMS is held too: it writes to real users in the same way. So is
+   `AUTH_EVENTS_KEY`, the account API key Auth publishes workflow events with;
+   `gregale auth create --workflows --scope <stage>` mints the stage its own.
 4. **Per-environment MCP keys.** Data API MCP keys and agent scopes gain an
    environment, and the clone issues the stage its own key. Agent scopes are
    copied to the stage's key.
@@ -10513,9 +10518,12 @@ Slices:
   `data_api_mcp_environment_keys` and `data_api_mcp_environment_agent_scopes`,
   keyed by app and environment; production's stay where they are. Side tables
   rather than a new column, because `data_api_mcp_keys` is keyed by `app_id`
-  alone and release N-1 upserts on it, so no contract step follows. The MCP
-  routes take `?environment=<stage>`: the key's seal namespace names the
-  environment, and requests go to the stage's host. The CLI takes
+  alone and release N-1 upserts on it, so no contract step follows. A stage's
+  MCP routes are `/v1/apps/{slug}/environments/{environment}/data-api/mcp…`:
+  the key's seal namespace names the environment, and requests go to the
+  stage's host. The stage is a path segment, not a query parameter, because
+  an apid of the previous release would ignore an unknown parameter and act
+  on production; it answers 404 for the path. The CLI takes
   `--scope <stage>` on `data-api configure --mcp` and `data-api agents`,
   storing the key's hash in the stage's scope.
 - **4C, admission:** `data_api` and `auth` logins become cloneable, and the
@@ -10531,4 +10539,12 @@ Slices:
   key removed in between fails the transaction. An app whose tools are off in
   the source loses the copied slot m settings, so no key apid holds for
   another environment works on the stage. No access is refused any more; the
-  `postgres_access_unsupported` code stays for a future access.
+  `postgres_access_unsupported` code stays for a future access. The previous
+  release still refuses both accesses when it decodes the captured workload
+  records, which its materialization and publication do, so a copier of that
+  release never copies these values untransformed. apid builds the transform
+  only while the stage does not exist yet: a retry after the materialization
+  committed replays its receipt, which ignores the transform, so a source
+  changed or deleted since does not block it. Sealing is required only when an
+  app gets a new secret value. Cloning a stage also maps that stage's own app
+  hosts, so its URLs move to the new stage.

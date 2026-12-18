@@ -42,12 +42,16 @@ func TestPlan(t *testing.T) {
 		{"auth app gets a fresh key and no providers",
 			clonevalues.App{Secrets: []string{"AUTH_JWT_KEY_11111111", "AUTH_JWT_SIGNER_11111111", "AUTH_JWT_KEY_22222222", "AUTH_EMAIL_PROVIDER",
 				"AUTH_EMAIL_FROM", "AUTH_EMAIL_API_KEY", "GOTRUE_SMS_PROVIDER", "GOTRUE_SMS_TWILIO_AUTH_TOKEN", "GOTRUE_EXTERNAL_PHONE_ENABLED",
-				"AUTH_EXTERNAL_URL", "AUTH_SITE_URL", "AUTH_SAML_PRIVATE_KEY"}},
+				"AUTH_EXTERNAL_URL", "AUTH_SITE_URL", "AUTH_SAML_PRIVATE_KEY", "AUTH_JWT_SECRET", "AUTH_EVENTS_KEY"}},
 			clonevalues.Change{Variables: map[string]string{},
 				Secrets: map[string]string{"AUTH_JWT_KEY_0A1B2C3D": `{"kty":"EC"}`, "AUTH_JWT_SIGNER_0A1B2C3D": "1797600000",
-					"AUTH_EXTERNAL_URL": "https://env-x-auth.deploy.example.com"},
-				DropSecrets: []string{"AUTH_EMAIL_API_KEY", "AUTH_EMAIL_FROM", "AUTH_EMAIL_PROVIDER", "AUTH_JWT_KEY_11111111", "AUTH_JWT_KEY_22222222",
+					"AUTH_EXTERNAL_URL": "https://env-x-auth.deploy.example.com", "AUTH_JWT_SECRET": stageJWTSecret},
+				DropSecrets: []string{"AUTH_EMAIL_API_KEY", "AUTH_EMAIL_FROM", "AUTH_EMAIL_PROVIDER", "AUTH_EVENTS_KEY", "AUTH_JWT_KEY_11111111", "AUTH_JWT_KEY_22222222",
 					"AUTH_JWT_SIGNER_11111111", "GOTRUE_EXTERNAL_PHONE_ENABLED", "GOTRUE_SMS_PROVIDER", "GOTRUE_SMS_TWILIO_AUTH_TOKEN"}}},
+		{"auth app without signing keys gets its own JWT secret and no providers",
+			clonevalues.App{Secrets: []string{"AUTH_JWT_SECRET", "AUTH_EMAIL_PROVIDER", "AUTH_EMAIL_API_KEY"}},
+			clonevalues.Change{Variables: map[string]string{}, Secrets: map[string]string{"AUTH_JWT_SECRET": stageJWTSecret},
+				DropSecrets: []string{"AUTH_EMAIL_API_KEY", "AUTH_EMAIL_PROVIDER"}}},
 		{"data api URLs in variables and secrets",
 			clonevalues.App{Variables: map[string]string{"DATA_API_AUTH_URL": "https://auth.apps.example.com/auth/v1", "DATA_API_ISSUER": "https://other.example.org"},
 				Secrets: []string{"DATA_API_JWKS_URL", "DATA_API_ISSUER"}},
@@ -55,7 +59,8 @@ func TestPlan(t *testing.T) {
 				Secrets: map[string]string{"DATA_API_JWKS_URL": "https://env-x-auth.deploy.example.com/auth/v1/.well-known/jwks.json"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := clonevalues.Plan(tc.app, clonevalues.Options{StageHost: hosts, SecretHash: hash, Fingerprint: fingerprint, NewSigningKey: key, Now: now})
+			got, err := clonevalues.Plan(tc.app, clonevalues.Options{StageHost: hosts, SecretHash: hash, Fingerprint: fingerprint, NewSigningKey: key,
+				NewJWTSecret: func() (string, error) { return stageJWTSecret, nil }, Now: now})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -66,9 +71,25 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+const stageJWTSecret = "stage-jwt-secret-0123456789abcdefghijklmnop"
+
 func TestPlanRefusesWithoutKeySource(t *testing.T) {
 	if _, err := clonevalues.Plan(clonevalues.App{Secrets: []string{"AUTH_JWT_KEY_11111111"}}, clonevalues.Options{}); err == nil {
 		t.Fatal("an Auth app must not clone without a fresh key")
+	}
+	if _, err := clonevalues.Plan(clonevalues.App{Secrets: []string{"AUTH_JWT_SECRET"}}, clonevalues.Options{}); err == nil {
+		t.Fatal("an Auth app must not clone without a fresh JWT secret")
+	}
+}
+
+func TestNewJWTSecret(t *testing.T) {
+	a, err := clonevalues.NewJWTSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := clonevalues.NewJWTSecret()
+	if len(a) != 64 || a == b {
+		t.Fatalf("NewJWTSecret = %q, %q", a, b)
 	}
 }
 

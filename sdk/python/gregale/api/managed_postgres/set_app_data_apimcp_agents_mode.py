@@ -8,29 +8,21 @@ from ...client import AuthenticatedClient, Client
 from ...models.data_apimcp_agents_mode_request import DataAPIMCPAgentsModeRequest
 from ...models.data_apimcp_agents_response import DataAPIMCPAgentsResponse
 from ...models.problem import Problem
-from ...types import UNSET, Response, Unset
+from ...types import Response
 
 
 def _get_kwargs(
     slug: str,
     *,
     body: DataAPIMCPAgentsModeRequest,
-    environment: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-
-    params: dict[str, Any] = {}
-
-    params["environment"] = environment
-
-    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
         "url": "/v1/apps/{slug}/data-api/mcp/agents-mode".format(
             slug=quote(str(slug), safe=""),
         ),
-        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -70,7 +62,6 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentsModeRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """Let unlisted agents use MCP data tools, or refuse them
 
@@ -79,7 +70,6 @@ def sync_detailed(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentsModeRequest): Whether unlisted agents may use the MCP data tools.
 
     Raises:
@@ -93,7 +83,6 @@ def sync_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
-        environment=environment,
     )
 
     response = client.get_httpx_client().request(
@@ -108,7 +97,6 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentsModeRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """Let unlisted agents use MCP data tools, or refuse them
 
@@ -117,7 +105,6 @@ def sync(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentsModeRequest): Whether unlisted agents may use the MCP data tools.
 
     Raises:
@@ -132,7 +119,6 @@ def sync(
         slug=slug,
         client=client,
         body=body,
-        environment=environment,
     ).parsed
 
 
@@ -141,7 +127,6 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentsModeRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPAgentsResponse | Problem]:
     """Let unlisted agents use MCP data tools, or refuse them
 
@@ -150,7 +135,6 @@ async def asyncio_detailed(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentsModeRequest): Whether unlisted agents may use the MCP data tools.
 
     Raises:
@@ -164,7 +148,6 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         slug=slug,
         body=body,
-        environment=environment,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -177,7 +160,6 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentsModeRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPAgentsResponse | Problem | None:
     """Let unlisted agents use MCP data tools, or refuse them
 
@@ -186,7 +168,6 @@ async def asyncio(
 
     Args:
         slug (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentsModeRequest): Whether unlisted agents may use the MCP data tools.
 
     Raises:
@@ -202,6 +183,5 @@ async def asyncio(
             slug=slug,
             client=client,
             body=body,
-            environment=environment,
         )
     ).parsed

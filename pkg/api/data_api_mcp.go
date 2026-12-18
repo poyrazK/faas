@@ -302,13 +302,14 @@ func (r DataAPIMCPRequest) Path() string {
 
 // DataAPIMCPPath is the path of app's MCP data tool route suffix ("" for
 // the settings) in environment; "" or production is the app itself, any
-// other name a stage of its project (ADR-590 amendment 2026-12-18).
+// other name a stage of its project (ADR-590 amendment 2026-12-18). The
+// stage is a path segment, not a query parameter, so an apid that predates
+// stage keys answers 404 instead of serving production.
 func DataAPIMCPPath(app, environment, suffix string) string {
-	path := "/v1/apps/" + url.PathEscape(app) + "/data-api/mcp" + suffix
 	if environment == "" || environment == DefaultEnvScope || environment == "production" {
-		return path
+		return "/v1/apps/" + url.PathEscape(app) + "/data-api/mcp" + suffix
 	}
-	return path + "?environment=" + url.QueryEscape(environment)
+	return "/v1/apps/" + url.PathEscape(app) + "/environments/" + url.PathEscape(environment) + "/data-api/mcp" + suffix
 }
 
 // DataAPIMCPSettings reports whether MCP data tools are on for app.

@@ -8,7 +8,7 @@ from ...client import AuthenticatedClient, Client
 from ...models.data_apimcp_agent_scope import DataAPIMCPAgentScope
 from ...models.data_apimcp_agent_scope_request import DataAPIMCPAgentScopeRequest
 from ...models.problem import Problem
-from ...types import UNSET, Response, Unset
+from ...types import Response
 
 
 def _get_kwargs(
@@ -16,15 +16,8 @@ def _get_kwargs(
     name: str,
     *,
     body: DataAPIMCPAgentScopeRequest,
-    environment: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
-
-    params: dict[str, Any] = {}
-
-    params["environment"] = environment
-
-    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
@@ -32,7 +25,6 @@ def _get_kwargs(
             slug=quote(str(slug), safe=""),
             name=quote(str(name), safe=""),
         ),
-        "params": params,
     }
 
     _kwargs["json"] = body.to_dict()
@@ -73,7 +65,6 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentScopeRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPAgentScope | Problem]:
     """Give an agent connection its own MCP data scope
 
@@ -88,7 +79,6 @@ def sync_detailed(
     Args:
         slug (str):
         name (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentScopeRequest): One agent connection's scope on a Data API's MCP data
             tools. A bare name is in the API's first exposed schema and matches requests naming no
             schema; schema.name matches requests naming that schema.
@@ -105,7 +95,6 @@ def sync_detailed(
         slug=slug,
         name=name,
         body=body,
-        environment=environment,
     )
 
     response = client.get_httpx_client().request(
@@ -121,7 +110,6 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentScopeRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPAgentScope | Problem | None:
     """Give an agent connection its own MCP data scope
 
@@ -136,7 +124,6 @@ def sync(
     Args:
         slug (str):
         name (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentScopeRequest): One agent connection's scope on a Data API's MCP data
             tools. A bare name is in the API's first exposed schema and matches requests naming no
             schema; schema.name matches requests naming that schema.
@@ -154,7 +141,6 @@ def sync(
         name=name,
         client=client,
         body=body,
-        environment=environment,
     ).parsed
 
 
@@ -164,7 +150,6 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentScopeRequest,
-    environment: str | Unset = UNSET,
 ) -> Response[DataAPIMCPAgentScope | Problem]:
     """Give an agent connection its own MCP data scope
 
@@ -179,7 +164,6 @@ async def asyncio_detailed(
     Args:
         slug (str):
         name (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentScopeRequest): One agent connection's scope on a Data API's MCP data
             tools. A bare name is in the API's first exposed schema and matches requests naming no
             schema; schema.name matches requests naming that schema.
@@ -196,7 +180,6 @@ async def asyncio_detailed(
         slug=slug,
         name=name,
         body=body,
-        environment=environment,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -210,7 +193,6 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: DataAPIMCPAgentScopeRequest,
-    environment: str | Unset = UNSET,
 ) -> DataAPIMCPAgentScope | Problem | None:
     """Give an agent connection its own MCP data scope
 
@@ -225,7 +207,6 @@ async def asyncio(
     Args:
         slug (str):
         name (str):
-        environment (str | Unset):
         body (DataAPIMCPAgentScopeRequest): One agent connection's scope on a Data API's MCP data
             tools. A bare name is in the API's first exposed schema and matches requests naming no
             schema; schema.name matches requests naming that schema.
@@ -244,6 +225,5 @@ async def asyncio(
             name=name,
             client=client,
             body=body,
-            environment=environment,
         )
     ).parsed

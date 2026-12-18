@@ -54,6 +54,8 @@ func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
 		{auth.ID, "AUTH_JWT_SIGNER_11111111", "2222222222222222"},
 		{auth.ID, "AUTH_EMAIL_PROVIDER", "3333333333333333"},
 		{auth.ID, "AUTH_EMAIL_API_KEY", "4444444444444444"},
+		{auth.ID, "AUTH_JWT_SECRET", "5555555555555555"},
+		{auth.ID, "AUTH_EVENTS_KEY", "6666666666666666"},
 		{api.ID, "DATA_API_JWKS_URL", jwksHash},
 	} {
 		if err := store.UpsertAppSecretWithKidAndValueHashInScope(ctx, d.acct.ID, secret.app, "production", secret.key, "age1-test", secret.hash, []byte("sealed-"+secret.key)); err != nil {
@@ -109,10 +111,21 @@ func TestPGFullCloneTransformsAuthAndDataAPIValues(t *testing.T) {
 	if fresh != 1 || signer != 1 {
 		t.Fatalf("stage Auth secrets = %v, want one fresh key and its signer", staged)
 	}
-	for _, held := range []string{"AUTH_EMAIL_PROVIDER", "AUTH_EMAIL_API_KEY"} {
+	for _, held := range []string{"AUTH_EMAIL_PROVIDER", "AUTH_EMAIL_API_KEY", "AUTH_EVENTS_KEY"} {
 		if _, ok := staged[held]; ok {
 			t.Fatalf("the stage kept %s", held)
 		}
+	}
+	if got := staged["AUTH_JWT_SECRET"]; got.Key == "" || got.ValueHash == "5555555555555555" {
+		t.Fatalf("stage AUTH_JWT_SECRET = %+v, want a fresh secret", got)
+	}
+	// A clone of this stage moves URLs off the stage's own hosts.
+	stageHosts, err := (*d.f.Srv()).CloneProductionHostsForTest(ctx, state.ProjectEnvironmentCloneOperation{AccountID: d.acct.ID, ProjectID: d.project.ID, SourceEnvironment: "stage"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stageHosts[strings.ToLower(stageAuth)] != auth.ID {
+		t.Fatalf("hosts of a stage source = %v, want %s for the Auth app", stageHosts, stageAuth)
 	}
 	if got := secretKeys(api.ID, "stage")["DATA_API_JWKS_URL"]; got.ValueHash == jwksHash || got.Key == "" {
 		t.Fatalf("stage DATA_API_JWKS_URL = %+v, want the stage URL", got)

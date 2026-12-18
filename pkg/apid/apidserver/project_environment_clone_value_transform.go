@@ -22,9 +22,11 @@ import (
 // cloneValueTransform returns the transform a full clone's materialization
 // applies to the stage's values (ADR-590 amendment 2026-12-18): fresh Auth
 // signing keys, held Auth email and SMS, and in-project production URLs
-// moved to the stage. It reads production hosts now, so the transform itself
+// moved to the stage. It reads the source's hosts now, so the transform itself
 // only computes inside the materialization transaction. It never opens a
-// customer secret: URL secrets are matched by fingerprint.
+// customer secret: URL secrets are matched by fingerprint. Sealing is needed
+// only when an app gets a new secret value, so a clone whose apps change no
+// secrets materializes where sealing is not configured.
 func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnvironmentCloneOperation) (state.ProjectEnvironmentCloneValueTransform, error) {
 	hosts, err := s.cloneProductionHosts(ctx, op)
 	if err != nil {
@@ -36,20 +38,20 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 	}
 	seal := s.dataAPIMCPHandler().Seal
 	recipient, hmacKey := runtimeSecretRecipient(), hostHMACKeyBytes()
-	if recipient == nil || len(hmacKey) == 0 {
-		return nil, errors.New("secret sealing is not configured")
-	}
 	account, err := state.ProjectResourceAccountByID(ctx, s.store, op.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	maxBytes := api.MustLimitsFor(account.Plan).SecretValueMaxBytes
-	fingerprint := func(value string) string {
-		hash, err := secretbox.ValueFingerprint([]byte(value), hmacKey)
-		if err != nil {
-			return ""
+	var fingerprint func(string) string
+	if len(hmacKey) > 0 {
+		fingerprint = func(value string) string {
+			hash, err := secretbox.ValueFingerprint([]byte(value), hmacKey)
+			if err != nil {
+				return ""
+			}
+			return hash
 		}
-		return hash
 	}
 	now := time.Now().UTC()
 	return func(environmentID string, apps []state.ProjectEnvironmentCloneAppValues) (map[string]state.ProjectEnvironmentCloneValueOverride, error) {
@@ -74,7 +76,7 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 			}
 			change, err := clonevalues.Plan(clonevalues.App{Variables: app.Variables, Secrets: names}, clonevalues.Options{
 				StageHost: stageHost, SecretHash: func(key string) string { return captured[key].ValueHash }, Fingerprint: fingerprint,
-				NewSigningKey: authsettings.NewSigningKey, Now: now})
+				NewSigningKey: authsettings.NewSigningKey, NewJWTSecret: clonevalues.NewJWTSecret, Now: now})
 			if err != nil {
 				return nil, fmt.Errorf("app %s: %w", app.AppID, err)
 			}
@@ -84,6 +86,9 @@ func (s *server) cloneValueTransform(ctx context.Context, op state.ProjectEnviro
 			}
 			if change.Empty() {
 				continue
+			}
+			if len(change.Secrets) > 0 && (recipient == nil || fingerprint == nil) {
+				return nil, fmt.Errorf("app %s: new secret values need sealing, which is not configured", app.AppID)
 			}
 			override, err := sealCloneValueChange(op.AccountID, change, captured, recipient, fingerprint, maxBytes)
 			if err != nil {
@@ -181,9 +186,10 @@ func sealCloneValueChange(accountID string, change clonevalues.Change, captured 
 	return override, nil
 }
 
-// cloneProductionHosts maps each lower-case production host of the project's
-// apps to its app: the app's primary host on every app domain and its
-// verified custom domains for production. A host two apps claim is left out.
+// cloneProductionHosts maps each lower-case host of the project's apps in the
+// source to its app: the app's primary host on every app domain, its
+// verified custom domains for the source, and, when the source is a stage,
+// the app's host in that stage. A host two apps claim is left out.
 func (s *server) cloneProductionHosts(ctx context.Context, op state.ProjectEnvironmentCloneOperation) (map[string]string, error) {
 	source, err := s.store.ProjectEnvironmentBySlug(ctx, op.AccountID, op.ProjectID, op.SourceEnvironment)
 	if err != nil {
@@ -212,6 +218,9 @@ func (s *server) cloneProductionHosts(ctx context.Context, op state.ProjectEnvir
 		}
 		for _, domain := range hostidentity.Configured().AppDomains() {
 			add(hostidentity.BuildPrimaryAppHost(hostidentity.AppsSuffix(domain), app.Slug), app.ID)
+		}
+		if !state.IsProductionScope(op.SourceEnvironment) {
+			add(hostidentity.BuildEnvironmentHost(hostidentity.DeploySuffix(), source.ID, app.ID), app.ID)
 		}
 		domains, err := s.store.ListDomainsForApp(ctx, app.ID)
 		if err != nil {

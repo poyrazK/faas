@@ -34,7 +34,7 @@ func newMCPSettingsAPI(t *testing.T) *mcpSettingsAPI {
 		refuse := s.refusePut
 		s.mu.Unlock()
 		switch {
-		case r.URL.Path == "/v1/apps/shop-data/data-api/mcp" && r.Method == http.MethodPut:
+		case strings.HasSuffix(r.URL.Path, "/data-api/mcp") && r.Method == http.MethodPut:
 			if refuse {
 				w.Header().Set("Content-Type", "application/problem+json")
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -159,7 +159,7 @@ func TestDataAPIConfigureMCPOnInAStage(t *testing.T) {
 	got := strings.Join(s.queries, "|")
 	s.mu.Unlock()
 	want := "DELETE /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_PERMISSIONS?scope=staging|" +
-		"PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256?scope=staging|PUT /v1/apps/shop-data/data-api/mcp?environment=staging"
+		"PUT /v1/apps/shop-data/secrets/DATA_API_SERVER_KEY_M_SHA256?scope=staging|PUT /v1/apps/shop-data/environments/staging/data-api/mcp?"
 	if got != want {
 		t.Fatalf("calls = %s", got)
 	}

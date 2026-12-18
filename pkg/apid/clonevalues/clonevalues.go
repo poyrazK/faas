@@ -29,8 +29,19 @@ import (
 var URLKeys = []string{"AUTH_EXTERNAL_URL", "AUTH_SITE_URL", "DATA_API_JWKS_URL", "DATA_API_ISSUER", "DATA_API_AUTH_URL"}
 
 // heldAuthKeys are the delivery settings a stage's Auth starts without, so it
-// writes to no real user until its owner configures the stage's provider.
-var heldAuthKeys = append([]string{"GOTRUE_SMS_PROVIDER", "GOTRUE_EXTERNAL_PHONE_ENABLED"}, authsettings.EmailSecrets...)
+// writes to no real user until its owner configures the stage's provider,
+// and the events key, an account API key the stage would otherwise publish
+// Auth events with as production (`gregale auth create --workflows --scope`
+// mints the stage its own).
+var heldAuthKeys = append([]string{"GOTRUE_SMS_PROVIDER", "GOTRUE_EXTERNAL_PHONE_ENABLED", AuthEventsKey}, authsettings.EmailSecrets...)
+
+const (
+	// AuthJWTSecret is Auth's HS256 secret (GOTRUE_JWT_SECRET): a token it
+	// signs is valid wherever the secret is, so a stage gets its own.
+	AuthJWTSecret = "AUTH_JWT_SECRET"
+	// AuthEventsKey is the events:publish API key Auth workflows use.
+	AuthEventsKey = "AUTH_EVENTS_KEY"
+)
 
 const heldSMSPrefix = "GOTRUE_SMS_"
 
@@ -68,13 +79,17 @@ type Options struct {
 	Fingerprint func(value string) string
 	// NewSigningKey returns a new Auth key ID and private JWK.
 	NewSigningKey func() (string, string, error)
-	Now           time.Time
+	// NewJWTSecret returns a new AUTH_JWT_SECRET value.
+	NewJWTSecret func() (string, error)
+	Now          time.Time
 }
 
-// AuthApp reports an app configured as Gregale Auth: it holds a signing key.
+// AuthApp reports an app configured as Gregale Auth: it holds a signing key
+// or the HS256 secret every Auth app has, including one made before signing
+// keys existed.
 func AuthApp(secrets []string) bool {
 	for _, name := range secrets {
-		if authsettings.SigningKeyName.MatchString(name) {
+		if name == AuthJWTSecret || authsettings.SigningKeyName.MatchString(name) {
 			return true
 		}
 	}
@@ -110,19 +125,37 @@ func Plan(app App, opts Options) (Change, error) {
 	return change, nil
 }
 
-// planAuth replaces the signing keys with one fresh key that signs, and
-// holds the email and SMS providers.
+// planAuth gives the stage its own AUTH_JWT_SECRET, replaces the signing
+// keys (if the source has any) with one fresh key that signs, and holds the
+// email and SMS providers and the events key.
 func planAuth(secrets []string, opts Options, change *Change) error {
-	if opts.NewSigningKey == nil || opts.Now.IsZero() {
-		return fmt.Errorf("fresh Auth signing key: no key source")
-	}
+	signing := false
 	for _, name := range secrets {
 		switch {
 		case authsettings.SigningKeyName.MatchString(name), authsettings.SignerName.MatchString(name):
+			signing = true
 			change.DropSecrets = append(change.DropSecrets, name)
 		case held(name):
 			change.DropSecrets = append(change.DropSecrets, name)
+		case name == AuthJWTSecret:
+			if opts.NewJWTSecret == nil {
+				return fmt.Errorf("fresh Auth JWT secret: no secret source")
+			}
+			secret, err := opts.NewJWTSecret()
+			if err != nil {
+				return err
+			}
+			if len(secret) < 32 {
+				return fmt.Errorf("fresh Auth JWT secret: too short")
+			}
+			change.Secrets[AuthJWTSecret] = secret
 		}
+	}
+	if !signing {
+		return nil
+	}
+	if opts.NewSigningKey == nil || opts.Now.IsZero() {
+		return fmt.Errorf("fresh Auth signing key: no key source")
 	}
 	id, jwk, err := opts.NewSigningKey()
 	if err != nil {
@@ -249,4 +282,14 @@ func NewMCPKey() (string, string, error) {
 	key := "gdsk_" + base64.RawURLEncoding.EncodeToString(raw)
 	sum := sha256.Sum256([]byte(key))
 	return key, hex.EncodeToString(sum[:]), nil
+}
+
+// NewJWTSecret returns a fresh AUTH_JWT_SECRET in the form `gregale auth
+// create` writes: 48 random bytes, base64url.
+func NewJWTSecret() (string, error) {
+	raw := make([]byte, 48)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
 }

@@ -121,11 +121,11 @@ func (s *server) dataAPIMCPApp(serve func(dataapimcp.Handler, http.ResponseWrite
 	}
 }
 
-// dataAPIMCPEnvironmentHandler is dataAPIMCPHandler for the request's
-// ?environment: production without one.
+// dataAPIMCPEnvironmentHandler is dataAPIMCPHandler for the route's
+// {environment}: production on the routes without one.
 func (s *server) dataAPIMCPEnvironmentHandler(r *http.Request, app state.App) (dataapimcp.Handler, *api.Problem) {
 	h := s.dataAPIMCPHandler()
-	slug := strings.TrimSpace(r.URL.Query().Get("environment"))
+	slug := strings.TrimSpace(r.PathValue("environment"))
 	environmentID, prob := stagealerts.Environment(r.Context(), s.store, app, slug)
 	if prob != nil || environmentID == "" {
 		return h, prob

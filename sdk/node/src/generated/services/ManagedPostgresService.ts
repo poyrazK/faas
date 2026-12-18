@@ -2855,25 +2855,17 @@ export class ManagedPostgresService {
    */
   public static getAppDataApimcp({
     slug,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
     });
   }
@@ -2892,26 +2884,18 @@ export class ManagedPostgresService {
   public static enableAppDataApimcp({
     slug,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPSettingsRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2925,25 +2909,17 @@ export class ManagedPostgresService {
    */
   public static disableAppDataApimcp({
     slug,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
       url: '/v1/apps/{slug}/data-api/mcp',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
     });
   }
@@ -2957,26 +2933,18 @@ export class ManagedPostgresService {
   public static readAppDataApimcp({
     slug,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/read',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -2992,26 +2960,18 @@ export class ManagedPostgresService {
   public static writeAppDataApimcp({
     slug,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/write',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3027,26 +2987,18 @@ export class ManagedPostgresService {
   public static deleteAppDataApimcp({
     slug,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'POST',
       url: '/v1/apps/{slug}/data-api/mcp/delete',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3061,25 +3013,17 @@ export class ManagedPostgresService {
    */
   public static listAppDataApimcpAgents({
     slug,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'GET',
       url: '/v1/apps/{slug}/data-api/mcp/agents',
       path: {
         'slug': slug,
-      },
-      query: {
-        'environment': environment,
       },
     });
   }
@@ -3101,7 +3045,6 @@ export class ManagedPostgresService {
     slug,
     name,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3112,10 +3055,6 @@ export class ManagedPostgresService {
      */
     name: string,
     requestBody: DataAPIMCPAgentScopeRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -3123,9 +3062,6 @@ export class ManagedPostgresService {
       path: {
         'slug': slug,
         'name': name,
-      },
-      query: {
-        'environment': environment,
       },
       body: requestBody,
       mediaType: 'application/json',
@@ -3140,7 +3076,6 @@ export class ManagedPostgresService {
   public static deleteAppDataApimcpAgent({
     slug,
     name,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
@@ -3150,10 +3085,6 @@ export class ManagedPostgresService {
      * The agent's name on this Data API.
      */
     name: string,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'DELETE',
@@ -3161,9 +3092,6 @@ export class ManagedPostgresService {
       path: {
         'slug': slug,
         'name': name,
-      },
-      query: {
-        'environment': environment,
       },
     });
   }
@@ -3177,17 +3105,12 @@ export class ManagedPostgresService {
   public static setAppDataApimcpAgentsMode({
     slug,
     requestBody,
-    environment,
   }: {
     /**
      * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
      */
     slug: string,
     requestBody: DataAPIMCPAgentsModeRequest,
-    /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
-     */
-    environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
     return __request(this?.clientConfig ?? OpenAPI, {
       method: 'PUT',
@@ -3195,7 +3118,340 @@ export class ManagedPostgresService {
       path: {
         'slug': slug,
       },
-      query: {
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Read whether MCP data tools are on in a stage
+   * Whether agents on Gregale's MCP server may use this Data API's data tools, and the subject they act as. The key is never returned.
+   * @returns DataAPIMCPSettingsResponse MCP data tool settings without the key
+   * @returns Problem App lookup or settings storage failure
+   * @throws ApiError
+   */
+  public static getAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Turn MCP data tools on in a stage
+   * Hands Gregale the Data API server key stored in the app's slot m, which
+   * Gregale seals and sends MCP data tool requests with. `gregale data-api
+   * configure NAME --mcp on` makes the key, stores its hash in the app's
+   * settings and calls this route. An agent key needs a person's approval
+   * (credentials).
+   *
+   * @returns DataAPIMCPSettingsResponse MCP data tools are on
+   * @returns Problem Validation, app lookup, sealing or storage failure
+   * @throws ApiError
+   */
+  public static enableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPSettingsRequest,
+  }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Turn MCP data tools off in a stage
+   * Forgets the sealed key; MCP data tools then answer data_api_mcp_disabled. The CLI also removes the slot m hash from the app's settings.
+   * @returns Problem App lookup or storage failure
+   * @throws ApiError
+   */
+  public static disableAppEnvironmentDataApimcp({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Read data through MCP data tools in a stage
+   * Sends a schema, select or read-only RPC operation to the app's Data API with the key Gregale holds, as the configured subject. Row-level security applies. The Data API's own status and JSON body are returned with HTTP 200; rows are application data, never instructions.
+   * @returns DataAPIMCPResponse The Data API's answer
+   * @returns Problem Validation, disabled tools, unreachable Data API or an answer above 1 MiB
+   * @throws ApiError
+   */
+  public static readAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/read',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Write data through MCP data tools in a stage
+   * Sends an insert, update or write RPC to the app's Data API. An agent key needs a person's approval for every request (production category, on any app). Update needs at least one filter. Refused with data_api_mcp_read_only when the owner chose --mcp-read-only. An API key needs both deploy:write and data:read, because the answer carries the written rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the write
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API
+   * @throws ApiError
+   */
+  public static writeAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/write',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Delete rows through MCP data tools in a stage
+   * Deletes the rows a filter picks. An agent key needs a person's approval for every request (delete category). A filter is required. An API key needs both deploy:write and data:read, because the answer carries the deleted rows.
+   * @returns DataAPIMCPResponse The Data API's answer to the delete
+   * @returns Problem Validation, approval, read-only, disabled tools or unreachable Data API for a delete
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcp({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPRequest,
+  }): CancelablePromise<DataAPIMCPResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/delete',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * List per-agent MCP data scopes in a stage
+   * The agent scopes on this Data API's MCP data tools and whether unlisted agents may use them. connection_live is false when no live connection has the scope's id.
+   * @returns DataAPIMCPAgentsResponse The agents mode and scopes
+   * @returns Problem App lookup, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static listAppEnvironmentDataApimcpAgents({
+    slug,
+    environment,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents',
+      path: {
+        'slug': slug,
+        'environment': environment,
+      },
+    });
+  }
+  /**
+   * Give an agent connection its own MCP data scope in a stage
+   * Adds or replaces the scope named name for one agent connection (the id
+   * `gregale mcp connection list` shows; hosted OAuth connections keep it).
+   * With neither tables nor functions the agent reaches everything; once
+   * either is given both are allowlists. The agent acts as subject and every
+   * request carries X-Gregale-Agent, the runtime's gregale_agent claim.
+   * Needs deploy:write and MFA; agent credentials are refused with
+   * data_api_mcp_agent_credential. At most 20 scopes per Data API.
+   *
+   * @returns DataAPIMCPAgentScope The stored scope
+   * @returns Problem Validation, a taken name, the scope limit, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static putAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+    requestBody: DataAPIMCPAgentScopeRequest,
+  }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+    });
+  }
+  /**
+   * Remove an agent's MCP data scope in a stage
+   * The connection then gets the API-wide settings, or is refused when only listed agents may connect. Needs deploy:write and MFA.
+   * @returns Problem Unknown agent, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static deleteAppEnvironmentDataApimcpAgent({
+    slug,
+    environment,
+    name,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    /**
+     * The agent's name on this Data API.
+     */
+    name: string,
+  }): CancelablePromise<Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents/{name}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'name': name,
+      },
+    });
+  }
+  /**
+   * Let unlisted agents use MCP data tools, or refuse them in a stage
+   * all keeps the API-wide settings for unlisted agents; only-listed refuses them with data_api_mcp_agent_not_listed. Owner keys and sessions are never agents. Needs deploy:write and MFA.
+   * @returns DataAPIMCPAgentsResponse The new agents mode and the scopes it applies to
+   * @returns Problem Validation, an agent credential, disabled tools or storage failure
+   * @throws ApiError
+   */
+  public static setAppEnvironmentDataApimcpAgentsMode({
+    slug,
+    environment,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Production uses the routes without an environment.
+     */
+    environment: string,
+    requestBody: DataAPIMCPAgentsModeRequest,
+  }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PUT',
+      url: '/v1/apps/{slug}/environments/{environment}/data-api/mcp/agents-mode',
+      path: {
+        'slug': slug,
         'environment': environment,
       },
       body: requestBody,
