@@ -20,6 +20,9 @@ var errRollbackDeclined = errors.New("rollback over release commands not confirm
 // the app slug at a terminal. Scripts and JSON callers get the refusal back.
 func sendRollbackOverReleases(slug string, req api.RollbackRequest, acknowledge bool, send func(api.RollbackRequest) (api.DeploymentResponse, error)) (api.DeploymentResponse, error) {
 	resp, err := send(req)
+	if req.LastHealthy {
+		return resp, err
+	}
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Problem.Code != api.CodeRollbackCrossesRelease {
 		return resp, err

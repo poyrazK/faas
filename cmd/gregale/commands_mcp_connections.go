@@ -28,7 +28,7 @@ func cmdMCPConnections(args []string) int {
 		return cmdMCPConnectionBudget(args[1:])
 	}
 	if len(args) > 0 && args[0] == "limits" {
-		return cmdMCPConnectionLimits(args[1:])
+		return cmdMCPConnectionLimits("", args[1:])
 	}
 	if len(args) > 0 && args[0] == "approvals" {
 		return cmdMCPConnectionApprovals(args[1:])
@@ -40,7 +40,7 @@ func cmdMCPConnections(args []string) int {
 		return cmdMCPConnectionStatus(args[1:])
 	}
 	if len(args) == 0 || (args[0] != "list" && args[0] != "revoke") {
-		return printErr("MCP connections", errors.New("use connection list, connection status [<id>], connection activity <id> | --self, connection budget <id> | --self, connection limits <id> | --self, connection approval get|set <id>, connection undo <id>, or connection revoke <id> | --all"))
+		return printErr("MCP connections", errors.New("use connection list, connection status [<id>], connection activity <id> | --self, connection budget <id> | --self, connection limit get <id> | --self, connection limit set <id>, connection approval get|set <id>, connection undo <id>, or connection revoke <id> | --all"))
 	}
 	fs := newFlagSet("mcp-connections-"+args[0], flag.ContinueOnError)
 	socket := fs.String("socket", "", "owner-protected management control socket (operators)")

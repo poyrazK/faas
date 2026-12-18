@@ -38,6 +38,9 @@ type productMemory struct {
 	creditNoteExports map[string]ProductCreditNoteExport
 	// customerKeys are customer API keys by ID (ADR-20261216185411).
 	customerKeys map[string]ProductCustomerKeyRecord
+	// capNotices are the product.cap_reached notices recorded, by ID
+	// (ADR-20261217075549).
+	capNotices map[string]ProductCapNotice
 }
 
 type productMemoryPlanEntry struct {
@@ -398,6 +401,7 @@ func (m *MemStore) settleProductOperationLocked(op Operation) {
 		}
 		settleProductUnits(&r.receipt, op.State, op.Result)
 		d.receipts[op.ID] = r
+		m.publishProductRunFinishedLocked(op.ID, r)
 	}
 }
 

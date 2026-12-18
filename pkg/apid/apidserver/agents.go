@@ -7,8 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"filippo.io/age"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
@@ -33,9 +35,22 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		Log: s.log,
 	}
 	if pool != nil {
-		h.Store = agentstore.New(pool)
+		keys := agentpayload.Keys{
+			Recipients: func() ([]*age.X25519Recipient, error) { return accountRecipients(hostSecretRecipient()) },
+			Identities: func(ctx context.Context) []*age.X25519Identity {
+				return accountIdentitiesWith(hostIdentitiesForUnseal(ctx))
+			},
+		}
+		h.Store = agentstore.New(pool).WithAgentPayloadKeys(keys)
+		h.WorkQueues, _ = s.store.(agents.WorkQueueStore)
+		if pg, ok := s.store.(*state.PgStore); ok {
+			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
+		}
 	}
 	s.configureAgentCallbacks(h)
+	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
+	s.realtime.CheckAgentSchedule = h.CheckAgentSchedule
+	s.realtime.AuthorizeAgentSleep = h.AuthorizeAgentSleep
 	s.agentAPI = h
 }
 
@@ -63,7 +78,10 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	h.StartTask = func(ctx context.Context, acct state.Account, request api.InvokeExecutionTaskRequest, key string, callback *state.ExecutionTaskCallback) (state.Execution, bool, error) {
 		return s.executionTaskService(nil).Invoke(ctx, runtasks.Access{Account: acct, Wide: true}, request, key, callback)
 	}
-	if inbox, ok := s.store.(agents.CallbackInbox); ok {
+	if inbox, ok := h.WorkQueues.(agents.CallbackInbox); ok {
+		// Use the same account-domain key resolver for inbox writes and reads.
+		h.Inbox = inbox
+	} else if inbox, ok := s.store.(agents.CallbackInbox); ok {
 		h.Inbox = inbox
 	}
 	if access, ok := s.store.(agents.CallbackAccess); ok {
@@ -87,6 +105,9 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 	if subs, ok := h.Store.(agents.GitHubSubscriptionStore); ok {
 		h.GitHubSubscriptions = subs
 	}
+	if subs, ok := h.Store.(agents.EventSubscriptionStore); ok {
+		h.EventSubscriptions = subs
+	}
 	if s.sessions != nil {
 		if signer, err := agents.NewCallbackSigner(s.sessions.BindingKey()); err == nil {
 			h.Callbacks = signer
@@ -95,9 +116,15 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 	}
 	h.CallbackBaseURL = "https://api." + strings.TrimPrefix(strings.TrimSpace(s.platformHost()), ".")
-	h.AgentsEnabled = func(ctx context.Context, accountID string) bool {
+	h.AgentsEnabled = func(ctx context.Context, accountID string) (bool, error) {
 		acct, err := s.store.AccountByID(ctx, accountID)
-		return err == nil && s.agentStepsAllowed(acct)
+		if errors.Is(err, state.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return s.agentStepsAllowed(acct), nil
 	}
 }
 
@@ -141,6 +168,18 @@ func (s *server) withAgentOutputFiles(backend storage.StorageBackend) {
 	if s.sandboxAPI != nil {
 		s.sandboxAPI.Files = backend
 	}
+}
+
+func (s *server) downloadAgentArtifact(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	app, ok := s.loadApp(w, r, acct, r.PathValue("slug"))
+	if !ok {
+		return
+	}
+	h.DownloadAgentArtifact(w, r, app.AccountID, app.ID)
 }
 
 func (s *server) getAgentRunOutputFile(w http.ResponseWriter, r *http.Request, acct state.Account) {
@@ -222,6 +261,15 @@ func (s *server) agentCallbackCallerRoute(next func(http.ResponseWriter, *http.R
 			return s.authorizeCallbackEndpoint(r, acct, endpoint)
 		}, Issuer: func(endpoint state.ManagedRealtimeEndpoint) (agents.CallbackIssuer, *api.Problem) {
 			return s.callbackIssuer(r, acct, endpoint)
+		}, ResolveEventApp: func(ctx context.Context, slug string) (string, *api.Problem) {
+			app, err := s.store.AppBySlug(ctx, slug)
+			if errors.Is(err, state.ErrNotFound) || err == nil && app.AccountID != acct.ID {
+				return "", api.NewProblem(http.StatusNotFound, api.CodeNotFound, "Not found", "no such app")
+			}
+			if err != nil {
+				return "", api.ErrCapacity("could not resolve event app")
+			}
+			return app.ID, s.authorizeNamedApp(r, acct, app)
 		}})
 	})))
 	workload := middleware.AuthLimitWithLimiter(middleware.AuthLimitConfig{Log: s.log}, s.apiAuthLimiter)(http.HandlerFunc(
@@ -333,6 +381,22 @@ func (s *server) getAgentToolset(w http.ResponseWriter, r *http.Request) {
 	s.agentAPI.Toolset(w, r)
 }
 
+func (s *server) receiveAgentWebhook(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.ReceiveWebhook(w, r)
+}
+
+func (s *server) agentWebhookKey(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.WebhookKey(w, r, caller)
+}
+
 // agentToolInvokeRoute serves an invocation with or without the app's
 // credential. A credential goes through the callback issuers' chain, so a
 // bad one is refused as it is there; gregale_run requires one.
@@ -371,6 +435,23 @@ func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.agentAPI.CloseThread(w, r)
+}
+
+// The answer surface accepts authenticated account users. Workload
+// tokens only reach the separate RAP invocation surface.
+func (s *server) agentInputs(w http.ResponseWriter, r *http.Request, acct state.Account) {
+	h, ok := s.agentHandlers(w)
+	if !ok {
+		return
+	}
+	caller := agents.CallbackCaller{Account: acct, Authorize: func(endpoint state.ManagedRealtimeEndpoint) *api.Problem {
+		return s.authorizeCallbackEndpoint(r, acct, endpoint)
+	}}
+	if r.Method == http.MethodPost {
+		h.AnswerInput(w, r, caller)
+		return
+	}
+	h.ListInputs(w, r, caller)
 }
 
 func (s *server) listAgentRunApprovals(w http.ResponseWriter, r *http.Request, acct state.Account) {

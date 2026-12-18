@@ -79,7 +79,7 @@ var cliTreeNouns = []cliTreeNoun{
 	{"audit", "Search your account's audit log", "Observe"},
 	{"alert", "Manage alert rules, channels, incidents, SLOs and checks", "Observe"},
 	{"mcp", "Connect agents, host MCP servers, or call MCP tools", "Agents"},
-	{"agent", "Approve or deny the tool calls hosted agent runs wait on", "Agents"},
+	{"agent", "Answer hosted agent questions and decide run approvals", "Agents"},
 	{"account", "Manage your account, MFA and data exports", "Account"},
 	{"org", "Manage orgs, members and invitations", "Account"},
 	{"key", "Manage your account's API keys", "Account"},
@@ -147,6 +147,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release schedule", "scheduled-releases"},
 	{"release mirror", "mirror"},
 	{"preview", "preview"},
+	{"preview first run", "preview first"},
 	{"preview build check", "preview check-build"},
 	{"preview route compare", "preview compare-route"},
 	{"preview browser require", "preview require-browser-check"},
@@ -492,10 +493,12 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp client wait", "mcp task-wait"},
 	{"mcp client respond", "mcp task-respond"},
 	{"mcp client cancel", "mcp task-cancel"},
-	// Hosted agent runs' approvals (ADR-20261027090016 amendment 2).
+	// Hosted agent approvals and questions (ADR-20261027090016 and ADR-20261214104700).
 	{"agent run approval list", "agents runs approvals"},
 	{"agent run approve", "agents runs approve"},
 	{"agent run deny", "agents runs deny"},
+	{"agent input list", "agents inputs list"},
+	{"agent input respond", "agents inputs respond"},
 
 	// Account.
 	{"account mfa", "mfa"},
@@ -649,6 +652,8 @@ var cliTreeAliases = []cliTreeAlias{
 	{"mcp approval set", "mcp approval-defaults"},
 	{"mcp connection approval get", "mcp connections approvals"},
 	{"mcp connection approval set", "mcp connections approvals"},
+	{"mcp connection limit get", "mcp connections limits"},
+	{"mcp connection limit set", "mcp connections limits"},
 	{"mcp server monitor check", "mcp monitor provider-check"},
 	{"mcp server retirements ack", "mcp retirements acknowledge-manual"},
 	{"mcp server tasks deploy", "mcp tasks release"},
@@ -732,6 +737,7 @@ var cliTreeAliases = []cliTreeAlias{
 	{"release approval disable", "approvals off"},
 	{"release canary evidence", "canary gate"},
 	{"release rollback status", "rollback switch"},
+	{"release rollback target list", "rollback targets"},
 	{"test coverage report", "test coverage-trend"},
 	{"test recovery report", "test recovery-trend"},
 	{"trigger dlq list", "triggers dlq"},
