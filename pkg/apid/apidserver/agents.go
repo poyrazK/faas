@@ -12,12 +12,14 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/agentpayload"
 	"github.com/onebox-faas/faas/pkg/api"
+	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/queueleases"
 	"github.com/onebox-faas/faas/pkg/apid/runtasks"
 	"github.com/onebox-faas/faas/pkg/middleware"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/state"
+	agentcontextstore "github.com/onebox-faas/faas/pkg/state/agentcontexts"
 	agentstore "github.com/onebox-faas/faas/pkg/state/agents"
 	"github.com/onebox-faas/faas/pkg/storage"
 )
@@ -46,6 +48,10 @@ func (s *server) configureAgents(pool *pgxpool.Pool) {
 		if pg, ok := s.store.(*state.PgStore); ok {
 			h.WorkQueues = pg.WithAgentPayloadKeys(keys)
 		}
+	}
+	s.agentContexts = &agentcontextsapi.Handler{Log: s.log}
+	if pool != nil {
+		s.agentContexts.Store = agentcontextstore.New(pool)
 	}
 	s.configureAgentCallbacks(h)
 	h.SchedulesEnabled = func() bool { return s.realtime.HistoryPreviewEnabled }
@@ -480,4 +486,16 @@ func (s *server) deliverGitHubSubscriptions(ctx context.Context, accountID, deli
 		return nil
 	}
 	return s.agentAPI.DeliverGitHubEvent(ctx, accountID, deliveryID, event)
+}
+
+// agentContextRoute adapts an agent context handler method to an account
+// route. Without a configured handler it answers 503 through a nil Store.
+func (s *server) agentContextRoute(fn func(*agentcontextsapi.Handler, http.ResponseWriter, *http.Request, state.Account)) accountHandler {
+	return func(w http.ResponseWriter, r *http.Request, acct state.Account) {
+		h := s.agentContexts
+		if h == nil {
+			h = &agentcontextsapi.Handler{Log: s.log}
+		}
+		fn(h, w, r, acct)
+	}
 }

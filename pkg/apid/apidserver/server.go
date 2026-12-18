@@ -71,6 +71,7 @@ import (
 
 	"github.com/onebox-faas/faas/pkg/apid/storedworkflowconsole"
 
+	agentcontextsapi "github.com/onebox-faas/faas/pkg/apid/agentcontexts"
 	"github.com/onebox-faas/faas/pkg/apid/agents"
 	"github.com/onebox-faas/faas/pkg/apid/dashboards"
 	"github.com/onebox-faas/faas/pkg/apid/dataapimcp"
@@ -351,6 +352,8 @@ type server struct {
 	liveRollout livequeries.Rollout
 	// agentAPI serves the agent routes; nil until configureAgents runs.
 	agentAPI *agents.Handler
+	// agentContexts serves agent context packages (ADR-20261218233807).
+	agentContexts *agentcontextsapi.Handler
 	// sandboxAPI serves the sandbox session routes; nil until
 	// configureSandboxes runs.
 	sandboxAPI *sandboxes.Handler
@@ -4247,6 +4250,24 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesSandboxesReadSurface...)(s.sandboxRoute((*sandboxes.Handler).GetTemplate)))))
 	mux.HandleFunc("PUT /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.requireVerifiedEmail(s.idempotent(s.sandboxRoute((*sandboxes.Handler).PutTemplate)))))))
 	mux.HandleFunc("DELETE /v1/sandbox-templates/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.sandboxRoute((*sandboxes.Handler).DeleteTemplate)))))
+	// ADR-20261218233807 §1–§2: agent context packages and the pull API.
+	mux.HandleFunc("GET /v1/agent-contexts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).List)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Get)))))
+	mux.HandleFunc("DELETE /v1/agent-contexts/{name}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Delete)))))
+	mux.HandleFunc("POST /v1/agent-contexts/{name}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Push)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}/versions", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Versions)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}/versions/{version}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Version)))))
+	mux.HandleFunc("PUT /v1/agent-contexts/{name}/live", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).SetLive)))))
+	mux.HandleFunc("POST /v1/agent-contexts/{name}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Rollback)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}/diff", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Diff)))))
+	mux.HandleFunc("POST /v1/agent-contexts/{name}/versions/{version}/resolve", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Resolve)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}/versions/{version}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))
+	mux.HandleFunc("GET /v1/agent-contexts/{name}/versions/{version}/files/{path...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).File)))))
+	mux.HandleFunc("POST /v1/agent-contexts/{name}/versions/{version}/search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Search)))))
+	mux.HandleFunc("GET /v1/agent-context-resolutions/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Resolve)))))
+	mux.HandleFunc("GET /v1/agent-context-resolutions/{id}/index", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Index)))))
+	mux.HandleFunc("GET /v1/agent-context-resolutions/{id}/files/{path...}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).File)))))
+	mux.HandleFunc("POST /v1/agent-context-resolutions/{id}/search", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.agentContextRoute((*agentcontextsapi.Handler).Search)))))
 	mux.HandleFunc("POST /v1/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createAgent)))))
 	mux.HandleFunc("GET /v1/agents", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.listAgents))))
 	mux.HandleFunc("GET /v1/agents/{agent}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.getAgent))))
