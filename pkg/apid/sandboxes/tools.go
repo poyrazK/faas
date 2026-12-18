@@ -42,7 +42,7 @@ type ToolStore interface {
 const toolsCapability = "sandbox-tools"
 
 // toolRequestMaxBytes bounds a publish: two schemas and the examples.
-var toolRequestMaxBytes = int64( 2*api.SandboxToolSchemaMaxBytes + api.SandboxToolExamplesMax*api.SandboxToolInputMaxBytes + 64<<10)
+var toolRequestMaxBytes = int64(2*api.SandboxToolSchemaMaxBytes + api.SandboxToolExamplesMax*api.SandboxToolInputMaxBytes + 64<<10)
 
 func (h *Handler) toolsOn() bool { return h.Persistent && h.Checkpoints && h.Tools }
 

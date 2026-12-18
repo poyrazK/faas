@@ -53,7 +53,9 @@ func TestValidatePublish(t *testing.T) {
 		{name: "file ref refused", mutate: func(r *api.PublishSandboxToolRequest) {
 			r.InputSchema = json.RawMessage(`{"type":"object","properties":{"a":{"$ref":"file:///etc/passwd"}}}`)
 		}, max: 300, field: "input_schema"},
-		{name: "bad output schema", mutate: func(r *api.PublishSandboxToolRequest) { r.OutputSchema = json.RawMessage(`{"type":"object","minProperties":"x"}`) },
+		{name: "bad output schema", mutate: func(r *api.PublishSandboxToolRequest) {
+			r.OutputSchema = json.RawMessage(`{"type":"object","minProperties":"x"}`)
+		},
 			max: 300, field: "output_schema"},
 		{name: "null output schema is none", mutate: func(r *api.PublishSandboxToolRequest) { r.OutputSchema = json.RawMessage(`null`) },
 			max: 300, cmd: []string{"python3", "analyze.py"}, tmo: 60},

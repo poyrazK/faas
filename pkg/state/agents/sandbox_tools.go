@@ -49,14 +49,14 @@ type SandboxToolProgress struct {
 	// Example is the index of the example running or next to run;
 	// ExampleSessionID its session once started, ExampleHandle its
 	// command once dispatched, ExampleStartedAt when its session started.
-	Example          int        `json:"example,omitempty"`
-	ExampleSessionID string     `json:"example_session_id,omitempty"`
-	ExampleHandle    string     `json:"example_handle,omitempty"`
+	Example          int    `json:"example,omitempty"`
+	ExampleSessionID string `json:"example_session_id,omitempty"`
+	ExampleHandle    string `json:"example_handle,omitempty"`
 	// ExampleDispatching is set before the command is sent and cleared
 	// with its handle: a worker that finds it set does not know whether the
 	// command runs, so it fails the example rather than run it twice.
-	ExampleDispatching bool `json:"example_dispatching,omitempty"`
-	ExampleStartedAt *time.Time `json:"example_started_at,omitempty"`
+	ExampleDispatching bool       `json:"example_dispatching,omitempty"`
+	ExampleStartedAt   *time.Time `json:"example_started_at,omitempty"`
 	// ExampleStdout and ExampleStderr hold the running example's output
 	// read so far, bounded by SandboxToolOutputMaxBytes and
 	// SandboxToolExampleLogMaxBytes; the offsets are the guest's.
