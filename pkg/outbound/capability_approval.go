@@ -42,6 +42,9 @@ type ToolApprovalRequest struct {
 	Tool             string
 	ArgumentsSHA256  string
 	ArgumentsSummary string
+	// Check the current count without charging the call. A nil budget
+	// preserves the approval flow for tools without search preflight.
+	ToolCallBudget *int
 }
 
 // ToolApproval is a written request.
@@ -55,11 +58,13 @@ type ToolApproval struct {
 // close for a decision to arrive.
 var ErrApprovalRefused = errors.New("approval refused")
 
+var errApprovalBudget = errors.New("tool call budget exhausted before approval")
+
 // AgentApprovalStore keeps a run's approval requests. outboundd writes them;
 // apid writes the decision.
 type AgentApprovalStore interface {
 	// RequestApproval writes the request and queues its webhook, or returns
-	// ErrApprovalRefused.
+	// ErrApprovalRefused or errApprovalBudget.
 	RequestApproval(ctx context.Context, run AgentRunIdentity, req ToolApprovalRequest) (ToolApproval, error)
 	// ApprovalDecision returns the decision ("approve" or "deny"), or "" while
 	// there is none.
@@ -106,7 +111,16 @@ func (g *CapabilityGateway) awaitApproval(ctx context.Context, cr capabilityRun,
 	if !ok {
 		return nil, errors.New("capability gateway: the store keeps no approvals")
 	}
-	approval, err := store.RequestApproval(ctx, cr.run, approvalRequest(tool, args))
+	req := approvalRequest(tool, args)
+	began := time.Now()
+	if tool == api.AgentCapabilityWebSearch {
+		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
+		req.ToolCallBudget = &budget
+	}
+	approval, err := store.RequestApproval(ctx, cr.run, req)
+	if errors.Is(err, errApprovalBudget) && req.ToolCallBudget != nil {
+		return g.budgetExhausted(ctx, cr.run, tool, *req.ToolCallBudget, began), nil
+	}
 	if errors.Is(err, ErrApprovalRefused) {
 		g.Metrics.approval(ApprovalRefused)
 		return errorResult(fmt.Sprintf("%s needs the seller's approval, and this run cannot ask now: it has %d calls waiting or too little time left",

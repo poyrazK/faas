@@ -45,7 +45,8 @@ type Store interface {
 
 // Handler serves the agent routes.
 type Handler struct {
-	Store Store
+	Store            Store
+	WebSearchEnabled bool
 	// Files is the artifact store holding runs' output files; nil: files
 	// cannot be downloaded from this host.
 	Files       storage.StorageBackend
@@ -161,7 +162,7 @@ func (h *Handler) CreateAgent(w http.ResponseWriter, r *http.Request, acct state
 		api.WriteProblem(w, prob)
 		return
 	}
-	spec, prob := versionSpec(body.AgentVersionSpec, acct.Plan)
+	spec, prob := h.versionSpec(body.AgentVersionSpec, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -225,7 +226,7 @@ func (h *Handler) CreateVersion(w http.ResponseWriter, r *http.Request, acct sta
 	if !httpkit.DecodeJSONLimit(w, r, &body, api.AgentRequestMaxBytes) {
 		return
 	}
-	spec, prob := versionSpec(body, acct.Plan)
+	spec, prob := h.versionSpec(body, acct.Plan)
 	if prob != nil {
 		api.WriteProblem(w, prob)
 		return
@@ -434,6 +435,9 @@ func (h *Handler) problem(acct state.Account, operation string, err error) *api.
 	switch {
 	case errors.As(err, &limit):
 		return api.ErrAgentLimit(acct.Plan, limit.Limit, limit.Max, limit.Observed)
+	case errors.Is(err, agentstore.ErrSearchIntegration):
+		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Search integration not usable",
+			"web.search must name an enabled search integration of this account with the required route, budget and credential")
 	case errors.As(err, &integration):
 		return api.NewProblem(http.StatusUnprocessableEntity, api.CodeAgentIntegrationInvalid, "Model integration not usable",
 			fmt.Sprintf("integrations.%s must name an enabled customer %s AI integration of the account", integration.Provider, integration.Provider))
