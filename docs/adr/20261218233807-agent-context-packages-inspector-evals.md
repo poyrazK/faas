@@ -8,10 +8,12 @@
   - **Injection placement:** the rendered package goes at the start of the system prompt, followed by its own cache breakpoint.
   - **Relation to ADR-20261027090019:** this ADR amends it. There is one "context" concept.
   - **Sharing in version 1:** the account and its organization only. There is no cross-account sharing or public registry.
+  - **Round 3 (2026-12-18):** context-run captures keep up to 1 MiB per body, with a lower daily count. Per-segment token counts are shown for every model and marked approximate where the provider reports only a total. Runs with no outcome are left out of success-rate judging.
 - **Date:** 2026-12-18
 - **Amends (when accepted):**
   - ADR-20261027090019 §1, §2 and §3. A context may name **packages** besides its repository and dependencies. A context version gets a third read-only image, the **context image**, mounted at `/context`.
   - ADR-20261027090015 §1. Preset snapshots carry three empty context drive slots, not two.
+  - ADR-996. On an integration with capture on, calls of a context run keep up to `AgentContextCaptureMaxBytes` (1 MiB) per body, at most `AgentContextCapturesPerDay` (100) a day per integration. Other calls keep 32 KiB and 1,000 a day (§5).
   - ADR-1437. A request with an injected package gets a breakpoint after the package (§3), even when the caller set its own breakpoints, within the providers' limit of four.
 - **Builds on:**
   - ADR-20261114180740 (managed prompts: versions, live and previous live, canaries, evaluations, stats);
@@ -129,6 +131,7 @@ One resolution is served three ways, from the same bytes:
 - **Outcome.** `POST /v1/agent-contexts/runs/{key}/outcome {"result": "success"|"failure"|"abandoned", "score"?, "note"?}` records the run's result. One outcome per run; a later post replaces it.
   - Hosted agent runs record `success` or `failure` from their exit status. The builder can overwrite it.
   - Outcomes are what canaries and evaluations compare (§7).
+  - **A run without an outcome** still counts toward tokens and cost per run. It is left out of success rates and is never treated as a failure (owner decision).
 - **Retention.** Context runs and everything under them are kept `AgentContextRunRetentionDays` by plan (Hobby 7, Pro 30, Scale 90). A bounded skip-locked sweep removes them.
 
 ### 5. The context inspector shows what reached the model
@@ -150,8 +153,13 @@ One resolution is served three ways, from the same bytes:
 - **Writes.**
   - Rows are written in the settle path in batches, never in admission. `TestAIGatewayRoundTripBudget` keeps its counts.
   - Segmenting is CPU only, bounded by the existing request-size limits.
+- **Token counts.** Totals are the provider's reported input tokens and are exact. A per-segment count is exact only where Gregale can count the segment itself. Otherwise it is marked `approx` in the API (`"estimate": true`) and in the CLI and console (owner decision).
 - **Content.**
-  - When the integration has content capture on (owner decision: opt-in, unchanged), the inspector links each segment to its text inside the captured 32 KiB.
+  - Capture stays opt-in per integration (owner decision). On an integration with capture on, context-run calls keep up to `AgentContextCaptureMaxBytes` (1 MiB) of each request and response body, at most `AgentContextCapturesPerDay` (100) such calls per integration per UTC day, for the same 3 days (owner decision).
+    - That is at most about 200 MiB a day per integration, near ADR-996's 64 MiB budget at agent prompt sizes.
+    - Redaction, truncation marking and replay rules are unchanged.
+    - Once the context-run count is used, a call falls back to the ordinary 32 KiB capture within ADR-996's 1,000-call count.
+  - The inspector links each segment to its text inside the capture.
   - Without capture, or beyond the cut, the inspector shows sizes, kinds, tool names, digests and diffs, and says the text was not kept.
 - **What the inspector derives from these rows:**
   - **Turn diffs:** segments added, removed or unchanged since the previous turn, by digest.
@@ -185,6 +193,7 @@ One resolution is served three ways, from the same bytes:
 2. **Package canaries** (`PUT …/canary`) send 1–50% of new context runs to a candidate version.
    - Assignment is sticky per run. This applies to injection, and to `@live` reads and hosted runs.
    - A canary is judged on run outcomes (success rate), tokens per run and cost per run. It uses the prompt-canary thresholds plus `max_success_rate_drop`, and it rolls back on its own.
+   - Success rate is judged only once each arm has `min_runs_with_outcome` runs that posted an outcome. Until then, the canary is judged on errors, tokens and cost alone, and its status says the outcomes are missing.
    - Outcome-based results follow the experiment-variant AI cost rows (ADR-20261215190241).
 3. **Suite evaluations** (a later slice) run a list of tasks, each a prompt plus a check command, N trials per version.
    - Each trial runs in a fresh sandbox session forked from one checkpoint (ADR-20261122132055).
@@ -247,7 +256,7 @@ One resolution is served three ways, from the same bytes:
   - The admission round-trip budget is unchanged.
 - **Turn rows are the main storage cost.** A 40-turn run with 60 segments per turn is 2,400 rows. Segments are bounded per turn, runs by retention, and both are counted in the usage audit before beta.
 - **Digests are derived from content.** They are keyed per account, never shown to other accounts, and removed with the run.
-- **Content stays behind the capture opt-in.** With the 32 KiB cut, the inspector shows the text of most short turns but not the whole of long agent prompts. See the open questions.
+- **Content stays behind the capture opt-in.** With 1 MiB context-run captures, most agent turns are kept whole. Turns over 1 MiB, and calls past the daily count, show metadata only.
 - **Replay evaluations need capture and injection.** A package delivered only by pull is measured by canaries and suites, not by replay.
 - **The `/context` drive adds a third drive slot.** It must be proven on metal before the warm path is on, as ADR-20261027090019 §3 requires for its two slots.
 - **Skills use the Agent Skills layout.** A package's `skills/` directory works unchanged in harnesses that load skills from disk.
@@ -286,8 +295,10 @@ Each slice sits behind `agent_contexts` and the `agent-contexts` capability:
 
 Slices 1 and 2 serve both first customers: own-loop builders through HTTP, MCP and the gateway, and hosted agents through the capability gateway.
 
-## Open questions
+## Resolved questions
 
-- **Capture size for context runs.** Should integrations that opt in to capture keep more than 32 KiB per body for context-run calls (for example 1 MiB, with a lower daily count)? Without that, the content view and replay evaluations cover only short agent prompts.
-- **Token estimates for providers that report only totals.** Segments are scaled to the reported input tokens. Are per-segment estimates for non-Claude models good enough to show, or should they be marked approximate?
-- **Outcome for own-loop runs that never post one.** Count them as `abandoned` after the retention window, or exclude them from canary judgement?
+Owner, 2026-12-18:
+
+- **Capture size for context runs:** up to 1 MiB per body, at most 100 calls per integration per day, 3 days (§5). The builder cannot raise or lower it per integration in version 1.
+- **Token estimates:** shown for every model. They are marked approximate wherever the provider reports only a total (§5).
+- **Runs without an outcome:** excluded from success-rate judging. They still count for tokens and cost, and a canary waits for `min_runs_with_outcome` per arm before judging success (§4, §7).
