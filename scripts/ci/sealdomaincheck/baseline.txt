@@ -202,3 +202,6 @@ plain workflow_runs.create_request_fingerprint
 plain workflow_webhook_receipts.body_hash
 # ADR-20261124080000: SHA-256 of an anonymous deploy claim token; the token itself is never stored.
 plain unclaimed_accounts.claim_token_sha256
+# Workflow agent sessions: SHA-256 of the Idempotency-Key and of the create request; not credentials.
+plain workflow_agent_sessions.create_key
+plain workflow_agent_sessions.fingerprint

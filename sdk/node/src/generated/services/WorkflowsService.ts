@@ -7,6 +7,12 @@ import type { CheckStoredWorkflowPublicationRequest } from '../models/CheckStore
 import type { CheckStoredWorkflowPublicationResponse } from '../models/CheckStoredWorkflowPublicationResponse.js';
 import type { CompleteWorkflowCallbackResponse } from '../models/CompleteWorkflowCallbackResponse.js';
 import type { CreateWorkflowCallbackWebhookBindingRequest } from '../models/CreateWorkflowCallbackWebhookBindingRequest.js';
+import type { HostedAgentApproval } from '../models/HostedAgentApproval.js';
+import type { HostedAgentApprovalList } from '../models/HostedAgentApprovalList.js';
+import type { HostedAgentDecision } from '../models/HostedAgentDecision.js';
+import type { HostedAgentOutputs } from '../models/HostedAgentOutputs.js';
+import type { HostedAgentRun } from '../models/HostedAgentRun.js';
+import type { HostedAgentRunList } from '../models/HostedAgentRunList.js';
 import type { InjectWorkflowEventRequest } from '../models/InjectWorkflowEventRequest.js';
 import type { InjectWorkflowEventResponse } from '../models/InjectWorkflowEventResponse.js';
 import type { ListStoredWorkflowLiveBaselinesResponse } from '../models/ListStoredWorkflowLiveBaselinesResponse.js';
@@ -55,6 +61,10 @@ import type { TenantWorkflowScheduleResponse } from '../models/TenantWorkflowSch
 import type { UpdateTenantWorkflowScheduleRequest } from '../models/UpdateTenantWorkflowScheduleRequest.js';
 import type { ValidateStoredWorkflowRequest } from '../models/ValidateStoredWorkflowRequest.js';
 import type { ValidateStoredWorkflowResponse } from '../models/ValidateStoredWorkflowResponse.js';
+import type { WorkflowAgentSession } from '../models/WorkflowAgentSession.js';
+import type { WorkflowAgentSessionOptions } from '../models/WorkflowAgentSessionOptions.js';
+import type { WorkflowAgentSessionSummary } from '../models/WorkflowAgentSessionSummary.js';
+import type { WorkflowAgentTurn } from '../models/WorkflowAgentTurn.js';
 import type { WorkflowCallbackWebhookBindingResponse } from '../models/WorkflowCallbackWebhookBindingResponse.js';
 import type { WorkflowQueuedRunCancelRequest } from '../models/WorkflowQueuedRunCancelRequest.js';
 import type { WorkflowQueuedRunCancelResponse } from '../models/WorkflowQueuedRunCancelResponse.js';
@@ -2850,6 +2860,1012 @@ export class WorkflowsService {
         \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
         `,
         503: `code: capacity — server-side error; retry with backoff.`,
+      },
+    });
+  }
+  /**
+   * List production code workflows that support agent sessions.
+   * Includes declared session agents and those verified on the current deployment.
+   * @returns any Available session workflow names.
+   * @throws ApiError
+   */
+  public static discoverWorkflowSessionAgents({
+    slug,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+  }): CancelablePromise<{
+    items: Array<string>;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/session-agents',
+      path: {
+        'slug': slug,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Search session history by user message or session ID, newest first.
+   * @returns any Scoped session summaries and an optional cursor.
+   * @throws ApiError
+   */
+  public static listWorkflowAgentSessions({
+    slug,
+    name,
+    q,
+    after,
+    limit = 20,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Literal search of up to 128 UTF-8 bytes.
+     */
+    q?: string,
+    /**
+     * Return sessions older than this session ID (the previous page's next value).
+     */
+    after?: string,
+    /**
+     * Sessions per page.
+     */
+    limit?: number,
+  }): CancelablePromise<{
+    next?: string;
+    items: Array<WorkflowAgentSessionSummary>;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      query: {
+        'q': q,
+        'after': after,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Create a persistent session for a code workflow.
+   * Requires agent access and a production app without platform tenants. Requires deploy write scope.
+   * @returns WorkflowAgentSession The session and its messages.
+   * @throws ApiError
+   */
+  public static createWorkflowAgentSession({
+    slug,
+    name,
+    idempotencyKey,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
+    idempotencyKey: string,
+    requestBody: WorkflowAgentSessionOptions,
+  }): CancelablePromise<WorkflowAgentSession> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions',
+      path: {
+        'slug': slug,
+        'name': name,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the conversation and cumulative usage.
+   * Requires agent access and a production app without platform tenants. Requires read scope.
+   * @returns WorkflowAgentSession The session's turns, budget and usage.
+   * @throws ApiError
+   */
+  public static getWorkflowAgentSession({
+    slug,
+    name,
+    session,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+  }): CancelablePromise<WorkflowAgentSession> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Close a session after its last run finishes.
+   * Fails with 409 while a run is active; closed sessions keep their history until cleanup. Requires agent access, a production app without platform tenants and deploy write scope.
+   * @returns WorkflowAgentSession The closed session and its messages.
+   * @throws ApiError
+   */
+  public static closeWorkflowAgentSession({
+    slug,
+    name,
+    session,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+  }): CancelablePromise<WorkflowAgentSession> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Admit one message as an independent workflow run.
+   * Each message runs as its own workflow; a retry with the same Idempotency-Key returns the recorded turn. Requires agent access, a production app without platform tenants and deploy write scope.
+   * @returns WorkflowAgentTurn The accepted or replayed turn. Poll the session to read the completed result.
+   * @throws ApiError
+   */
+  public static sendWorkflowAgentMessage({
+    slug,
+    name,
+    session,
+    idempotencyKey,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
+    idempotencyKey: string,
+    requestBody: {
+      /**
+       * Maximum 4096 UTF-8 bytes.
+       */
+      message: string;
+    },
+  }): CancelablePromise<WorkflowAgentTurn> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/messages',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Publish assistant text from the active model step.
+   * The session workflow SDK opens one duplex request per model invocation.
+   * Requires deploy write access and streaming enabled on this session workflow.
+   * Send one JSON header with the driver invocation and step name, followed
+   * by newline-delimited JSON strings of visible text, up to 16384 UTF-8 bytes.
+   * Response events report ready, alive, saved or cancelled. The session
+   * event stream serves the text to subscribers.
+   *
+   * @returns string Model stream accepted.
+   * @throws ApiError
+   */
+  public static publishWorkflowAgentModelText({
+    slug,
+    name,
+    session,
+    run,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+    requestBody: string,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/model-stream',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+      },
+      body: requestBody,
+      mediaType: 'application/x-ndjson',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Replay and follow session progress and optional assistant text.
+   * Requires agent access and read scope for the production app.
+   * The cursor is exclusive. Last-Event-ID takes precedence over after.
+   * Clear the previous draft on message.started, append message.delta text
+   * and replace the draft with message.completed text on success.
+   *
+   * @returns string Result for the specified session run.
+   * @throws ApiError
+   */
+  public static streamWorkflowAgentEvents({
+    slug,
+    name,
+    session,
+    run,
+    lastEventId,
+    after,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+    /**
+     * Resume after this event ID; EventSource sends it on reconnect.
+     */
+    lastEventId?: number,
+    /**
+     * Resume after this event ID when the client cannot set Last-Event-ID.
+     */
+    after?: number,
+  }): CancelablePromise<string> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/events',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+      },
+      headers: {
+        'Last-Event-ID': lastEventId,
+      },
+      query: {
+        'after': after,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Inspect a pending approval and its input.
+   * Requires agent access and deploy write scope for the production app.
+   * @returns any The approval request, its input and decision state.
+   * @throws ApiError
+   */
+  public static getWorkflowAgentApproval({
+    slug,
+    name,
+    session,
+    run,
+    approval,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+    /**
+     * The wait name after the run ID and colon in approvalId.
+     */
+    approval: string,
+  }): CancelablePromise<{
+    approvalId: string;
+    runId: string;
+    tool: string;
+    input: any;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+        'approval': approval,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Approve or reject a pending tool call.
+   * A decision is final; a second decision returns 409. Requires agent access and deploy write scope for the production app.
+   * @returns any The recorded decision.
+   * @throws ApiError
+   */
+  public static decideWorkflowAgentApproval({
+    slug,
+    name,
+    session,
+    run,
+    approval,
+    requestBody,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+    /**
+     * The wait name after the run ID and colon in approvalId.
+     */
+    approval: string,
+    requestBody: {
+      approved: boolean;
+      /**
+       * Shown to the agent with a rejection, at most 1024 UTF-8 bytes.
+       */
+      reason?: string;
+    },
+  }): CancelablePromise<{
+    approvalId: string;
+    approved: boolean;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/approvals/{approval}',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+        'approval': approval,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Cancel a workflow belonging to this session.
+   * Cancels only this session's latest turn. Requires agent access and deploy write scope for the production app.
+   * @returns WorkflowAgentTurn The turn after the cancellation request.
+   * @throws ApiError
+   */
+  public static cancelWorkflowAgentTurn({
+    slug,
+    name,
+    session,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+  }): CancelablePromise<WorkflowAgentTurn> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/cancel',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Submit the last failed or cancelled message as a separate run.
+   * Only the latest failed or cancelled turn can be retried. Requires agent access and deploy write scope for the production app.
+   * @returns WorkflowAgentTurn The newly admitted or replayed turn.
+   * @throws ApiError
+   */
+  public static retryWorkflowAgentTurn({
+    slug,
+    name,
+    session,
+    run,
+    idempotencyKey,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+    /**
+     * 1 to 128 bytes. A retry with the same key and input returns the first result.
+     */
+    idempotencyKey: string,
+  }): CancelablePromise<WorkflowAgentTurn> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/retry',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+      },
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read an opt-in workspace patch bounded by the output policy.
+   * Available only when the session workflow saves patches. Requires agent access and deploy write scope for the production app.
+   * @returns any The bounded patch and whether it was truncated.
+   * @throws ApiError
+   */
+  public static getWorkflowAgentPatch({
+    slug,
+    name,
+    session,
+    run,
+  }: {
+    /**
+     * App slug. Lowercase letters, digits, hyphens; must start and end with alnum.
+     */
+    slug: string,
+    /**
+     * Name of the code workflow that runs the session agent.
+     */
+    name: string,
+    /**
+     * Agent session ID.
+     */
+    session: string,
+    /**
+     * Workflow run ID of one session turn.
+     */
+    run: string,
+  }): CancelablePromise<{
+    patch: string;
+    truncated: boolean;
+  }> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/apps/{slug}/workflows/{name}/agent-sessions/{session}/runs/{run}/patch',
+      path: {
+        'slug': slug,
+        'name': name,
+        'session': session,
+        'run': run,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * List hosted runs for the signed-in account, newest first.
+   * Requires hosted agent access and read scope. The awaiting_approval filter selects running agents with at least one open tool request. The underlying run state remains running.
+   * @returns HostedAgentRunList Runs and the cursor for the next page.
+   * @throws ApiError
+   */
+  public static listHostedAgentRuns({
+    agent,
+    tenant,
+    state,
+    before,
+    limit = 50,
+  }: {
+    /**
+     * Only runs of this agent.
+     */
+    agent?: string,
+    /**
+     * Only runs for this tenant ID.
+     */
+    tenant?: string,
+    /**
+     * Only runs in this state.
+     */
+    state?: 'queued' | 'starting' | 'running' | 'delivering' | 'succeeded' | 'failed' | 'cancelled' | 'timed_out' | 'out_of_memory' | 'awaiting_approval',
+    /**
+     * Return runs older than this run ID (the previous page's cursor).
+     */
+    before?: string,
+    /**
+     * Runs per page.
+     */
+    limit?: number,
+  }): CancelablePromise<HostedAgentRunList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs',
+      query: {
+        'agent': agent,
+        'tenant': tenant,
+        'state': state,
+        'before': before,
+        'limit': limit,
+      },
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read a hosted run.
+   * Available after the run finishes. Requires hosted agent access and read scope.
+   * @returns HostedAgentRun The run with its state and timestamps.
+   * @throws ApiError
+   */
+  public static getHostedAgentRun({
+    id,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+  }): CancelablePromise<HostedAgentRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs/{id}',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Request cancellation. Started runs stop asynchronously.
+   * Requires hosted agent access and deploy write scope.
+   * @returns HostedAgentRun The run after the cancellation request.
+   * @throws ApiError
+   */
+  public static cancelHostedAgentRun({
+    id,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+  }): CancelablePromise<HostedAgentRun> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'DELETE',
+      url: '/v1/agent-runs/{id}',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the result, file manifest and log tail of a finished run.
+   * Includes open, decided and expired requests. Requires hosted agent access and read scope.
+   * @returns HostedAgentOutputs The result, file manifest and log tail.
+   * @throws ApiError
+   */
+  public static getHostedAgentRunOutputs({
+    id,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+  }): CancelablePromise<HostedAgentOutputs> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs/{id}/outputs',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Read the tool requests and decisions for a run.
+   * Requires hosted agent access and read scope.
+   * @returns HostedAgentApprovalList Tool requests and decisions, oldest first.
+   * @throws ApiError
+   */
+  public static listHostedAgentRunApprovals({
+    id,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+  }): CancelablePromise<HostedAgentApprovalList> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'GET',
+      url: '/v1/agent-runs/{id}/approvals',
+      path: {
+        'id': id,
+      },
+      errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+      },
+    });
+  }
+  /**
+   * Decide one open tool request. A closed request returns 409.
+   * Approve or deny, with an optional note. Requires hosted agent access and deploy write scope.
+   * @returns HostedAgentApproval The decided tool request.
+   * @throws ApiError
+   */
+  public static decideHostedAgentRunApproval({
+    id,
+    approvalId,
+    requestBody,
+  }: {
+    /**
+     * Hosted agent run ID.
+     */
+    id: string,
+    /**
+     * Tool request ID from the run's approvals.
+     */
+    approvalId: string,
+    requestBody: HostedAgentDecision,
+  }): CancelablePromise<HostedAgentApproval> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'POST',
+      url: '/v1/agent-runs/{id}/approvals/{approval_id}',
+      path: {
+        'id': id,
+        'approval_id': approvalId,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: bad_request — generic 400 envelope. Specific codes (missing Upload-Offset header on PATCH /v1/uploads/{id}, malformed JSON body, plan cap exceeded as \`source_too_large\`) ship as the \`code\` field.`,
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        409: `code: conflict`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
       },
     });
   }
