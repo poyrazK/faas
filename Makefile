@@ -547,8 +547,18 @@ version-skew-check: ## Fail a proto or guest-protocol change an N-1 peer cannot 
 migration-lint: ## Expand/contract lint of the migrations added since BASE (default merge-base with origin/main)
 	python3 scripts/ci/check_migration_expand_contract.py $(if $(BASE),--base $(BASE))
 
+.PHONY: agent-tools-check-test
+agent-tools-check-test: ## Test the hosted agent tool manifest checker
+	python3 -B -m unittest discover -s scripts/agent-tools
+
+.PHONY: agent-tools-readiness
+agent-tools-readiness: agent-tools-check-test ## Verify hosted RAP discovery, dispatch and output contracts without a live account
+	@set -eu; manifest=$$(mktemp); trap 'rm -f "$$manifest"' EXIT; \
+	  GREGALE_TEST_AGENT_MANIFEST="$$manifest" $(GO_TEST) -count=1 -run '^TestAgentToolsetRelease$$' ./pkg/apid/agents; \
+	  python3 -B scripts/agent-tools/verify.py --origin https://api.example.test "$$manifest"
+
 .PHONY: release-safety-check-test
-release-safety-check-test: ## Unit tests of the version-skew check, migration linter and post-deploy SLO gate
+release-safety-check-test: agent-tools-check-test ## Test version skew, migration safety, agent tools and the post-deploy SLO gate
 	python3 scripts/ci/check_migration_expand_contract_test.py
 	python3 scripts/ci/slo_gate_test.py
 	python3 scripts/migrations_land_test.py

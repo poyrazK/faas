@@ -218,7 +218,7 @@ RULES = [
     (r"internal/hosting|hosting-|internal-frontend|^sites$|^hosting|frontend-hosting|site-", "Internal frontend hosting"),
     (r"internal-?mail|maild|mailctl|mail-feedback|mail-metrics|mail-report|productemail|product-email", "Internal mail service"),
     (r"product-control|productcontrol|product_control|/product/|^product$|product-customers", "Product control"),
-    (r"agent-run|agent-execution|agent-callback|agent-tool|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
+    (r"agent-run|agent-execution|agent-callback|agent-tool|agent-artifacts|sandbox|^workspacearchive$|browser-recording|browserrecording|desktopscale|desktoprun|^agent|agents|^volbackup$", "Gregale Agents"),
     (r"oci/registry|^/v2/?$|registry-storage|ociregistry", "Platform OCI registry"),
     (r"^/v1/admin|^admin|gregalectl|compute-nodes|operator|break-glass|abuse|^/admin|deployctl|nodes?-|fleet|cluster-signing", "Operator admin"),
     (r"data-repair|datarepair|repair", "Selective data repair"),
@@ -448,7 +448,10 @@ PRIORITY_RULES = [
     (r"ai-prompts|ai-access-tokens|^ai (prompts|tokens)", "Managed prompts and AI access tokens"),
     # ADR-20261207194149: tracker integrations stay preview while the rest of
     # Issues is beta, so they have their own inventory row.
-    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|slack-routing|^/integrations/slack|^/oauth/(linear|slack)|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
+    # ADR-20261218081654: native Slack split from the tracker integrations
+    # into its own preview capability (issue-slack) and inventory row.
+    (r"slack-routing|^/integrations/slack|^/oauth/slack|issueslack|issue-slack", "Issue Slack alerts"),
+    (r"issue-trackers?|tracker-(links|notifications|review|sync)|native-(linear-)?tickets|^/oauth/linear|issue-tracker-linear|issuetracker", "Issue tracker integrations"),
     (r"^security-headers$", "Edge rules (incl"),
     # ADR-20261031193635: environment branches are beta while environments
     # stay preview, so they have their own inventory row.

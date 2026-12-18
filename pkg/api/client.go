@@ -163,8 +163,11 @@ type Client struct {
 	// person's decision and retry once (WaitForApproval).
 	approvalWait   bool
 	approvalNotify func(AgentApprovalPendingInfo)
-	approvalPoll   time.Duration
-	readRetries    int // opt-in, restricted JSON reads only (WithReadRetries)
+	// environmentChangeNotify is told about a held change a call waits
+	// for (WaitForEnvironmentChange).
+	environmentChangeNotify func(EnvironmentChange)
+	approvalPoll            time.Duration
+	readRetries             int // opt-in, restricted JSON reads only (WithReadRetries)
 }
 
 // WithoutConfigGuard returns a client whose env and secret writes open no
@@ -438,6 +441,15 @@ func (c *Client) doWithClientAndHeadersAndIdempotencyKeyPolicy(ctx context.Conte
 			// the retry may carry the same Idempotency-Key.
 			waitedForApproval = true
 			if waitErr := c.awaitApproval(ctx, pending, err); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+		if change, statusPath, ok := pendingEnvironmentChange(err); ok && c.approvalWait && !waitedForApproval {
+			// A held request applies when the same request is repeated
+			// once it is approved (ADR-20261205155648 amendment 6).
+			waitedForApproval = true
+			if waitErr := c.awaitEnvironmentChange(ctx, change, statusPath, err); waitErr != nil {
 				return waitErr
 			}
 			continue

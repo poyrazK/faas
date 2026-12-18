@@ -101,6 +101,10 @@ and its upgrade requirements are recorded in
 
 ## Platform events
 
+For a hosted agent, [subscribe a conversation thread](agent-event-subscriptions.md#subscribe-to-platform-events)
+to selected production events. Gregale delivers matches directly to the
+agent inbox. The thread has its own receipt history and needs no HTTP handler.
+
 Gregale publishes events about your own resources to your event bus, from
 `gregale.*` sources, so a subscription or a stored workflow can react to them
 without a webhook receiver
@@ -143,8 +147,9 @@ event_triggers:
 
 Platform events follow three rules:
 
-- **Kept only when received.** An event is stored only when a subscription or
-  workflow receives it at the moment it is published. A subscription created
+- **Kept only when received.** The bus stores an event only when a subscription or
+  workflow receives it at the moment it is published. A matching agent thread
+  stores its own receipt independently of bus retention. A subscription created
   later cannot replay or backfill platform events nobody received.
 - **Not counted.** Platform events do not count toward your plan's retained
   event limits or publish rate.

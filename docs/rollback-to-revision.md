@@ -7,11 +7,11 @@ revision's build, so nothing is rebuilt.
 ## Find and protect a production revision
 
 ```bash
-gregale rollback targets my-api
+gregale release rollback target list my-api
 gregale rollback protect my-api --to v43 --ttl 168h
 ```
 
-`targets` shows the release serving all traffic in the default environment,
+`target list` shows the release serving all traffic in the default environment,
 recent production revisions and older protected revisions. Each row reports
 the latest health observation, code rollback readiness, any blocker, layer
 bytes and active protection deadlines. Use `--json` for the deployment IDs

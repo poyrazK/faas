@@ -329,6 +329,21 @@ func (s *PgStore) AnalyticsCohortsForDeploymentCustomer(ctx context.Context, dep
 	return keys, nil
 }
 
+// AnalyticsCohortsForAppEnvironmentCustomer returns the cohort keys of the
+// app's project environment that contain the customer; edge-routed flags
+// use it before a deployment is chosen.
+func (s *PgStore) AnalyticsCohortsForAppEnvironmentCustomer(ctx context.Context, appID, environment, customerID string) ([]string, error) {
+	if !validUUIDs(appID, customerID) {
+		return nil, nil
+	}
+	keys, err := sqlc.New().AnalyticsCohortsForAppEnvironmentCustomer(ctx, s.pool, sqlc.AnalyticsCohortsForAppEnvironmentCustomerParams{
+		AppID: uuidToPgtype(appID), Environment: environment, CustomerID: uuidToPgtype(customerID)})
+	if err != nil {
+		return nil, fmt.Errorf("analytics cohorts for app customer: %w", err)
+	}
+	return keys, nil
+}
+
 // validUUIDs reports whether every id parses as a UUID.
 func validUUIDs(ids ...string) bool {
 	for _, id := range ids {
