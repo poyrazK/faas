@@ -2712,7 +2712,7 @@ HTTP 413 Request Entity Too Large · AI request body exceeds the size the gatewa
 
 The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
 
-See [AI gateway](ai-gateway.md).
+See [Track and cap AI spend per customer](ai-gateway-customer-spend.md), [AI gateway](ai-gateway.md).
 
 ### `outbound_ai_response_blocked`
 
@@ -2785,6 +2785,10 @@ Outbound provider is temporarily unavailable
 ### `outbound_circuit_breaker_unavailable`
 
 Outbound circuit breaker is unavailable
+
+### `outbound_credential_exists`
+
+The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_key_limit`
 
@@ -5192,7 +5196,7 @@ HTTP 403 Forbidden · Traffic revoked
 
 ### `traffic_serving_changed`
 
-HTTP 409 Conflict · Production revision changed; Traffic split changed
+HTTP 409 Conflict · Production revision changed; Serving deployment changed; Traffic split changed
 
 See [Progressive rollouts](rollouts.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 

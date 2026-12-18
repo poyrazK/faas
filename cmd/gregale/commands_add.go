@@ -65,6 +65,9 @@ func cmdAdd(args []string) int {
 		PrintUsage(os.Stderr, "usage: gregale add <postgres|bucket|redis|datadog|ai|function>", "add")
 		return 1
 	}
+	if args[0] == "search" && searchCLI() {
+		return cmdAddSearch(args[1:])
+	}
 	switch args[0] {
 	case "postgres":
 		return cmdAddPostgres(args[1:])

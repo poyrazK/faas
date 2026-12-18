@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strconv"
 	"time"
@@ -444,6 +445,12 @@ func (c *Client) SetOutboundBindingDailyBudget(ctx context.Context, slug, integr
 func (c *Client) PutOutboundCredential(ctx context.Context, integrationID, authorization string) error {
 	path := "/v1/outbound/integrations/" + url.PathEscape(integrationID) + "/credential"
 	return c.do(ctx, "PUT", path, PutOutboundCredentialRequest{Authorization: authorization}, nil)
+}
+
+// CreateOutboundCredential installs a key only if the integration still has none.
+func (c *Client) CreateOutboundCredential(ctx context.Context, integrationID, authorization string) error {
+	path := "/v1/outbound/integrations/" + url.PathEscape(integrationID) + "/credential"
+	return c.doWithHeaders(ctx, http.MethodPut, path, PutOutboundCredentialRequest{Authorization: authorization}, nil, http.Header{"If-None-Match": {"*"}})
 }
 
 func (c *Client) DeleteOutboundCredential(ctx context.Context, integrationID string) error {

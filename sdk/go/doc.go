@@ -55,9 +55,9 @@
 //
 // # Pagination
 //
-// Cursor-walking helpers exist for collection endpoints. Today only
-// deployments have a cursor; for everything else, the single-page
-// method is sufficient (Free/Hobby plans don't paginate).
+// The deployment helpers follow NextCursor to include deployments with the
+// same creation time. They accept NextBefore from older servers and return an
+// error if an in-progress cursor walk falls back to timestamps or cycles.
 //
 //	all, err := c.ListDeploymentsAll(ctx)
 //	appDeployments, err := c.ListAppDeploymentsAll(ctx, "hello-world")

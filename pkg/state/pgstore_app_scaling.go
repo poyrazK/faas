@@ -149,6 +149,22 @@ func (s *PgStore) applyAppScalingTx(ctx context.Context, in AppScalingChange, ha
 	if revision != *in.Request.ExpectedRevision {
 		return api.AppScalingReceipt{}, ErrScalingRevisionConflict
 	}
+	if expected := in.Request.ExpectedCurrentDeploymentID; expected != "" {
+		// Promotions lock the same app row before changing weights. Lock
+		// the serving rows too, through both the update and receipt insert.
+		var matches bool
+		err := tx.QueryRow(ctx, `SELECT count(*) = 1 AND bool_and(id = $3 AND traffic_percent = 100)
+            FROM (SELECT id, traffic_percent FROM deployments
+                  WHERE app_id = $1 AND scope = $2 AND status = 'live'
+                    AND deleted_at IS NULL AND traffic_percent > 0
+                  ORDER BY id FOR UPDATE) AS serving`, app.ID, in.Scope, expected).Scan(&matches)
+		if err != nil {
+			return api.AppScalingReceipt{}, err
+		}
+		if !matches {
+			return api.AppScalingReceipt{}, ErrTrafficServingChanged
+		}
+	}
 	if in.Validate != nil {
 		if err := in.Validate(app); err != nil {
 			return api.AppScalingReceipt{}, err
