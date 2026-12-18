@@ -138,7 +138,7 @@ func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request
 	s.observeFirstGitPreviewHead(ctx, p, &out)
 	if out.HeadStatus != "current" {
 		out.Status = "review_stale"
-		writeJSON(w, http.StatusOK, out)
+		writeFirstGitReceipt(w, out)
 		return
 	}
 	review, problem := s.firstGitProductionBaseline(ctx, acct, app)
@@ -161,7 +161,7 @@ func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !apply {
-		writeJSON(w, http.StatusOK, out)
+		writeFirstGitReceipt(w, out)
 		return
 	}
 	if caps := (responsecheck.Service{GatewayURL: s.gatewayControlURL(ctx)}).Capabilities(ctx); !caps.SupportsCurrentProtocol() {
@@ -179,13 +179,17 @@ func (s *server) reviewFirstGitProduction(w http.ResponseWriter, r *http.Request
 	submit.ContentLength = int64(len(body))
 	submit.Header.Set(api.DeploymentAttemptHeader, p.AttemptID)
 	submit.Header.Set("Idempotency-Key", p.buildOperationID(state.DeploymentKindGitHub))
+	if problem := s.submitFirstGitReview(ctx, acct, p); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
 	s.withDeploymentSubmission(s.idempotent(s.handleSourceRefDeploy))(w, submit, acct)
 }
 
 func firstGitProductionReceipt(p firstGitPreviewPlan, previewID string) api.FirstGitPreview {
 	out := p.Receipt
 	out.Production = &api.FirstGitProductionStage{PreviewDeploymentID: previewID, Scope: api.DefaultEnvScope, TrafficPercent: 0}
-	out.Quota = nil
+	out.Quota, out.MissingKeys = nil, nil
 	return out
 }
 
@@ -246,7 +250,7 @@ func (s *server) respondFirstGitProduction(w http.ResponseWriter, r *http.Reques
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	writeFirstGitReceipt(w, out)
 }
 
 func (s *server) verifyFirstGitProduction(ctx context.Context, app state.App, dep state.Deployment, out *api.FirstGitPreview) *api.Problem {

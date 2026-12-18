@@ -36,6 +36,7 @@ import type { IngestEventsRequest } from '../models/IngestEventsRequest.js';
 import type { InsightCohort } from '../models/InsightCohort.js';
 import type { InsightCohortList } from '../models/InsightCohortList.js';
 import type { InsightCohortRequest } from '../models/InsightCohortRequest.js';
+import type { InsightCohortUpdate } from '../models/InsightCohortUpdate.js';
 import type { InsightEventSeries } from '../models/InsightEventSeries.js';
 import type { InsightFunnel } from '../models/InsightFunnel.js';
 import type { InsightFunnelRequest } from '../models/InsightFunnelRequest.js';
@@ -2556,6 +2557,61 @@ export class FlagsService {
         'key': key,
       },
       errors: {
+        401: `code: unauthorized`,
+        403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
+        404: `code: not_found`,
+        429: `429 application/problem+json response. Authentication throttling uses
+        \`auth_rate_limited\`; plan and usage limits use their specific stable
+        codes such as \`plan_limit_concurrency\`, \`quota_exhausted\` and
+        \`profile_investigation_limit\`. A full queue or backlog answers
+        \`plan_queue_depth\`, \`plan_queue_backlog_bytes\` or
+        \`plan_async_backlog\` with \`Retry-After\`: it drains as consumers work.
+        `,
+        503: `Generic 503 envelope. Used by the API capacity gate (e.g.
+        host age recipient not loaded → registry credential PUT
+        returns 503 instead of accepting plaintext).
+        `,
+      },
+    });
+  }
+  /**
+   * Change a cohort's settings.
+   * Turns membership events on or off. Requires deploy write scope and MFA.
+   * @returns InsightCohort The changed cohort.
+   * @throws ApiError
+   */
+  public static updateProjectInsightCohort({
+    slug,
+    environment,
+    key,
+    requestBody,
+  }: {
+    /**
+     * Project that owns this environment flag configuration.
+     */
+    slug: string,
+    /**
+     * Named environment whose flag configuration is selected.
+     */
+    environment: string,
+    /**
+     * Key of the cohort to change.
+     */
+    key: string,
+    requestBody: InsightCohortUpdate,
+  }): CancelablePromise<InsightCohort> {
+    return __request(this?.clientConfig ?? OpenAPI, {
+      method: 'PATCH',
+      url: '/v1/projects/{slug}/environments/{environment}/cohorts/{key}',
+      path: {
+        'slug': slug,
+        'environment': environment,
+        'key': key,
+      },
+      body: requestBody,
+      mediaType: 'application/json',
+      errors: {
+        400: `code: validation_failed | source_invalid | build_undetected | handler_missing | image_required | cron_invalid | secret_invalid_key`,
         401: `code: unauthorized`,
         403: `code: forbidden — caller is authenticated but lacks the required scope, OR plan_limit_trusted_signers / plan_limit_secret / etc. when the resource count would exceed the plan cap.`,
         404: `code: not_found`,
