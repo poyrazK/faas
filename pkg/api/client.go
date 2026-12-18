@@ -6567,23 +6567,47 @@ func (c *Client) StorageUsage(ctx context.Context, day string) (StorageUsageList
 	return out, c.do(ctx, "GET", "/v1/usage/storage?"+q.Encode(), nil, &out)
 }
 
-// ListDeployments returns a single page of deployments with a
-// "next_before" cursor (RFC3339Nano). Use ListDeploymentsAll (added in
-// commit 2) to walk every page automatically.
+// ListDeployments returns a single page of account history. Use
+// page.Continuation(before) for the next boundary, or ListDeploymentsAll.
 func (c *Client) ListDeployments(ctx context.Context, before string, limit int) (DeploymentListResponse, error) {
-	var out DeploymentListResponse
-	q := url.Values{}
-	if before != "" {
-		q.Set("before", before)
-	}
-	if limit > 0 {
-		q.Set("limit", strconv.Itoa(limit))
-	}
+	return c.listDeploymentPage(ctx, "/v1/deployments", before, "", DeploymentHistoryFilter{}, limit, false)
+}
+
+// ListDeploymentHistoryPage requests a consistent walk for one app or, when
+// slug is empty, the account. Send "start" on page one, then echo Snapshot
+// along with the cursor. Older servers omit Snapshot and serve live history.
+func (c *Client) ListDeploymentHistoryPage(ctx context.Context, slug, before, snapshot string, limit int) (DeploymentListResponse, error) {
 	path := "/v1/deployments"
-	if encoded := q.Encode(); encoded != "" {
-		path += "?" + encoded
+	if slug != "" {
+		path = "/v1/apps/" + slug + "/deployments"
 	}
-	return out, c.do(ctx, "GET", path, nil, &out)
+	return c.listDeploymentPage(ctx, path, before, snapshot, DeploymentHistoryFilter{}, limit, false)
+}
+
+// ListAppDeploymentHistoryByCommit asks for an exact match before pagination.
+// Legacy servers ignore commit_sha. Callers must verify rows and follow the
+// native cursor even on pages with no matching deployments.
+func (c *Client) ListAppDeploymentHistoryByCommit(ctx context.Context, slug, commitSHA, before, snapshot string, limit int) (DeploymentListResponse, error) {
+	if slug == "" || !ValidSourceConfigurationCommit(commitSHA) {
+		return DeploymentListResponse{}, errors.New("expected an app and a full lowercase commit SHA")
+	}
+	return c.ListFilteredAppDeploymentHistory(ctx, slug, DeploymentHistoryFilter{CommitSHA: commitSHA}, before, snapshot, limit)
+}
+
+// ListFilteredAppDeploymentHistory keeps the selection on every native page.
+// Require explicit support even on an empty response from a legacy server.
+func (c *Client) ListFilteredAppDeploymentHistory(ctx context.Context, slug string, filter DeploymentHistoryFilter, before, snapshot string, limit int) (DeploymentListResponse, error) {
+	if slug == "" {
+		return DeploymentListResponse{}, errors.New("expected an app")
+	}
+	if err := filter.Validate(); err != nil {
+		return DeploymentListResponse{}, err
+	}
+	page, err := c.listDeploymentPage(ctx, "/v1/apps/"+slug+"/deployments", before, snapshot, filter, limit, false)
+	if err == nil && filter.RequiresConfirmation() && !page.FiltersApplied {
+		return DeploymentListResponse{}, ErrDeploymentFiltersUnsupported
+	}
+	return page, err
 }
 
 // ListLatestDeploymentsByApp returns at most one newest deployment for every
@@ -6593,15 +6617,19 @@ func (c *Client) ListLatestDeploymentsByApp(ctx context.Context) (LatestDeployme
 	return out, c.do(ctx, "GET", "/v1/deployments/latest-by-app", nil, &out)
 }
 
-// ListAppDeployments returns one cursor page of deployments for slug. The
-// app-scoped route avoids making app-centric callers scan account-wide pages.
+// ListAppDeployments returns one page for slug. Pass page.Continuation(before)
+// back as before to include older deployments with the same timestamp.
 func (c *Client) ListAppDeployments(ctx context.Context, slug, before string, limit int) (DeploymentListResponse, error) {
 	return c.listAppDeployments(ctx, slug, before, limit, false)
 }
 
 func (c *Client) listAppDeployments(ctx context.Context, slug, before string, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
+	return c.listDeploymentPage(ctx, "/v1/apps/"+slug+"/deployments", before, "", DeploymentHistoryFilter{}, limit, includeProductionGraph)
+}
+
+func (c *Client) listDeploymentPage(ctx context.Context, path, before, snapshot string, filter DeploymentHistoryFilter, limit int, includeProductionGraph bool) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
-	q := url.Values{}
+	q := filter.query()
 	if before != "" {
 		q.Set("before", before)
 	}
@@ -6611,7 +6639,9 @@ func (c *Client) listAppDeployments(ctx context.Context, slug, before string, li
 	if includeProductionGraph {
 		q.Set("include_production_graph", "true")
 	}
-	path := "/v1/apps/" + slug + "/deployments"
+	if snapshot != "" {
+		q.Set("snapshot", snapshot)
+	}
 	if encoded := q.Encode(); encoded != "" {
 		path += "?" + encoded
 	}

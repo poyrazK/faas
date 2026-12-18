@@ -785,6 +785,46 @@ func TestPGHandler_DebugRouteRecovery(t *testing.T) {
 		successfulEvidence.Request.Route != pairRoute {
 		t.Fatalf("successful request did not resolve as an exact pair: %d %v %s", rec.Code, err, rec.Body)
 	}
+	t.Run("runtime evidence follows the scoped sample", func(t *testing.T) {
+		const route = "POST /runtime"
+		for i := 1; i <= 3; i++ {
+			insert(serving, "POST", route, 503, 1, start.Add(time.Duration(i)*time.Second), false, false)
+		}
+		if _, err := e.pool.Exec(ctx, `UPDATE request_telemetry SET instance_id='runtime-one'
+			WHERE app_id=$1 AND route=$2`, app.ID, route); err != nil {
+			t.Fatal(err)
+		}
+		eventStore := state.NewPgStore(e.pool)
+		writeEvent := func(kind, appID, release, instance string, at time.Time) {
+			t.Helper()
+			payload, _ := json.Marshal(map[string]any{"app_id": appID, "deployment_id": release, "instance_id": instance, "peak_mb": 257, "plan_mb": 256, "reason": "private"})
+			if err := eventStore.AppendEventAt(ctx, "schedd", kind, nil, payload, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const oom = "instances.workload_oom_failed"
+		writeEvent(oom, app.ID, serving.ID, "runtime-one", start)
+		writeEvent(oom, uuid.NewString(), serving.ID, "runtime-one", failedAt)
+		writeEvent(oom, app.ID, other.ID, "runtime-one", failedAt)
+		writeEvent(oom, app.ID, serving.ID, "unrelated", failedAt)
+		writeEvent(oom, app.ID, serving.ID, "runtime-one", until)
+		writeEvent("liveness_failed", app.ID, serving.ID, "runtime-one", failedAt)
+		params.Set("path", "/runtime")
+		defer params.Set("path", "/checkout/pair")
+		if len(read().RuntimeEvents) != 0 {
+			t.Fatal("runtime events exposed without opt-in")
+		}
+		params.Set("include_runtime", "true")
+		defer params.Del("include_runtime")
+		got := read().RuntimeEvents
+		if len(got) != 1 || got[0].Kind != oom || got[0].InstanceID != "runtime-one" || !got[0].At.Equal(start) || got[0].PeakMB != 257 || got[0].PlanMB != 256 {
+			t.Fatalf("wrong runtime observations: %+v", got)
+		}
+		writeEvent("instances.liveness_failed", app.ID, serving.ID, "runtime-one", failedAt)
+		if rows := read().RuntimeEvents; len(rows) != 2 || rows[0].Kind != "instances.liveness_failed" {
+			t.Fatalf("missing liveness event: %+v", rows)
+		}
+	})
 	serviceCandidate := createRelease()
 	handoff, err := json.Marshal(state.ServiceRolloutHandoff{
 		Action: state.ServiceRolloutActionAbort, Phase: state.ServiceRolloutPhaseRouting,
