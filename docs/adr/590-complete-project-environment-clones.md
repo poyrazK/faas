@@ -10490,9 +10490,20 @@ Decisions:
 
 Slices:
 
-- **4A, value transforms:** apid opens the captured secrets that name one of
-  these keys, transforms them and reseals them before the stage's values are
-  written. No schema change.
+- **4A, value transforms:** the materialization transaction calls a
+  transform from apid once the stage environment exists (its ID names the
+  stage hosts) and writes the changed values in place of the captured ones.
+  The transform only computes; apid reads the production hosts beforehand.
+  apid never opens a customer secret (ADR-20261110210000): it seals the new
+  signing key and the rewritten URLs itself, and it rewrites a URL *secret*
+  only when the secret's value fingerprint (`value_hash`) matches a production
+  URL it can name: `http(s)://<host>` with no path, `/`, `/auth/v1`, or the
+  JWKS document under either, the forms the CLI writes. Any other URL secret
+  is copied unchanged. URL *variables* are rewritten by parsing them. The new
+  key is the only plaintext apid creates, as `gregale auth keys rotate` does on
+  the client. No schema change. Production's SAML key is still copied: a new
+  one would make each identity provider distrust the stage's copy of the SSO
+  configuration.
 - **4B, per-environment MCP keys:** expand `data_api_mcp_keys` and
   `data_api_mcp_agent_scopes` with an environment, add routes and the CLI. The
   app-wide uniqueness is contracted in the following release.

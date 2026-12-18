@@ -33,7 +33,11 @@ func checkCapturedProjectEnvironmentCloneQuota(ctx context.Context, tx pgx.Tx, c
 func copyCapturedProjectEnvironmentCloneValues(ctx context.Context, tx pgx.Tx, clone ProjectEnvironmentClone) (int, int, error) {
 	q := new(sqlc.Queries)
 	variableCount, secretCount := 0, 0
-	for appID, values := range clone.capturedValues {
+	transformed, err := cloneTransformedValues(clone)
+	if err != nil {
+		return 0, 0, err
+	}
+	for appID, values := range transformed {
 		for _, value := range values.Variables {
 			if err := q.InsertProjectEnvironmentCloneCapturedVariable(ctx, tx, sqlc.InsertProjectEnvironmentCloneCapturedVariableParams{
 				AccountID: mustPgUUID(clone.AccountID), AppID: mustPgUUID(appID), TargetScope: clone.TargetSlug, Key: value.Key, Value: value.Value,

@@ -330,7 +330,11 @@ func (s *server) copyProjectEnvironmentClone(ctx context.Context, store projectE
 	if err != nil {
 		return lease, err
 	}
-	if _, err := store.MaterializeProjectEnvironmentCloneForLease(ctx, lease, append(postgresIDs, objectIDs...), postgresCount+objectCount, api.MustLimitsFor(account.Plan)); err != nil {
+	transform, err := s.cloneValueTransform(ctx, lease.Operation)
+	if err != nil {
+		return lease, fmt.Errorf("prepare stage values: %w", err)
+	}
+	if _, err := store.MaterializeProjectEnvironmentCloneForLease(ctx, lease, append(postgresIDs, objectIDs...), postgresCount+objectCount, api.MustLimitsFor(account.Plan), transform); err != nil {
 		return lease, fmt.Errorf("materialize clone configuration: %w", err)
 	}
 	resources, ready, err := s.prepareProjectEnvironmentCloneDeployments(ctx, lease.Operation)

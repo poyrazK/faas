@@ -59,6 +59,13 @@ type ProjectEnvironmentClone struct {
 	// pullRequestOverlay is set on a pull request's branch whose apps'
 	// pr-preview values and secrets it gets (project_environment_clone_pr_branch.go).
 	pullRequestOverlay bool
+
+	// valueTransform, when set, changes the stage's copy of captured values
+	// inside the materialization transaction (ADR-590 amendment 2026-12-18).
+	valueTransform ProjectEnvironmentCloneValueTransform
+	// targetEnvironmentID and secretCountMax are set once the target exists.
+	targetEnvironmentID string
+	secretCountMax      int
 }
 
 // ProjectEnvironmentCloneResult contains non-secret copy counts.

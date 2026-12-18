@@ -1,0 +1,68 @@
+// adr: 590
+package clonevalues_test
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/onebox-faas/faas/pkg/apid/clonevalues"
+)
+
+func TestPlan(t *testing.T) {
+	now := time.Unix(1797600000, 0)
+	hosts := map[string]string{"auth.apps.example.com": "env-x-auth.deploy.example.com", "login.shop.com": "env-x-auth.deploy.example.com"}
+	secrets := map[string]string{
+		"AUTH_EXTERNAL_URL": "https://auth.apps.example.com",
+		"AUTH_SITE_URL":     "https://shop.com/welcome",
+		"DATA_API_JWKS_URL": "https://login.shop.com/auth/v1/.well-known/jwks.json",
+		"DATA_API_ISSUER":   "https://auth.apps.example.com:8443",
+	}
+	fingerprint := func(value string) string { return "h:" + value }
+	hash := func(key string) string {
+		if v, ok := secrets[key]; ok {
+			return fingerprint(v)
+		}
+		return ""
+	}
+	key := func() (string, string, error) { return "0A1B2C3D", `{"kty":"EC"}`, nil }
+	for _, tc := range []struct {
+		name string
+		app  clonevalues.App
+		want clonevalues.Change
+	}{
+		{"plain app is unchanged",
+			clonevalues.App{Variables: map[string]string{"PORT": "8080", "AUTH_EMAIL_PROVIDER": "resend"}, Secrets: []string{"AUTH_EMAIL_API_KEY"}},
+			clonevalues.Change{Variables: map[string]string{}, Secrets: map[string]string{}}},
+		{"auth app gets a fresh key and no providers",
+			clonevalues.App{Secrets: []string{"AUTH_JWT_KEY_11111111", "AUTH_JWT_SIGNER_11111111", "AUTH_JWT_KEY_22222222", "AUTH_EMAIL_PROVIDER",
+				"AUTH_EMAIL_FROM", "AUTH_EMAIL_API_KEY", "GOTRUE_SMS_PROVIDER", "GOTRUE_SMS_TWILIO_AUTH_TOKEN", "GOTRUE_EXTERNAL_PHONE_ENABLED",
+				"AUTH_EXTERNAL_URL", "AUTH_SITE_URL", "AUTH_SAML_PRIVATE_KEY"}},
+			clonevalues.Change{Variables: map[string]string{},
+				Secrets: map[string]string{"AUTH_JWT_KEY_0A1B2C3D": `{"kty":"EC"}`, "AUTH_JWT_SIGNER_0A1B2C3D": "1797600000",
+					"AUTH_EXTERNAL_URL": "https://env-x-auth.deploy.example.com"},
+				DropSecrets: []string{"AUTH_EMAIL_API_KEY", "AUTH_EMAIL_FROM", "AUTH_EMAIL_PROVIDER", "AUTH_JWT_KEY_11111111", "AUTH_JWT_KEY_22222222",
+					"AUTH_JWT_SIGNER_11111111", "GOTRUE_EXTERNAL_PHONE_ENABLED", "GOTRUE_SMS_PROVIDER", "GOTRUE_SMS_TWILIO_AUTH_TOKEN"}}},
+		{"data api URLs in variables and secrets",
+			clonevalues.App{Variables: map[string]string{"DATA_API_AUTH_URL": "https://auth.apps.example.com/auth/v1", "DATA_API_ISSUER": "https://other.example.org"},
+				Secrets: []string{"DATA_API_JWKS_URL", "DATA_API_ISSUER"}},
+			clonevalues.Change{Variables: map[string]string{"DATA_API_AUTH_URL": "https://env-x-auth.deploy.example.com/auth/v1"},
+				Secrets: map[string]string{"DATA_API_JWKS_URL": "https://env-x-auth.deploy.example.com/auth/v1/.well-known/jwks.json"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := clonevalues.Plan(tc.app, clonevalues.Options{StageHost: hosts, SecretHash: hash, Fingerprint: fingerprint, NewSigningKey: key, Now: now})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("Plan =\n%+v\nwant\n%+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPlanRefusesWithoutKeySource(t *testing.T) {
+	if _, err := clonevalues.Plan(clonevalues.App{Secrets: []string{"AUTH_JWT_KEY_11111111"}}, clonevalues.Options{}); err == nil {
+		t.Fatal("an Auth app must not clone without a fresh key")
+	}
+}
