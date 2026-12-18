@@ -419,3 +419,32 @@ func TestWebSearchRetryExpiresWhileFallbackRuns(t *testing.T) {
 		t.Fatalf("expired retry hint: %s err=%v attempts=%v", msg, err, store.search.attempts)
 	}
 }
+
+type captureSearchAdmit struct {
+	*MemoryBackend
+	specs []AdmissionSpec
+}
+
+func (b *captureSearchAdmit) Admit(ctx context.Context, spec AdmissionSpec) (Decision, error) {
+	b.specs = append(b.specs, spec)
+	return b.MemoryBackend.Admit(ctx, spec)
+}
+
+// Admission resets the shared retry budget when the spec's value differs from
+// the stored one, so search must send the integration's own budget.
+func TestWebSearchAdmissionKeepsRetryBudget(t *testing.T) {
+	tool, _, resolver := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
+		return searchReply(200, `{"web":{"results":[]}}`), nil
+	})
+	i := resolver[firstSearchID]
+	i.RetryBudgetPerMinute = 10
+	resolver[firstSearchID] = i
+	backend := &captureSearchAdmit{MemoryBackend: NewMemoryBackend()}
+	tool.handler.Backend = backend
+	if _, _, err := tool.Call(t.Context(), capabilityTestRun, []byte(`{"query":"test"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if len(backend.specs) == 0 || backend.specs[0].RetryBudgetPerMinute != 10 {
+		t.Fatalf("admission specs = %+v; want RetryBudgetPerMinute 10", backend.specs)
+	}
+}

@@ -219,8 +219,13 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		if u.Scheme != "https" && u.Scheme != "http" {
 			continue
 		}
-		if _, err := url.QueryUnescape(u.RawQuery); err != nil || !validResultHost(u) || strings.ContainsAny(h.URL, " \\") {
+		if !validResultHost(u) || strings.ContainsAny(h.URL, " \\") {
 			return Response{}, invalid
+		}
+		// Real pages carry malformed escapes (?q=50%off). Skip such a hit
+		// rather than failing the whole search and the provider's circuit.
+		if _, err := url.QueryUnescape(u.RawQuery); err != nil {
+			continue
 		}
 		if out.Truncated || len(h.URL) > api.AgentSearchMaxURLBytes || u.User != nil || u.Port() != "" || !p.Allows(u.Hostname()) {
 			continue

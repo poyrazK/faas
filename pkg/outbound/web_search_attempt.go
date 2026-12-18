@@ -63,7 +63,10 @@ func (w *WebSearch) attempt(parent context.Context, cr capabilityRun, p *agentse
 	d, err := w.handler.Backend.Admit(ctx, AdmissionSpec{IntegrationID: i.ID, AgentRun: true, RequireDailyLimit: true,
 		RatePerSecond: i.RatePerSecond, Burst: i.Burst, MaxInFlight: i.MaxInFlight, DailyRequestLimit: i.DailyRequestLimit,
 		LeaseTTL: i.RequestTimeout, PolicyRevision: i.PolicyRevision,
-		CircuitBreakerFailureThreshold: i.CircuitBreakerFailureThreshold, CircuitBreakerOpenSeconds: i.CircuitBreakerOpenSeconds})
+		CircuitBreakerFailureThreshold: i.CircuitBreakerFailureThreshold, CircuitBreakerOpenSeconds: i.CircuitBreakerOpenSeconds,
+		// Admission resets shared retry-budget state when this differs from
+		// the stored policy; ordinary traffic on the integration relies on it.
+		RetryBudgetPerMinute: i.RetryBudgetPerMinute})
 	var result searchResult
 	switch {
 	case err != nil:

@@ -117,6 +117,14 @@ func TestSearchKeepsInternationalAndFullyQualifiedHosts(t *testing.T) {
 	}
 }
 
+func TestSearchSkipsHitWithMalformedQueryEscape(t *testing.T) {
+	input := `{"web":{"results":[{"url":"https://shop.example.com/?q=50%off"},{"url":"https://example.org/ok"}]}}`
+	out, err := Policy{}.Normalize(Brave, 5, []byte(input), "")
+	if err != nil || out.ResultCount != 1 || out.Results[0].URL != "https://example.org/ok" {
+		t.Fatalf("results = %+v, %v; want the well-formed hit only", out, err)
+	}
+}
+
 func TestSearchQueryContract(t *testing.T) {
 	p := Policy{Binding: Binding{Provider: Exa}, MaxResults: api.AgentSearchMaxResults}
 	decode := func(query string) error {
@@ -178,7 +186,7 @@ func TestSearchResponseShapeBeforeFiltering(t *testing.T) {
 		{"IP filtered", Custom, `{"results":[{"url":"https://[2001:db8::1]/path"}]}`, false},
 		{"broken host after cap", Brave, `{"web":{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},{"url":"https://bad..example.com/"}]}}`, true},
 		{"invalid escape", Tavily, `{"results":[{"url":"https://other.example/%zz"}]}`, true},
-		{"broken query", Custom, `{"results":[{"url":"https://allowed.example/?q=%zz"}]}`, true},
+		{"broken query skipped", Custom, `{"results":[{"url":"https://allowed.example/?q=50%off"}]}`, false},
 		{"relative after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},{"url":"/c"}]}`, true},
 		{"null hit", Custom, `{"results":[null]}`, true},
 		{"wrong field", Custom, `{"results":[{"link":"https://allowed.example/"}]}`, true},
