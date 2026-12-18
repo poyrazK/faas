@@ -124,9 +124,12 @@ amendment 2) has its own default-off gate. Two settings work together:
 Put all of them in `/etc/faas/sealed.env` (and the Polar ones in
 `/etc/faas/secrets/meterd/billing.env`, so both daemons validate the same
 catalog). Those files survive a release; a value set any other way does not.
-`shadow` and `live` refuse to start without a UTC-month boundary and a
-separate meter, so create the Polar meter first. Use `shadow` for at least one
-month close before `live`.
+Before `shadow`, create a Polar meter that sums `charge_millicents` for the
+event name, and add a metered USD price of `0.001` cents per unit on it to
+each paid plan product. In `shadow` and `live` the daemons refuse to start
+without a UTC-month boundary, a separate meter, and that price on every
+product; they also check the meter's event filter and summed property. Use
+`shadow` for at least one month close before `live`.
 
 Create one active monthly recurring product per paid plan in the selected
 Polar environment. Each product must contain the fixed monthly price and the
