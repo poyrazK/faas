@@ -1196,6 +1196,10 @@ HTTP 409 Conflict · Branch previews are unavailable; Contained environment bran
 
 See [Environment branches](environment-branches.md).
 
+### `environment_change_approval_required`
+
+HTTP 428 Precondition Required · Change waits for approval
+
 ### `environment_change_held`
 
 HTTP 409 Conflict · Release waits for approval; Release was not approved
@@ -1204,7 +1208,9 @@ Deploy it again to ask for approval, or ask an owner or admin to give it traffic
 
 ### `environment_change_not_pending`
 
-HTTP 409 Conflict · Change is not pending
+HTTP 409 Conflict · Change is not pending; Change was not approved
+
+Run the command again to ask for approval anew.
 
 ### `environment_change_self_approval`
 
@@ -2520,6 +2526,22 @@ HTTP 409 Conflict · Organization slug in use
 
 See [Account and organization management](account.md).
 
+### `outbound_access_token_invalid`
+
+An AI gateway access token is required; The AI gateway access token is unknown, revoked or expired
+
+### `outbound_access_token_not_allowed`
+
+This access token cannot use this outbound integration
+
+### `outbound_access_token_rate_limited`
+
+Too many unknown AI gateway access tokens from this network; retry later
+
+### `outbound_access_token_unavailable`
+
+AI gateway access tokens are unavailable
+
 ### `outbound_account_suspended`
 
 The account is suspended
@@ -2527,6 +2549,16 @@ The account is suspended
 ### `outbound_admission_unavailable`
 
 Outbound admission is temporarily unavailable
+
+### `outbound_ai_access_token_exists`
+
+The response's `title` and `detail` describe the failure.
+
+### `outbound_ai_access_token_limit`
+
+HTTP 409 Conflict · AI access token limit reached
+
+See [CLI guide](cli-setup.md).
 
 ### `outbound_ai_account_rate_limited`
 
@@ -2680,7 +2712,7 @@ HTTP 413 Request Entity Too Large · AI request body exceeds the size the gatewa
 
 The call's reservation does not fit the budget left: set a smaller max_tokens (or the format's output limit), since a call that names none reserves its model's longest response
 
-See [AI gateway](ai-gateway.md).
+See [Track and cap AI spend per customer](ai-gateway-customer-spend.md), [AI gateway](ai-gateway.md).
 
 ### `outbound_ai_response_blocked`
 
@@ -2753,6 +2785,10 @@ Outbound provider is temporarily unavailable
 ### `outbound_circuit_breaker_unavailable`
 
 Outbound circuit breaker is unavailable
+
+### `outbound_credential_exists`
+
+The response's `title` and `detail` describe the failure.
 
 ### `outbound_credential_key_limit`
 
@@ -5160,7 +5196,7 @@ HTTP 403 Forbidden · Traffic revoked
 
 ### `traffic_serving_changed`
 
-HTTP 409 Conflict · Production revision changed; Traffic split changed
+HTTP 409 Conflict · Production revision changed; Serving deployment changed; Traffic split changed
 
 See [Progressive rollouts](rollouts.md), [Deploy a new version without traffic, then promote](rollouts-dark-deploy.md).
 

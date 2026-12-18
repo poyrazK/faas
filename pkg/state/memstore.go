@@ -706,26 +706,30 @@ type MemStore struct {
 	// stable customer identity independent from rotatable credentials.
 	apiConsumers                  map[string]APIConsumer
 	apiConsumerStripeLinks        map[string]map[stripeConsumerScope]string
-	apiConsumerTrials             map[string]APIConsumerTrial                   // ADR-1314
-	apiConsumerSignupSettings     map[string]APIConsumerSignupSettings          // ADR-20261021143000, by app ID
-	apiConsumerIdentities         map[string]APIConsumerIdentity                // ADR-20261124094745, by identity ID
-	apiConsumerEmail              map[string]bool                               // ADR-20261209184217, by app ID
-	apiConsumerEmailOptOuts       map[apiConsumerEmailOptOutKey]time.Time       // ADR-20261209184217
-	apiConsumerEmailSince         map[string]time.Time                          // ADR-20261209184217, by app ID
-	apiConsumerEmailNotices       map[string]APIConsumerEmailNotice             // ADR-20261209184217, by notice ID
-	apiConsumerEmailQueued        map[string]bool                               // ADR-20261209184217, contract checks by deployment ID
-	apiConsumerEmailClaims        map[string]time.Time                          // ADR-20261209184217, claim deadline by notice ID
-	consumerCredentialFields      map[string]map[string]ConsumerCredentialField // ADR-20261206150000, by app ID then name
-	consumerCredentials           map[string]map[string]ConsumerCredential      // ADR-20261206150000, by consumer ID then name
-	apiStatusHours                map[apiStatusKey]APIStatusHour                // ADR-20261209184217
-	apiConsumerSignups            map[string]APIConsumerSignup                  // ADR-20261021143000
-	apiConsumerMeterUsage         map[string]APIConsumerMeterUsageBucket        // ADR-1318
-	platformTenantMeterUsage      map[string]PlatformTenantMeterUsageBucket     // ADR-1319
-	platformTenantTrials          map[string]PlatformTenantTrial                // ADR-1322, by tenant
-	platformTenantBillingPolicies map[string]PlatformTenantBillingPolicy        // ADR-1324, by account
-	platformTenantOverdueHolds    map[string]PlatformTenantOverdueHold          // ADR-1324, by tenant
-	apiConsumerBillingPolicies    map[string]APIConsumerBillingPolicy           // ADR-1315, by app
-	apiConsumerOverdueHolds       map[string]APIConsumerOverdueHold             // ADR-1315, by consumer
+	apiConsumerTrials             map[string]APIConsumerTrial                             // ADR-1314
+	apiConsumerSignupSettings     map[string]APIConsumerSignupSettings                    // ADR-20261021143000, by app ID
+	apiConsumerIdentities         map[string]APIConsumerIdentity                          // ADR-20261124094745, by identity ID
+	apiConsumerEmail              map[string]bool                                         // ADR-20261209184217, by app ID
+	apiConsumerEmailOptOuts       map[apiConsumerEmailOptOutKey]time.Time                 // ADR-20261209184217
+	apiConsumerEmailSince         map[string]time.Time                                    // ADR-20261209184217, by app ID
+	apiConsumerEmailNotices       map[string]APIConsumerEmailNotice                       // ADR-20261209184217, by notice ID
+	apiConsumerEmailQueued        map[string]bool                                         // ADR-20261209184217, contract checks by deployment ID
+	apiConsumerEmailClaims        map[string]time.Time                                    // ADR-20261209184217, claim deadline by notice ID
+	apiConsumerMembers            map[string]memAPIConsumerMember                         // ADR-20261209184216, by member ID
+	apiConsumerPlanMaxMembers     map[string]int                                          // ADR-20261209184216, by plan ID; absent = 1
+	consumerKeyMembers            map[string]string                                       // ADR-20261209184216, member ID by key ID
+	apiConsumerMemberUsage        map[apiConsumerMemberUsageKey]APIConsumerMemberUsageDay // ADR-20261209184216
+	consumerCredentialFields      map[string]map[string]ConsumerCredentialField           // ADR-20261206150000, by app ID then name
+	consumerCredentials           map[string]map[string]ConsumerCredential                // ADR-20261206150000, by consumer ID then name
+	apiStatusHours                map[apiStatusKey]APIStatusHour                          // ADR-20261209184217
+	apiConsumerSignups            map[string]APIConsumerSignup                            // ADR-20261021143000
+	apiConsumerMeterUsage         map[string]APIConsumerMeterUsageBucket                  // ADR-1318
+	platformTenantMeterUsage      map[string]PlatformTenantMeterUsageBucket               // ADR-1319
+	platformTenantTrials          map[string]PlatformTenantTrial                          // ADR-1322, by tenant
+	platformTenantBillingPolicies map[string]PlatformTenantBillingPolicy                  // ADR-1324, by account
+	platformTenantOverdueHolds    map[string]PlatformTenantOverdueHold                    // ADR-1324, by tenant
+	apiConsumerBillingPolicies    map[string]APIConsumerBillingPolicy                     // ADR-1315, by app
+	apiConsumerOverdueHolds       map[string]APIConsumerOverdueHold                       // ADR-1315, by consumer
 	platformTenants               map[string]PlatformTenant
 	flagEvents                    *memFlagEvents                      // ADR 20261115163113, lazily made
 	savedInsights                 map[string]*memSavedInsightRow      // ADR-20261122190000, by ID, lazily made
@@ -741,10 +745,9 @@ type MemStore struct {
 	savedRetentionAlerts map[string]map[string]savedRetentionAlertRow // by saved insight and alert ID
 	analyticsDashboards  map[string]AnalyticsDashboard
 
-	funnelReleaseReviews       map[string]map[string]memFunnelReleaseReview // by environment and review ID
-	funnelReleaseMonitors      map[string]*memFunnelReleaseMonitor
-	funnelReleaseMonitorChecks map[string]map[string]memFunnelReleaseMonitorCheck
-
+	funnelReleaseReviews                 map[string]map[string]memFunnelReleaseReview // by environment and review ID
+	funnelReleaseMonitors                map[string]*memFunnelReleaseMonitor
+	funnelReleaseMonitorChecks           map[string]map[string]memFunnelReleaseMonitorCheck
 	platformTenantReconciliationReceipts map[string]api.PlatformTenantReconciliationReceiptResponse
 	platformTenantOffboardingReceipts    map[string]api.PlatformTenantOffboardingReceiptResponse
 	platformTenantAccessTokens           map[string]PlatformTenantAccessToken
@@ -797,6 +800,7 @@ type MemStore struct {
 	// the in-memory implementation of the I1 cooldown gate.
 	deployFailedEmailAt          map[string]time.Time
 	deployments                  map[string]Deployment
+	deploymentSequence           uint64
 	previewReusedHeads           map[string]map[string]struct{}
 	deploymentSubmissionReceipts map[string]api.DeploymentSubmissionReceipt
 	environmentRollbackReceipts  map[string]api.EnvironmentRollbackReceipt
@@ -1468,6 +1472,7 @@ type MemStore struct {
 	cloneConsumerKeySources        map[string]string
 	apiConsumerPlanAdmissions      map[string]planAdmissionCounter
 	apiConsumerPlanRouteAdmissions map[string]planAdmissionCounter // consumerID + "\x00" + route
+	apiConsumerMemberAdmissions    map[string]planAdmissionCounter // by member ID (ADR-20261209184216)
 	// apiConsumerTelemetryHours is seeded by tests; the in-memory store keeps
 	// no request telemetry of its own (ADR-954).
 	apiConsumerTelemetryHours map[string]APIConsumerTelemetryHour
@@ -10776,61 +10781,6 @@ func (m *MemStore) ListDeploymentsForApp(_ context.Context, appID string, limit,
 		return nil, nil
 	}
 	all = all[offset:]
-	if limit > 0 && limit < len(all) {
-		all = all[:limit]
-	}
-	return all, nil
-}
-
-// ListDeploymentsForAppBefore is the cursor-shaped counterpart to
-// ListDeploymentsForApp. It keeps the in-memory backend's ordering and
-// before semantics aligned with PgStore for handler and conformance tests.
-func (m *MemStore) ListDeploymentsForAppBefore(_ context.Context, appID string, before time.Time, limit int) ([]Deployment, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	var all []Deployment
-	for _, d := range m.deployments {
-		if d.AppID != appID || (!before.IsZero() && !d.CreatedAt.Before(before)) {
-			continue
-		}
-		all = append(all, d)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
-	if limit > 0 && limit < len(all) {
-		all = all[:limit]
-	}
-	return all, nil
-}
-
-// ListDeploymentsForAccount walks every app the account owns, collects
-// its deployments, and returns them sorted DESC by created_at with
-// before acting as the inclusive upper bound. Cursor pagination
-// (before→NextBefore) lets the dashboard page backwards without an
-// offset scan.
-func (m *MemStore) ListDeploymentsForAccount(_ context.Context, accountID string, before time.Time, limit int) ([]Deployment, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	owned := make(map[string]struct{})
-	for _, a := range m.apps {
-		if a.AccountID == accountID && a.Status != AppDeleted {
-			owned[a.ID] = struct{}{}
-		}
-	}
-	var all []Deployment
-	for _, d := range m.deployments {
-		if _, ok := owned[d.AppID]; !ok {
-			continue
-		}
-		// First page (before.IsZero()): include everything created at
-		// or before "before". Subsequent pages skip rows whose
-		// CreatedAt >= since the caller passed the previous
-		// response's last-seen CreatedAt as the "before" cursor.
-		if !before.IsZero() && !d.CreatedAt.Before(before) {
-			continue
-		}
-		all = append(all, d)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].CreatedAt.After(all[j].CreatedAt) })
 	if limit > 0 && limit < len(all) {
 		all = all[:limit]
 	}
@@ -30180,6 +30130,7 @@ func (m *MemStore) ConsumerKeyByAppAndPrefix(ctx context.Context, accountID, app
 					return ConsumerKey{}, ErrNotFound
 				}
 			}
+			k.MemberID = m.keyMemberLocked(k)
 			return k, nil
 		}
 	}

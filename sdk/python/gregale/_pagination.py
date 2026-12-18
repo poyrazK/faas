@@ -54,7 +54,7 @@ class PaginationPage(Generic[T]):
     """Typed rows and the EXACT server cursor. Never converted to a datetime.
 
     Save next_before to resume after the entire page has been processed.
-    Generated legacy list-response models remain unchanged.
+    Legacy next_before is accepted only until the first deployment next_cursor.
     """
 
     items: tuple[T, ...]
@@ -128,6 +128,7 @@ def _paginate(
     *,
     kwargs: Callable[[int, str | Unset], dict[str, Any]],
     parse: Callable[[dict[str, Any]], T],
+    supports_keyset: bool,
     select: Callable[[PaginationPage[T]], Iterator[V]],
     limit: int,
     before: str | None,
@@ -161,6 +162,7 @@ def _paginate(
             return left
 
         cursor = before
+        keyset = supports_keyset and bool(before and before.startswith("d1."))
         seen = {cursor} if cursor else set()
         pages = items = 0
         while (policy.max_pages is None or pages < policy.max_pages) and (
@@ -169,6 +171,7 @@ def _paginate(
             size = limit if policy.max_items is None else min(limit, policy.max_items - items)
 
             async def fetch() -> PaginationPage[T]:
+                nonlocal keyset
                 response = await client.request(**kwargs(size, cursor if cursor is not None else UNSET))
                 response.raise_for_status()
                 try:
@@ -177,6 +180,14 @@ def _paginate(
                         raise ValueError
                     next_before = body.get("next_before")
                     if next_before is not None and not isinstance(next_before, str):
+                        raise ValueError
+                    if supports_keyset and "next_cursor" in body:
+                        next_before = body["next_cursor"]
+                        if not isinstance(next_before, str) or not next_before:
+                            raise ValueError
+                        keyset = True
+                    elif keyset and next_before:
+                        # Timestamp-only continuation would drop tied rows.
                         raise ValueError
                     if len(body["items"]) > size or any(not isinstance(row, dict) for row in body["items"]):
                         raise ValueError
@@ -228,6 +239,7 @@ def _deployments(
         owner,
         kwargs=kwargs,
         parse=DeploymentResponse.from_dict,
+        supports_keyset=True,
         select=select,
         limit=limit,
         before=before,
@@ -254,6 +266,7 @@ def _builds(
         owner,
         kwargs=lambda size, cursor: get_builds._get_kwargs(app=app, status=status, limit=size, before=cursor),
         parse=BuildResponse.from_dict,
+        supports_keyset=False,
         select=select,
         limit=limit,
         before=before,

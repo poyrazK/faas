@@ -93,6 +93,7 @@
         "/v1/sandbox-egress-proxies",
         "/v1/sandbox-job-secrets",
         "/v1/sandbox-jobs",
+        "/v1/sandbox-sdk",
         "/v1/sandbox-snapshots",
         "/v1/sandbox-storage",
         "/v1/sandbox-templates",
@@ -117,7 +118,7 @@
       "name": "AI access tokens",
       "category": "data",
       "description": "Let callers outside Gregale use the AI gateway with tokens.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",
@@ -144,7 +145,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway-guardrails",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_content_test.go::TestOutboundAIContentPolicy",
       "parent": "ai-gateway",
       "routes": [
@@ -193,7 +194,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway#managed-prompts",
+      "docs_url": "/docs/ai-gateway-managed-prompts",
       "acceptance_test": "pkg/apid/outboundai/prompts_test.go::TestPromptAPILifecycle",
       "parent": "ai-gateway",
       "routes": [
@@ -215,7 +216,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway#replay-a-call-on-other-models",
+      "docs_url": "/docs/ai-gateway-model-canaries#replay-a-call-on-other-models",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_content_test.go::TestOutboundAIReplay",
       "parent": "ai-gateway",
       "routes": [
@@ -237,7 +238,7 @@
         "pro",
         "scale"
       ],
-      "docs_url": "/docs/ai-gateway",
+      "docs_url": "/docs/ai-gateway-model-canaries",
       "acceptance_test": "pkg/apid/apidserver/handlers_outbound_ai_phase3_test.go::TestOutboundAIRouteFormats",
       "parent": "ai-gateway",
       "routes": [
@@ -3223,6 +3224,26 @@
       ]
     },
     {
+      "id": "issue-slack",
+      "name": "Issue Slack alerts",
+      "category": "observability",
+      "description": "Connect Slack to send issue alerts and act on issues from Slack.",
+      "maturity": "preview",
+      "plans": [
+        "hobby",
+        "pro",
+        "scale"
+      ],
+      "docs_url": "/docs/issues",
+      "acceptance_test": "pkg/apid/apidserver/handlers_issue_slack_oauth_test.go::TestSlackOAuthDashboardAndSignedCallbacksPostgres",
+      "parent": "issues",
+      "routes": [
+        "/dashboard/apps/{}/issues/slack-routing",
+        "/integrations/slack",
+        "/oauth/slack"
+      ]
+    },
+    {
       "id": "issue-split-rules",
       "name": "Issue split rules",
       "category": "observability",
@@ -3245,7 +3266,7 @@
       "id": "issue-trackers",
       "name": "Issue tracker integrations",
       "category": "observability",
-      "description": "Link issues to Linear and Slack.",
+      "description": "Link issues to GitHub and Linear tickets and keep them in sync.",
       "maturity": "preview",
       "plans": [
         "hobby",
@@ -3256,13 +3277,10 @@
       "acceptance_test": "pkg/apid/apidserver/handlers_issue_tracker_native_test.go::TestNativeIssueLinearConnectionScopesSealsAndDisconnects",
       "parent": "issues",
       "routes": [
-        "/dashboard/apps/{}/issues/slack-routing",
         "/dashboard/apps/{}/issues/tracker-notifications",
         "/dashboard/apps/{}/issues/tracker-review",
         "/hooks/issue-trackers",
-        "/integrations/slack",
         "/oauth/linear",
-        "/oauth/slack",
         "/v1/apps/{}/issue-tracker-linear-connection",
         "/v1/apps/{}/issues/{}/native-linear-tickets",
         "/v1/apps/{}/issues/{}/native-tickets",

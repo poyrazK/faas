@@ -302,6 +302,8 @@ type OutboundBindingStore interface {
 	SetOutboundBindingDailyRequestLimit(context.Context, string, string, string, *int64) error
 	GetOutboundBindingUsage(context.Context, string, string, string) (OutboundBindingUsage, error)
 	SetOutboundCredential(context.Context, string, string, []byte) error
+	// CreateOutboundCredential returns ErrConflict if a credential already exists.
+	CreateOutboundCredential(context.Context, string, string, []byte) error
 	DeleteOutboundCredential(context.Context, string, string) error
 }
 
