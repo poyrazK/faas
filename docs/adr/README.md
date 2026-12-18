@@ -2697,3 +2697,4 @@ A renumber plus a CI uniqueness gate is worth its own PR.
 - [ADR-20261217124800 · Diagnose and resume stored workflows from agent inboxes](20261217124800-hosted-agent-stored-workflows.md) — proposed
 - [ADR-20261217133700 · Track owner approvals in hosted agent inboxes](20261217133700-hosted-agent-approval-inbox.md) — proposed
 - [ADR-20261216093500 · Reviewed app changes from hosted agents](20261216093500-hosted-agent-app-changes.md) — proposed
+- [ADR-20261217171317: Flags target customers by tenant plan and reference](20261217171317-flag-targeting-by-tenant-plan.md) — proposed (owner decisions 2026-12-17); `gregale.tenant_plan` gateway attribute, `ref:EXTERNAL_REF` customers in rules, Customer 360 flags block, experiment results by plan; `gregale.auth_org` deferred

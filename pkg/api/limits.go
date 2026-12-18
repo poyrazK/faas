@@ -3598,26 +3598,29 @@ const (
 
 // Flags qualification safeguards, independent from billing allowances.
 const (
-	FlagsMaxPerEnvironment     = 100
-	FlagsMaxGroups             = 100
-	FlagsMaxRules              = 32
-	FlagsMaxVariants           = 16
-	FlagsMaxCustomers          = 1000
-	FlagsMaxCustomerIDBytes    = 128
-	FlagsMaxSubjects           = 1000
-	FlagsMaxSubjectIDBytes     = 128
-	FlagsMaxBundleBytes        = 256 << 10
-	FlagsMaxEvidencePerRequest = 32
-	FlagsMaxEvidenceBytes      = 16 << 10
-	FlagsMaxStaleSeconds       = 60
-	FlagsMaxDescriptionBytes   = 512
-	FlagsMaxSeedBytes          = 128
-	FlagsMaxActorBytes         = 256
-	FlagsMaxHistoryPage        = 100
-	FlagsMaxRequestPage        = 100
-	FlagsMaxOutcomeGroups      = 100
-	FlagsMaxCursorBytes        = 2048
-	FlagsMaxConfigVersion      = int64(9007199254740991)
+	FlagsMaxPerEnvironment = 100
+	FlagsMaxGroups         = 100
+	FlagsMaxRules          = 32
+	FlagsMaxVariants       = 16
+	FlagsMaxCustomers      = 1000
+	// FlagsMaxCustomerRefsPerUpdate bounds the ref:EXTERNAL_REF lookups one
+	// flags update makes (ADR-20261217171317 §2).
+	FlagsMaxCustomerRefsPerUpdate = 1000
+	FlagsMaxCustomerIDBytes       = 128
+	FlagsMaxSubjects              = 1000
+	FlagsMaxSubjectIDBytes        = 128
+	FlagsMaxBundleBytes           = 256 << 10
+	FlagsMaxEvidencePerRequest    = 32
+	FlagsMaxEvidenceBytes         = 16 << 10
+	FlagsMaxStaleSeconds          = 60
+	FlagsMaxDescriptionBytes      = 512
+	FlagsMaxSeedBytes             = 128
+	FlagsMaxActorBytes            = 256
+	FlagsMaxHistoryPage           = 100
+	FlagsMaxRequestPage           = 100
+	FlagsMaxOutcomeGroups         = 100
+	FlagsMaxCursorBytes           = 2048
+	FlagsMaxConfigVersion         = int64(9007199254740991)
 )
 
 // Flag notification bounds (ADR-20261125085913): experiment decisions and
@@ -23637,6 +23640,15 @@ const (
 	CustomerMarginCheckInterval  = time.Hour
 	CustomerMarginChecksPerPass  = 500
 	CustomerMarginAlertMaxListed = 5
+)
+
+// A tenant plan rename is refused while an enabled flag rule names the plan
+// (ADR-20261217171317 §1): apid scans the latest configuration of at most
+// FlagsMaxEnvironmentsScanned environments of the account and names at most
+// FlagsTenantPlanRenameListed of the flags in the refusal.
+const (
+	FlagsMaxEnvironmentsScanned = 1000
+	FlagsTenantPlanRenameListed = 5
 )
 
 // AuthCustomerOrgsListed bounds the organizations GET

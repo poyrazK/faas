@@ -17,6 +17,8 @@ WatchdogSec=60s
 Slice=faas-cp.slice
 MemoryMax=512M
 OOMPolicy=continue
+CapabilityBoundingSet=
+AmbientCapabilities=
 EnvironmentFile=-/etc/faas/secrets/realtimed/realtimed.env
 EnvironmentFile=-/etc/faas/otel.env
 Environment=FAAS_REALTIME_SOCKET=/run/faas/realtimed.sock
@@ -30,6 +32,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
 SystemCallArchitectures=native
 LockPersonality=yes

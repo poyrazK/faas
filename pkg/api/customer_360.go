@@ -126,6 +126,10 @@ type Customer360Flag struct {
 	RuleID      string `json:"rule_id,omitempty"`
 	// Experiment marks a variant flag that splits traffic by weight.
 	Experiment bool `json:"experiment,omitempty"`
+	// Conditional marks a decision another request could change: a rule up
+	// to the deciding one targets subjects or request attributes other than
+	// the tenant plan (ADR-20261217171317 §3).
+	Conditional bool `json:"conditional,omitempty"`
 }
 
 // Customer360 list sort orders, most first.

@@ -58,6 +58,22 @@ faas_sandbox_desktop: true
 faas_agent_desktop_help: true
 faas_agent_desktop_type_secret: false
 
+# ADR-20261215080439 §10: hosted computer-use runs on desktop sessions, in two
+# steps because the control-plane play converges apid before agentd.
+# faas_sandbox_desktop_run_workers turns on the workers first: agentd runs
+# the runs' tool calls on the sessions it holds and waits for a person when a
+# run asks for help (FAAS_AGENTD_SANDBOX_DESKTOP_RUNS), and outboundd asks the
+# account's Anthropic integration for each next computer-use turn
+# (FAAS_OUTBOUNDD_SANDBOX_DESKTOP_RUNS). Once a converge has them on,
+# faas_sandbox_desktop_runs opens the routes on apid
+# (FAAS_SANDBOX_DESKTOP_RUNS; POST/GET /v1/sandboxes/{id}/runs). All three
+# render only while faas_sandbox_desktop and faas_agent_desktop_help are on
+# (a run asks a person through request_help, which agentd sends without
+# apid, so turning help off turns runs off too), and need the desktop image
+# with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
+faas_sandbox_desktop_run_workers: true
+faas_sandbox_desktop_runs: false
+
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).
 # apid's FAAS_SANDBOX_REPAIR; it needs faas_sandbox_ubuntu, which no longer
