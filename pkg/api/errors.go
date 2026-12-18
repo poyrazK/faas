@@ -117,6 +117,11 @@ type Problem struct {
 	// AgentApproval is the request behind approval_required: the link a
 	// person opens to approve it (ADR-20261104140058).
 	AgentApproval *AgentApprovalPendingInfo `json:"agent_approval,omitempty"`
+	// EnvironmentChange is the held change behind
+	// environment_change_approval_required, and EnvironmentChangePath the
+	// path its status is read from (ADR-20261205155648 amendment 6).
+	EnvironmentChange     *EnvironmentChange `json:"environment_change,omitempty"`
+	EnvironmentChangePath string             `json:"environment_change_path,omitempty"`
 	// Freezes lists the active freezes behind release_frozen
 	// (ADR-20261019071733).
 	Freezes []ReleaseFreeze `json:"freezes,omitempty"`
