@@ -339,7 +339,7 @@ func (s *server) resetProjectEnvironmentBranch(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	// The branch is made again under the same slug, so the old one's
 	// credentials leave its scope now rather than with the reconciler.
-	if err := s.releaseEnvironmentBranchCredentials(ctx, branch); err != nil {
+	if err := s.releaseEnvironmentBranchCredentialsForReset(ctx, branch); err != nil {
 		if s.log != nil {
 			s.log.Error("environment branch credentials could not be released for reset", "environment_id", branch.EnvironmentID, "err", err)
 		}
