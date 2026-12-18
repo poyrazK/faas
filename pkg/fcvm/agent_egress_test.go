@@ -25,6 +25,7 @@ type agentProbe struct {
 	mu         sync.Mutex
 	handshakes string
 	rules      string
+	routes6    string
 	err        error
 }
 
@@ -36,6 +37,9 @@ func (p *agentProbe) RunCapture(_ context.Context, argv []string) ([]byte, error
 	}
 	if argv[0] == "wg" {
 		return []byte(p.handshakes), nil
+	}
+	if len(argv) > 2 && argv[2] == "route" {
+		return []byte(p.routes6), nil
 	}
 	return []byte(p.rules), nil
 }
@@ -359,5 +363,59 @@ func TestAgentEgressRenewsLiveRegistrationsOnly(t *testing.T) {
 	got := proxy.log()[before:]
 	if len(got) != 1 || got[0] != "PUT 10.78.8.2 acct sb-vm-9" {
 		t.Fatalf("renewals = %v", got)
+	}
+}
+
+// adr: 20261213134629 amendment 2026-12-18 G1–G2 — with the tunnel's IPv6
+// on, every agent VM's rule carries its IPv6 addresses and the IPv6 policy
+// rules are installed; a session gets IPv6 only while the agent table has an
+// IPv6 default route and the node has tenant IPv6.
+func TestAgentEgressIPv6(t *testing.T) {
+	m, runner, probe, _, now := agentEgressTestManager(t, "10.78.8.0/22")
+	m.agentEgress.cfg.IPv6 = true
+	m.WithTenantIPv6(true)
+	req, lease := agentWake("vm-9")
+	if _, err := m.prepareAgentEgressWake(t.Context(), req, lease); err != nil {
+		t.Fatal(err)
+	}
+	rules := netns.ActiveHostPolicyForRender().AgentEgressRules
+	if len(rules) != 1 || rules[0].PerVMHostIP6 != netip.MustParseAddr("fd64:fa00::a64:9") ||
+		rules[0].AgentIP6 != netip.MustParseAddr("fd64:fa01::a4e:802") {
+		t.Fatalf("rules = %+v", rules)
+	}
+	for _, want := range []string{"ip -6 rule add priority 95 iif br-tenants fwmark 0x20000000/0x20000000 lookup 51821",
+		"ip -6 rule add priority 96 iif br-tenants fwmark 0x20000000/0x20000000 unreachable"} {
+		if !runner.ran(want) {
+			t.Errorf("missing %q: %v", want, runner.commands)
+		}
+	}
+	if m.tenantIPv6For(req) {
+		t.Fatal("IPv6 without a route in the agent table")
+	}
+	probe.mu.Lock()
+	probe.routes6 = "default dev wg-agent metric 1024 pref medium\n"
+	probe.mu.Unlock()
+	if m.tenantIPv6For(req) {
+		t.Fatal("the missing route must be trusted until the recheck")
+	}
+	m.agentEgress.now = func() time.Time { return now.Add(agentEgressIPv6RouteRecheck) }
+	if !m.tenantIPv6For(req) {
+		t.Fatal("no IPv6 with the route in place")
+	}
+	m.WithTenantIPv6(false)
+	if m.tenantIPv6For(req) {
+		t.Fatal("IPv6 without tenant IPv6 on the node")
+	}
+	m.WithTenantIPv6(true)
+	m.agentEgress.cfg.IPv6 = false
+	if m.tenantIPv6For(req) {
+		t.Fatal("IPv6 with the tunnel's IPv6 off")
+	}
+	if r := agentEgressRule(m.agentEgress.cfg, lease.HostIP, netip.MustParseAddr("10.78.8.2"), "a", "s"); r.PerVMHostIP6.IsValid() {
+		t.Fatalf("IPv4-only tunnel rule = %+v", r)
+	}
+	if !hasDefaultRouteVia("default dev wg-agent metric 1024\n", "wg-agent") || hasDefaultRouteVia("default dev eth0\n", "wg-agent") ||
+		hasDefaultRouteVia("", "wg-agent") {
+		t.Fatal("hasDefaultRouteVia")
 	}
 }
