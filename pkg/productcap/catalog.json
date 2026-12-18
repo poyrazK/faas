@@ -4926,7 +4926,9 @@
         "/v1/previews/request-comparison/staged"
       ],
       "cli": [
-        "preview"
+        "preview",
+        "resume",
+        "promote"
       ]
     },
     {

@@ -28120,7 +28120,8 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
+                            'gregale.analytics') $$;
 
 
 --
@@ -41393,6 +41394,8 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     refresh_claimed_until timestamp with time zone,
+    events boolean DEFAULT false NOT NULL,
+    members_computed boolean DEFAULT false NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
 );
 
@@ -54406,6 +54409,21 @@ CREATE TABLE public.first_git_preview_repositories (
     source_root text NOT NULL,
     check_path text NOT NULL,
     CONSTRAINT first_git_preview_repositories_repository_id_check CHECK ((repository_id > 0))
+);
+
+
+--
+-- Name: first_git_preview_reviews; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.first_git_preview_reviews (
+    account_id uuid NOT NULL,
+    attempt_id text NOT NULL,
+    operation_id text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    submitted boolean DEFAULT false NOT NULL,
+    CONSTRAINT first_git_preview_reviews_attempt_id_check CHECK ((attempt_id ~ '^[0-9a-f]{32}$'::text)),
+    CONSTRAINT first_git_preview_reviews_operation_id_check CHECK ((operation_id <> ''::text))
 );
 
 
@@ -87084,6 +87102,14 @@ ALTER TABLE ONLY public.financial_usage_evidence
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_pkey PRIMARY KEY (account_id, installation_id, repository_id);
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_pkey PRIMARY KEY (account_id, attempt_id);
 
 
 --
@@ -131741,6 +131767,14 @@ ALTER TABLE ONLY public.first_git_preview_repositories
 
 ALTER TABLE ONLY public.first_git_preview_repositories
     ADD CONSTRAINT first_git_preview_repositories_parent_app_id_fkey FOREIGN KEY (parent_app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: first_git_preview_reviews first_git_preview_reviews_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.first_git_preview_reviews
+    ADD CONSTRAINT first_git_preview_reviews_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --

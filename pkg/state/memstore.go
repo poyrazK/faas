@@ -677,6 +677,7 @@ type MemStore struct {
 	scenarioTestChaosMatches  map[string]map[string]int64
 
 	firstGitPreviewRepositories map[firstGitPreviewRepositoryKey]FirstGitPreviewRepository
+	firstGitPreviewReviews      map[string][]FirstGitReviewRecord
 
 	previewSets               map[string]PRPreviewSet
 	privateNetworkAttachments map[string]AppPrivateNetworkAttachment

@@ -204,6 +204,14 @@ func (c *Client) DeleteProjectSavedInsight(ctx context.Context, project, environ
 }
 
 // RefreshProjectInsightCohort asks for the cohort to be recomputed now.
+// UpdateProjectInsightCohort changes a cohort's settings: today, whether it
+// publishes membership events.
+func (c *Client) UpdateProjectInsightCohort(ctx context.Context, project, environment, key string, req InsightCohortUpdate) (InsightCohort, error) {
+	var out InsightCohort
+	err := c.do(ctx, http.MethodPatch, cohortsPath(project, environment)+"/"+url.PathEscape(key), req, &out)
+	return out, err
+}
+
 func (c *Client) RefreshProjectInsightCohort(ctx context.Context, project, environment, key string) (InsightCohort, error) {
 	var out InsightCohort
 	err := c.do(ctx, http.MethodPost, cohortsPath(project, environment)+"/"+url.PathEscape(key)+"/refresh", nil, &out)

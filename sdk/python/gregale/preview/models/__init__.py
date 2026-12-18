@@ -2869,7 +2869,10 @@ from .fire_cron_request_response import FireCronRequestResponse
 from .fire_cron_request_response_status import FireCronRequestResponseStatus
 from .fire_cron_response import FireCronResponse
 from .fire_cron_response_status import FireCronResponseStatus
+from .first_git_next_action import FirstGitNextAction
+from .first_git_next_action_arguments import FirstGitNextActionArguments
 from .first_git_preview import FirstGitPreview
+from .first_git_preview_list import FirstGitPreviewList
 from .first_git_preview_operation import FirstGitPreviewOperation
 from .first_git_preview_plan_request import FirstGitPreviewPlanRequest
 from .first_git_preview_quota import FirstGitPreviewQuota
@@ -3213,6 +3216,7 @@ from .insight_cohort_list import InsightCohortList
 from .insight_cohort_request import InsightCohortRequest
 from .insight_cohort_request_kind import InsightCohortRequestKind
 from .insight_cohort_request_where import InsightCohortRequestWhere
+from .insight_cohort_update import InsightCohortUpdate
 from .insight_drop_off_cohort_source import InsightDropOffCohortSource
 from .insight_event_account import InsightEventAccount
 from .insight_event_accounts_page import InsightEventAccountsPage
@@ -12049,7 +12053,10 @@ __all__ = (
     "FireCronRequestResponseStatus",
     "FireCronResponse",
     "FireCronResponseStatus",
+    "FirstGitNextAction",
+    "FirstGitNextActionArguments",
     "FirstGitPreview",
+    "FirstGitPreviewList",
     "FirstGitPreviewOperation",
     "FirstGitPreviewPlanRequest",
     "FirstGitPreviewQuota",
@@ -12387,6 +12394,7 @@ __all__ = (
     "InsightCohortRequest",
     "InsightCohortRequestKind",
     "InsightCohortRequestWhere",
+    "InsightCohortUpdate",
     "InsightDropOffCohortSource",
     "InsightEventAccount",
     "InsightEventAccountsPage",

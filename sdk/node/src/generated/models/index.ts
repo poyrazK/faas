@@ -1540,7 +1540,9 @@ export type { FinancialPrice } from './FinancialPrice.js';
 export type { FinancialPriceContract } from './FinancialPriceContract.js';
 export type { FireCronRequestResponse } from './FireCronRequestResponse.js';
 export type { FireCronResponse } from './FireCronResponse.js';
+export type { FirstGitNextAction } from './FirstGitNextAction.js';
 export type { FirstGitPreview } from './FirstGitPreview.js';
+export type { FirstGitPreviewList } from './FirstGitPreviewList.js';
 export type { FirstGitPreviewOperation } from './FirstGitPreviewOperation.js';
 export type { FirstGitPreviewPlanRequest } from './FirstGitPreviewPlanRequest.js';
 export type { FirstGitPreviewQuota } from './FirstGitPreviewQuota.js';
@@ -1699,6 +1701,7 @@ export type { InsightAccountActivityPage } from './InsightAccountActivityPage.js
 export type { InsightCohort } from './InsightCohort.js';
 export type { InsightCohortList } from './InsightCohortList.js';
 export type { InsightCohortRequest } from './InsightCohortRequest.js';
+export type { InsightCohortUpdate } from './InsightCohortUpdate.js';
 export type { InsightDropOffCohortSource } from './InsightDropOffCohortSource.js';
 export type { InsightEventAccount } from './InsightEventAccount.js';
 export type { InsightEventAccountsPage } from './InsightEventAccountsPage.js';

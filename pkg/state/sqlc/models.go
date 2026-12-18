@@ -1473,6 +1473,8 @@ type AnalyticsCohort struct {
 	CreatedBy           string
 	CreatedAt           pgtype.Timestamptz
 	RefreshClaimedUntil pgtype.Timestamptz
+	Events              bool
+	MembersComputed     bool
 }
 
 type AnalyticsCohortMember struct {
@@ -8568,6 +8570,14 @@ type FirstGitPreviewRepository struct {
 	BaseBranch     string
 	SourceRoot     string
 	CheckPath      string
+}
+
+type FirstGitPreviewReview struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+	Submitted   bool
 }
 
 type FlagConversionDaily struct {

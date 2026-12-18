@@ -25,6 +25,7 @@ import (
 const firstGitPreviewMaxInput = 8192
 
 type firstGitPreviewPlan struct {
+	freshProbe         bool
 	production         bool
 	activateProduction bool
 	activationReview   string
@@ -72,7 +73,28 @@ func (s *server) planFirstGitPreview(w http.ResponseWriter, r *http.Request, acc
 		return
 	}
 	p.Receipt.OperationID = p.sign(key)
-	writeJSON(w, http.StatusOK, p.Receipt)
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SaveFirstGitReview(r.Context(), acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		api.WriteProblem(w, api.ErrCapacity("could not save the first preview review"))
+		return
+	}
+	writeFirstGitReceipt(w, p.Receipt)
+}
+
+// Mark the review submitted before any deployment can be accepted from it,
+// so the account's review cap can never drop a review with a build behind it.
+func (s *server) submitFirstGitReview(ctx context.Context, acct state.Account, p firstGitPreviewPlan) *api.Problem {
+	store, ok := s.store.(state.FirstGitReviewStore)
+	if !ok || store.SubmitFirstGitReview(ctx, acct.ID, state.FirstGitReviewRecord{
+		AttemptID: p.AttemptID, OperationID: p.Receipt.OperationID,
+		ExpiresAt: p.Receipt.ReviewExpires.Add(api.FirstGitPreviewReceiptTTL),
+	}) != nil {
+		return api.ErrCapacity("could not record the first preview submission")
+	}
+	return nil
 }
 
 func (s *server) reviewFirstGitPreview(r *http.Request, acct state.Account, input api.FirstGitPreviewPlanRequest) (firstGitPreviewPlan, *api.Problem) {

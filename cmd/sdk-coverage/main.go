@@ -1624,6 +1624,7 @@ var methodRouteMap = map[string]string{
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts":                               "CreateProjectInsightCohort",
 	"GET /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                          "GetProjectInsightCohort",
 	"DELETE /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                       "DeleteProjectInsightCohort",
+	"PATCH /v1/projects/{slug}/environments/{environment}/cohorts/{key}":                        "UpdateProjectInsightCohort",
 	"POST /v1/projects/{slug}/environments/{environment}/cohorts/{key}/refresh":                 "RefreshProjectInsightCohort",
 	// Flag notifications (ADR-20261125085913).
 	"GET /v1/projects/{slug}/environments/{environment}/flags/notifications": "ProjectFlagNotifications",
@@ -2489,6 +2490,7 @@ var methodRouteMap = map[string]string{
 	"GET /v1/apps/{slug}/github":                                                   "GetGitHubConnection",
 	"GET /v1/preview/{slug}/environment":                                           "GetPreviewEnvironmentStatus", // full recorded PR workload set, not one app's latest deployment
 	"POST /v1/preview/{slug}/configuration/retry":                                  "RetryPreviewConfiguration",
+	"GET /v1/first-git-previews":                                                   "ListFirstGitPreviews",
 	"POST /v1/first-git-previews/plan":                                             "PlanFirstGitPreview",
 	"POST /v1/first-git-previews/apply":                                            "ApplyFirstGitPreview",
 	"POST /v1/first-git-previews/status":                                           "GetFirstGitPreviewStatus",
