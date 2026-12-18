@@ -97,6 +97,7 @@ func (s Store) flushDraft(ctx context.Context, run string, seq, invocation int, 
 	return ok, err
 }
 
+//nolint:contextcheck // StartStream derives its stream context from r.Context() (reqbudget.WithStream).
 func (h Handler) modelStream(w http.ResponseWriter, r *http.Request, scope Scope, id, run string) {
 	if r.Header.Get("Content-Type") != "application/x-ndjson" {
 		api.WriteProblem(w, api.ErrValidation("expected a model text stream"))

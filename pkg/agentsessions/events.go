@@ -228,16 +228,18 @@ func (s Store) page(ctx context.Context, scope Scope, id string, turn Turn, afte
 		return out, false, nil
 	}
 	kind := "run.failed"
-	if turn.Status == "succeeded" {
+	switch turn.Status {
+	case "succeeded":
 		kind = "run.completed"
 		emit(Event{finalID - 1, run, "message.completed", map[string]any{"text": turn.Text}})
-	} else if turn.Status == "cancelled" {
+	case "cancelled":
 		kind = "run.cancelled"
 	}
 	emit(Event{finalID, run, kind, map[string]any{"status": turn.Status, "stopReason": turn.StopReason}})
 	return out, true, nil
 }
 
+//nolint:contextcheck // StartStream derives its stream context from r.Context() (reqbudget.WithStream).
 func (h Handler) stream(w http.ResponseWriter, r *http.Request, scope Scope, id, run string) {
 	raw := r.Header.Get("Last-Event-ID")
 	if raw == "" {

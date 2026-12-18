@@ -3,6 +3,7 @@ package agentsessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -173,7 +174,7 @@ func TestSessionExpiryAndRollback(t *testing.T) {
 		}
 		return "", state.ErrWorkflowRunQuotaExceeded
 	})
-	if err != state.ErrWorkflowRunQuotaExceeded {
+	if !errors.Is(err, state.ErrWorkflowRunQuotaExceeded) {
 		t.Fatal(err)
 	}
 	var count int

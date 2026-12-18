@@ -385,13 +385,14 @@ func (s *Store) SaveSandboxJob(ctx context.Context, j SandboxJob, delay time.Dur
 		_, lockErr := s.q.LockSandboxJobWorkflow(ctx, tx, sqlc.LockSandboxJobWorkflowParams{
 			RunID: run, AccountID: j.AccountID,
 		})
-		if lockErr != nil && !errors.Is(lockErr, pgx.ErrNoRows) {
+		stopped := errors.Is(lockErr, pgx.ErrNoRows)
+		if lockErr != nil && !stopped {
 			return lockErr
 		}
 		if err := save(tx); err != nil {
 			return err
 		}
-		if lockErr != nil {
+		if stopped {
 			return nil // The workflow already stopped. Never revive it.
 		}
 		return s.q.SignalSandboxJobWorkflow(ctx, tx, sqlc.SignalSandboxJobWorkflowParams{RunID: run, JobID: j.ID})
