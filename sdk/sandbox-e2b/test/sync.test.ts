@@ -1,0 +1,334 @@
+// adr: 20261218140941 — sandbox workspace sync in the SDK: the TypeScript
+// port of pkg/wsync replays the Go vectors (ignore grammar, versions, plans,
+// scans, apply streams), its push stream is read by Go, and Sandbox.sync
+// runs a two-way sync against a fake data plane, stopping on conflicts.
+
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { promises as fsp, readFileSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { Sandbox, SyncConflictError } from '../src/index.js';
+import * as w from '../src/wsync.js';
+
+const FIXTURES = path.join(process.cwd(), 'test', 'fixtures');
+const V = JSON.parse(readFileSync(path.join(FIXTURES, 'wsync-vectors.json'), 'utf8'));
+
+type VOp = { kind: string; path: string; base: string; version?: string };
+type VStreamOp = { kind: string; path: string; type?: string; mode?: number; hash?: string; target?: string; content?: string; base?: string; force?: boolean };
+
+const opJSON = (op: w.Op): VOp => ({ kind: op.kind, path: op.path, base: op.base, ...(op.kind === 'put' ? { version: w.version(op.entry) } : {}) });
+const entriesOf = (idx: w.Index) => [...idx.values()].sort((a, b) => w.compareBytes(a.path, b.path));
+const clean = (e: w.Entry) => ({ path: e.path, type: e.type, ...(e.mode ? { mode: e.mode } : {}), ...(e.size ? { size: e.size } : {}), hash: e.hash });
+
+function streamOpJSON(op: w.StreamOp): VStreamOp {
+  const o: VStreamOp = { kind: op.kind, path: op.path };
+  if (op.type) o.type = op.type;
+  if (op.mode) o.mode = op.mode;
+  if (op.hash) o.hash = op.hash;
+  if (op.target) o.target = op.target;
+  if (op.data && op.data.length > 0) o.content = op.data.toString('utf8');
+  if (op.base) o.base = op.base;
+  if (op.force) o.force = true;
+  return o;
+}
+
+async function tmpdir(): Promise<string> {
+  return await fsp.mkdtemp(path.join(os.tmpdir(), 'wsync-'));
+}
+
+test('the defaults and staging prefix match pkg/wsync', () => {
+  assert.deepEqual(w.DEFAULT_IGNORE, V.default_ignore);
+  assert.equal(w.STAGING_PREFIX, V.staging_prefix);
+});
+
+test('ignore patterns match the way pkg/wsync matches them', () => {
+  for (const set of V.ignore) {
+    const m = new w.Matcher(set.patterns);
+    for (const c of set.cases) assert.equal(m.ignored(c.path, c.dir), c.ignored, `${JSON.stringify(set.patterns)} ${c.path} dir=${c.dir}`);
+  }
+});
+
+test('nested ignore files rebase as pkg/wsync rebases them', () => {
+  for (const f of V.ignore_files) assert.deepEqual(w.parseIgnoreFile(f.dir, f.data), f.lines, `${f.dir}: ${JSON.stringify(f.data)}`);
+});
+
+test('versions match pkg/wsync', () => {
+  for (const v of V.versions) assert.equal(w.version(v.entry), v.version);
+  assert.equal(w.version(undefined), w.ABSENT);
+});
+
+test('every plan and next base matches pkg/wsync', () => {
+  for (const [i, p] of (V.plans as any[]).entries()) {
+    const base = w.newIndex(p.base);
+    const local = w.newIndex(p.local);
+    const remote = w.newIndex(p.remote);
+    const plan = w.planSync(base, local, remote, p.direction, p.policy);
+    const got = {
+      push: plan.push.map(opJSON),
+      pull: plan.pull.map(opJSON),
+      keep_both: plan.keepBoth,
+      conflicts: plan.conflicts,
+      left_local: plan.leftLocal,
+      left_remote: plan.leftRemote,
+      in_sync: plan.inSync,
+    };
+    assert.deepEqual(got, p.plan, `plan ${i} (${p.direction}/${p.policy})`);
+    assert.deepEqual(entriesOf(w.nextBase(plan, base, local, remote)).map(clean), p.next_base.map(clean), `next base ${i}`);
+  }
+});
+
+test('a scan sees the tree pkg/wsync saw', async () => {
+  const dir = await tmpdir();
+  try {
+    for (const f of V.scan.files) {
+      const full = path.join(dir, f.path);
+      await fsp.mkdir(path.dirname(full), { recursive: true });
+      await fsp.writeFile(full, f.content);
+      await fsp.chmod(full, f.exec ? 0o755 : 0o644);
+    }
+    for (const l of V.scan.links) await fsp.symlink(l.target, path.join(dir, l.path));
+    const m = new w.Matcher(await w.rootIgnore(dir));
+    const res = await w.scan(dir, m);
+    assert.deepEqual(res.entries.map(clean), V.scan.entries.map(clean));
+    assert.deepEqual(m.patterns, V.scan.patterns);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a fetch stream pkg/wsync wrote reads as its ops', () => {
+  const ops = w.readStream(Buffer.from(V.fetch.stream, 'base64'));
+  assert.deepEqual(ops.map(streamOpJSON), V.fetch.ops);
+});
+
+test('the push stream this SDK writes reads back as its ops, and Go reads the fixture', async () => {
+  const dir = await tmpdir();
+  try {
+    const long = `${'d'.repeat(60)}/${'e'.repeat(60)}/long.txt`;
+    const files: Record<string, [string, number]> = { 'a.txt': ['alpha', 0o644], 'run.sh': ['#!/bin/sh\n', 0o755], [long]: ['long', 0o644], empty: ['', 0o644] };
+    for (const [p, [c, mode]] of Object.entries(files)) {
+      await fsp.mkdir(path.dirname(path.join(dir, p)), { recursive: true });
+      await fsp.writeFile(path.join(dir, p), c);
+      await fsp.chmod(path.join(dir, p), mode);
+    }
+    await fsp.symlink('a.txt', path.join(dir, 'link'));
+    const scanned = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
+    const old = 'f:' + '1'.repeat(64);
+    const ops: w.Op[] = [
+      { kind: 'put', path: 'a.txt', entry: scanned.get('a.txt'), base: old },
+      { kind: 'put', path: 'empty', entry: scanned.get('empty'), base: w.ABSENT },
+      { kind: 'put', path: 'link', entry: scanned.get('link'), base: w.ABSENT },
+      { kind: 'put', path: long, entry: scanned.get(long), base: w.ABSENT },
+      { kind: 'put', path: 'run.sh', entry: scanned.get('run.sh'), base: w.ABSENT },
+      { kind: 'delete', path: 'gone.txt', base: old },
+    ];
+    const stream = await w.writeStream(dir, ops);
+    const want: VStreamOp[] = [
+      { kind: 'put', path: 'a.txt', type: 'file', mode: 0o644, hash: sha('alpha'), content: 'alpha', base: old },
+      { kind: 'put', path: 'empty', type: 'file', mode: 0o644, hash: sha(''), base: w.ABSENT },
+      { kind: 'put', path: 'link', type: 'symlink', target: 'a.txt', base: w.ABSENT },
+      { kind: 'put', path: long, type: 'file', mode: 0o644, hash: sha('long'), content: 'long', base: w.ABSENT },
+      { kind: 'put', path: 'run.sh', type: 'file', mode: 0o755, hash: sha('#!/bin/sh\n'), content: '#!/bin/sh\n', base: w.ABSENT },
+      { kind: 'delete', path: 'gone.txt', base: old },
+    ];
+    assert.deepEqual(w.readStream(stream).map(streamOpJSON), want);
+    const fixture = path.join(FIXTURES, 'wsync-push-stream.json');
+    if (process.env.UPDATE_WSYNC_FIXTURES === '1') writeFileSync(fixture, JSON.stringify({ stream: stream.toString('base64'), ops: want }) + '\n');
+    const saved = JSON.parse(readFileSync(fixture, 'utf8'));
+    assert.deepEqual(saved.ops, want, 'wsync-push-stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1');
+    assert.deepEqual(w.readStream(Buffer.from(saved.stream, 'base64')).map(streamOpJSON), want);
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a stream path that leaves the directory is refused', async () => {
+  assert.equal(w.validPath('../x'), false);
+  assert.equal(w.validPath('a//b'), false);
+  assert.equal(w.validPath('.gregale-sync-x/y'), true);
+  assert.equal(w.validPath('a/b'), true);
+});
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+// ---- Sandbox.sync against a fake data plane ---------------------------------
+
+const API = 'https://api.gregale.test';
+const ID = '0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10';
+
+/** A session whose /workspace is a real directory, applying pushes the way guest-init does. */
+function fakeSandbox(workspace: string) {
+  const calls: string[] = [];
+  const fetch = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
+    const url = new URL(String(input));
+    const method = init.method ?? 'GET';
+    const p = url.pathname;
+    const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    if (method === 'GET' && p === `/v1/sandboxes/${ID}`) {
+      return json(200, { id: ID, state: 'ready', kind: 'ephemeral', token: 'tok', token_expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+    }
+    if (p === `/v1/sandboxes/${ID}/ports`) return json(200, { items: [] });
+    const sub = p.slice(`/v1/sandboxes/${ID}`.length);
+    calls.push(`${method} ${sub}`);
+    const body = init.body as Uint8Array | string | undefined;
+    if (sub === '/files:manifest') {
+      const req = JSON.parse(String(body));
+      const m = new w.Matcher(req.ignore);
+      const res = await w.scan(path.join(workspace, req.path), m);
+      const lines = res.entries.map((e) => JSON.stringify(e));
+      lines.push(JSON.stringify({ end: { entries: res.entries.length, bytes: res.bytes } }));
+      return new Response(lines.join('\n') + '\n', { status: 200 });
+    }
+    const dir = path.join(workspace, url.searchParams.get('path') ?? '.');
+    if (sub === '/files:fetch') {
+      const want = new TextDecoder().decode(body as Uint8Array).split('\n').filter(Boolean);
+      const idx = w.newIndex((await w.scan(dir, new w.Matcher())).entries);
+      const ops = want.map((x): w.Op => ({ kind: 'put', path: x, entry: idx.get(x), base: w.ABSENT }));
+      return new Response(await w.writeStream(dir, ops), { status: 200 });
+    }
+    if (sub === '/files:sync') {
+      const ops = w.readStream(body as Uint8Array);
+      const puts = ops.filter((o) => o.kind === 'put');
+      const want = new Map(puts.map((o) => [o.path, w.streamOpVersion(o)]));
+      const expect = new Map(puts.map((o) => [o.path, o.base!]));
+      const applied = await w.applyPull(dir, puts, { want, expect, rename: new Map() });
+      if (!applied.applied) {
+        return json(409, { type: 'about:blank', title: 'Conflict', status: 409, code: 'sandbox_sync_conflict', detail: 'changed', sync_conflicts: applied.conflicts });
+      }
+      const dels = ops.filter((o) => o.kind === 'delete').map((o): w.Op => ({ kind: 'delete', path: o.path, base: o.base! }));
+      const deleted = await w.applyDeletes(dir, dels);
+      return json(200, { written: applied.written, deleted: deleted.deleted, bytes: applied.bytes });
+    }
+    return json(404, { code: 'not_found' });
+  };
+  return { calls, opts: { apiKey: 'key-1', apiBase: API, fetch: fetch as typeof globalThis.fetch } };
+}
+
+async function put(root: string, rel: string, content: string) {
+  await fsp.mkdir(path.dirname(path.join(root, rel)), { recursive: true });
+  await fsp.writeFile(path.join(root, rel), content);
+}
+
+const read = (root: string, rel: string) => fsp.readFile(path.join(root, rel), 'utf8');
+
+test('Sandbox.sync pushes, pulls both ways, stops on a conflict and resolves it', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await put(local, 'src/a.ts', 'a1');
+    await put(local, 'node_modules/x/i.js', 'skip');
+    await put(local, '.gitignore', 'out/\n');
+    await put(local, 'out/b.js', 'skip');
+    await put(local, 'del.txt', 'd');
+    const f = fakeSandbox(remote);
+    const sb = await Sandbox.connect(ID, f.opts);
+
+    // First sync: everything not ignored goes up.
+    let r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.deepEqual(r.pushed, { written: 3, deleted: 0, bytes: 8 });
+    assert.equal(await read(remote, 'src/a.ts'), 'a1');
+    await assert.rejects(read(remote, 'node_modules/x/i.js'));
+    await assert.rejects(read(remote, 'out/b.js'));
+
+    // Nothing changed: no transfer.
+    f.calls.length = 0;
+    r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.inSync, 3);
+    assert.deepEqual(f.calls, ['POST /files:manifest']);
+
+    // A change on each side moves the other way; a remote delete arrives.
+    await put(local, 'src/a.ts', 'a2');
+    await put(remote, 'src/new.ts', 'n');
+    await fsp.rm(path.join(remote, 'del.txt'));
+    r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, true);
+    assert.equal(await read(remote, 'src/a.ts'), 'a2');
+    assert.equal(await read(local, 'src/new.ts'), 'n');
+    await assert.rejects(read(local, 'del.txt'));
+    assert.deepEqual(r.pulled, { written: 1, deleted: 1, bytes: 1 });
+
+    // Both sides change one file: fail and report, change nothing.
+    await put(local, 'src/a.ts', 'local');
+    await put(remote, 'src/a.ts', 'remote');
+    r = await sb.sync(local, { stateDir: state });
+    assert.equal(r.applied, false);
+    assert.equal(r.conflicts[0]?.path, 'src/a.ts');
+    assert.equal(await read(remote, 'src/a.ts'), 'remote');
+
+    // A dry run plans only.
+    r = await sb.sync(local, { stateDir: state, onConflict: 'keep-both', dryRun: true });
+    // The remote copy lands here and goes back up, so both sides keep it.
+    assert.deepEqual(r.planned, [
+      { side: 'pull', op: 'put', path: 'src/a.ts.remote-conflict' },
+      { side: 'push', op: 'put', path: 'src/a.ts' },
+      { side: 'push', op: 'put', path: 'src/a.ts.remote-conflict' },
+    ]);
+    await assert.rejects(read(local, 'src/a.ts.remote-conflict'));
+
+    // keep-both keeps the remote copy beside the local one, which wins.
+    r = await sb.sync(local, { stateDir: state, onConflict: 'keep-both' });
+    assert.equal(r.applied, true);
+    assert.equal(await read(local, 'src/a.ts.remote-conflict'), 'remote');
+    assert.equal(await read(remote, 'src/a.ts'), 'local');
+    assert.equal(await read(remote, 'src/a.ts.remote-conflict'), 'remote');
+    assert.equal((await sb.sync(local, { stateDir: state })).planned.length, 0);
+
+    // The base file is the CLI's: same place, same shape.
+    const files = await fsp.readdir(state);
+    assert.equal(files.length, 1);
+    const saved = JSON.parse(await fsp.readFile(path.join(state, files[0]!), 'utf8'));
+    assert.equal(saved.version, 1);
+    assert.equal(saved.sandbox_id, ID);
+    assert.equal(saved.remote, '.');
+    assert.equal(files[0], path.basename(w.basePath(state, ID, local, '.')));
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync reports a conflict the sandbox found while applying', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await put(local, 'a.txt', 'one');
+    const f = fakeSandbox(remote);
+    // Another writer adds a.txt between the manifest and the push.
+    const inner = f.opts.fetch;
+    f.opts.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('/files:sync')) await put(remote, 'a.txt', 'racing');
+      return await inner(input, init);
+    }) as typeof globalThis.fetch;
+    const sb = await Sandbox.connect(ID, f.opts);
+    const r = await sb.sync(local, { stateDir: state, direction: 'push' });
+    assert.equal(r.applied, false);
+    assert.equal(r.conflicts[0]?.path, 'a.txt');
+    assert.equal(await read(remote, 'a.txt'), 'racing');
+    assert.deepEqual(await fsp.readdir(state), [], 'no base is saved after a conflict');
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
+
+test('Sandbox.sync syncs into a workspace subdirectory and refuses bad options', async () => {
+  const local = await tmpdir();
+  const remote = await tmpdir();
+  const state = await tmpdir();
+  try {
+    await put(local, 'x.txt', 'x');
+    const sb = await Sandbox.connect(ID, fakeSandbox(remote).opts);
+    await fsp.mkdir(path.join(remote, 'app'));
+    const r = await sb.sync(local, { stateDir: state, to: '/workspace/app', direction: 'push' });
+    assert.equal(r.remote, '/workspace/app');
+    assert.equal(await read(remote, 'app/x.txt'), 'x');
+    await assert.rejects(sb.sync(local, { stateDir: state, to: '/etc' }), /workspace/);
+    await assert.rejects(sb.sync(local, { stateDir: state, direction: 'push', onConflict: 'keep-both' }), /keep-both/);
+    assert.ok(SyncConflictError);
+  } finally {
+    for (const d of [local, remote, state]) await fsp.rm(d, { recursive: true, force: true });
+  }
+});
