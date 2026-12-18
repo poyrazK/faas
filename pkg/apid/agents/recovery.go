@@ -254,10 +254,10 @@ func (h *Handler) resumeRollback(ctx context.Context, g CallbackToken, c *Callba
 
 func (r *ProductionAccess) progress(ctx context.Context, app state.App, a state.AgentApproval, req api.RollbackRequest) (any, error) {
 	op, err := r.Store.GetCheckedRollback(ctx, a.AccountID, app.ID, a.ID)
-	if err != nil {
-		return map[string]string{"status": "unknown", "approval_id": a.ID}, nil
+	if err == nil {
+		return rollbackProgress(op, app, a, req), nil
 	}
-	return rollbackProgress(op, app, a, req), nil
+	return map[string]string{"status": "unknown", "approval_id": a.ID}, nil
 }
 
 func rollbackProgress(op api.RollbackOperation, app state.App, a state.AgentApproval, req api.RollbackRequest) map[string]string {

@@ -39,7 +39,8 @@ func prepareRunMCP(req *http.Request) (bool, error) {
 			} `json:"_meta"`
 		}
 	}
-	if json.Unmarshal(body, &rpc) != nil || rpc.JSONRPC != "2.0" {
+	validEnvelope := json.Unmarshal(body, &rpc) == nil && rpc.JSONRPC == "2.0"
+	if !validEnvelope {
 		return false, nil
 	}
 	meta := rpc.Params.Meta

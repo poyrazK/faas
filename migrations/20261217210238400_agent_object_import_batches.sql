@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE agent_object_import_batches (
+CREATE TABLE IF NOT EXISTS agent_object_import_batches (
     id uuid PRIMARY KEY,
     account_id uuid NOT NULL,
     inbox_app_id uuid NOT NULL,
@@ -20,7 +20,7 @@ CREATE TABLE agent_object_import_batches (
     expires_at timestamptz NOT NULL,
     UNIQUE (endpoint_id,thread_id,tool_call_id)
 );
-CREATE INDEX agent_object_import_batches_expiry_idx ON agent_object_import_batches(expires_at,id);
+CREATE INDEX IF NOT EXISTS agent_object_import_batches_expiry_idx ON agent_object_import_batches(expires_at,id);
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';

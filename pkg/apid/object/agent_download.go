@@ -24,7 +24,7 @@ func (s *Service) ReadAgentObject(ctx context.Context, signed api.ObjectSignedRe
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	tags := resp.Header.Values("ETag")
 	if resp.StatusCode != http.StatusOK || len(tags) != 1 || tags[0] != etag || (resp.ContentLength >= 0 && resp.ContentLength != size) {
 		return nil, objectstorage.ErrUnavailable

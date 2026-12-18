@@ -31,7 +31,7 @@ func postgresSchemaFingerprint(rows []schemaRow) string {
 	hash := sha256.New()
 	for _, row := range rows {
 		for _, field := range []string{row.Relation, row.Kind, row.Name, row.Definition} {
-			fmt.Fprintf(hash, "%d:%s", len(field), field)
+			_, _ = fmt.Fprintf(hash, "%d:%s", len(field), field)
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil))

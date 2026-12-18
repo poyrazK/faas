@@ -248,10 +248,10 @@ func (h *Handler) hostedWorkflowWrite(ctx context.Context, g CallbackToken, inv 
 			return nil, state.ErrNotFound
 		}
 		r, err := c.Workflows.Receipt(ctx, app, a.RunID, a.Count+1)
-		if err != nil || r == nil {
-			return workflowResumeUnknown(want.ID, a.RunID), nil
+		if err == nil && r != nil {
+			return workflowResumeReceipt(want.ID, r), nil
 		}
-		return workflowResumeReceipt(want.ID, r), nil
+		return workflowResumeUnknown(want.ID, a.RunID), nil
 	}
 	return h.resumeProduction(ctx, g, c, app, want, productionWrite{
 		route: workflowResumeRoute, check: check, progress: progress,

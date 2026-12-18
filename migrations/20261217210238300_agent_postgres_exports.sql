@@ -3,7 +3,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
-CREATE TABLE agent_postgres_exports (
+CREATE TABLE IF NOT EXISTS agent_postgres_exports (
     artifact_id uuid PRIMARY KEY REFERENCES agent_artifacts(id) ON DELETE CASCADE,
     endpoint_id uuid NOT NULL,
     thread_id text NOT NULL,

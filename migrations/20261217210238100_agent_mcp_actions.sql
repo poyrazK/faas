@@ -3,7 +3,7 @@
 -- ADR-20261215203446. A guided connection delegates to exactly one inbox.
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
-CREATE TABLE agent_mcp_bindings (
+CREATE TABLE IF NOT EXISTS agent_mcp_bindings (
     account_id uuid NOT NULL,
     connection_id uuid NOT NULL,
     endpoint_id uuid NOT NULL REFERENCES managed_realtime_endpoints(id) ON DELETE CASCADE,
@@ -12,9 +12,9 @@ CREATE TABLE agent_mcp_bindings (
     PRIMARY KEY (account_id, connection_id),
     FOREIGN KEY (account_id, connection_id) REFERENCES tool_oauth_connections(account_id,id) ON DELETE CASCADE
 );
-CREATE INDEX agent_mcp_bindings_endpoint ON agent_mcp_bindings(endpoint_id, connection_id);
+CREATE INDEX IF NOT EXISTS agent_mcp_bindings_endpoint ON agent_mcp_bindings(endpoint_id, connection_id);
 
-CREATE TABLE agent_mcp_actions (
+CREATE TABLE IF NOT EXISTS agent_mcp_actions (
     account_id uuid NOT NULL,
     id uuid NOT NULL,
     connection_id uuid NOT NULL,
@@ -32,8 +32,8 @@ CREATE TABLE agent_mcp_actions (
     CHECK ((status = 'pending') = (decided_at IS NULL)),
     CHECK (isfinite(expires_at) AND expires_at > created_at)
 );
-CREATE INDEX agent_mcp_actions_account_created ON agent_mcp_actions(account_id,created_at);
-CREATE INDEX agent_mcp_actions_connection ON agent_mcp_actions(account_id,connection_id);
+CREATE INDEX IF NOT EXISTS agent_mcp_actions_account_created ON agent_mcp_actions(account_id,created_at);
+CREATE INDEX IF NOT EXISTS agent_mcp_actions_connection ON agent_mcp_actions(account_id,connection_id);
 
 -- +goose Down
 SET LOCAL lock_timeout = '5s';
