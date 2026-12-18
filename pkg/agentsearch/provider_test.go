@@ -97,6 +97,26 @@ func TestSearchBoundedResults(t *testing.T) {
 	}
 }
 
+func TestSearchKeepsInternationalAndFullyQualifiedHosts(t *testing.T) {
+	open := Policy{}
+	input := `{"results":[{"url":"https://münchen.de/a"},{"url":"https://example.com./x"}]}`
+	out, err := open.Normalize(Custom, 5, []byte(input), "")
+	if err != nil || out.ResultCount != 2 {
+		t.Fatalf("results = %+v, %v; want both hosts kept", out, err)
+	}
+	allow := Policy{AllowDomains: []string{"xn--mnchen-3ya.de", "example.com"}, DenyDomains: []string{"blocked.example.com"}}
+	for _, host := range []string{"münchen.de", "www.MÜNCHEN.de", "example.com.", "xn--mnchen-3ya.de"} {
+		if !allow.Allows(host) {
+			t.Errorf("denied %s", host)
+		}
+	}
+	for _, host := range []string{"blocked.example.com.", "evil.org.", "münchen.org", "127.0.0.1."} {
+		if allow.Allows(host) {
+			t.Errorf("allowed %s", host)
+		}
+	}
+}
+
 func TestSearchQueryContract(t *testing.T) {
 	p := Policy{Binding: Binding{Provider: Exa}, MaxResults: api.AgentSearchMaxResults}
 	decode := func(query string) error {

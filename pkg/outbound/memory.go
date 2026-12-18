@@ -403,7 +403,7 @@ func (b *MemoryBackend) AllowProviderRequest(ctx context.Context, integrationID 
 		return ProviderCooldownDecision{}, fmt.Errorf("outbound admission state is missing")
 	}
 	if state.providerCooldownRevision > policyRevision {
-		return ProviderCooldownDecision{}, errStaleCooldownPolicy
+		return ProviderCooldownDecision{}, staleCooldownPolicyError{current: state.providerCooldownRevision}
 	}
 	now := b.now()
 	if state.providerCooldownRevision != policyRevision {

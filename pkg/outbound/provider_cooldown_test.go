@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,34 @@ func TestMemoryBackendProviderCooldownIsSharedMonotonicAndExpires(t *testing.T) 
 	updatedPolicy, err := backend.AllowProviderRequest(ctx, spec.IntegrationID, policyRevision+1)
 	if err != nil || !updatedPolicy.Allowed {
 		t.Fatalf("provider gate after policy revision change = %+v, %v; want allowed", updatedPolicy, err)
+	}
+}
+
+func TestOrdinaryProviderGateRechecksUnderCurrentPolicyRevision(t *testing.T) {
+	ctx := context.Background()
+	backend := NewMemoryBackend()
+	spec := AdmissionSpec{IntegrationID: "provider-cooldown-stale", RatePerSecond: 100, Burst: 20, MaxInFlight: 20, LeaseTTL: time.Minute}
+	if decision, err := backend.Admit(ctx, spec); err != nil || !decision.Granted {
+		t.Fatalf("admission = %+v, %v", decision, err)
+	}
+	const stale, current = int64(7), int64(8)
+	if _, err := backend.AllowProviderRequest(ctx, spec.IntegrationID, current); err != nil {
+		t.Fatal(err)
+	}
+	// The strict gate (web search) still refuses a stale revision.
+	if _, err := backend.AllowProviderRequest(ctx, spec.IntegrationID, stale); !errors.Is(err, errStaleCooldownPolicy) {
+		t.Fatalf("strict gate err = %v; want errStaleCooldownPolicy", err)
+	}
+	gate, err := allowProviderRequestCurrent(ctx, backend, spec.IntegrationID, stale)
+	if err != nil || !gate.Allowed {
+		t.Fatalf("ordinary gate = %+v, %v; want allowed under the current revision", gate, err)
+	}
+	if err := backend.RecordProviderCooldown(ctx, spec.IntegrationID, current, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	gate, err = allowProviderRequestCurrent(ctx, backend, spec.IntegrationID, stale)
+	if err != nil || gate.Allowed || gate.RetryAfter <= 0 {
+		t.Fatalf("ordinary gate = %+v, %v; want the current revision's cooldown", gate, err)
 	}
 }
 

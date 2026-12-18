@@ -25,6 +25,27 @@ var (
 	errStaleCooldownPolicy = errors.New("outbound provider cooldown policy has changed")
 )
 
+// staleCooldownPolicyError reports the integration's current policy revision,
+// so a caller admitted under an older revision can re-check the cooldown
+// instead of failing. It matches errStaleCooldownPolicy via errors.Is.
+type staleCooldownPolicyError struct{ current int64 }
+
+func (staleCooldownPolicyError) Error() string { return errStaleCooldownPolicy.Error() }
+func (staleCooldownPolicyError) Unwrap() error { return errStaleCooldownPolicy }
+
+// allowProviderRequestCurrent gates an ordinary outbound request. A policy
+// write between admission and the gate must not turn the request into a 503:
+// re-check once against the current revision, which honors any cooldown
+// recorded under it. Web search keeps the strict per-revision gate.
+func allowProviderRequestCurrent(ctx context.Context, cooldown ProviderCooldownBackend, integrationID string, policyRevision int64) (ProviderCooldownDecision, error) {
+	gate, err := cooldown.AllowProviderRequest(ctx, integrationID, policyRevision)
+	var stale staleCooldownPolicyError
+	if errors.As(err, &stale) && stale.current != policyRevision {
+		return cooldown.AllowProviderRequest(ctx, integrationID, stale.current)
+	}
+	return gate, err
+}
+
 const (
 	ReasonRate              = "rate_limit"
 	ReasonConcurrency       = "concurrency_limit"

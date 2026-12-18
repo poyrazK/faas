@@ -786,7 +786,7 @@ func (b *PostgresBackend) AllowProviderRequest(ctx context.Context, integrationI
 		// updated_at is a transaction timestamp, not a commit sequence.
 		// A later commit can legitimately have a smaller revision.
 		if updatedAt.UnixNano() != policyRevision {
-			return ProviderCooldownDecision{}, errStaleCooldownPolicy
+			return ProviderCooldownDecision{}, staleCooldownPolicyError{current: updatedAt.UnixNano()}
 		}
 		if storedRevision == policyRevision {
 			if cooldownUntil.Valid && cooldownUntil.Time.After(now) {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -159,8 +160,14 @@ func validDNSName(d string) bool {
 
 // Allows filters returned URLs only. Reading a page separately requires
 // permission for a fetch tool and that tool's own destination checks.
+// Hosts are compared in their ASCII (punycode) form without a trailing dot,
+// so internationalized and fully qualified result hosts match like any other.
 func (p Policy) Allows(host string) bool {
-	host = strings.ToLower(host)
+	ascii, err := idna.Lookup.ToASCII(strings.TrimSuffix(host, "."))
+	if err != nil {
+		return false
+	}
+	host = strings.ToLower(ascii)
 	matches := func(d string) bool { return host == d || strings.HasSuffix(host, "."+d) }
 	return validDomain(host) && !slices.ContainsFunc(p.DenyDomains, matches) &&
 		(len(p.AllowDomains) == 0 || slices.ContainsFunc(p.AllowDomains, matches))
