@@ -253,6 +253,12 @@ func (s *Store) createActionSession(ctx context.Context, a SandboxAdmission, kin
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("read sandbox action: %w", err)
 		}
+		if args.Exec != nil && a.WorkspaceSnapshotID != "" {
+			// Account ownership alone cannot authorize an agent restore.
+			if _, err := s.workspaceCheckpoints(ctx, tx, a.AccountID, call, a.WorkspaceSnapshotID, ""); err != nil {
+				return err
+			}
+		}
 		if id, err = s.insertSandbox(ctx, tx, a, labels); err != nil {
 			return err
 		}

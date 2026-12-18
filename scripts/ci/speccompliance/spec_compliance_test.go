@@ -526,6 +526,10 @@ var routeExclude = map[string]bool{
 	"GET /v1/agent-tools/.well-known/rap-toolset":               true,
 	"POST /v1/agent-tools/invoke":                               true,
 	"POST /v1/agent-tools/close_thread":                         true,
+	"POST /v1/agent-tools/webhooks/{id}":                        true, // internal signed agent event delivery
+	"POST /v1/agent-tools/inbox/resolve":                        true, // authenticated runtime delivery for the internal agents capability
+	"POST /v1/agent-tools/webhooks/{id}/signing-key":            true, // internal app setup for the delivery endpoint
+	"GET /v1/apps/{slug}/agent-artifacts/{id}":                  true, // private downloads under the internal agents capability
 	"POST /v1/sandboxes":                                        true,
 	"GET /v1/sandboxes":                                         true,
 	"GET /v1/sandboxes/{id}":                                    true,
@@ -1426,8 +1430,9 @@ var codeExclude = map[string]bool{
 // to a standalone Go struct: aliases, inline anonymous structs, or pure-
 // documentation shapes (such as error envelopes).
 var schemaSpecOnly = map[string]bool{
-	"RunBudgetKind":  true, // Closed route selector; Go clients use a string.
-	"RunBindingKind": true, // Closed route selector; Go clients use a string.
+	"AgentHumanAnswer": true, // String or field map carried as json.RawMessage.
+	"RunBudgetKind":    true, // Closed route selector; Go clients use a string.
+	"RunBindingKind":   true, // Closed route selector; Go clients use a string.
 	// Canary modes are string values in ObjectStorageReleaseRequirements.
 	"ObjectStorageReleaseRequirementsAdditionalProperty": true,
 	// Browser management envelopes are anonymous structs in
@@ -2964,6 +2969,19 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		dtos[schemaName] = dtos[goName]
 		delete(dtos, goName)
 	}
+
+	// AgentInput embeds AgentQuestion. The AST scanner only sees tagged fields.
+	inputs, err := scanDTOs([]string{filepath.Join(root, "pkg", "api", "agent_inputs.go")})
+	if err != nil {
+		t.Fatalf("scan agent input DTOs: %v", err)
+	}
+	if inputs["AgentInput"] == nil || inputs["AgentQuestion"] == nil {
+		t.Fatal("missing agent input or question DTO")
+	}
+	for field := range inputs["AgentQuestion"] {
+		inputs["AgentInput"][field] = true
+	}
+	dtos["AgentHumanInput"] = inputs["AgentInput"]
 
 	// The abort guard uses the same wire shape as the captured comparison stage.
 	dtos["ComparisonCanaryAbortGuard"] = dtos["ComparisonCanaryStage"]
