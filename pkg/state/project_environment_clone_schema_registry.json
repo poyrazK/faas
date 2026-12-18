@@ -20368,6 +20368,208 @@
     "kind": "operational"
   },
   {
+    "table": "sandbox_cache_policies",
+    "columns": [
+      "account_id",
+      "next_check_at",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_dispatch_turns",
+    "columns": [
+      "account_id",
+      "session_at",
+      "stage_at"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_cache_entries",
+    "columns": [
+      "account_id",
+      "cache_key",
+      "last_used_at",
+      "restore_until",
+      "snapshot_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_drafts",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_protections",
+    "columns": [
+      "account_id",
+      "name",
+      "policy",
+      "version"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definition_publications",
+    "columns": [
+      "account_id",
+      "gate",
+      "method",
+      "name",
+      "protection",
+      "published_at",
+      "published_by",
+      "revision"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_definitions",
+    "columns": [
+      "account_id",
+      "created_at",
+      "name",
+      "protection_version",
+      "revision",
+      "spec"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_job_waiters",
+    "columns": [
+      "account_id",
+      "deadline",
+      "group_name",
+      "job_id",
+      "sandbox_id",
+      "ticket"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_app_policies",
+    "columns": [
+      "account_id",
+      "app_id",
+      "policy"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_attempts",
+    "columns": [
+      "admitted_on",
+      "generation",
+      "job_id",
+      "reserved_mb_ms",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_daily_usage",
+    "columns": [
+      "account_id",
+      "app_id",
+      "reserved_mb_ms",
+      "runs",
+      "usage_day",
+      "used_mb_ms",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_dispatch",
+    "columns": [
+      "branch_key",
+      "cancel_in_progress",
+      "event_order",
+      "ready_at",
+      "run_id",
+      "superseded_by"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_plans",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "last_admitted_on",
+      "plan",
+      "run_id",
+      "workflow_name"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_retries",
+    "columns": [
+      "attempt",
+      "event_name",
+      "generation",
+      "job_id",
+      "reason",
+      "retry_at",
+      "run_id",
+      "step_name",
+      "usage"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_pipeline_reuse",
+    "columns": [
+      "account_id",
+      "app_id",
+      "created_at",
+      "decision",
+      "delivered",
+      "event_name",
+      "fingerprint",
+      "generation",
+      "job_id",
+      "mode",
+      "receipt_id",
+      "run_id",
+      "step_name",
+      "ttl_seconds"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "sandbox_workflow_stages",
+    "columns": [
+      "account_id",
+      "app_id",
+      "capacity_reason",
+      "capacity_rechecks",
+      "capacity_since",
+      "definition",
+      "event_name",
+      "generation",
+      "next_at",
+      "previous_job_id",
+      "revision",
+      "run_id",
+      "step_name"
+    ],
+    "kind": "operational"
+  },
+  {
     "table": "sandbox_jobs",
     "columns": [
       "account_id",

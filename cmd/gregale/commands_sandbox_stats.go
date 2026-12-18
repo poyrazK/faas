@@ -26,7 +26,7 @@ var sandboxStatsWatchEvery = api.SandboxStatsSampleSec * time.Second
 func cmdSandboxSessionStats(args []string) int {
 	flags, positional := splitArgsForFlags(args, "watch", "live")
 	if len(positional) == 2 {
-		return cmdSandboxCommandStats(args)
+		return cmdSandboxSessionCommandStats(args)
 	}
 	fs := newFlagSet("sandbox session stats", flag.ContinueOnError)
 	watch := fs.Bool("watch", false, "refresh every sampling interval until interrupted")

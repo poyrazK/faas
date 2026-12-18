@@ -1995,6 +1995,7 @@ export type { RuntimePolicyStatusResponse } from './RuntimePolicyStatusResponse.
 export type { RuntimeReleaseResponse } from './RuntimeReleaseResponse.js';
 export type { RuntimeUpgradePreviewResponse } from './RuntimeUpgradePreviewResponse.js';
 export type { SandboxComparisonID } from './SandboxComparisonID.js';
+export type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 export type { SandboxScenarioExpectedRevision } from './SandboxScenarioExpectedRevision.js';
 export type { SandboxScenarioRunID } from './SandboxScenarioRunID.js';
 export type { SandboxSourceDeploymentID } from './SandboxSourceDeploymentID.js';

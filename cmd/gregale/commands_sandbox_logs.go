@@ -44,7 +44,7 @@ type sandboxLogPage struct {
 	Usage        *api.SandboxCommandUsage `json:"usage,omitempty"`
 }
 
-func cmdSandboxCommandStats(args []string) int {
+func cmdSandboxSessionCommandStats(args []string) int {
 	var opts api.SandboxCommandStatsOptions
 	fs := newFlagSet("sandbox session stats", flag.ContinueOnError)
 	fs.BoolVar(&opts.Live, "live", false, "sample the running command's process group once")

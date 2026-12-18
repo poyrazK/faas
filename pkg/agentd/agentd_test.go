@@ -134,7 +134,6 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		"20261207150631100_sandbox_session_claimable_notify.sql",
 
 		"20261208094833100_sandbox_jobs.sql",
-		"20261218131155030_sandbox_job_waiters.sql",
 		"20261208094833400_sandbox_job_template_build.sql",
 		"20261208094833800_sandbox_source_unpacked_size.sql",
 		// ADR-20261206194509: storage state kinds (kind CHECK v6).
@@ -179,7 +178,12 @@ func openStore(t *testing.T) (*pgxpool.Pool, *agentstore.Store) {
 		// ADR-20261213183141: the run token creating a session.
 		"20261216064421100_agent_runaway_guardrails.sql",
 		// ADR-20261215080439: computer-use runs and desktop_help_status (kind CHECK v16).
-		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql"} {
+		"20261216191258100_sandbox_desktop_runs.sql", "20261216191258200_sandbox_desktop_runs_validate.sql",
+		// ADR-20261206154100: session claims share dispatch turns with workflow stages.
+		"20261218131155030_sandbox_job_waiters.sql",
+		"20261218131155040_sandbox_workflow_stages.sql",
+		"20261218131155110_sandbox_pipeline_capacity.sql",
+	} {
 		raw, err := migrations.FS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

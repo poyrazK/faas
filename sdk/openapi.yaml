@@ -74577,6 +74577,30 @@ components:
             (jsonb decode failed). Mirrors `ScanResult.error`.
             Empty on the success path — `status` carries the
             closed-set signal there.
+    SandboxJobRevisionSummary:
+      type: object
+      description: Retained execution counts and measurements for a single sandbox job revision.
+      required: [definition, ram_mb, timeout_seconds, docker, jobs, cancelled, successes, retried_jobs, timed_jobs, compute_jobs]
+      properties:
+        definition:
+          type: object
+          required: [name, revision]
+          properties:
+            name: {type: string}
+            revision: {type: integer, minimum: 1}
+        ram_mb: {type: integer}
+        timeout_seconds: {type: integer}
+        docker: {type: boolean}
+        jobs: {type: integer}
+        cancelled: {type: integer}
+        successes: {type: integer}
+        retried_jobs: {type: integer}
+        timed_jobs: {type: integer}
+        compute_jobs: {type: integer}
+        success_rate: {type: number}
+        retry_rate: {type: number}
+        median_command_ms: {type: number}
+        mean_compute_mb_seconds: {type: number}
     Problem:
       type: object
       required: [title, status, code]
@@ -74610,6 +74634,49 @@ components:
         docs_url: "https://gregale.dev/docs/errors/validation_failed"
       properties:
         configuration_preflight: {$ref: '#/components/schemas/SourceConfigurationPreflight'}
+        sandbox_job_definition_gate:
+          type: object
+          description: Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+          required: [current, baseline, mode, comparison_mode, min_runs, window, comparable_pairs, outcome, reason, checks]
+          properties:
+            current: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            baseline: {$ref: '#/components/schemas/SandboxJobRevisionSummary'}
+            mode: {type: string, enum: [fail]}
+            comparison_mode: {type: string, enum: [strict, matched]}
+            matching:
+              type: object
+              description: In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+              required: [pairs]
+              properties:
+                pairs:
+                  type: array
+                  items:
+                    type: object
+                    required: [current_job_id, baseline_job_id]
+                    properties:
+                      current_job_id: {type: string}
+                      baseline_job_id: {type: string}
+                unmatched_current: {type: array, items: {type: string}}
+                excluded_baseline: {type: array, items: {type: string}}
+                cancelled_current: {type: array, items: {type: string}}
+                cancelled_baseline: {type: array, items: {type: string}}
+            min_runs: {type: integer}
+            window: {type: integer}
+            comparable_pairs: {type: integer}
+            outcome: {type: string, enum: [failed, not_evaluated]}
+            reason: {type: string}
+            checks:
+              type: array
+              items:
+                type: object
+                required: [metric, unit, limit, outcome, reason]
+                properties:
+                  metric: {type: string}
+                  unit: {type: string, enum: [percent, percentage_points]}
+                  limit: {type: integer}
+                  observed: {type: number}
+                  outcome: {type: string, enum: [passed, exceeded, not_evaluated]}
+                  reason: {type: string}
         promotion_schema_check: {$ref: '#/components/schemas/ProjectPromotionPostgresSchemaObservation'}
         event_loss_promotion:
           $ref: '#/components/schemas/EventLossPromotionReport'

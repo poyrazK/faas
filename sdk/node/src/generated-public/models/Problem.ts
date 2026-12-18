@@ -15,6 +15,7 @@ import type { ReleaseFreeze } from './ReleaseFreeze.js';
 import type { ReleaseRestorePoint } from './ReleaseRestorePoint.js';
 import type { RollbackCrossedRelease } from './RollbackCrossedRelease.js';
 import type { RunBudgetRefusal } from './RunBudgetRefusal.js';
+import type { SandboxJobRevisionSummary } from './SandboxJobRevisionSummary.js';
 import type { SecretFinding } from './SecretFinding.js';
 import type { SourceConfigurationPreflight } from './SourceConfigurationPreflight.js';
 /**
@@ -40,6 +41,41 @@ import type { SourceConfigurationPreflight } from './SourceConfigurationPrefligh
  */
 export type Problem = {
   configuration_preflight?: SourceConfigurationPreflight;
+  /**
+   * Evidence for a sandbox_job_promotion_blocked conflict. The active revision remains unchanged.
+   */
+  sandbox_job_definition_gate?: {
+    current: SandboxJobRevisionSummary;
+    baseline: SandboxJobRevisionSummary;
+    mode: 'fail';
+    comparison_mode: 'strict' | 'matched';
+    /**
+     * In matched mode the baseline summary includes only paired jobs. Any unmatched current job prevents evaluation.
+     */
+    matching?: {
+      pairs: Array<{
+        current_job_id: string;
+        baseline_job_id: string;
+      }>;
+      unmatched_current?: Array<string>;
+      excluded_baseline?: Array<string>;
+      cancelled_current?: Array<string>;
+      cancelled_baseline?: Array<string>;
+    };
+    min_runs: number;
+    window: number;
+    comparable_pairs: number;
+    outcome: 'failed' | 'not_evaluated';
+    reason: string;
+    checks: Array<{
+      metric: string;
+      unit: 'percent' | 'percentage_points';
+      limit: number;
+      observed?: number;
+      outcome: 'passed' | 'exceeded' | 'not_evaluated';
+      reason: string;
+    }>;
+  };
   promotion_schema_check?: ProjectPromotionPostgresSchemaObservation;
   /**
    * Retained-event evidence for a rejected guarded promotion.
