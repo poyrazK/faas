@@ -174,6 +174,16 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	if state.retryBudgetTokens > float64(spec.RetryBudgetPerMinute) {
 		state.retryBudgetTokens = float64(spec.RetryBudgetPerMinute)
 	}
+	// Admissions read the clock at different moments (a transaction's now()
+	// before a lock wait, search's clock_timestamp() after it). Around UTC
+	// midnight a writer with an earlier clock must not roll the shared day or
+	// month back, which would reset the counters a second time.
+	if stored := state.usageDate.UTC().Truncate(24 * time.Hour); stored.After(today) {
+		today = stored
+	}
+	if stored := state.usageMonth.UTC(); stored.After(thisMonth) {
+		thisMonth = stored
+	}
 	if !state.usageDate.UTC().Truncate(24 * time.Hour).Equal(today) {
 		state.dailyRequestCount = 0
 		state.dailyAITokenCount = 0

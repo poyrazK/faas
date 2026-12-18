@@ -198,7 +198,7 @@ func (w *WebSearch) prepare(ctx context.Context, run AgentRunIdentity, raw json.
 		result := w.attempt(ctx, cr, p, q, primary)
 		// Only an explicit HTTP 429 or 5xx permits sending the query elsewhere.
 		if result.providerTransient() && p.Fallback != nil && ctx.Err() == nil {
-			fallback, err := w.prepareFallback(ctx, cr, *p.Fallback, q)
+			fallback, err := w.prepareFallback(ctx, cr, *p.Fallback, q, primary.started)
 			var secondary searchResult
 			if err != nil {
 				secondary = searchDispatchFailure(err)
@@ -259,8 +259,9 @@ func (w *WebSearch) checkBinding(ctx context.Context, cr capabilityRun, r search
 	return ctx.Err()
 }
 
-func (w *WebSearch) prepareFallback(ctx context.Context, cr capabilityRun, b agentsearch.Binding, q agentsearch.Query) (searchRequest, error) {
-	started := time.Now()
+// The fallback shares the primary's absolute deadline: one tool call is
+// bounded by AgentSearchTimeoutSec however many providers it tries.
+func (w *WebSearch) prepareFallback(ctx context.Context, cr capabilityRun, b agentsearch.Binding, q agentsearch.Query, started time.Time) (searchRequest, error) {
 	ctx, cancel := searchWorkContext(ctx, started)
 	defer cancel()
 	if err := w.checkRun(ctx, cr); err != nil {

@@ -525,10 +525,13 @@ func TestWebSearchRefusedBeforeApproval(t *testing.T) {
 		name    string
 		missing bool
 		calls   int
+		charged int
 		want    []string
 	}{
-		{"already exhausted", false, 1, []string{"web_search:budget"}},
-		{"missing key", true, 0, nil},
+		{"already exhausted", false, 1, 0, []string{"web_search:budget"}},
+		// No approval is requested, but the failed call is still charged so
+		// a model retrying a broken integration cannot loop forever.
+		{"missing key", true, 0, 1, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool, store, _ := searchFixture(t, false, func(*http.Request) (*http.Response, error) {
@@ -544,7 +547,7 @@ func TestWebSearchRefusedBeforeApproval(t *testing.T) {
 			srv, _ := serveApprovals(t, a, tool)
 			cs := connect(t, srv)
 			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name(), Arguments: map[string]any{"query": "weather"}})
-			if err != nil || !res.IsError || len(a.requests) != 0 || a.reads != 0 || len(a.budgets) != 0 || !slices.Equal(a.decisions, tc.want) {
+			if err != nil || !res.IsError || len(a.requests) != 0 || a.reads != 0 || len(a.budgets) != tc.charged || !slices.Equal(a.decisions, tc.want) {
 				t.Fatalf("result=%v err=%v approvals=%d reads=%d budgets=%v decisions=%v", res, err, len(a.requests), a.reads, a.budgets, a.decisions)
 			}
 		})

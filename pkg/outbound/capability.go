@@ -306,8 +306,7 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
 			if checked {
 				if err := g.available(ctx, cr, preflight); err != nil {
-					g.Metrics.observe(CapabilityFailed, time.Now())
-					return capabilityErrorResult(tool.Name(), err)
+					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)
 				}
 			}
 			refused, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
@@ -331,23 +330,21 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 			var err error
 			call, err = preflight.prepare(reserveCtx, cr.run, req.Params.Arguments)
 			if err != nil {
-				// A failed preparation still counts against the run's budget,
-				// so a model retrying a broken integration cannot loop forever.
-				// Charge with a fresh deadline: preparation may have used it all.
-				charge, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-				ok, reserveErr := g.Store.ReserveToolCall(charge, cr.run, cr.caps.Policy.ToolCallBudget(cr.caps.Plan))
-				done()
-				if reserveErr == nil && !ok {
-					return g.budgetExhausted(ctx, cr.run, tool.Name(), cr.caps.Policy.ToolCallBudget(cr.caps.Plan), began), nil
-				}
-				g.Metrics.observe(CapabilityFailed, began)
-				return capabilityErrorResult(tool.Name(), err)
+				return g.chargeFailedCall(ctx, cr, tool.Name(), began, err)
 			}
+			// Preparation may have used its whole window; the budget write
+			// gets its own short deadline rather than the leftover.
+			var done context.CancelFunc
+			reserveCtx, done = context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
+			defer done()
 		}
 		budget := call.caps.Policy.ToolCallBudget(call.caps.Plan)
 		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget)
 		if err != nil {
 			g.Metrics.observe(CapabilityFailed, began)
+			if checked {
+				return errorResult(tool.Name() + " is temporarily unavailable; try again later"), nil
+			}
 			return nil, fmt.Errorf("capability gateway: budget unavailable: %w", err)
 		}
 		if !ok {
@@ -362,6 +359,23 @@ func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.T
 		res := &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
 		return res, nil
 	}
+}
+
+const capabilityChargeTimeout = 2 * time.Second
+
+// chargeFailedCall counts a call that failed its availability check or
+// preparation against the run's budget, so a model retrying a broken or
+// changing integration cannot loop without limit.
+func (g *CapabilityGateway) chargeFailedCall(ctx context.Context, cr capabilityRun, tool string, began time.Time, cause error) (*mcp.CallToolResult, error) {
+	budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
+	charge, done := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
+	ok, err := g.Store.ReserveToolCall(charge, cr.run, budget)
+	done()
+	if err == nil && !ok {
+		return g.budgetExhausted(ctx, cr.run, tool, budget, began), nil
+	}
+	g.Metrics.observe(CapabilityFailed, began)
+	return capabilityErrorResult(tool, cause)
 }
 
 func (g *CapabilityGateway) budgetExhausted(ctx context.Context, run AgentRunIdentity, tool string, budget int, began time.Time) *mcp.CallToolResult {
