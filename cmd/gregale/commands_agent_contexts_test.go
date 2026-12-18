@@ -1,0 +1,143 @@
+package main_test
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/onebox-faas/faas/cmd/gregale"
+	"github.com/onebox-faas/faas/pkg/api"
+)
+
+// fakeAgentContextAPI answers the agent context routes, keeping the pushed
+// archive's file names and the query.
+type fakeAgentContextAPI struct {
+	mu     sync.Mutex
+	calls  []string
+	pushed []string
+	query  string
+}
+
+func (f *fakeAgentContextAPI) serve(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		key := r.Method + " " + r.URL.EscapedPath()
+		f.calls = append(f.calls, key)
+		live := 1
+		switch key {
+		case "POST /v1/agent-contexts/frontend/versions":
+			f.query = r.URL.RawQuery
+			zr, err := gzip.NewReader(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			tr := tar.NewReader(zr)
+			for {
+				h, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					http.Error(w, err.Error(), 400)
+					return
+				}
+				f.pushed = append(f.pushed, h.Name)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(api.AgentContextPushResult{Created: true, Version: api.AgentContextVersion{
+				Package: "frontend", Version: 2, FileCount: 2, TotalTokens: 12, Warnings: []string{"a.md:1 may hold a secret"}}})
+		case "GET /v1/agent-contexts":
+			_ = json.NewEncoder(w).Encode(api.AgentContextList{Packages: []api.AgentContextPackage{{Name: "frontend", LiveVersion: &live, LatestVersion: 2}}})
+		case "GET /v1/agent-contexts/frontend/versions/live/files/instructions/ui.md":
+			_, _ = w.Write([]byte("Use the Dialog component.\n"))
+		case "POST /v1/agent-contexts/frontend/versions/3/search":
+			var req api.AgentContextSearchRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			_ = json.NewEncoder(w).Encode(api.AgentContextSearchResult{Hits: []api.AgentContextSearchHit{{Path: "k.md", Line: 4, Text: req.Query}}})
+		case "PUT /v1/agent-contexts/frontend/live":
+			v := 2
+			_ = json.NewEncoder(w).Encode(api.AgentContextPackage{Name: "frontend", LiveVersion: &v, PreviousLiveVersion: &live})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func runAgentContextCLI(t *testing.T, srv *httptest.Server, args ...string) (int, string) {
+	t.Helper()
+	main.ResetJSONOut(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FAAS_API", srv.URL)
+	t.Setenv("FAAS_TOKEN", "fp_test_x")
+	out, restore := main.CaptureStdout(t)
+	code := main.Run(args)
+	restore()
+	return code, out.String()
+}
+
+func TestAgentContextPushPacksTheDirectory(t *testing.T) {
+	dir := t.TempDir()
+	for p, body := range map[string]string{
+		"context.yaml":       "name: frontend\nrequires: [base@live]\n",
+		"instructions/ui.md": "Use the Dialog component.\n",
+		".git/HEAD":          "ref: refs/heads/main\n",
+		".env":               "SECRET=1\n",
+	} {
+		full := filepath.Join(dir, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := &fakeAgentContextAPI{}
+	code, out := runAgentContextCLI(t, f.serve(t), "agent", "context", "push", dir, "--note", "dialog rule", "--live")
+	if code != 0 {
+		t.Fatalf("push: code %d, out %q, calls %v", code, out, f.calls)
+	}
+	sort.Strings(f.pushed)
+	if got := strings.Join(f.pushed, ","); got != "context.yaml,instructions/ui.md" {
+		t.Fatalf("pushed %s; hidden files must be skipped", got)
+	}
+	if !strings.Contains(f.query, "live=true") || !strings.Contains(f.query, "note=dialog+rule") {
+		t.Fatalf("query = %q", f.query)
+	}
+	if !strings.Contains(out, "Pushed frontend@2") {
+		t.Fatalf("out = %q", out)
+	}
+}
+
+func TestAgentContextReadListSearchPromote(t *testing.T) {
+	f := &fakeAgentContextAPI{}
+	srv := f.serve(t)
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "read", "frontend", "instructions/ui.md"); code != 0 || out != "Use the Dialog component.\n" {
+		t.Fatalf("read: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "list"); code != 0 || !strings.Contains(out, "frontend") {
+		t.Fatalf("list: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "search", "frontend", "mobile", "nav", "--version", "3"); code != 0 || !strings.Contains(out, "k.md:4: mobile nav") {
+		t.Fatalf("search: %d %q", code, out)
+	}
+	if code, out := runAgentContextCLI(t, srv, "agent", "context", "promote", "frontend", "2"); code != 0 || !strings.Contains(out, "live at version 2 (previous: 1)") {
+		t.Fatalf("promote: %d %q", code, out)
+	}
+	if code, _ := runAgentContextCLI(t, srv, "agent", "context", "search", "frontend", "x", "--version", "zero"); code != 1 {
+		t.Fatalf("bad --version accepted: %d", code)
+	}
+}
