@@ -1194,7 +1194,7 @@ export class ManagedPostgresService {
      */
     slug: string,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
@@ -1232,7 +1232,7 @@ export class ManagedPostgresService {
     slug: string,
     requestBody: DataAPIMCPSettingsRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPSettingsResponse | Problem> {
@@ -1264,7 +1264,7 @@ export class ManagedPostgresService {
      */
     slug: string,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<Problem> {
@@ -1297,7 +1297,7 @@ export class ManagedPostgresService {
     slug: string,
     requestBody: DataAPIMCPRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
@@ -1332,7 +1332,7 @@ export class ManagedPostgresService {
     slug: string,
     requestBody: DataAPIMCPRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
@@ -1367,7 +1367,7 @@ export class ManagedPostgresService {
     slug: string,
     requestBody: DataAPIMCPRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPResponse | Problem> {
@@ -1400,7 +1400,7 @@ export class ManagedPostgresService {
      */
     slug: string,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {
@@ -1445,7 +1445,7 @@ export class ManagedPostgresService {
     name: string,
     requestBody: DataAPIMCPAgentScopeRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPAgentScope | Problem> {
@@ -1483,7 +1483,7 @@ export class ManagedPostgresService {
      */
     name: string,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<Problem> {
@@ -1517,7 +1517,7 @@ export class ManagedPostgresService {
     slug: string,
     requestBody: DataAPIMCPAgentsModeRequest,
     /**
-     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+     * A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
      */
     environment?: string,
   }): CancelablePromise<DataAPIMCPAgentsResponse | Problem> {

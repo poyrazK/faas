@@ -38854,7 +38854,7 @@ components:
       name: environment
       in: query
       required: false
-      description: A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production (ADR-590 amendment 2026-12-18).
+      description: A stage environment of the app's project. The stage keeps its own MCP key and agent scopes, and requests go to the stage's copy of the app. Absent, default or production is production.
       schema: {type: string, maxLength: 40}
     StoredWorkflowEnvironment:
       name: environment
