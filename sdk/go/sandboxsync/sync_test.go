@@ -1,0 +1,505 @@
+//go:build go1.25
+
+// adr: 20261218140941 — sandbox workspace sync in the Go SDK: the copy of
+// pkg/wsync plans as the vectors say, its push stream is the fixture
+// pkg/wsync reads, and Client.Sync runs a two-way sync against a fake data
+// plane that applies with the guest's own engine, stopping on conflicts.
+
+package sandboxsync
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gregale-dev/gregale-go/internal/wsync"
+)
+
+type vectorOp struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Base    string `json:"base"`
+	Version string `json:"version,omitempty"`
+}
+
+type vectorStreamOp struct {
+	Kind    string `json:"kind"`
+	Path    string `json:"path"`
+	Type    string `json:"type,omitempty"`
+	Mode    uint32 `json:"mode,omitempty"`
+	Hash    string `json:"hash,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Content string `json:"content,omitempty"`
+	Base    string `json:"base,omitempty"`
+	Force   bool   `json:"force,omitempty"`
+}
+
+type vectors struct {
+	Ignore []struct {
+		Patterns []string `json:"patterns"`
+		Cases    []struct {
+			Path    string `json:"path"`
+			Dir     bool   `json:"dir"`
+			Ignored bool   `json:"ignored"`
+		} `json:"cases"`
+	} `json:"ignore"`
+	Plans []struct {
+		Base      []wsync.Entry `json:"base"`
+		Local     []wsync.Entry `json:"local"`
+		Remote    []wsync.Entry `json:"remote"`
+		Direction string        `json:"direction"`
+		Policy    string        `json:"policy"`
+		Plan      struct {
+			Push       []vectorOp       `json:"push"`
+			Pull       []vectorOp       `json:"pull"`
+			KeepBoth   []string         `json:"keep_both"`
+			Conflicts  []wsync.Conflict `json:"conflicts"`
+			LeftLocal  []string         `json:"left_local"`
+			LeftRemote []string         `json:"left_remote"`
+			InSync     int              `json:"in_sync"`
+		} `json:"plan"`
+	} `json:"plans"`
+	Fetch struct {
+		Stream string           `json:"stream"`
+		Ops    []vectorStreamOp `json:"ops"`
+	} `json:"fetch"`
+}
+
+func loadVectors(t *testing.T) vectors {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", "vectors.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v vectors
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func opsJSON(ops []wsync.Op) []vectorOp {
+	out := []vectorOp{}
+	for _, op := range ops {
+		o := vectorOp{Kind: op.Kind, Path: op.Path, Base: op.Base}
+		if op.Kind == wsync.OpPut {
+			o.Version = op.Entry.Version()
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func orEmpty[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+func TestVectorsIgnoreAndPlans(t *testing.T) {
+	v := loadVectors(t)
+	for _, set := range v.Ignore {
+		m, err := wsync.NewMatcher(set.Patterns)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range set.Cases {
+			if got := m.Ignored(c.Path, c.Dir); got != c.Ignored {
+				t.Errorf("%q %s dir=%v: ignored %v, want %v", set.Patterns, c.Path, c.Dir, got, c.Ignored)
+			}
+		}
+	}
+	for i, p := range v.Plans {
+		plan := wsync.PlanSync(wsync.NewIndex(p.Base), wsync.NewIndex(p.Local), wsync.NewIndex(p.Remote), p.Direction, p.Policy)
+		got := []any{opsJSON(plan.Push), opsJSON(plan.Pull), orEmpty(plan.KeepBoth), orEmpty(plan.Conflicts), orEmpty(plan.LeftLocal), orEmpty(plan.LeftRemote), plan.InSync}
+		want := []any{orEmpty(p.Plan.Push), orEmpty(p.Plan.Pull), orEmpty(p.Plan.KeepBoth), orEmpty(p.Plan.Conflicts), orEmpty(p.Plan.LeftLocal), orEmpty(p.Plan.LeftRemote), p.Plan.InSync}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("plan %d (%s/%s):\n got %+v\nwant %+v", i, p.Direction, p.Policy, got, want)
+		}
+	}
+}
+
+func readOps(t *testing.T, stream []byte) []vectorStreamOp {
+	t.Helper()
+	sr, err := wsync.NewStreamReader(bytes.NewReader(stream))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sr.Close() }()
+	var out []vectorStreamOp
+	for {
+		op, body, err := sr.Next()
+		if errors.Is(err, io.EOF) {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := vectorStreamOp{Kind: op.Kind, Path: op.Path, Type: op.Type, Mode: uint32(op.Mode), Hash: op.Hash, Target: op.Target, Base: op.Base, Force: op.Force}
+		if body != nil {
+			c, err := io.ReadAll(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			o.Content = string(c)
+		}
+		out = append(out, o)
+	}
+}
+
+func TestVectorsFetchStream(t *testing.T) {
+	v := loadVectors(t)
+	raw, err := base64.StdEncoding.DecodeString(v.Fetch.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readOps(t, raw); !reflect.DeepEqual(got, v.Fetch.Ops) {
+		t.Errorf("fetch stream reads as %+v, want %+v", got, v.Fetch.Ops)
+	}
+}
+
+func sha(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func writeTree(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+	for p, c := range files {
+		full := filepath.Join(dir, filepath.FromSlash(p))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestPushStreamFixture writes the stream pkg/wsync's
+// TestVectorsPushStreamsFromSDKs reads (UPDATE_WSYNC_FIXTURES=1 rewrites it).
+func TestPushStreamFixture(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("d", 60) + "/" + strings.Repeat("e", 60) + "/long.txt"
+	writeTree(t, dir, map[string]string{"a.txt": "alpha", "run.sh": "#!/bin/sh\n", long: "long", "empty": ""})
+	if err := os.Chmod(filepath.Join(dir, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a.txt", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	m, _ := wsync.NewMatcher(nil)
+	scanned, err := wsync.Scan(context.Background(), root, ".", wsync.ScanOptions{Matcher: m})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := wsync.NewIndex(scanned.Entries)
+	old := "f:" + strings.Repeat("1", 64)
+	ops := []wsync.Op{
+		{Kind: wsync.OpPut, Path: "a.txt", Entry: idx["a.txt"], Base: old},
+		{Kind: wsync.OpPut, Path: "empty", Entry: idx["empty"], Base: wsync.Absent},
+		{Kind: wsync.OpPut, Path: "link", Entry: idx["link"], Base: wsync.Absent},
+		{Kind: wsync.OpPut, Path: long, Entry: idx[long], Base: wsync.Absent},
+		{Kind: wsync.OpPut, Path: "run.sh", Entry: idx["run.sh"], Base: wsync.Absent},
+		{Kind: wsync.OpDelete, Path: "gone.txt", Base: old},
+	}
+	var buf bytes.Buffer
+	if err := wsync.WriteStream(&buf, root, ops, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []vectorStreamOp{
+		{Kind: "put", Path: "a.txt", Type: "file", Mode: 0o644, Hash: sha("alpha"), Content: "alpha", Base: old},
+		{Kind: "put", Path: "empty", Type: "file", Mode: 0o644, Hash: sha(""), Base: wsync.Absent},
+		{Kind: "put", Path: "link", Type: "symlink", Target: "a.txt", Base: wsync.Absent},
+		{Kind: "put", Path: long, Type: "file", Mode: 0o644, Hash: sha("long"), Content: "long", Base: wsync.Absent},
+		{Kind: "put", Path: "run.sh", Type: "file", Mode: 0o755, Hash: sha("#!/bin/sh\n"), Content: "#!/bin/sh\n", Base: wsync.Absent},
+		{Kind: "delete", Path: "gone.txt", Base: old},
+	}
+	if got := readOps(t, buf.Bytes()); !reflect.DeepEqual(got, want) {
+		t.Fatalf("push stream reads as\n%+v\nwant\n%+v", got, want)
+	}
+	fixture := filepath.Join("testdata", "push_stream.json")
+	if os.Getenv("UPDATE_WSYNC_FIXTURES") == "1" {
+		data, _ := json.Marshal(map[string]any{"stream": base64.StdEncoding.EncodeToString(buf.Bytes()), "ops": want})
+		if err := os.WriteFile(fixture, append(data, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatalf("%v (run with UPDATE_WSYNC_FIXTURES=1)", err)
+	}
+	var saved struct {
+		Ops []vectorStreamOp `json:"ops"`
+	}
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(saved.Ops, want) {
+		t.Error("push_stream.json is stale: rerun with UPDATE_WSYNC_FIXTURES=1")
+	}
+}
+
+// ---- Client.Sync against a fake data plane ----------------------------------
+
+const sandboxID = "0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"
+
+// fakeSandbox serves a session whose /workspace is a real directory,
+// applying pushes with the guest's engine.
+type fakeSandbox struct {
+	t          *testing.T
+	workspace  string
+	mu         sync.Mutex
+	calls      []string
+	beforeSync func()
+}
+
+func (f *fakeSandbox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	prefix := "/v1/sandboxes/" + sandboxID
+	writeJSON := func(status int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	if r.Method == http.MethodGet && r.URL.Path == prefix {
+		if r.Header.Get("Authorization") != "Bearer key-1" {
+			writeJSON(401, map[string]string{"code": "unauthorized"})
+			return
+		}
+		writeJSON(200, map[string]string{"id": sandboxID, "state": "ready", "token": "tok"})
+		return
+	}
+	if r.Header.Get("Authorization") != "Bearer tok" {
+		writeJSON(401, map[string]string{"code": "unauthorized"})
+		return
+	}
+	sub := strings.TrimPrefix(r.URL.Path, prefix)
+	f.mu.Lock()
+	f.calls = append(f.calls, r.Method+" "+sub)
+	f.mu.Unlock()
+	root, err := os.OpenRoot(f.workspace)
+	if err != nil {
+		writeJSON(500, map[string]string{"detail": err.Error()})
+		return
+	}
+	defer func() { _ = root.Close() }()
+	switch sub {
+	case "/files:manifest":
+		var req struct {
+			Path   string   `json:"path"`
+			Ignore []string `json:"ignore"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		m, err := wsync.NewMatcher(req.Ignore)
+		if err != nil {
+			writeJSON(400, map[string]string{"detail": err.Error()})
+			return
+		}
+		if _, err := root.Stat(req.Path); errors.Is(err, os.ErrNotExist) {
+			writeJSON(404, map[string]string{"code": "sandbox_entry_not_found", "detail": "no such directory"})
+			return
+		}
+		res, err := wsync.Scan(r.Context(), root, req.Path, wsync.ScanOptions{Matcher: m})
+		if err != nil {
+			writeJSON(500, map[string]string{"detail": err.Error()})
+			return
+		}
+		enc := json.NewEncoder(w)
+		for _, e := range res.Entries {
+			_ = enc.Encode(e)
+		}
+		_ = enc.Encode(map[string]any{"end": map[string]any{"entries": len(res.Entries), "bytes": res.Bytes}})
+	case "/files:fetch":
+		body, _ := io.ReadAll(r.Body)
+		var paths []string
+		for _, p := range strings.Split(string(body), "\n") {
+			if p != "" {
+				paths = append(paths, p)
+			}
+		}
+		if err := wsync.WriteFetchStream(w, root, r.URL.Query().Get("path"), paths, wsync.FetchOptions{MaxBytes: 1 << 30}); err != nil {
+			f.t.Errorf("fetch: %v", err)
+		}
+	case "/files:sync":
+		if f.beforeSync != nil {
+			f.beforeSync()
+		}
+		dir := r.URL.Query().Get("path")
+		if err := root.MkdirAll(dir, 0o755); err != nil {
+			writeJSON(500, map[string]string{"detail": err.Error()})
+			return
+		}
+		sub, err := root.OpenRoot(dir)
+		if err != nil {
+			writeJSON(500, map[string]string{"detail": err.Error()})
+			return
+		}
+		defer func() { _ = sub.Close() }()
+		res, err := wsync.Apply(r.Context(), sub, ".", r.Body, wsync.ApplyOptions{StagingDir: wsync.StagingPrefix + newID(), MaxEntries: 10000, MaxBytes: 1 << 30, ConfineLinks: true})
+		if err != nil {
+			writeJSON(400, map[string]string{"detail": err.Error()})
+			return
+		}
+		if !res.Applied {
+			writeJSON(409, map[string]any{"code": "sandbox_sync_conflict", "detail": "changed", "sync_conflicts": res.Conflicts})
+			return
+		}
+		writeJSON(200, map[string]any{"applied": true, "written": res.Written, "deleted": res.Deleted, "bytes": res.Bytes})
+	default:
+		writeJSON(404, map[string]string{"code": "not_found"})
+	}
+}
+
+func newFake(t *testing.T) (*fakeSandbox, *Client) {
+	f := &fakeSandbox{t: t, workspace: t.TempDir()}
+	srv := httptest.NewServer(f)
+	t.Cleanup(srv.Close)
+	return f, New(srv.URL, "key-1")
+}
+
+func readFile(t *testing.T, root, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func exists(root, rel string) bool {
+	_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+	return err == nil
+}
+
+func TestSyncTwoWayConflictsAndKeepBoth(t *testing.T) {
+	ctx := context.Background()
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	remote := f.workspace
+	writeTree(t, local, map[string]string{"src/a.go": "a1", "node_modules/x/i.js": "skip", ".gitignore": "out/\n", "out/b.js": "skip", "del.txt": "d"})
+	opts := Options{StateDir: state}
+
+	res, err := c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied {
+		t.Fatalf("first sync: %+v %v", res, err)
+	}
+	if res.Pushed != (Side{Written: 3, Bytes: 8}) {
+		t.Errorf("pushed %+v", res.Pushed)
+	}
+	if readFile(t, remote, "src/a.go") != "a1" || exists(remote, "node_modules") || exists(remote, "out") {
+		t.Error("the push did not send the kept files only")
+	}
+
+	f.calls = nil
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || res.InSync != 3 || !reflect.DeepEqual(f.calls, []string{"POST /files:manifest"}) {
+		t.Fatalf("an unchanged sync: %+v %v calls %v", res, err, f.calls)
+	}
+
+	writeTree(t, local, map[string]string{"src/a.go": "a2"})
+	writeTree(t, remote, map[string]string{"src/new.go": "n"})
+	if err := os.Remove(filepath.Join(remote, "del.txt")); err != nil {
+		t.Fatal(err)
+	}
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || !res.Applied {
+		t.Fatalf("two-way: %+v %v", res, err)
+	}
+	if readFile(t, remote, "src/a.go") != "a2" || readFile(t, local, "src/new.go") != "n" || exists(local, "del.txt") {
+		t.Error("the two-way sync did not move each side's change")
+	}
+	if res.Pulled != (Side{Written: 1, Deleted: 1, Bytes: 1}) {
+		t.Errorf("pulled %+v", res.Pulled)
+	}
+
+	writeTree(t, local, map[string]string{"src/a.go": "local"})
+	writeTree(t, remote, map[string]string{"src/a.go": "remote"})
+	res, err = c.Sync(ctx, sandboxID, local, opts)
+	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "src/a.go" || readFile(t, remote, "src/a.go") != "remote" {
+		t.Fatalf("a conflict must change nothing: %+v %v", res, err)
+	}
+
+	res, err = c.Sync(ctx, sandboxID, local, Options{StateDir: state, OnConflict: OnConflictKeepBoth, DryRun: true})
+	want := []PlannedOp{{"pull", "put", "src/a.go.remote-conflict"}, {"push", "put", "src/a.go"}, {"push", "put", "src/a.go.remote-conflict"}}
+	if err != nil || !reflect.DeepEqual(res.Planned, want) || exists(local, "src/a.go.remote-conflict") {
+		t.Fatalf("dry run: %+v %v", res.Planned, err)
+	}
+
+	res, err = c.Sync(ctx, sandboxID, local, Options{StateDir: state, OnConflict: OnConflictKeepBoth})
+	if err != nil || !res.Applied {
+		t.Fatalf("keep-both: %+v %v", res, err)
+	}
+	if readFile(t, local, "src/a.go.remote-conflict") != "remote" || readFile(t, remote, "src/a.go") != "local" || readFile(t, remote, "src/a.go.remote-conflict") != "remote" {
+		t.Error("keep-both did not keep both versions on both sides")
+	}
+	if res, _ := c.Sync(ctx, sandboxID, local, opts); len(res.Planned) != 0 {
+		t.Errorf("after keep-both the sides should agree: %+v", res.Planned)
+	}
+
+	// The base file is the CLI's: same name, same shape.
+	abs, _ := filepath.Abs(local)
+	data, err := os.ReadFile(BasePath(state, sandboxID, abs, "."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b baseFile
+	if err := json.Unmarshal(data, &b); err != nil || b.Version != 1 || b.SandboxID != sandboxID || b.Remote != "." || b.Local != abs {
+		t.Errorf("base file %s: %v", data, err)
+	}
+}
+
+func TestSyncConflictFoundWhileApplying(t *testing.T) {
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"a.txt": "one"})
+	f.beforeSync = func() { writeTree(t, f.workspace, map[string]string{"a.txt": "racing"}) }
+	res, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: state, Direction: DirectionPush})
+	if err != nil || res.Applied || len(res.Conflicts) != 1 || res.Conflicts[0].Path != "a.txt" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if readFile(t, f.workspace, "a.txt") != "racing" {
+		t.Error("the conflicting push overwrote the sandbox's file")
+	}
+	if names, _ := os.ReadDir(state); len(names) != 0 {
+		t.Error("no base is saved after a conflict")
+	}
+}
+
+func TestSyncSubdirectoryAndBadOptions(t *testing.T) {
+	f, c := newFake(t)
+	local, state := t.TempDir(), t.TempDir()
+	writeTree(t, local, map[string]string{"x.txt": "x"})
+	// A directory the sandbox does not hold yet starts empty.
+	res, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: state, To: "/workspace/app", Direction: DirectionPush})
+	if err != nil || !res.Applied || res.Remote != "/workspace/app" || readFile(t, f.workspace, "app/x.txt") != "x" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: state, To: "/etc"}); err == nil || !strings.Contains(err.Error(), "workspace") {
+		t.Errorf("a path outside /workspace: %v", err)
+	}
+	if _, err := c.Sync(context.Background(), sandboxID, local, Options{StateDir: state, Direction: DirectionPush, OnConflict: OnConflictKeepBoth}); err == nil {
+		t.Error("keep-both needs a two-way sync")
+	}
+	if _, err := New(c.BaseURL, "wrong").Sync(context.Background(), sandboxID, local, Options{StateDir: state}); err == nil {
+		t.Error("a refused API key must fail the sync")
+	}
+}

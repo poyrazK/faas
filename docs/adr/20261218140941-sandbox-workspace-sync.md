@@ -1,6 +1,6 @@
 # ADR-20261218140941 · Sandbox workspace sync
 
-- **Status:** proposed (slices 1–4 and 5a–5b built)
+- **Status:** proposed (slices 1–4, 5a–5b and 6 built)
 - **Date:** 2026-12-18
 - **Amends:** ADR-20261027090013 §4 (sandbox data plane: two new guest ops
   and two routes).
@@ -252,10 +252,25 @@ gateway and vmmd, then the runtime (guest-init in the base image).
    debounced, echo suppression by hash locally and by pushed path remotely;
    resumes a paused session on a local change.
 5. **Built (5a):** git fast path. **Built (5b):** the MCP tool and the
-   journey. **Open (5c):** an SDK `sandbox.sync()`. The engine is Go
-   (`pkg/wsync`); the TypeScript and Python session SDKs would need a port
-   of the manifest, plan and apply stream, and the Go SDK has no session
-   client yet.
+   journey.
+6. **Built:** SDK sync in three languages. TypeScript `sandbox.sync()`
+   (`@gregale/sandbox-e2b`) and Python `Sandbox.sync()` /
+   `AsyncSandbox.sync()` (`gregale-sandbox-e2b`) are ports of the matcher,
+   manifest, plan and apply stream; Go `sandboxsync.Client.Sync`
+   (`sdk/go/sandboxsync`) uses `sdk/go/internal/wsync`, a byte copy of
+   `pkg/wsync` that `scripts/sync_wsync_sdk.py --check` keeps identical
+   (ci-light), behind a `go1.25` build constraint because `os.Root`'s
+   methods need it while the module still says Go 1.23. All three keep the
+   CLI's base file (same name and shape), so the CLI and an SDK can take
+   turns on one directory pair. They send whole files only, held in memory
+   up to 1 GiB each way in TypeScript and Python (`SYNC_MAX_TRANSFER_BYTES`);
+   no chunks, git fast path or watch: those stay in the CLI. Parity is
+   tested, not assumed: `pkg/wsync`'s `TestVectors` writes
+   `testdata/vectors.json` (ignore grammar, nested ignore files, versions,
+   every plan over four states, a scanned tree, a Go fetch stream) and
+   copies it into each SDK, whose tests replay it; each SDK writes a push
+   stream fixture that `TestVectorsPushStreamsFromSDKs` reads with the
+   guest's reader.
 
 ## Not yet
 

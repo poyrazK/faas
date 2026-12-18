@@ -2182,6 +2182,10 @@ jobs:
         # correct install location for the local-dev `go install` path.
         run: make spec-check
       # ---- former job `sdk-go`: Go SDK build + vet + test ----
+      - name: Go SDK wsync copy matches pkg/wsync
+        # sdk/go is a leaf module, so its sandbox sync uses a copy of
+        # pkg/wsync (ADR-20261218140941 slice 6).
+        run: python3 scripts/sync_wsync_sdk.py --check
       - name: go build
         working-directory: sdk/go
         run: go build ./...
