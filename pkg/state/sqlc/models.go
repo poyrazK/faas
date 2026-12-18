@@ -8564,6 +8564,14 @@ type FirstGitPreviewRepository struct {
 	CheckPath      string
 }
 
+type FirstGitPreviewReview struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+	Submitted   bool
+}
+
 type FlagConversionDaily struct {
 	EnvironmentID pgtype.UUID
 	EventName     string
@@ -20793,6 +20801,7 @@ type SandboxToolCall struct {
 	Input          []byte
 	Progress       []byte
 	Output         []byte
+	Files          []byte
 	ExitCode       pgtype.Int4
 	StderrTail     pgtype.Text
 	ErrorCode      pgtype.Text

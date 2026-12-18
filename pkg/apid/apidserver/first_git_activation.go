@@ -96,7 +96,7 @@ func (s *server) firstGitProductionActivation(w http.ResponseWriter, r *http.Req
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, firstGitActivationReceipt(p, dep, accepted, app.Visibility))
+		writeFirstGitReceipt(w, firstGitActivationReceipt(p, dep, accepted, app.Visibility))
 		return
 	}
 
@@ -112,7 +112,7 @@ func (s *server) firstGitProductionActivation(w http.ResponseWriter, r *http.Req
 		}, app.Visibility)
 		out.Activation.ReviewExpiresAt = &expires
 		out.Activation.ReviewToken = firstGitActivationReview{Target: target, AttemptID: p.AttemptID, Review: review, ExpiresAt: expires}.sign(hostHMACKeyBytes())
-		writeJSON(w, http.StatusOK, out)
+		writeFirstGitReceipt(w, out)
 		return
 	}
 	v, ok := openFirstGitActivationReview(p.activationReview, hostHMACKeyBytes())
@@ -135,7 +135,7 @@ func (s *server) firstGitProductionActivation(w http.ResponseWriter, r *http.Req
 		current, readErr := s.store.DeploymentByID(ctx, target.DeploymentID)
 		if readErr == nil {
 			if prior, readErr := current.FirstGitActivation(); readErr == nil && prior.Status != "" && prior.FirstGitActivationTarget == target {
-				writeJSON(w, http.StatusOK, firstGitActivationReceipt(p, current, prior, app.Visibility))
+				writeFirstGitReceipt(w, firstGitActivationReceipt(p, current, prior, app.Visibility))
 				return
 			}
 		}
@@ -155,7 +155,7 @@ func (s *server) firstGitProductionActivation(w http.ResponseWriter, r *http.Req
 			"app_id": app.ID, "slug": app.Slug, "deployment_id": dep.ID, "production_url": accepted.URL,
 		})
 	}
-	writeJSON(w, http.StatusOK, firstGitActivationReceipt(p, dep, accepted, app.Visibility))
+	writeFirstGitReceipt(w, firstGitActivationReceipt(p, dep, accepted, app.Visibility))
 }
 
 func (s *server) reviewFirstGitActivation(r *http.Request, acct state.Account, p firstGitPreviewPlan, app state.App, dep state.Deployment) (state.FirstGitActivationTarget, api.AppReleaseReview, *api.Problem) {
@@ -223,6 +223,7 @@ func firstGitActivationReceipt(p firstGitPreviewPlan, dep state.Deployment, a st
 	out := p.Receipt
 	out.Status, out.DeploymentID, out.DeploymentState, out.Quota = a.Status, dep.ID, string(dep.Status), nil
 	out.Visibility = api.AppVisibilityInternal
+	out.MissingKeys = nil
 	out.Verified = a.Status == api.FirstGitActivationVerified
 	out.Activation = &api.FirstGitProductionActivation{
 		ProductionURL: a.URL, Visibility: api.AppVisibilityPublic, TrafficPercent: 100, Proof: a.Proof,
