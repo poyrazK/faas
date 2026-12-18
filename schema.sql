@@ -28156,7 +28156,8 @@ CREATE FUNCTION public.platform_event_drops_unreceived(source text) RETURNS bool
     AS $$ SELECT source IN ('gregale.storage', 'gregale.deployments', 'gregale.product',
                             'gregale.issues', 'gregale.jobs', 'gregale.builds', 'gregale.apps',
                             'gregale.alerts', 'gregale.budgets', 'gregale.postgres',
-                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai') $$;
+                            'gregale.domains', 'gregale.sandboxes', 'gregale.email', 'gregale.ai',
+                            'gregale.analytics') $$;
 
 
 --
@@ -41438,6 +41439,8 @@ CREATE TABLE public.analytics_cohorts (
     created_by text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     refresh_claimed_until timestamp with time zone,
+    events boolean DEFAULT false NOT NULL,
+    members_computed boolean DEFAULT false NOT NULL,
     CONSTRAINT analytics_cohorts_chk CHECK (((key ~ '^[a-z][a-z0-9_-]{0,63}$'::text) AND (jsonb_typeof(definition) = 'object'::text) AND ((definition ->> 'kind'::text) = ANY (ARRAY['did'::text, 'did_not'::text, 'funnel'::text])) AND (members >= 0) AND (length(refresh_error) <= 512) AND ((length(created_by) >= 1) AND (length(created_by) <= 256))))
 );
 

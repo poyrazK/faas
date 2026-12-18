@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"github.com/onebox-faas/faas/pkg/api"
 	"maps"
 	"slices"
 	"strings"
@@ -114,6 +115,18 @@ func (m *MemStore) RequestAnalyticsCohortRefresh(_ context.Context, environmentI
 	return cloneAnalyticsCohort(c), nil
 }
 
+// SetAnalyticsCohortEvents implements AnalyticsCohortStore.
+func (m *MemStore) SetAnalyticsCohortEvents(_ context.Context, environmentID, key string, events bool) (AnalyticsCohort, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.memCohort(environmentID, key)
+	if c == nil {
+		return AnalyticsCohort{}, ErrNotFound
+	}
+	c.Events = events
+	return cloneAnalyticsCohort(c), nil
+}
+
 // ClaimAnalyticsCohorts implements AnalyticsCohortStore.
 func (m *MemStore) ClaimAnalyticsCohorts(_ context.Context, now, staleBefore time.Time, lease time.Duration, limit int) ([]AnalyticsCohort, error) {
 	m.mu.Lock()
@@ -169,6 +182,21 @@ func (m *MemStore) ReplaceAnalyticsCohortMembers(_ context.Context, c AnalyticsC
 	members := slices.Clone(customers)
 	slices.Sort(members)
 	members = slices.Compact(members)
+	if stored.Events && stored.membersComputed {
+		before := m.flagEvents.cohortMembers[c.ID]
+		// A production cohort's events carry no environment, as
+		// production's other platform events do (ADR-20261207230000 §5).
+		environmentID := stored.EnvironmentID
+		if e, ok := m.projectEnvironments[environmentID]; ok && e.Slug == "production" {
+			environmentID = ""
+		}
+		for _, e := range cohortMembershipEvents(*stored, before, members) {
+			if err := m.publishPlatformEventLocked(stored.AccountID, api.AnalyticsEventSource, e.Type, environmentID, "", e.Data, now); err != nil {
+				return err
+			}
+		}
+	}
+	stored.membersComputed = true
 	m.flagEvents.cohortMembers[c.ID] = members
 	t := now.UTC()
 	if c.RefreshRequestedAt.After(t) {
