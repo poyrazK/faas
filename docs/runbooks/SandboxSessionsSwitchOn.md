@@ -11,8 +11,9 @@ an account. Every switch below is safe to set before that.
 
 Production state on 2026-12-05: on, agent pool `bhs-3`, flag released to one
 internal account. Persisted workspaces, previews, public TCP ports and
-desktops are still off. Desktops (with request_help) switched on
-2026-12-17, still for the one internal account; see section 6.
+desktops are still off. Desktops (with request_help) switched on with
+rc.409 and passed section 6 on 2026-12-18, still for the one internal
+account.
 
 ## 0. Prerequisites
 
@@ -227,11 +228,22 @@ on the agent-run nodes (ADR-20261208174206). Turn
 
 Verify on the released account:
 
-- `{"preset":"desktop"}` reaches `ready`, an action with `screenshot: true`
-  keeps a JPEG, and `POST /v1/sandboxes/{id}/live` returns a link that opens
-  the noVNC view.
-- A `request_help` action emails the account holder and the session reports
-  the help request until a person connects to the live view.
+- `{"preset":"desktop"}` reaches `ready` (about 7 s on 2026-12-18).
+  `gregale sandbox session exec <id> -- gregale-desktop screenshot` writes a
+  PNG. The HTTP actions API takes only `desktop_request_help` and
+  `desktop_type_secret` on a desktop session; other desktop actions come from
+  the agent tools (`gregale_desktop`, the MCP `act` tool) and hosted runs.
+- `GET /v1/sandboxes/{id}/ports/6080` (or `gregale sandbox session watch
+  <id>`) returns the private noVNC live view with a preview token. With the
+  token the page serves `Gregale desktop` and `/websockify` upgrades to an
+  RFB 003.00x stream; without it the preview answers 404. The desktop live
+  view is this preview, not `POST /v1/sandboxes/{id}/live`, which is the
+  browser's (`FAAS_SANDBOX_BROWSER_LIVE`).
+- `POST /v1/sandboxes/{id}/actions` with
+  `{"kind":"desktop_request_help","reason":"other"}` finishes `done` with
+  `asked: true`, a `sandbox_browser_challenges` row of kind `desktop_help`
+  goes `sent`, and meterd logs `mail.resend.ok` for the help email. In the
+  guest, `gregale-desktop help-status` prints the help state.
 - With brokered and typed credentials on: a typed credential (`use: "type"`,
   bound to a site) on create, then `type_secret` into a field on that site,
   types the value; the action result and the trace never carry it.
