@@ -445,6 +445,16 @@ var routeExclude = map[string]bool{
 	"POST /v1/consumer-email/{slug}/unsubscribe":                                   true,
 	"GET /v1/consumer-signup/{slug}/credentials":                                   true, // hosted HTML credentials page over the documented credential API (ADR-20261206150000)
 	"GET /v1/consumer-signup/{slug}/credentials.js":                                true,
+	"GET /v1/consumer-signup/{slug}/join":                                          true, // hosted HTML join page over the documented join API (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/join.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team":                                          true, // hosted HTML team page; its JSON mirrors the documented consumer team API with the page's signed link (ADR-20261209184216)
+	"GET /v1/consumer-signup/{slug}/team.js":                                       true,
+	"GET /v1/consumer-signup/{slug}/team/state":                                    true,
+	"GET /v1/consumer-signup/{slug}/team/usage":                                    true,
+	"POST /v1/consumer-signup/{slug}/team/members":                                 true,
+	"PATCH /v1/consumer-signup/{slug}/team/members/{member_id}":                    true,
+	"DELETE /v1/consumer-signup/{slug}/team/members/{member_id}":                   true,
+	"POST /v1/consumer-signup/{slug}/team/transfer":                                true,
 	"POST /v1/platform-tenant-self/product/submissions/lookup":                     true,
 	"POST /v1/product-control/customer/{slug}/session":                             true,
 	"GET /v1/product-control/customer/{slug}/account-recovery":                     true,
@@ -542,19 +552,22 @@ var routeExclude = map[string]bool{
 	"POST /v1/sandboxes/{id}/fork":                              true,
 	"POST /v1/sandboxes:batch_create":                           true,
 	// ADR-20261209094558 §1, dark behind FAAS_SANDBOX_CHECKPOINTS.
-	"POST /v1/sandboxes/{id}/checkpoints":                    true,
-	"GET /v1/sandbox-checkpoints":                            true,
-	"GET /v1/sandbox-checkpoints/{id}":                       true,
-	"DELETE /v1/sandbox-checkpoints/{id}":                    true,
-	"POST /v1/sandbox-checkpoints/{id}/start":                true,
-	"POST /v1/sandbox-volumes":                               true,
-	"GET /v1/sandbox-volumes":                                true,
-	"GET /v1/sandbox-volumes/{id}":                           true,
-	"GET /v1/sandbox-volumes/{id}/versions":                  true,
-	"POST /v1/sandbox-volumes/{id}/versions":                 true,
-	"PATCH /v1/sandbox-volumes/{id}":                         true,
-	"DELETE /v1/sandbox-volumes/{id}":                        true,
-	"GET /v1/sandbox-storage":                                true,
+	"POST /v1/sandboxes/{id}/checkpoints":     true,
+	"GET /v1/sandbox-checkpoints":             true,
+	"GET /v1/sandbox-checkpoints/{id}":        true,
+	"DELETE /v1/sandbox-checkpoints/{id}":     true,
+	"POST /v1/sandbox-checkpoints/{id}/start": true,
+	"POST /v1/sandbox-volumes":                true,
+	"GET /v1/sandbox-volumes":                 true,
+	"GET /v1/sandbox-volumes/{id}":            true,
+	"GET /v1/sandbox-volumes/{id}/versions":   true,
+	"POST /v1/sandbox-volumes/{id}/versions":  true,
+	"PATCH /v1/sandbox-volumes/{id}":          true,
+	"DELETE /v1/sandbox-volumes/{id}":         true,
+	"GET /v1/sandbox-storage":                 true,
+	// ADR-20261027090013 §12 amendment 2026-12-17: beta SDK package files.
+	"GET /v1/sandbox-sdk":                                    true,
+	"GET /v1/sandbox-sdk/{file}":                             true,
 	"GET /v1/sandboxes/{id}/usage":                           true, // ADR-20261214155209 §1
 	"GET /v1/sandbox-snapshots":                              true,
 	"GET /v1/sandbox-snapshots/{id}":                         true,
@@ -2621,6 +2634,9 @@ func testSchemasParity(t *testing.T, root string, spec *specDoc) {
 		filepath.Join(root, "pkg", "apid", "apidserver", "handlers_api_monetization_funnel.go"),
 		filepath.Join(root, "pkg", "api", "consumer_signup.go"),      // ADR-20261021143000 consumer self-service sign-up
 		filepath.Join(root, "pkg", "api", "consumer_credentials.go"), // ADR-20261206150000 per-consumer upstream credentials
+		filepath.Join(root, "pkg", "api", "consumer_team.go"),        // ADR-20261209184216 consumer teams
+		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 server status
+		filepath.Join(root, "pkg", "api", "mcp_consumer_email.go"),   // ADR-20261209184217 §5 consumer email
 		filepath.Join(root, "pkg", "api", "mcp_seller_stats.go"),     // ADR-20261126082046 seller stats
 		filepath.Join(root, "pkg", "api", "mcp_listing.go"),          // ADR-20261126175800 server listing
 		filepath.Join(root, "pkg", "api", "mcp_server_status.go"),    // ADR-20261209184217 seller server status

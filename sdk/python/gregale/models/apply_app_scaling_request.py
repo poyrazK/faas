@@ -25,6 +25,8 @@ class ApplyAppScalingRequest:
     cpu_millicores: int | Unset = UNSET
     max_concurrency: int | Unset = UNSET
     min_instances: int | Unset = UNSET
+    expected_current_deployment_id: UUID | Unset = UNSET
+    """Require this deployment to serve all traffic in the selected scope at commit time."""
 
     def to_dict(self) -> dict[str, Any]:
         expected_app_id = str(self.expected_app_id)
@@ -45,6 +47,10 @@ class ApplyAppScalingRequest:
 
         min_instances = self.min_instances
 
+        expected_current_deployment_id: str | Unset = UNSET
+        if not isinstance(self.expected_current_deployment_id, Unset):
+            expected_current_deployment_id = str(self.expected_current_deployment_id)
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update(
@@ -64,6 +70,8 @@ class ApplyAppScalingRequest:
             field_dict["max_concurrency"] = max_concurrency
         if min_instances is not UNSET:
             field_dict["min_instances"] = min_instances
+        if expected_current_deployment_id is not UNSET:
+            field_dict["expected_current_deployment_id"] = expected_current_deployment_id
 
         return field_dict
 
@@ -91,6 +99,13 @@ class ApplyAppScalingRequest:
 
         min_instances = d.pop("min_instances", UNSET)
 
+        _expected_current_deployment_id = d.pop("expected_current_deployment_id", UNSET)
+        expected_current_deployment_id: UUID | Unset
+        if isinstance(_expected_current_deployment_id, Unset):
+            expected_current_deployment_id = UNSET
+        else:
+            expected_current_deployment_id = UUID(_expected_current_deployment_id)
+
         apply_app_scaling_request = cls(
             expected_app_id=expected_app_id,
             request_id=request_id,
@@ -100,6 +115,7 @@ class ApplyAppScalingRequest:
             cpu_millicores=cpu_millicores,
             max_concurrency=max_concurrency,
             min_instances=min_instances,
+            expected_current_deployment_id=expected_current_deployment_id,
         )
 
         return apply_app_scaling_request

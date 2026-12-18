@@ -44,7 +44,7 @@ const (
 
 // CapabilityTool is one tool the gateway can execute.
 type CapabilityTool interface {
-	// Name is the tool's MCP name, one of api.AgentCapabilityTools.
+	// Name is the tool's MCP name as used by the version policy.
 	Name() string
 	Description() string
 	// InputSchema is the tool's JSON Schema for its arguments.
@@ -218,6 +218,40 @@ func (g *CapabilityGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mcp.ServeHTTP(w, r.WithContext(ctx))
 }
 
+// preflightTool validates the model's input before requesting approval.
+// Prepare runs after approval, before reserving budget, so it never holds
+// credentials across a human decision.
+type preflightTool interface {
+	available(context.Context, AgentRunIdentity, AgentRunCapabilities) error
+	inputSchemaFor(AgentRunCapabilities) map[string]any
+	validateInput(AgentRunCapabilities, json.RawMessage) error
+	prepare(context.Context, AgentRunIdentity, json.RawMessage) (capabilityCall, error)
+	preparationTimeout() time.Duration
+}
+
+// Keep the policy and plan used to prepare the call with it. An approval
+// wait can span a plan change, so reserve using this refreshed snapshot.
+type capabilityCall struct {
+	caps   AgentRunCapabilities
+	invoke func(context.Context) (string, bool, error)
+}
+
+var errCapabilityConfiguration = errors.New("integration or credential unavailable")
+
+func capabilityErrorResult(name string, err error) (*mcp.CallToolResult, error) {
+	return errorResult(capabilityFailure(name, err)), nil
+}
+
+func capabilityFailure(name string, err error) string {
+	if errors.Is(err, errCapabilityConfiguration) {
+		return name + ": check the integration and its credential"
+	}
+	if errors.Is(err, ErrUnauthorized) {
+		return name + " is not authorized"
+	}
+	return name + " is temporarily unavailable"
+}
+
 // listed are the tools the run may call: switched on, and allowed or
 // approve-mode by policy.
 func (g *CapabilityGateway) listed(caps AgentRunCapabilities) []CapabilityTool {
@@ -230,36 +264,62 @@ func (g *CapabilityGateway) listed(caps AgentRunCapabilities) []CapabilityTool {
 	return out
 }
 
-// server builds the run's MCP server: only its listed tools, and middleware
-// that records a call to any other known tool as a decision.
+// Build the stateless server from the grant alone. Only tools/list and
+// calls to the relevant tool should wait for integration metadata.
 func (g *CapabilityGateway) server(r *http.Request) *mcp.Server {
 	cr, _ := r.Context().Value(capabilityRunKey{}).(capabilityRun)
 	s := mcp.NewServer(&mcp.Implementation{Name: "gregale-capabilities", Version: "1"}, nil)
-	listed := g.listed(cr.caps)
-	for _, tool := range listed {
+	registered := make(map[string]CapabilityTool)
+	for _, tool := range g.listed(cr.caps) {
+		registered[tool.Name()] = tool
 		description := tool.Description()
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
 			description += fmt.Sprintf(" Each call waits for the seller's approval, for at most %d minutes; a denied or expired call returns an error.",
 				api.AgentRunApprovalTimeoutSec/60)
 		}
-		s.AddTool(&mcp.Tool{Name: tool.Name(), Description: description, InputSchema: tool.InputSchema()},
+		schema := tool.InputSchema()
+		if t, ok := tool.(preflightTool); ok {
+			schema = t.inputSchemaFor(cr.caps)
+		}
+		s.AddTool(&mcp.Tool{Name: tool.Name(), Description: description, InputSchema: schema},
 			g.handler(cr, tool))
 	}
-	s.AddReceivingMiddleware(g.refuseUnlisted(cr, listed))
+	s.AddReceivingMiddleware(g.filterTools(cr, registered))
 	return s
 }
 
-// refuseUnlisted answers a call to a tool the run may not use with an error
-// result naming why, and records it when it names a tool the gateway has.
-func (g *CapabilityGateway) refuseUnlisted(cr capabilityRun, listed []CapabilityTool) mcp.Middleware {
+// Availability checks are metadata only. Bound discovery and pre-approval
+// checks separately from the provider request and any human wait.
+func (g *CapabilityGateway) available(ctx context.Context, cr capabilityRun, tool preflightTool) error {
+	ctx, cancel := context.WithTimeout(ctx, min(g.toolTimeout(), 2*time.Second))
+	defer cancel()
+	return tool.available(ctx, cr.run, cr.caps)
+}
+
+// filterTools hides unavailable integrations from discovery and records
+// decisions for calls outside the run's grant.
+func (g *CapabilityGateway) filterTools(cr capabilityRun, registered map[string]CapabilityTool) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/list" {
+				result, err := next(ctx, method, req)
+				if list, ok := result.(*mcp.ListToolsResult); ok && err == nil {
+					list.Tools = slices.DeleteFunc(list.Tools, func(tool *mcp.Tool) bool {
+						t, checked := registered[tool.Name].(preflightTool)
+						// Hide only a missing or misconfigured integration. Harnesses
+						// list tools once per session, so a transient lookup error
+						// must not drop the tool for the run; calls report it.
+						return checked && errors.Is(g.available(ctx, cr, t), errCapabilityConfiguration)
+					})
+				}
+				return result, err
+			}
 			call, ok := req.(*mcp.CallToolRequest)
 			if method != "tools/call" || !ok || call.Params == nil {
 				return next(ctx, method, req)
 			}
 			name := call.Params.Name
-			if slices.ContainsFunc(listed, func(t CapabilityTool) bool { return t.Name() == name }) {
+			if _, ok := registered[name]; ok {
 				return next(ctx, method, req)
 			}
 			decision, why := CapabilityDenied, fmt.Sprintf("%s is not allowed by this agent version's capability policy", name)
@@ -300,27 +360,65 @@ func (g *CapabilityGateway) enabled(name string) bool {
 func (g *CapabilityGateway) handler(cr capabilityRun, tool CapabilityTool) mcp.ToolHandler {
 	source := capabilitySource(tool)
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		preflight, checked := tool.(preflightTool)
+		if checked {
+			if problem := preflight.validateInput(cr.caps, req.Params.Arguments); problem != nil {
+				return errorResult(problem.Error()), nil
+			}
+		}
 		if cr.caps.Policy.Mode(tool.Name()) == api.AgentCapabilityApprove {
+			if checked {
+				if err := g.available(ctx, cr, preflight); err != nil {
+					return g.chargeFailedCall(ctx, cr, tool.Name(), time.Now(), err)
+				}
+			}
 			refused, err := g.awaitApproval(ctx, cr, tool.Name(), req.Params.Arguments)
 			if err != nil || refused != nil {
 				return refused, err
 			}
 		}
 		began := time.Now()
-		budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
-		ok, err := g.Store.ReserveToolCall(ctx, cr.run, budget)
+		reserveCtx := ctx
+		// A preflight tool prepares its own call; any other runs as listed,
+		// bounded by its own timeout, with its picture when it has one.
+		var image *CapabilityImage
+		call := capabilityCall{caps: cr.caps, invoke: func(ctx context.Context) (string, bool, error) {
+			ctx, cancel := context.WithTimeout(ctx, g.callTimeout(tool, cr.caps.Plan))
+			defer cancel()
+			text, picture, isError, err := callCapabilityTool(ctx, tool, cr.run, req.Params.Arguments)
+			image = picture
+			return text, isError, err
+		}}
+		if checked {
+			var cancel, stop context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, g.toolTimeout())
+			defer cancel()
+			reserveCtx, stop = context.WithTimeout(ctx, preflight.preparationTimeout())
+			defer stop()
+			var err error
+			call, err = preflight.prepare(reserveCtx, cr.run, req.Params.Arguments)
+			if err != nil {
+				return g.chargeFailedCall(ctx, cr, tool.Name(), began, err)
+			}
+			// Preparation may have used its whole window; the budget write
+			// gets its own short deadline rather than the leftover.
+			var done context.CancelFunc
+			reserveCtx, done = context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
+			defer done()
+		}
+		budget := call.caps.Policy.ToolCallBudget(call.caps.Plan)
+		ok, err := g.Store.ReserveToolCall(reserveCtx, cr.run, budget)
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
+			if checked {
+				return errorResult(tool.Name() + " is temporarily unavailable; try again later"), nil
+			}
 			return nil, fmt.Errorf("capability gateway: budget unavailable: %w", err)
 		}
 		if !ok {
-			g.Metrics.observe(source, CapabilityBudget, began)
-			g.record(ctx, cr.run, tool.Name(), CapabilityBudget)
-			return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget)), nil
+			return g.budgetExhausted(ctx, cr.run, tool.Name(), budget, began), nil
 		}
-		ctx, cancel := context.WithTimeout(ctx, g.callTimeout(tool, cr.caps.Plan))
-		defer cancel()
-		text, image, isError, err := callCapabilityTool(ctx, tool, cr.run, req.Params.Arguments)
+		text, isError, err := call.invoke(ctx)
 		if err != nil {
 			g.Metrics.observe(source, CapabilityFailed, began)
 			return errorResult(tool.Name() + " is unavailable; try again later"), nil
@@ -341,6 +439,29 @@ func callCapabilityTool(ctx context.Context, tool CapabilityTool, run AgentRunId
 	}
 	text, isError, err := tool.Call(ctx, run, args)
 	return text, nil, isError, err
+}
+
+const capabilityChargeTimeout = 2 * time.Second
+
+// chargeFailedCall counts a call that failed its availability check or
+// preparation against the run's budget, so a model retrying a broken or
+// changing integration cannot loop without limit.
+func (g *CapabilityGateway) chargeFailedCall(ctx context.Context, cr capabilityRun, tool string, began time.Time, cause error) (*mcp.CallToolResult, error) {
+	budget := cr.caps.Policy.ToolCallBudget(cr.caps.Plan)
+	charge, done := context.WithTimeout(context.WithoutCancel(ctx), capabilityChargeTimeout)
+	ok, err := g.Store.ReserveToolCall(charge, cr.run, budget)
+	done()
+	if err == nil && !ok {
+		return g.budgetExhausted(ctx, cr.run, tool, budget, began), nil
+	}
+	g.Metrics.observe(g.source(tool), CapabilityFailed, began)
+	return capabilityErrorResult(tool, cause)
+}
+
+func (g *CapabilityGateway) budgetExhausted(ctx context.Context, run AgentRunIdentity, tool string, budget int, began time.Time) *mcp.CallToolResult {
+	g.Metrics.observe(g.source(tool), CapabilityBudget, began)
+	g.record(ctx, run, tool, CapabilityBudget)
+	return errorResult(fmt.Sprintf("this run has used its %d tool calls (AgentToolCallsPerRunMax)", budget))
 }
 
 func (g *CapabilityGateway) toolTimeout() time.Duration {

@@ -197,6 +197,9 @@ const (
 // (ADR-20261027090018 tier 1).
 const AgentCapabilityWebFetch = "web_fetch"
 
+// AgentCapabilityWebSearch is opt-in on both apid and outboundd.
+const AgentCapabilityWebSearch = "web_search"
+
 // AgentCapabilityMCPPath is the capability gateway's MCP endpoint under
 // GREGALE_OUTBOUND_URL, and AgentCapabilityMCPURLEnv the variable that gives
 // a run its full URL when its version allows a tool.
@@ -245,7 +248,7 @@ var AgentCapabilityTools = []string{AgentCapabilityWebFetch, AgentCapabilityBrow
 	AgentCapabilityDesktop}
 
 // AgentCapabilityPolicy is a version's capability policy (ADR-20261027090016
-// §3, amendment 1). Sensitive, TaintMode, Web and Data are refused until
+// §3, amendment 1). Sensitive, TaintMode and Data are refused until
 // their rollout steps ship, so a seller never believes a rule is enforced
 // that is not.
 type AgentCapabilityPolicy struct {

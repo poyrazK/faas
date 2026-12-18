@@ -236,6 +236,8 @@ from .api_consumer_credit_list_response import APIConsumerCreditListResponse
 from .api_consumer_credit_response import APIConsumerCreditResponse
 from .api_consumer_credit_response_status import APIConsumerCreditResponseStatus
 from .api_consumer_list_response import APIConsumerListResponse
+from .api_consumer_member_webhook_payload import APIConsumerMemberWebhookPayload
+from .api_consumer_member_webhook_payload_role import APIConsumerMemberWebhookPayloadRole
 from .api_consumer_meter_usage import APIConsumerMeterUsage
 from .api_consumer_overdue_hold_list_response import APIConsumerOverdueHoldListResponse
 from .api_consumer_overdue_hold_response import APIConsumerOverdueHoldResponse
@@ -1127,6 +1129,14 @@ from .consumer_signup_response import ConsumerSignupResponse
 from .consumer_signup_response_status import ConsumerSignupResponseStatus
 from .consumer_signup_settings_response import ConsumerSignupSettingsResponse
 from .consumer_signup_settings_response_provider import ConsumerSignupSettingsResponseProvider
+from .consumer_team_member import ConsumerTeamMember
+from .consumer_team_member_role import ConsumerTeamMemberRole
+from .consumer_team_member_status import ConsumerTeamMemberStatus
+from .consumer_team_response import ConsumerTeamResponse
+from .consumer_team_response_your_role import ConsumerTeamResponseYourRole
+from .consumer_team_usage_member import ConsumerTeamUsageMember
+from .consumer_team_usage_member_role import ConsumerTeamUsageMemberRole
+from .consumer_team_usage_response import ConsumerTeamUsageResponse
 from .consumer_upgrade_response import ConsumerUpgradeResponse
 from .consumer_upgrade_result import ConsumerUpgradeResult
 from .container_options import ContainerOptions
@@ -1723,6 +1733,8 @@ from .debug_route_recovery_evidence_coverage import DebugRouteRecoveryEvidenceCo
 from .debug_route_recovery_example import DebugRouteRecoveryExample
 from .debug_route_rollout_comparison import DebugRouteRolloutComparison
 from .debug_route_rollout_window import DebugRouteRolloutWindow
+from .debug_route_runtime_event import DebugRouteRuntimeEvent
+from .debug_route_runtime_event_kind import DebugRouteRuntimeEventKind
 from .debug_route_selector import DebugRouteSelector
 from .debug_route_startup_group import DebugRouteStartupGroup
 from .debug_route_successful_sample import DebugRouteSuccessfulSample
@@ -3201,6 +3213,9 @@ from .instance_response_lifecycle_failure_reason_type_2_type_1 import InstanceRe
 from .instance_response_lifecycle_failure_reason_type_3_type_1 import InstanceResponseLifecycleFailureReasonType3Type1
 from .invitation_list_response import InvitationListResponse
 from .invitation_with_token_response import InvitationWithTokenResponse
+from .invite_consumer_team_member_request import InviteConsumerTeamMemberRequest
+from .invite_consumer_team_member_request_role import InviteConsumerTeamMemberRequestRole
+from .invite_consumer_team_member_response import InviteConsumerTeamMemberResponse
 from .invite_member_request import InviteMemberRequest
 from .invite_member_request_role import InviteMemberRequestRole
 from .invocation import Invocation
@@ -3353,6 +3368,8 @@ from .job_task_response_output_manifest_artifacts_item import JobTaskResponseOut
 from .job_task_response_output_manifest_version import JobTaskResponseOutputManifestVersion
 from .job_task_response_status import JobTaskResponseStatus
 from .job_task_retry_response import JobTaskRetryResponse
+from .join_consumer_team_request import JoinConsumerTeamRequest
+from .join_consumer_team_response import JoinConsumerTeamResponse
 from .kafka_sasl_config import KafkaSASLConfig
 from .kafka_sasl_mechanism import KafkaSASLMechanism
 from .kafka_tls_config import KafkaTLSConfig
@@ -3398,6 +3415,7 @@ from .list_account_workflow_readiness_queue_requirement import ListAccountWorkfl
 from .list_admin_status_events_kind import ListAdminStatusEventsKind
 from .list_agent_inputs_response_200 import ListAgentInputsResponse200
 from .list_app_debug_requests_method import ListAppDebugRequestsMethod
+from .list_app_deployments_status import ListAppDeploymentsStatus
 from .list_app_release_performance_snapshots_view import ListAppReleasePerformanceSnapshotsView
 from .list_app_route_release_reviews_scope import ListAppRouteReleaseReviewsScope
 from .list_audit_events_response import ListAuditEventsResponse
@@ -7303,6 +7321,7 @@ from .release_timeline_event_kind import ReleaseTimelineEventKind
 from .release_timeline_phase import ReleaseTimelinePhase
 from .release_traffic_deployment import ReleaseTrafficDeployment
 from .release_traffic_snapshot import ReleaseTrafficSnapshot
+from .remove_consumer_team_member_response import RemoveConsumerTeamMemberResponse
 from .remove_environment_git_ops_override_request import RemoveEnvironmentGitOpsOverrideRequest
 from .rename_app_request import RenameAppRequest
 from .reopen_support_ticket_request import ReopenSupportTicketRequest
@@ -8570,6 +8589,7 @@ from .traffic_runtime_status import TrafficRuntimeStatus
 from .traffic_runtime_status_enforcement_status import TrafficRuntimeStatusEnforcementStatus
 from .traffic_runtime_status_scope import TrafficRuntimeStatusScope
 from .traffic_runtime_status_state import TrafficRuntimeStatusState
+from .transfer_consumer_team_request import TransferConsumerTeamRequest
 from .transfer_ownership_request import TransferOwnershipRequest
 from .trigger import Trigger
 from .trigger_broker_poison_strategy import TriggerBrokerPoisonStrategy
@@ -8655,6 +8675,8 @@ from .update_app_webhook_request import UpdateAppWebhookRequest
 from .update_app_webhook_request_delivery_format import UpdateAppWebhookRequestDeliveryFormat
 from .update_app_webhook_request_event_filter_item import UpdateAppWebhookRequestEventFilterItem
 from .update_app_webhook_request_retry_policy import UpdateAppWebhookRequestRetryPolicy
+from .update_consumer_team_member_request import UpdateConsumerTeamMemberRequest
+from .update_consumer_team_member_request_role import UpdateConsumerTeamMemberRequestRole
 from .update_cors_preset_request import UpdateCorsPresetRequest
 from .update_cron_request import UpdateCronRequest
 from .update_deployment_min_instances_body import UpdateDeploymentMinInstancesBody
@@ -9272,6 +9294,8 @@ __all__ = (
     "APIConsumerCreditResponse",
     "APIConsumerCreditResponseStatus",
     "APIConsumerListResponse",
+    "APIConsumerMemberWebhookPayload",
+    "APIConsumerMemberWebhookPayloadRole",
     "APIConsumerMeterUsage",
     "APIConsumerOverdueHoldListResponse",
     "APIConsumerOverdueHoldResponse",
@@ -10149,6 +10173,14 @@ __all__ = (
     "ConsumerSignupResponseStatus",
     "ConsumerSignupSettingsResponse",
     "ConsumerSignupSettingsResponseProvider",
+    "ConsumerTeamMember",
+    "ConsumerTeamMemberRole",
+    "ConsumerTeamMemberStatus",
+    "ConsumerTeamResponse",
+    "ConsumerTeamResponseYourRole",
+    "ConsumerTeamUsageMember",
+    "ConsumerTeamUsageMemberRole",
+    "ConsumerTeamUsageResponse",
     "ConsumerUpgradeResponse",
     "ConsumerUpgradeResult",
     "ContainerOptions",
@@ -10721,6 +10753,8 @@ __all__ = (
     "DebugRouteRecoveryExample",
     "DebugRouteRolloutComparison",
     "DebugRouteRolloutWindow",
+    "DebugRouteRuntimeEvent",
+    "DebugRouteRuntimeEventKind",
     "DebugRouteSelector",
     "DebugRouteStartupGroup",
     "DebugRouteSuccessfulSample",
@@ -12149,6 +12183,9 @@ __all__ = (
     "InstanceResponseLifecycleFailureReasonType3Type1",
     "InvitationListResponse",
     "InvitationWithTokenResponse",
+    "InviteConsumerTeamMemberRequest",
+    "InviteConsumerTeamMemberRequestRole",
+    "InviteConsumerTeamMemberResponse",
     "InviteMemberRequest",
     "InviteMemberRequestRole",
     "Invocation",
@@ -12301,6 +12338,8 @@ __all__ = (
     "JobTaskResponseOutputManifestVersion",
     "JobTaskResponseStatus",
     "JobTaskRetryResponse",
+    "JoinConsumerTeamRequest",
+    "JoinConsumerTeamResponse",
     "KafkaSASLConfig",
     "KafkaSASLMechanism",
     "KafkaTLSConfig",
@@ -12338,6 +12377,7 @@ __all__ = (
     "ListAdminStatusEventsKind",
     "ListAgentInputsResponse200",
     "ListAppDebugRequestsMethod",
+    "ListAppDeploymentsStatus",
     "ListAppReleasePerformanceSnapshotsView",
     "ListAppRouteReleaseReviewsScope",
     "ListAuditEventsResponse",
@@ -15967,6 +16007,7 @@ __all__ = (
     "ReleaseTimelinePhase",
     "ReleaseTrafficDeployment",
     "ReleaseTrafficSnapshot",
+    "RemoveConsumerTeamMemberResponse",
     "RemoveEnvironmentGitOpsOverrideRequest",
     "RenameAppRequest",
     "ReopenSupportTicketRequest",
@@ -17198,6 +17239,7 @@ __all__ = (
     "TrafficRuntimeStatusEnforcementStatus",
     "TrafficRuntimeStatusScope",
     "TrafficRuntimeStatusState",
+    "TransferConsumerTeamRequest",
     "TransferOwnershipRequest",
     "Trigger",
     "TriggerBrokerPoisonStrategy",
@@ -17279,6 +17321,8 @@ __all__ = (
     "UpdateAppWebhookRequestDeliveryFormat",
     "UpdateAppWebhookRequestEventFilterItem",
     "UpdateAppWebhookRequestRetryPolicy",
+    "UpdateConsumerTeamMemberRequest",
+    "UpdateConsumerTeamMemberRequestRole",
     "UpdateCorsPresetRequest",
     "UpdateCronRequest",
     "UpdateDeploymentMinInstancesBody",

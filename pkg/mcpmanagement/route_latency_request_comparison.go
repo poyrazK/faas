@@ -20,6 +20,7 @@ type RouteLatencyRequestComparison struct {
 }
 
 type RouteLatencyDependencyTiming struct {
+	group    routeDependencyIdentity
 	Label    string  `json:"label"`
 	SlowMS   float64 `json:"slow_ms"`
 	FasterMS float64 `json:"faster_ms"`
@@ -38,6 +39,7 @@ type RouteLatencyBaselineComparison struct {
 }
 
 type RouteLatencyBaselineDependencyTiming struct {
+	group       routeDependencyIdentity
 	Label       string  `json:"label"`
 	BaselineMS  float64 `json:"baseline_ms"`
 	RegressedMS float64 `json:"regressed_ms"`
@@ -72,7 +74,7 @@ func (m *management) compareRouteLatencyBaseline(ctx context.Context, target inc
 	dep, incomplete := compareRouteLatencyTimings(latency.Sample, &before, *slow, baseline)
 	out.IncompleteTimings = incomplete
 	if dep != nil {
-		out.Dependency = &RouteLatencyBaselineDependencyTiming{Label: dep.Label, BaselineMS: dep.FasterMS, RegressedMS: dep.SlowMS}
+		out.Dependency = &RouteLatencyBaselineDependencyTiming{group: dep.group, Label: dep.Label, BaselineMS: dep.FasterMS, RegressedMS: dep.SlowMS}
 	}
 	out.Status, out.Reason, out.Summary = "available", "", "Recorded timings from the baseline and regressed requests."
 	if len(incomplete) > 0 {
@@ -144,8 +146,12 @@ func compareRouteLatencyDependency(slowSpans, fastSpans []api.DebugTelemetrySpan
 		delta := math.Abs(observed.MaxDurationMS - other.MaxDurationMS)
 		if best == nil || delta > bestDelta || delta == bestDelta &&
 			(label < best.Label || label == best.Label && observed.MaxDurationMS > best.SlowMS) {
-			best = &RouteLatencyDependencyTiming{Label: label, SlowMS: observed.MaxDurationMS, FasterMS: other.MaxDurationMS}
+			best = &RouteLatencyDependencyTiming{group: group, Label: label, SlowMS: observed.MaxDurationMS, FasterMS: other.MaxDurationMS}
 			bestDelta = delta
+		} else if delta == bestDelta && label == best.Label && observed.MaxDurationMS == best.SlowMS {
+			// The displayed numbers still agree, but no single dependency
+			// group can be selected for time-based correlation.
+			best.group = routeDependencyIdentity{}
 		}
 	}
 	return best, slowIncomplete || fastIncomplete || paired == 0 || paired < len(slow) || paired < len(fast)

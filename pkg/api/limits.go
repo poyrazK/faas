@@ -2371,6 +2371,18 @@ const (
 	ConsumerEmailNoticeToolsMaxBytes = 12 * 1024
 )
 
+// Consumer teams (ADR-20261209184216). A consumer plan allows 1 to
+// ConsumerTeamMembersMax seats (api_consumer_plans.max_members); active and
+// invited members count against them. An invite is valid for
+// ConsumerTeamInviteTTL; a team sends at most ConsumerTeamInvitesPerHour.
+// Member usage rows are kept ConsumerTeamUsageRetention.
+const (
+	ConsumerTeamMembersMax     = 100
+	ConsumerTeamInviteTTL      = 7 * 24 * time.Hour
+	ConsumerTeamInvitesPerHour = 20
+	ConsumerTeamUsageRetention = 400 * 24 * time.Hour
+)
+
 // Call outcomes a consumer usage event reports for the app's status
 // (ADR-20261209184217 §1).
 const (
@@ -3955,6 +3967,9 @@ const (
 	PlatformFlagsMinRampIntervalSeconds = 300
 	PlatformFlagsMaxRampIntervalSeconds = 7 * 24 * 3600
 )
+
+// MaxOutboundCredentialRequestBytes bounds the entire JSON credential request.
+const MaxOutboundCredentialRequestBytes = 10 << 10
 
 // MaxOutboundRequestsPerDay is the structural upper bound for a
 // customer-configured daily request budget on one integration. Plan ceilings
@@ -13909,9 +13924,23 @@ const (
 	// AgentWebFetchMaxBytes of one response within AgentWebFetchTimeoutSec,
 	// following at most AgentWebFetchRedirectsMax redirects.
 	AgentCapabilityPolicyToolsMax = 64
-	AgentWebFetchMaxBytes         = 1 << 20
-	AgentWebFetchTimeoutSec       = 20
-	AgentWebFetchRedirectsMax     = 5
+	// Agent web search bounds both the provider request and the content sent to a model.
+	AgentSearchMaxResults          = 10
+	AgentSearchDefaultResults      = 5
+	AgentSearchMaxQueryChars       = 512
+	AgentSearchTavilyMaxQueryChars = 400
+	AgentSearchBraveMaxWords       = 75
+	AgentSearchCleanupMillis       = 500
+	AgentSearchMaxResponseBytes    = 1 << 20
+	AgentSearchMaxSnippetBytes     = 768
+	AgentSearchMaxTitleBytes       = 256
+	AgentSearchMaxURLBytes         = 2048
+	AgentSearchMaxDomains          = 32
+	AgentSearchTimeoutSec          = 10
+	AgentSearchDefaultDailyLimit   = 500
+	AgentWebFetchMaxBytes          = 1 << 20
+	AgentWebFetchTimeoutSec        = 20
+	AgentWebFetchRedirectsMax      = 5
 	// Run approvals (ADR-20261027090016 amendment 2). An approval expires
 	// after AgentRunApprovalTimeoutSec, and never later than the run's
 	// deadline less AgentRunApprovalDeadlineMarginSec. A run holds at most

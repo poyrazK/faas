@@ -23,12 +23,12 @@ type deploymentCheckRetryReviewArgs struct {
 
 type deploymentCheckRetryReceiptArgs struct {
 	App          string `json:"app" jsonschema:"Production app slug"`
-	DeploymentID string `json:"deployment_id" jsonschema:"Exact staged deployment ID"`
-	RetryID      string `json:"retry_id" jsonschema:"Reviewed retry or receipt ID"`
+	DeploymentID string `json:"deployment_id" jsonschema:"Staged release"`
+	RetryID      string `json:"retry_id" jsonschema:"Review or receipt ID"`
 }
 
 func registerDeploymentCheckRetries(s *mcp.Server, m *management) {
-	register(s, m, getDeploymentCheckRetryTool, "Watch the exact GitHub check retry by receipt ID.", m.getDeploymentCheckRetry)
+	register(s, m, getDeploymentCheckRetryTool, "Watch a GitHub check retry.", m.getDeploymentCheckRetry)
 	if m.opts.AllowWrites {
 		register(s, m, planDeploymentCheckRetryTool, "Review one failed job on the current staged deployment. Returns the deployment, policy revision, job, attempt, and retry ID for consent. GitHub also reruns dependent jobs.", m.planDeploymentCheckRetry)
 		registerTool(s, m, applyDeploymentCheckRetryTool, "Apply a reviewed deployment check retry with user consent. Reusing the same receipt observes its status. GitHub may rerun dependent jobs.", false, m.applyDeploymentCheckRetry)

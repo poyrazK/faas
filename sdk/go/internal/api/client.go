@@ -1559,14 +1559,13 @@ func (c *PreviewClient) GetAccountSLO(ctx context.Context, window string) (Accou
 	return out, c.do(ctx, "GET", path, nil, &out)
 }
 
-// ListDeployments returns a single page of deployments with a
-// "next_before" cursor (RFC3339Nano). Use ListDeploymentsAll (added in
-// commit 2) to walk every page automatically.
+// ListDeployments returns one account deployment page. Pass NextCursor as
+// before, or use ListDeploymentsAll to walk every page automatically.
 func (c *Client) ListDeployments(ctx context.Context, before string, limit int) (DeploymentListResponse, error) {
 	var out DeploymentListResponse
 	path := "/v1/deployments?"
 	if before != "" {
-		path += "before=" + before + "&"
+		path += "before=" + url.QueryEscape(before) + "&"
 	}
 	if limit > 0 {
 		path += "limit=" + fmt.Sprintf("%d", limit)

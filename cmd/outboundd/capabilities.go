@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -108,3 +109,6 @@ func (r runSandboxTasks) RunSandboxAction(ctx context.Context, run outbound.Agen
 		OutcomeCode: end.OutcomeCode, ScaleFrom: end.Args.ScaleFrom, AskedScreenshot: end.Args.Screenshot,
 		ScreenshotBytes: end.ScreenshotBytes}, done, nil
 }
+
+// Independent of the direct web_fetch rollout.
+func webSearchEnabled() bool { return strings.TrimSpace(os.Getenv("FAAS_AGENT_WEB_SEARCH")) == "1" }

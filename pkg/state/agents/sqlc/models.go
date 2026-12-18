@@ -665,11 +665,25 @@ type Org struct {
 }
 
 type OutboundIntegration struct {
-	ID         pgtype.UUID
-	AccountID  pgtype.UUID
-	Enabled    bool
-	OwnerKind  string
-	AiProvider pgtype.Text
+	UpdatedAt           pgtype.Timestamptz
+	Name                string
+	Origin              string
+	ProviderAuthMode    string
+	CredentialSource    string
+	AllowedMethods      []string
+	AllowedPathPrefixes []string
+	DailyRequestLimit   pgtype.Int8
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Enabled             bool
+	OwnerKind           string
+	AiProvider          pgtype.Text
+}
+
+type OutboundIntegrationCredential struct {
+	IntegrationID pgtype.UUID
+	AccountID     pgtype.UUID
+	UpdatedAt     pgtype.Timestamptz
 }
 
 type PlatformMailAgentRunObservation struct {
