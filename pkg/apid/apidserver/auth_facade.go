@@ -392,9 +392,10 @@ func (s *server) requireAdminCredentialMutation(next accountHandler) accountHand
 }
 
 // operatorStepUpTTL is how long an operator's step-up stays fresh for
-// provider-admin mutations. Operators run gregalectl sessions of many
-// commands, so the window is 2h rather than the 5m customer default
-// (ADR-077); the cookie stays MFA-bound, operator-only and same-origin.
+// provider-admin mutations, support-access writes and support staff
+// writes, from gregalectl or the browser console. Operators run sessions of
+// many commands, so the window is 2h rather than the 5m customer default
+// (ADR-077 amendment 1); the gate stays strict, MFA-bound and same-origin.
 // gregalectl mirrors this value in cmd/gregalectl/commands_auth.go.
 const operatorStepUpTTL = 2 * time.Hour
 
