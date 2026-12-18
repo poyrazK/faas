@@ -204,3 +204,75 @@ func TestPreviewFirstTracksProduction(t *testing.T) {
 		t.Fatalf("tracking requests = %+v, want %+v", requests, want)
 	}
 }
+
+func TestGitStartAndResume(t *testing.T) {
+	const repo = "https://github.com/acme/api"
+	for _, test := range []struct {
+		name, stdin     string
+		args            []string
+		want            int
+		paths, contains string
+	}{
+		{"approve", "yes\n", []string{"start", repo, "--source-root", "api"}, 0, "/plan /apply /status /verify", "HTTP 200 from deployment release"},
+		{"decline", "\n", []string{"start", repo}, 0, "/plan", "gregale resume " + repo},
+		{"review", "", []string{"--json", "start", repo}, 0, "/plan", "review_required"},
+		{"recover", "", []string{"resume", repo}, 0, "list /status /verify", "HTTP 200 from deployment release"},
+		{"changed acceptance", "yes\n", []string{"start", repo}, 1, "/plan /apply /status", ""},
+		{"proof mismatch", "", []string{"resume", repo}, 1, "list /status /verify", ""},
+		{"ambiguous", "", []string{"--json", "resume"}, 1, "list", "other-operation"},
+		{"select", "2\n", []string{"resume"}, 0, "list /status /verify", "HTTP 200 from deployment release"},
+		{"missing", "", []string{"resume", repo + "/pull/42"}, 1, "list", ""},
+		{"mixed", "", []string{"start", repo, "--yes"}, 1, "", ""},
+		{"invalid", "", []string{"start", "https://other.invalid/a/b"}, 1, "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			stdout, stderr := startTestEnvironment(t)
+			t.Setenv("FAAS_TOKEN", "test-token")
+			pipeStdin(t, test.stdin)
+			var paths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				stage := strings.TrimPrefix(r.URL.Path, "/v1/first-git-previews")
+				if stage == "" {
+					stage = "list"
+				}
+				paths = append(paths, stage)
+				out := api.FirstGitPreview{OperationID: "review", RepositoryURL: repo, CommitSHA: strings.Repeat("a", 40), PreviewApp: "private-api", Visibility: api.AppVisibilityInternal, CheckPath: "/ready", DeploymentID: "release", Status: "ready_for_verification"}
+				switch stage {
+				case "list":
+					alt := out
+					alt.OperationID, alt.RepositoryURL = "other-operation", repo+"2"
+					writeJSONTest(w, api.FirstGitPreviewList{Items: []api.FirstGitPreview{alt, out}})
+					return
+				case "/plan":
+					var plan api.FirstGitPreviewPlanRequest
+					if json.NewDecoder(r.Body).Decode(&plan) != nil || plan.RepositoryURL != repo || test.name == "approve" && plan.SourceRoot != "api" {
+						t.Error("unexpected review request")
+					}
+					out.Status, out.DeploymentID = "review_required", ""
+				default:
+					var op api.FirstGitPreviewOperation
+					if json.NewDecoder(r.Body).Decode(&op) != nil || op != (api.FirstGitPreviewOperation{OperationID: "review"}) {
+						t.Error("did not reuse original preview")
+					}
+					if stage == "/apply" && test.name == "changed acceptance" {
+						writeJSONTest(w, map[string]string{"id": "another-release"})
+						return
+					}
+					if stage == "/verify" {
+						out.Verified, out.Status = true, "verified"
+						out.Verification = &api.DeploymentResponseCheckResult{DeploymentID: "release", HTTPStatus: 200}
+						if test.name == "proof mismatch" {
+							out.Verification.DeploymentID = "another-release"
+						}
+					}
+				}
+				writeJSONTest(w, out)
+			}))
+			defer srv.Close()
+			t.Setenv("FAAS_API", srv.URL)
+			if code := run(test.args); code != test.want || strings.Join(paths, " ") != test.paths || !strings.Contains(stdout.String(), test.contains) {
+				t.Fatalf("%d paths=%v stdout=%s stderr=%s", code, paths, stdout, stderr())
+			}
+		})
+	}
+}

@@ -626,10 +626,21 @@ var cliCommands = []cliCommand{
 		Examples: []string{"gregale menu"},
 	},
 	{
-		Name: "start", DocSlug: "deploy", Short: "Get your first app live with a few guided prompts",
+		Name: "promote", DocSlug: "deploy", Short: "Stage and activate a verified GitHub repository preview",
+		Positionals: []string{"[URL]"},
+		Examples:    []string{"gregale promote", "gregale promote https://github.com/acme/api", "gregale --json promote"},
+	},
+	{
+		Name: "resume", DocSlug: "deploy", Short: "Recover a GitHub preview, production stage or public activation",
+		Positionals: []string{"[GITHUB_URL]"},
+		Examples:    []string{"gregale resume", "gregale resume https://github.com/acme/api", "gregale --json resume https://github.com/acme/api/pull/42"},
+	},
+	{
+		Name: "start", DocSlug: "deploy", Short: "Deploy a directory or review a private GitHub preview",
 		Positionals: []string{"[path]"},
-		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
+		Examples:    []string{"gregale start", "gregale start ./my-api", "gregale start https://github.com/acme/api", "gregale start https://github.com/acme/api/pull/42 --source-root api", "gregale --non-interactive --json start ./my-api --name my-api", "gregale --non-interactive --json start --resume RUN_ID --yes"},
 		Flags: []cliFlag{
+			{Name: "source-root", Value: "DIR", Short: "FastAPI directory within the GitHub repository"},
 			{Name: "name", Value: "SLUG", Short: "review a new app from one unlinked HTTP source directory"},
 			{Name: "resume", Value: "RUN_ID", Short: "continue the reviewed first deploy"},
 			{Name: "yes", Bool: true, Short: "apply the reviewed run or retry its unchanged submission"},
@@ -2491,7 +2502,7 @@ var cliCommands = []cliCommand{
 	},
 	{
 		Name: "release-rebuild", DocSlug: "release-rebuild",
-		Short:       "Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment",
+		Short:       "Review, apply or resume a GitHub rebuild without routing traffic",
 		Positionals: []string{"<deployment-id>"},
 		Flags: []cliFlag{
 			{Name: "cache", Value: "reuse|bypass", Short: "review build cache mode (default reuse)"},
@@ -6029,7 +6040,7 @@ var cliCommands = []cliCommand{
 		// ADR-20261209094558 §1.
 		Name:    "sandbox-checkpoints",
 		DocSlug: "sandbox-checkpoints",
-		Short:   "Capture a running session's memory and disk once, then start sessions from it",
+		Short:   "Save a session's memory and disk to start new sessions",
 		Subcommands: []cliSub{
 			{Name: subCreate, Short: "Checkpoint a running session and wait until it is ready", Positionals: []string{"<session-id>"}, Flags: []cliFlag{
 				{Name: "name", Short: "the checkpoint's name: lowercase letters, digits and hyphens", Value: "NAME", Req: true},

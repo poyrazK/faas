@@ -8515,6 +8515,13 @@ type FirstGitPreviewRepository struct {
 	CheckPath      string
 }
 
+type FirstGitPreviewReview struct {
+	AccountID   pgtype.UUID
+	AttemptID   string
+	OperationID string
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type FlagConversionDaily struct {
 	EnvironmentID pgtype.UUID
 	EventName     string

@@ -22,9 +22,14 @@ type firstGitPreviewContextKey struct{}
 
 const firstGitPreviewConfigurationChanged = "first_preview_configuration_changed"
 
-func (s *server) firstGitPreviewOperation(w http.ResponseWriter, r *http.Request, acct state.Account) (firstGitPreviewPlan, bool) {
+func (s *server) firstGitPreviewOperation(w http.ResponseWriter, r *http.Request, acct state.Account, verify bool) (firstGitPreviewPlan, bool) {
 	var input api.FirstGitPreviewOperation
 	p, ok := s.readFirstGitPreviewOperation(w, r, acct, &input)
+	if ok && input.FreshProbe && (!verify || input.StageProduction || input.ActivateProduction) {
+		api.WriteProblem(w, api.ErrValidation("fresh_probe is only available when verifying a private preview"))
+		return firstGitPreviewPlan{}, false
+	}
+	p.freshProbe = input.FreshProbe
 	if ok && input.RepositoryScope {
 		api.WriteProblem(w, api.ErrValidation("repository_scope is only available when enabling previews"))
 		return firstGitPreviewPlan{}, false
@@ -54,7 +59,7 @@ func (s *server) readFirstGitPreviewOperation(w http.ResponseWriter, r *http.Req
 }
 
 func (s *server) applyFirstGitPreview(w http.ResponseWriter, r *http.Request, acct state.Account) {
-	p, ok := s.firstGitPreviewOperation(w, r, acct)
+	p, ok := s.firstGitPreviewOperation(w, r, acct, false)
 	if !ok {
 		return
 	}
@@ -323,7 +328,7 @@ func (s *server) verifyFirstGitPreview(w http.ResponseWriter, r *http.Request, a
 }
 
 func (s *server) respondFirstGitPreview(w http.ResponseWriter, r *http.Request, acct state.Account, verify bool) {
-	p, ok := s.firstGitPreviewOperation(w, r, acct)
+	p, ok := s.firstGitPreviewOperation(w, r, acct, verify)
 	if !ok {
 		return
 	}
@@ -348,20 +353,36 @@ func (s *server) respondFirstGitPreview(w http.ResponseWriter, r *http.Request, 
 		s.respondUnsubmittedFirstGitPreview(w, r, acct, p)
 		return
 	}
+	out := s.firstGitDeploymentReceipt(p, app, dep)
+	s.observeFirstGitPreviewHead(r.Context(), p, &out)
+	if verify && (out.Status == "ready_for_verification" || p.freshProbe && out.Status == "verified") {
+		if problem := s.checkFirstGitPreviewResponse(r, acct, p, app, dep, &out); problem != nil {
+			api.WriteProblem(w, problem)
+			return
+		}
+	}
+	if problem := s.firstGitRecoveryActions(r, acct, p, &out); problem != nil {
+		api.WriteProblem(w, problem)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// Render both discovery and status from the same accepted release. This is
+// deliberately independent of current GitHub head and runtime probes.
+func (s *server) firstGitDeploymentReceipt(p firstGitPreviewPlan, app state.App, dep state.Deployment) api.FirstGitPreview {
 	out := p.Receipt
 	out.MissingKeys = nil
 	out.Quota = nil
 	out.Status, out.DeploymentID, out.DeploymentState = "pending", dep.ID, string(dep.Status)
 	out.PreviewURL = appURLForDomain(app.Slug, s.domain)
 	out.ReviewURL = api.PreviewDeploymentReviewURL(dashboardAPIHost(s.platformHost()), app.Slug, dep.ID)
-	s.observeFirstGitPreviewHead(r.Context(), p, &out)
 	if p.PR == 0 {
 		var stages state.StageState
 		if json.Unmarshal(dep.StageState, &stages) == nil && stages.PreviewVerification != nil &&
 			stages.PreviewVerification.Verified && stages.PreviewVerification.Matches(app.Slug, dep.CommitSHA, dep.ID) {
 			out.Verified, out.Status, out.Proof = true, "verified", stages.PreviewVerification
-			writeJSON(w, http.StatusOK, out)
-			return
+			return out
 		}
 	}
 	switch dep.Status {
@@ -370,21 +391,15 @@ func (s *server) respondFirstGitPreview(w http.ResponseWriter, r *http.Request, 
 	case state.DeployLive:
 		if api.DeploymentReadinessComplete(dep.StageState) {
 			out.Status = "ready_for_verification"
-			if verify {
-				if problem := s.checkFirstGitPreviewResponse(r, acct, p, app, dep, &out); problem != nil {
-					api.WriteProblem(w, problem)
-					return
-				}
-			}
 		}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (s *server) respondUnsubmittedFirstGitPreview(w http.ResponseWriter, r *http.Request, acct state.Account, p firstGitPreviewPlan) {
 	if !time.Now().Before(*p.Receipt.ReviewExpires) {
 		p.Receipt.Status = "review_expired"
-		writeJSON(w, http.StatusOK, p.Receipt)
+		writeFirstGitReceipt(w, p.Receipt)
 		return
 	}
 	if problem := s.firstGitPreviewConfiguration(r.Context(), &p); problem != nil {
@@ -399,7 +414,7 @@ func (s *server) respondUnsubmittedFirstGitPreview(w http.ResponseWriter, r *htt
 	if p.Receipt.HeadStatus == "changed" || p.Receipt.HeadStatus == "closed" {
 		p.Receipt.Status = "review_stale"
 	}
-	writeJSON(w, http.StatusOK, p.Receipt)
+	writeFirstGitReceipt(w, p.Receipt)
 }
 
 func (s *server) observeFirstGitPreviewHead(ctx context.Context, p firstGitPreviewPlan, out *api.FirstGitPreview) {
@@ -447,6 +462,7 @@ func (s *server) checkFirstGitPreviewResponse(r *http.Request, acct state.Accoun
 	if current.ID != app.ID || observed.ID != dep.ID || observed.Status != state.DeployLive {
 		return api.ErrSourceRefStale("the accepted preview changed during verification")
 	}
+	out.Proof, out.Verified = nil, false
 	out.Verification, out.Status = &result, "response_failed"
 	if result.HTTPStatus >= 200 && result.HTTPStatus < 300 {
 		out.Verified, out.Status = true, "verified"

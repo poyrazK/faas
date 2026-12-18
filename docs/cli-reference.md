@@ -16,7 +16,9 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 | Command | What it does |
 |---|---|
-| [`start`](#start) | Get your first app live with a few guided prompts |
+| [`start`](#start) | Deploy a directory or review a private GitHub preview |
+| [`resume`](#resume) | Recover a GitHub preview, production stage or public activation |
+| [`promote`](#promote) | Stage and activate a verified GitHub repository preview |
 | [`menu`](#menu) | Choose a common task and open its guided command |
 | [`init`](#init) | Scaffold a project from a built-in template |
 | [`deploy`](#deploy) | Deploy an app, function, or project |
@@ -75,12 +77,13 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 
 ## start
 
-Get your first app live with a few guided prompts
+Deploy a directory or review a private GitHub preview
 
-`gregale start [path] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
+`gregale start [path] [--source-root <DIR>] [--name <SLUG>] [--resume <RUN_ID>] [--yes] [--check-path <PATH>]`
 
 | Flag | Meaning | |
 |---|---|---|
+| `--source-root <DIR>` | FastAPI directory within the GitHub repository |  |
 | `--name <SLUG>` | review a new app from one unlinked HTTP source directory |  |
 | `--resume <RUN_ID>` | continue the reviewed first deploy |  |
 | `--yes` | apply the reviewed run or retry its unchanged submission |  |
@@ -91,8 +94,40 @@ Examples:
 ```sh
 gregale start
 gregale start ./my-api
+gregale start https://github.com/acme/api
+gregale start https://github.com/acme/api/pull/42 --source-root api
 gregale --non-interactive --json start ./my-api --name my-api
 gregale --non-interactive --json start --resume RUN_ID --yes
+```
+
+
+## resume
+
+Recover a GitHub preview, production stage or public activation
+
+`gregale resume [GITHUB_URL]`
+
+Examples:
+
+```sh
+gregale resume
+gregale resume https://github.com/acme/api
+gregale --json resume https://github.com/acme/api/pull/42
+```
+
+
+## promote
+
+Stage and activate a verified GitHub repository preview
+
+`gregale promote [URL]`
+
+Examples:
+
+```sh
+gregale promote
+gregale promote https://github.com/acme/api
+gregale --json promote
 ```
 
 
@@ -2519,7 +2554,7 @@ gregale release open RELEASE_URL --rebuild REBUILD_ID --watch
 
 ### release rebuild
 
-Review, apply or resume a zero-traffic rebuild of an exact GitHub deployment
+Review, apply or resume a GitHub rebuild without routing traffic
 
 `gregale release rebuild [--cache <reuse|bypass>] [--rebuild <ID>] [--apply] [--follow] [--timeout <DURATION>] <deployment-id>`
 

@@ -703,6 +703,10 @@ func (c *docsCorpus) search(query string, limit int, visible func(*docsPage) boo
 		if len(words) > 1 && (strings.Contains(s.lower, phrase) || strings.Contains(strings.ToLower(s.heading), phrase)) {
 			score *= 1.5
 		}
+		if strings.HasPrefix(phrase, "gregale_") && codes[phrase] && strings.Contains(s.lower, phrase) {
+			// An exact MCP name should outrank independent matches on its words.
+			score *= docsCodeMatchBoost
+		}
 		if s.page.slug == docsCodeReference {
 			if codes[s.anchor] {
 				score *= docsCodeMatchBoost
@@ -729,7 +733,11 @@ func (c *docsCorpus) search(query string, limit int, visible func(*docsPage) boo
 			continue
 		}
 		perPage[s.page.slug]++
-		hits = append(hits, docsHit{Page: s.page.slug, Title: s.page.title, Section: s.anchor, Heading: s.heading, URL: c.pageURL(s.page, s.anchor), Preview: len(s.page.capabilities) > 0, Snippet: c.snippet(s, terms)})
+		snippetTerms := terms
+		if strings.HasPrefix(phrase, "gregale_") && codes[phrase] && strings.Contains(s.lower, phrase) {
+			snippetTerms = []string{phrase}
+		}
+		hits = append(hits, docsHit{Page: s.page.slug, Title: s.page.title, Section: s.anchor, Heading: s.heading, URL: c.pageURL(s.page, s.anchor), Preview: len(s.page.capabilities) > 0, Snippet: c.snippet(s, snippetTerms)})
 	}
 	return hits
 }

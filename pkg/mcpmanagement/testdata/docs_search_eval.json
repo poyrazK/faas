@@ -8,6 +8,8 @@
   "cases": [
     {"query": "data api per-user request rate limit", "want": ["data-api-reference#per-user-request-rate-limits"]},
     {"query": "make a Data API function public so anonymous visitors can call it", "want": ["data-api-reference#public-rpcs"]},
+    {"query": "gregale_plan_first_git_preview", "want": ["pr-preview-create", "agents"]},
+    {"query": "gregale_list_first_git_previews", "want": ["pr-preview-create", "agents"]},
     {"query": "deploy a Dockerfile", "want": ["deploys#dockerfile-builds"]},
     {"query": "deploy from GitHub Actions", "want": ["deploys#github-actions", "source-ref#github-actions", "deploys#deploy-from-github"]},
     {"query": "deploy token for CI", "want": ["deploys#deploy-tokens", "github-deploy-tokens"]},

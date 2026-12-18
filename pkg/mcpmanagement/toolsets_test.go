@@ -67,7 +67,7 @@ func TestReadOnlyCoreCatalogMatchesStdioContract(t *testing.T) {
 func TestCoreRecoveryToolsOnLocalAndHostedConnections(t *testing.T) {
 	for _, hosted := range []bool{false, true} {
 		catalog := connectionCatalog(t, []string{ToolsetCore}, hosted)
-		for _, name := range []string{"gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome"} {
+		for _, name := range []string{listFirstGitPreviewsTool, "gregale_get_saved_plan", "gregale_check_plan", "gregale_list_actions", "gregale_get_action", "gregale_get_action_outcome"} {
 			i := slices.IndexFunc(catalog, func(tool *mcp.Tool) bool { return tool.Name == name })
 			if i < 0 || catalog[i].Annotations == nil || !catalog[i].Annotations.ReadOnlyHint {
 				t.Errorf("hosted=%v: %s is missing or not read-only", hosted, name)
