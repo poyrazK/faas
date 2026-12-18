@@ -72,7 +72,7 @@ faas_agent_desktop_type_secret: false
 # apid, so turning help off turns runs off too), and need the desktop image
 # with help status (agent_base.yml pin, #8920) staged on the agent-run nodes.
 faas_sandbox_desktop_run_workers: true
-faas_sandbox_desktop_runs: false
+faas_sandbox_desktop_runs: true
 
 # Hosted repair (GitHub repair proposals and promotion repair patches on paid
 # accounts), each in a 360 s Ubuntu repair sandbox (pkg/apid/sandboxes/repair.go).
