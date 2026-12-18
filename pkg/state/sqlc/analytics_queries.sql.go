@@ -518,6 +518,52 @@ func (q *Queries) AnalyticsEntriesFromSavedCohort(ctx context.Context, db DBTX, 
 	return items, nil
 }
 
+const analyticsEventAccountCount = `-- name: AnalyticsEventAccountCount :one
+SELECT count(DISTINCT e.customer_id)::bigint
+FROM analytics_events e
+WHERE e.environment_id = $1::uuid AND e.name = $2::text
+  AND e.at >= $3::timestamptz AND e.at < $4::timestamptz
+  AND e.properties @> $5::jsonb
+  AND ($6::text IS NULL OR (
+      e.properties ? $6::text
+      AND e.properties->>$6::text = ANY($7::text[])
+  ))
+  AND ($8::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = $8::uuid AND m.customer_id = e.customer_id
+  ))
+`
+
+type AnalyticsEventAccountCountParams struct {
+	EnvironmentID  pgtype.UUID
+	Name           string
+	RangeFrom      pgtype.Timestamptz
+	RangeUntil     pgtype.Timestamptz
+	Filter         []byte
+	PropertyKey    pgtype.Text
+	PropertyValues []string
+	CohortID       pgtype.UUID
+}
+
+// Distinct accounts that sent the event in the range. With property_key, only
+// events whose value for it is one of property_values count, as in a property
+// series.
+func (q *Queries) AnalyticsEventAccountCount(ctx context.Context, db DBTX, arg AnalyticsEventAccountCountParams) (int64, error) {
+	row := db.QueryRow(ctx, analyticsEventAccountCount,
+		arg.EnvironmentID,
+		arg.Name,
+		arg.RangeFrom,
+		arg.RangeUntil,
+		arg.Filter,
+		arg.PropertyKey,
+		arg.PropertyValues,
+		arg.CohortID,
+	)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const analyticsEventAccountsPage = `-- name: AnalyticsEventAccountsPage :many
 WITH grouped AS (
     SELECT e.customer_id, count(*)::bigint AS events,

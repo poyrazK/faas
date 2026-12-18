@@ -214,6 +214,24 @@ FROM totals t
 LEFT JOIN page p ON true
 ORDER BY p.customer_id;
 
+-- name: AnalyticsEventAccountCount :one
+-- Distinct accounts that sent the event in the range. With property_key, only
+-- events whose value for it is one of property_values count, as in a property
+-- series.
+SELECT count(DISTINCT e.customer_id)::bigint
+FROM analytics_events e
+WHERE e.environment_id = sqlc.arg(environment_id)::uuid AND e.name = sqlc.arg(name)::text
+  AND e.at >= sqlc.arg(range_from)::timestamptz AND e.at < sqlc.arg(range_until)::timestamptz
+  AND e.properties @> sqlc.arg(filter)::jsonb
+  AND (sqlc.narg(property_key)::text IS NULL OR (
+      e.properties ? sqlc.narg(property_key)::text
+      AND e.properties->>sqlc.narg(property_key)::text = ANY(sqlc.arg(property_values)::text[])
+  ))
+  AND (sqlc.narg(cohort_id)::uuid IS NULL OR EXISTS (
+      SELECT 1 FROM analytics_cohort_members m
+      WHERE m.cohort_id = sqlc.narg(cohort_id)::uuid AND m.customer_id = e.customer_id
+  ));
+
 -- name: AnalyticsEntriesBySubject :many
 -- Each subject's first matching event in the range.
 SELECT DISTINCT ON (e.subject_hash) e.subject_hash, e.at, e.properties, e.flags

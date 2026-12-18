@@ -201,9 +201,10 @@ func TestSavedTrendKeepsSelectedValuesBelowTheFrequencyLimit(t *testing.T) {
 			t.Fatalf("value %q: %+v", want, line)
 		}
 	}
-	// A units trend reports distinct accounts, not events.
-	if res.Value == nil || *res.Value != 2 {
-		t.Fatalf("units value = %v, want 2 accounts", res.Value)
+	// A units trend reports distinct accounts, not events, and only those
+	// with a selected value: a sent every format but pdf and "".
+	if res.Value == nil || *res.Value != 1 {
+		t.Fatalf("units value = %v, want 1 account", res.Value)
 	}
 
 	// Without selected values the saved trend keeps the most frequent ones.

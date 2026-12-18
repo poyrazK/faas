@@ -512,7 +512,8 @@ func Compare(value float64, comparison string, threshold float64) bool {
 }
 
 // savedTrendAccounts counts the distinct accounts that sent a saved trend's
-// event, in its cohort when it has one, between from and until. seen is the
+// event, in its cohort when it has one and with one of its selected property
+// values when it has some, between from and until. seen is the
 // cohort membership the trend's series used: the count uses the same refresh
 // or fails with ErrTrendCohortChanged, so a share of the cohort never mixes two
 // memberships.
@@ -532,9 +533,14 @@ func savedTrendAccounts(ctx context.Context, store Store, environmentID string, 
 	if !ok {
 		return 0, errors.New("analytics event accounts unavailable")
 	}
-	res, err := accounts.AnalyticsEventAccountsPage(ctx, match, "", 1)
+	// Selected values limit the count to the accounts the selected lines show.
+	var key string
+	if len(q.Trend.Values) > 0 {
+		key = q.Trend.Property
+	}
+	n, err := accounts.AnalyticsEventAccountCount(ctx, match, key, q.Trend.Values)
 	if err != nil {
 		return 0, err
 	}
-	return res.TotalAccounts, checkLiveAnalyticsCohort(ctx, store, cohort)
+	return n, checkLiveAnalyticsCohort(ctx, store, cohort)
 }

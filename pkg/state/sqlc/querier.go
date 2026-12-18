@@ -264,6 +264,10 @@ type Querier interface {
 	// missing or out-of-scope cohort, which returns no rows.
 	AnalyticsEntriesFromSavedCohort(ctx context.Context, db DBTX, arg AnalyticsEntriesFromSavedCohortParams) ([]AnalyticsEntriesFromSavedCohortRow, error)
 	AnalyticsEnvironmentSettings(ctx context.Context, db DBTX, environmentID pgtype.UUID) (AnalyticsEnvironmentSetting, error)
+	// Distinct accounts that sent the event in the range. With property_key, only
+	// events whose value for it is one of property_values count, as in a property
+	// series.
+	AnalyticsEventAccountCount(ctx context.Context, db DBTX, arg AnalyticsEventAccountCountParams) (int64, error)
 	// Count accounts and events before applying the cursor. The totals row
 	// survives an empty page so a cursor never changes the reported totals.
 	AnalyticsEventAccountsPage(ctx context.Context, db DBTX, arg AnalyticsEventAccountsPageParams) ([]AnalyticsEventAccountsPageRow, error)

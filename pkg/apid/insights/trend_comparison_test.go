@@ -23,12 +23,12 @@ type accountsRefreshStore struct {
 	refresh func() error
 }
 
-func (s accountsRefreshStore) AnalyticsEventAccountsPage(ctx context.Context, match state.AnalyticsMatch, after string, limit int) (state.AnalyticsEventAccounts, error) {
-	page, err := s.MemStore.AnalyticsEventAccountsPage(ctx, match, after, limit)
+func (s accountsRefreshStore) AnalyticsEventAccountCount(ctx context.Context, match state.AnalyticsMatch, key string, values []string) (int64, error) {
+	n, err := s.MemStore.AnalyticsEventAccountCount(ctx, match, key, values)
 	if err == nil {
 		err = s.refresh()
 	}
-	return page, err
+	return n, err
 }
 
 func (s trendComparisonRefreshStore) CompareAnalyticsTrendCohorts(ctx context.Context, q state.AnalyticsSeriesQuery, primary, other string) (map[string][]state.AnalyticsSeriesRow, error) {

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
 
@@ -23,6 +25,10 @@ type AnalyticsEventAccounts struct {
 
 type AnalyticsEventAccountsStore interface {
 	AnalyticsEventAccountsPage(ctx context.Context, match AnalyticsMatch, after string, limit int) (AnalyticsEventAccounts, error)
+	// AnalyticsEventAccountCount counts distinct accounts that sent the
+	// event. With propertyKey, only events whose value for it is one of
+	// propertyValues count, as in a property series.
+	AnalyticsEventAccountCount(ctx context.Context, match AnalyticsMatch, propertyKey string, propertyValues []string) (int64, error)
 }
 
 func (s *PgStore) AnalyticsEventAccountsPage(ctx context.Context, match AnalyticsMatch, after string, limit int) (AnalyticsEventAccounts, error) {
@@ -88,4 +94,42 @@ func (m *MemStore) AnalyticsEventAccountsPage(_ context.Context, match Analytics
 		out.Accounts = append(out.Accounts, groups[id])
 	}
 	return out, nil
+}
+
+func (s *PgStore) AnalyticsEventAccountCount(ctx context.Context, match AnalyticsMatch, propertyKey string, propertyValues []string) (int64, error) {
+	filter, err := analyticsFilter(match.Properties)
+	if err != nil {
+		return 0, err
+	}
+	key := pgtype.Text{String: propertyKey, Valid: propertyKey != ""}
+	if propertyValues == nil {
+		propertyValues = []string{}
+	}
+	n, err := sqlc.New().AnalyticsEventAccountCount(ctx, s.pool, sqlc.AnalyticsEventAccountCountParams{
+		EnvironmentID: uuidToPgtype(match.EnvironmentID), Name: match.Name,
+		RangeFrom: pgTimestamptzUTC(match.From), RangeUntil: pgTimestamptzUTC(match.Until), Filter: filter,
+		PropertyKey: key, PropertyValues: propertyValues, CohortID: uuidToPgtype(match.LiveCohortID),
+	})
+	if err != nil {
+		return 0, fmt.Errorf("analytics event account count: %w", err)
+	}
+	return n, nil
+}
+
+func (m *MemStore) AnalyticsEventAccountCount(_ context.Context, match AnalyticsMatch, propertyKey string, propertyValues []string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	accounts := map[string]struct{}{}
+	for _, event := range m.analyticsTrendEventsLocked(match.LiveCohortID) {
+		if !event.matches(match, false) {
+			continue
+		}
+		if propertyKey != "" {
+			if value, ok := event.properties[propertyKey]; !ok || !slices.Contains(propertyValues, value) {
+				continue
+			}
+		}
+		accounts[event.customerID] = struct{}{}
+	}
+	return int64(len(accounts)), nil
 }
