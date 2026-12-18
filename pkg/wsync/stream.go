@@ -1,0 +1,210 @@
+package wsync
+
+// The apply stream: a push's ops as one gzip tar. Each entry carries PAX
+// records saying what to do and what it expects:
+//
+//	GREGALE.sync.op    "put" or "delete"
+//	GREGALE.sync.base  the remote version the op replaces (Absent: none);
+//	                   no record forces the op over whatever is there
+//	GREGALE.sync.hash  a put file's content SHA-256, which the receiver checks
+//
+// A put file is a regular entry with its bytes and mode, a put link a
+// symlink entry, and a delete a zero-length regular entry.
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"strings"
+)
+
+// PAX record keys of the apply stream.
+const (
+	paxOp   = "GREGALE.sync.op"
+	paxBase = "GREGALE.sync.base"
+	paxHash = "GREGALE.sync.hash"
+)
+
+// WriteStream writes ops as an apply stream, reading put files and links
+// from root (the local sync root). force leaves out every base, so the
+// receiver applies each op whatever the remote holds. A file that changed
+// since it was scanned fails the stream: its hash would not match.
+func WriteStream(w io.Writer, root *os.Root, ops []Op, force bool) error {
+	gz, err := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+	tw := tar.NewWriter(gz)
+	for _, op := range ops {
+		if err := writeOp(tw, root, op, force); err != nil {
+			return err
+		}
+	}
+	return errors.Join(tw.Close(), gz.Close())
+}
+
+func writeOp(tw *tar.Writer, root *os.Root, op Op, force bool) error {
+	hdr := &tar.Header{Name: op.Path, Format: tar.FormatPAX, PAXRecords: map[string]string{paxOp: op.Kind},
+		Typeflag: tar.TypeReg, Mode: 0o644}
+	if !force {
+		hdr.PAXRecords[paxBase] = op.Base
+	}
+	if op.Kind == OpDelete {
+		return tw.WriteHeader(hdr)
+	}
+	switch op.Entry.Type {
+	case TypeSymlink:
+		target, err := root.Readlink(op.Path)
+		if err != nil {
+			return fmt.Errorf("read link %s: %w", op.Path, err)
+		}
+		if HashLink(target) != op.Entry.Hash {
+			return fmt.Errorf("%s changed while syncing; run the sync again", op.Path)
+		}
+		hdr.Typeflag, hdr.Linkname, hdr.Mode = tar.TypeSymlink, target, 0o777
+		return tw.WriteHeader(hdr)
+	case TypeFile:
+		f, err := root.Open(op.Path)
+		if err != nil {
+			return fmt.Errorf("open %s: %w", op.Path, err)
+		}
+		defer func() { _ = f.Close() }()
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() != op.Entry.Size {
+			return fmt.Errorf("%s changed while syncing; run the sync again", op.Path)
+		}
+		hdr.Size, hdr.Mode = info.Size(), int64(op.Entry.Mode&0o777)
+		hdr.PAXRecords[paxHash] = op.Entry.Hash
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		if _, err := io.CopyN(tw, f, hdr.Size); err != nil {
+			return fmt.Errorf("send %s: %w", op.Path, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s: unknown entry type %q", op.Path, op.Entry.Type)
+}
+
+// StreamOp is one op read from an apply stream.
+type StreamOp struct {
+	Kind string
+	Path string
+	// Type is TypeFile or TypeSymlink for a put.
+	Type string
+	Mode fs.FileMode
+	Size int64
+	// Hash is a put file's declared content hash.
+	Hash string
+	// Target is a put link's target.
+	Target string
+	// Base is the expected remote version; Force means none was given.
+	Base  string
+	Force bool
+}
+
+// Version is the version the op leaves at its path.
+func (op StreamOp) Version() string {
+	if op.Kind == OpDelete {
+		return Absent
+	}
+	e := Entry{Type: op.Type, Mode: uint32(op.Mode), Hash: op.Hash}
+	if op.Type == TypeSymlink {
+		e.Hash = HashLink(op.Target)
+	}
+	return e.Version()
+}
+
+// StreamReader reads an apply stream.
+type StreamReader struct {
+	gz *gzip.Reader
+	tr *tar.Reader
+}
+
+// ErrBadStream is an apply stream that is not one.
+var ErrBadStream = errors.New("wsync: not a valid sync stream")
+
+// NewStreamReader starts reading an apply stream.
+func NewStreamReader(r io.Reader) (*StreamReader, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("%w: not gzip", ErrBadStream)
+	}
+	return &StreamReader{gz: gz, tr: tar.NewReader(gz)}, nil
+}
+
+// Next returns the next op and, for a put file, a reader of its contents
+// valid until the following call. It returns io.EOF at the end.
+func (s *StreamReader) Next() (StreamOp, io.Reader, error) {
+	for {
+		hdr, err := s.tr.Next()
+		if errors.Is(err, io.EOF) {
+			return StreamOp{}, nil, io.EOF
+		}
+		if err != nil {
+			return StreamOp{}, nil, fmt.Errorf("%w: %v", ErrBadStream, err)
+		}
+		if hdr.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
+		op, err := parseStreamOp(hdr)
+		if err != nil {
+			return StreamOp{}, nil, err
+		}
+		if op.Kind == OpPut && op.Type == TypeFile {
+			return op, s.tr, nil
+		}
+		return op, nil, nil
+	}
+}
+
+func parseStreamOp(hdr *tar.Header) (StreamOp, error) {
+	bad := func(format string, args ...any) (StreamOp, error) {
+		return StreamOp{}, fmt.Errorf("%w: %s", ErrBadStream, fmt.Sprintf(format, args...))
+	}
+	name := strings.TrimPrefix(hdr.Name, "./")
+	if !ValidPath(name) {
+		return bad("entry %q leaves the sync root", hdr.Name)
+	}
+	op := StreamOp{Kind: hdr.PAXRecords[paxOp], Path: name}
+	base, hasBase := hdr.PAXRecords[paxBase]
+	op.Base, op.Force = base, !hasBase
+	if hasBase && !ValidVersion(base) {
+		return bad("%s: base %q is not a version", name, base)
+	}
+	switch op.Kind {
+	case OpDelete:
+		if hdr.Typeflag != tar.TypeReg || hdr.Size != 0 {
+			return bad("%s: a delete carries no contents", name)
+		}
+	case OpPut:
+		switch hdr.Typeflag {
+		case tar.TypeReg:
+			op.Type, op.Size, op.Mode = TypeFile, hdr.Size, fs.FileMode(hdr.Mode).Perm()
+			op.Hash = hdr.PAXRecords[paxHash]
+			if !ValidHash(op.Hash) || op.Size < 0 {
+				return bad("%s: a file needs its content hash", name)
+			}
+		case tar.TypeSymlink:
+			op.Type, op.Target = TypeSymlink, hdr.Linkname
+			if op.Target == "" || strings.ContainsRune(op.Target, 0) || len(op.Target) > 4096 {
+				return bad("%s: a link needs a target", name)
+			}
+		default:
+			return bad("%s: only files and links are synced", name)
+		}
+	default:
+		return bad("%s: unknown op %q", name, op.Kind)
+	}
+	return op, nil
+}
+
+// Close releases the reader.
+func (s *StreamReader) Close() error { return s.gz.Close() }

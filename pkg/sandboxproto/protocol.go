@@ -274,6 +274,9 @@ type Request struct {
 	// RegistryMirror tells docker_start that vmmd serves the node's
 	// Docker Hub cache on DockerMirrorHostPort (ADR-20261207161113 §6).
 	RegistryMirror bool `json:"registry_mirror,omitempty"`
+	// Ignore are file_manifest's ignore patterns, .gitignore lines relative
+	// to Path (pkg/wsync), at most wsync.MaxPatterns.
+	Ignore []string `json:"ignore,omitempty"`
 	// IncludeUnpackedBytes opts in to the optional archive_create result field.
 	IncludeUnpackedBytes bool `json:"include_unpacked_bytes,omitempty"`
 	// Area names where an archive operation's path is: empty is the
@@ -404,6 +407,11 @@ func (r Request) Validate() error {
 		err = firstError(validPath("path", r.Path), validPath("to", r.To))
 	case OpFileWatch:
 		err = r.validateWatch()
+	case OpFileManifest:
+		err = r.validateManifest()
+	case OpFileApply:
+		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes),
+			positiveInt("max_entries", r.MaxEntries, MaxArchiveEntries))
 	case OpArchiveCreate:
 		err = firstError(validPath("path", r.Path), positive("max_bytes", r.MaxBytes, MaxArchiveBytes))
 	case OpArchiveExtract, OpArchiveInstall:
@@ -436,6 +444,9 @@ func (r Request) Validate() error {
 	}
 	if err == nil {
 		err = r.validateArea()
+	}
+	if err == nil && len(r.Ignore) > 0 && r.Op != OpFileManifest {
+		err = errors.New("only a files manifest takes ignore patterns")
 	}
 	if err == nil && r.IncludeUnpackedBytes && r.Op != OpArchiveCreate {
 		err = errors.New("only archive creation can report unpacked size")

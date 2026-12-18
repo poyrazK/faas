@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -71,6 +75,62 @@ func (c *Client) checkoutSandboxWithKey(ctx context.Context, id string, req Sand
 	var out SandboxCheckout
 	err := session.doWithIdempotencyKey(ctx, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(id)+"/checkout", req, &out, key)
 	return out, err
+}
+
+// ManifestSandboxFiles reads a workspace directory's sync manifest
+// (ADR-20261218140941), handing each entry line to onEntry. It fails when
+// the answer ends without its closing line, so a cut-short manifest is never
+// taken for a complete one.
+func (c *Client) ManifestSandboxFiles(ctx context.Context, id, token string, req SandboxManifestRequest, onEntry func(SandboxManifestLine) error) (SandboxManifestEnd, error) {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return SandboxManifestEnd{}, err
+	}
+	client := *c
+	client.http = c.uploadHTTP()
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:manifest", nil, bytes.NewReader(body), "application/json")
+	if err != nil {
+		return SandboxManifestEnd{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	dec := json.NewDecoder(res.Body)
+	for {
+		var line SandboxManifestLine
+		if err := dec.Decode(&line); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return SandboxManifestEnd{}, fmt.Errorf("read the sandbox manifest: %w", err)
+		}
+		if line.End != nil {
+			return *line.End, nil
+		}
+		if err := onEntry(line); err != nil {
+			return SandboxManifestEnd{}, err
+		}
+	}
+}
+
+// SyncSandboxFiles sends a workspace sync's apply stream (pkg/wsync) to a
+// workspace directory. Conflicts answer an *APIError whose problem is
+// sandbox_sync_conflict with SyncConflicts set; then nothing was changed.
+func (c *Client) SyncSandboxFiles(ctx context.Context, id, token, path string, stream io.Reader) (SandboxSyncResult, error) {
+	client := *c
+	client.http = c.uploadHTTP()
+	res, err := client.sandboxRaw(ctx, id, token, http.MethodPost, "/files:sync", url.Values{"path": {path}}, stream, "application/gzip")
+	if err != nil {
+		return SandboxSyncResult{}, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	data, err := readBoundedResponse(res, maxResponseBodyBytes)
+	if err != nil {
+		return SandboxSyncResult{}, err
+	}
+	var out SandboxSyncResult
+	if err := json.Unmarshal(data, &out); err != nil {
+		return SandboxSyncResult{}, fmt.Errorf("read the sandbox sync result: %w", err)
+	}
+	return out, nil
 }
 
 // HydrateSandboxWorkspace uploads a gzip tar archive directly to a sandbox

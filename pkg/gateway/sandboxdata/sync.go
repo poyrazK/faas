@@ -1,0 +1,119 @@
+package sandboxdata
+
+// Workspace sync (ADR-20261218140941). files:manifest streams a workspace
+// directory's files with their content hashes as NDJSON, skipping what the
+// client's ignore patterns name, and ends with an {"end":...} line.
+// files:sync takes a push's changes as one gzip stream (pkg/wsync) and
+// applies them only if nothing they replace changed since; conflicts answer
+// 409 sandbox_sync_conflict and change nothing.
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"github.com/onebox-faas/faas/pkg/api"
+	"github.com/onebox-faas/faas/pkg/apid/httpkit"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
+	"github.com/onebox-faas/faas/pkg/wsync"
+)
+
+// syncManifestRequestMaxBytes bounds a manifest request: the path and up to
+// wsync.MaxPatterns patterns of wsync.MaxPatternBytes.
+const syncManifestRequestMaxBytes = 1 << 20
+
+func (h *Handler) fileManifest(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok {
+		return
+	}
+	var body api.SandboxManifestRequest
+	if r.ContentLength != 0 && !httpkit.DecodeJSONLimit(w, r, &body, syncManifestRequestMaxBytes) {
+		return
+	}
+	if body.Path == "" {
+		body.Path = "."
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileManifest, Path: body.Path, Ignore: body.Ignore,
+		MaxEntries: api.SandboxArchiveEntriesMax}
+	flusher, _ := w.(http.Flusher)
+	started := false
+	start := func() {
+		if !started {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			started = true
+		}
+	}
+	raw, prob := h.call(r.Context(), c, req, nil, func(_ uint32, chunk []byte) error {
+		start()
+		_, err := w.Write(chunk)
+		return err
+	})
+	if prob != nil {
+		if started {
+			// The client sees a manifest without its end line.
+			panic(http.ErrAbortHandler)
+		}
+		api.WriteProblem(w, syncProblem(prob))
+		return
+	}
+	var end sandboxproto.ManifestResult
+	if err := sandboxproto.DecodeStrict(raw, &end); err != nil {
+		if started {
+			panic(http.ErrAbortHandler)
+		}
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent an unreadable result"))
+		return
+	}
+	start()
+	line, _ := json.Marshal(api.SandboxManifestLine{End: &api.SandboxManifestEnd{Entries: end.Entries, Bytes: end.Bytes}})
+	_, _ = w.Write(append(line, '\n'))
+	if flusher != nil {
+		flusher.Flush()
+	}
+}
+
+func (h *Handler) fileSync(w http.ResponseWriter, r *http.Request) {
+	c, ok := h.claims(w, r)
+	if !ok || !workspaceCaps(w, c) {
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		path = "."
+	}
+	req := sandboxproto.Request{Op: sandboxproto.OpFileApply, Path: path, MaxBytes: c.WorkspaceMaxBytes,
+		MaxEntries: api.SandboxArchiveEntriesMax}
+	body := http.MaxBytesReader(w, r.Body, sandboxproto.MaxArchiveBytes)
+	raw, prob := h.call(r.Context(), c, req, body, nil)
+	if prob != nil {
+		api.WriteProblem(w, syncProblem(prob))
+		return
+	}
+	var res wsync.ApplyResult
+	if err := sandboxproto.DecodeStrict(raw, &res); err != nil {
+		api.WriteProblem(w, api.NewProblem(http.StatusBadGateway, api.CodeInternal, "Sandbox failed", "the session sent an unreadable result"))
+		return
+	}
+	if !res.Applied {
+		p := api.NewProblem(http.StatusConflict, api.CodeSandboxSyncConflict, "Sync conflict",
+			"both sides changed these paths since they last agreed; nothing was changed. Resolve them, or sync again with --on-conflict=local to keep the local versions")
+		for _, cf := range res.Conflicts {
+			p.SyncConflicts = append(p.SyncConflicts, api.SandboxSyncConflict(cf))
+		}
+		api.WriteProblem(w, p)
+		return
+	}
+	writeJSON(w, http.StatusOK, api.SandboxSyncResult{Applied: true, Written: res.Written, Deleted: res.Deleted, Bytes: res.Bytes})
+}
+
+// syncProblem names a session image or vmmd from before workspace sync as
+// unsupported instead of a validation error.
+func syncProblem(p *api.Problem) *api.Problem {
+	if p != nil && p.Code == api.CodeValidation && strings.Contains(p.Detail, "unknown op") {
+		return api.ErrSandboxUnsupported("workspace sync", "this session runs an image older than workspace sync; start a new session")
+	}
+	return p
+}

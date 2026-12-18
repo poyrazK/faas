@@ -107,6 +107,8 @@ func (h *Handler) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:mkdir", withCallState(h.fileChange(sandboxproto.OpFileMkdir)))
 	mux.HandleFunc("POST /v1/sandboxes/{id}/files:rename", withCallState(h.fileChange(sandboxproto.OpFileRename)))
 	mux.HandleFunc("GET /v1/sandboxes/{id}/files:watch", withCallState(h.fileWatch))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:manifest", withCallState(h.fileManifest))
+	mux.HandleFunc("POST /v1/sandboxes/{id}/files:sync", withCallState(h.fileSync))
 	// ADR-20261214155209 §2: admitted like any call, but a stats read
 	// never resumes a paused session.
 	mux.HandleFunc("GET /v1/sandboxes/{id}/stats", withAdmittedCallState(h.stats))

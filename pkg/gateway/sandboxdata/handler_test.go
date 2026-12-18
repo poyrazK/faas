@@ -136,6 +136,8 @@ func (f *fakeVmmd) guest(_ context.Context, req sandboxproto.Request, call *sand
 		return struct{}{}, nil
 	case sandboxproto.OpFileWatch:
 		return watchGuest(req, call)
+	case sandboxproto.OpFileManifest, sandboxproto.OpFileApply:
+		return syncGuest(req, call)
 	case sandboxproto.OpFileStat:
 		if req.Path == "." && f.noWorkspace {
 			return nil, &sandboxproto.GuestError{Code: sandboxproto.CodeNotFound, Message: "no such file or directory"}

@@ -1,0 +1,315 @@
+package wsync
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"syscall"
+)
+
+// ApplyOptions configure Apply.
+type ApplyOptions struct {
+	// StagingDir is a new directory name, under StagingPrefix, made at the
+	// top of the synced directory, where uploaded files wait until every op
+	// is checked. Being inside the synced tree keeps it on the same
+	// filesystem, so committing a file is one rename; scans skip it.
+	StagingDir string
+	// Reserved is a top-level name of the synced directory a sync never
+	// writes (an image's template state); empty reserves nothing.
+	Reserved   string
+	MaxEntries int
+	// MaxBytes bounds the uploaded files' total size.
+	MaxBytes int64
+	// Cache speeds up hashing what the tree holds now.
+	Cache Cache
+	// MkdirAll makes a directory and its missing parents, owned as the
+	// receiver's files are; nil uses root.MkdirAll.
+	MkdirAll func(root *os.Root, name string) error
+	// Chown gives a written file or link to the receiver's user; nil skips.
+	Chown func(root *os.Root, name string) error
+}
+
+// ApplyResult answers Apply.
+type ApplyResult struct {
+	// Applied is false when conflicts stopped the sync; nothing changed.
+	Applied   bool       `json:"applied"`
+	Written   int        `json:"written"`
+	Deleted   int        `json:"deleted"`
+	Bytes     int64      `json:"bytes"`
+	Conflicts []Conflict `json:"conflicts,omitempty"`
+}
+
+// ApplyError is a refusal Apply reports with the receiver's error code.
+type ApplyError struct {
+	Code    string // ApplyCode*
+	Message string
+}
+
+func (e *ApplyError) Error() string { return e.Message }
+
+// Apply error codes, which callers map to their own.
+const (
+	ApplyCodeInvalid    = "invalid"
+	ApplyCodeTooLarge   = "too_large"
+	ApplyCodeHash       = "hash_mismatch"
+	ApplyCodeOutside    = "outside"
+	ApplyCodeIsADir     = "is_a_directory"
+	ApplyCodeNotADir    = "not_a_directory"
+	ApplyCodeFilesystem = "filesystem"
+)
+
+func applyErr(code, format string, args ...any) error {
+	return &ApplyError{Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+type stagedOp struct {
+	StreamOp
+	stage string
+}
+
+// Apply reads an apply stream and changes dir, a directory inside root, to
+// match. It stages every uploaded file first, then checks each op's base
+// against what dir holds; any mismatch is a conflict and nothing changes.
+// Otherwise each op is committed in turn: a file by one rename, so a reader
+// never sees half a file. A write between the check and the commit is not
+// detected; the window is the commit's own length.
+func Apply(ctx context.Context, root *os.Root, dir string, r io.Reader, opts ApplyOptions) (ApplyResult, error) {
+	var res ApplyResult
+	if !strings.HasPrefix(opts.StagingDir, StagingPrefix) || strings.Contains(opts.StagingDir, "/") {
+		return res, applyErr(ApplyCodeInvalid, "the staging directory must be a %s name", StagingPrefix)
+	}
+	mkdirAll := opts.MkdirAll
+	if mkdirAll == nil {
+		mkdirAll = func(root *os.Root, name string) error { return root.MkdirAll(name, 0o755) }
+	}
+	if err := refuseLinks(root, dir); err != nil {
+		return res, err
+	}
+	if err := mkdirAll(root, dir); err != nil {
+		return res, err
+	}
+	opts.StagingDir = path.Join(dir, opts.StagingDir)
+	if err := root.Mkdir(opts.StagingDir, 0o700); err != nil {
+		return res, applyErr(ApplyCodeFilesystem, "make the staging directory: %v", err)
+	}
+	defer func() { _ = root.RemoveAll(opts.StagingDir) }()
+	ops, err := stage(ctx, root, r, opts, &res)
+	if err != nil {
+		return ApplyResult{}, err
+	}
+	for _, op := range ops {
+		target := path.Join(dir, op.Path)
+		if err := refuseLinks(root, path.Dir(target)); err != nil {
+			return ApplyResult{}, err
+		}
+		if op.Force {
+			continue
+		}
+		cur, err := currentVersion(root, target, opts.Cache)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+		if cur != op.Base {
+			res.Conflicts = append(res.Conflicts, Conflict{Path: op.Path, Local: op.Version(), Remote: cur, Base: op.Base})
+		}
+	}
+	if len(res.Conflicts) > 0 {
+		return ApplyResult{Conflicts: res.Conflicts}, nil
+	}
+	for _, op := range ops {
+		if err := commit(root, dir, op, mkdirAll, opts.Chown, &res); err != nil {
+			return res, err
+		}
+	}
+	res.Applied = true
+	return res, nil
+}
+
+// stage reads the stream, writing put files into the staging directory and
+// checking their hashes.
+func stage(ctx context.Context, root *os.Root, r io.Reader, opts ApplyOptions, res *ApplyResult) ([]stagedOp, error) {
+	sr, err := NewStreamReader(r)
+	if err != nil {
+		return nil, applyErr(ApplyCodeInvalid, "%v", err)
+	}
+	defer func() { _ = sr.Close() }()
+	var ops []stagedOp
+	seen := map[string]bool{}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		op, contents, err := sr.Next()
+		if errors.Is(err, io.EOF) {
+			return ops, nil
+		}
+		if err != nil {
+			return nil, applyErr(ApplyCodeInvalid, "%v", err)
+		}
+		if seen[op.Path] {
+			return nil, applyErr(ApplyCodeInvalid, "%s appears twice in the sync stream", op.Path)
+		}
+		seen[op.Path] = true
+		if opts.Reserved != "" && (op.Path == opts.Reserved || strings.HasPrefix(op.Path, opts.Reserved+"/")) {
+			return nil, applyErr(ApplyCodeOutside, "%s is reserved for the image's template state", op.Path)
+		}
+		if len(ops) >= opts.MaxEntries {
+			return nil, applyErr(ApplyCodeTooLarge, "the sync has more than %d changes", opts.MaxEntries)
+		}
+		s := stagedOp{StreamOp: op}
+		if contents != nil {
+			if op.Size > opts.MaxBytes-res.Bytes {
+				return nil, applyErr(ApplyCodeTooLarge, "the sync uploads more than %d bytes", opts.MaxBytes)
+			}
+			res.Bytes += op.Size
+			s.stage = path.Join(opts.StagingDir, strconv.Itoa(len(ops)))
+			if err := stageFile(root, s, contents); err != nil {
+				return nil, err
+			}
+		}
+		ops = append(ops, s)
+	}
+}
+
+func stageFile(root *os.Root, op stagedOp, contents io.Reader) error {
+	f, err := root.OpenFile(op.stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return applyErr(ApplyCodeFilesystem, "stage %s: %v", op.Path, err)
+	}
+	h := sha256.New()
+	_, copyErr := io.CopyN(io.MultiWriter(f, h), contents, op.Size)
+	if copyErr == nil {
+		copyErr = f.Chmod(op.Mode)
+	}
+	if err := errors.Join(copyErr, f.Close()); err != nil {
+		return applyErr(ApplyCodeFilesystem, "stage %s: %v", op.Path, err)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != op.Hash {
+		return applyErr(ApplyCodeHash, "%s did not arrive as sent (its hash differs); run the sync again", op.Path)
+	}
+	return nil
+}
+
+// currentVersion is what name holds now, as Entry.Version names it; a
+// directory or special file has a version no op expects.
+func currentVersion(root *os.Root, name string, cache Cache) (string, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Absent, nil
+	}
+	if errors.Is(err, syscall.ENOTDIR) {
+		// A parent is a file: the path cannot exist.
+		return Absent, nil
+	}
+	if err != nil {
+		return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+	}
+	switch mode := info.Mode(); {
+	case mode&fs.ModeSymlink != 0:
+		target, err := root.Readlink(name)
+		if err != nil {
+			return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+		}
+		e := Entry{Type: TypeSymlink, Hash: HashLink(target)}
+		return e.Version(), nil
+	case mode.IsDir():
+		return "d", nil
+	case mode.IsRegular():
+		key := statKey(name, info)
+		h, ok := "", false
+		if cache != nil {
+			h, ok = cache.Get(key)
+		}
+		if !ok {
+			if h, err = HashFile(root, name); err != nil {
+				return "", applyErr(ApplyCodeFilesystem, "read %s: %v", name, err)
+			}
+			if cache != nil {
+				cache.Put(key, h)
+			}
+		}
+		e := Entry{Type: TypeFile, Mode: uint32(mode.Perm()), Hash: h}
+		return e.Version(), nil
+	}
+	return "other", nil
+}
+
+// refuseLinks refuses a directory path that passes through a symlink, so a
+// link inside the tree cannot redirect a sync's writes. A missing component
+// ends the check.
+func refuseLinks(root *os.Root, name string) error {
+	if name == "." {
+		return nil
+	}
+	parts := strings.Split(name, "/")
+	for i := range parts {
+		prefix := strings.Join(parts[:i+1], "/")
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return nil //nolint:nilerr // missing or unreadable: the write that follows reports it
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return applyErr(ApplyCodeOutside, "%s is a symlink; a sync does not write through links", prefix)
+		}
+		if !info.IsDir() {
+			return applyErr(ApplyCodeNotADir, "%s is not a directory", prefix)
+		}
+	}
+	return nil
+}
+
+func commit(root *os.Root, dir string, op stagedOp, mkdirAll, chown func(*os.Root, string) error, res *ApplyResult) error {
+	target := path.Join(dir, op.Path)
+	if op.Kind == OpDelete {
+		if err := root.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return applyErr(ApplyCodeFilesystem, "remove %s: %v", op.Path, err)
+		}
+		res.Deleted++
+		pruneEmptyParents(root, dir, path.Dir(target))
+		return nil
+	}
+	if err := mkdirAll(root, path.Dir(target)); err != nil {
+		return err
+	}
+	if info, err := root.Lstat(target); err == nil && info.IsDir() {
+		return applyErr(ApplyCodeIsADir, "%s is a directory on the sandbox side", op.Path)
+	}
+	switch op.Type {
+	case TypeFile:
+		if err := root.Rename(op.stage, target); err != nil {
+			return applyErr(ApplyCodeFilesystem, "write %s: %v", op.Path, err)
+		}
+	case TypeSymlink:
+		if err := root.Remove(target); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return applyErr(ApplyCodeFilesystem, "replace %s: %v", op.Path, err)
+		}
+		if err := root.Symlink(op.Target, target); err != nil {
+			return applyErr(ApplyCodeFilesystem, "link %s: %v", op.Path, err)
+		}
+	}
+	if chown != nil {
+		if err := chown(root, target); err != nil {
+			return applyErr(ApplyCodeFilesystem, "own %s: %v", op.Path, err)
+		}
+	}
+	res.Written++
+	return nil
+}
+
+// pruneEmptyParents removes directories a delete left empty, up to dir.
+func pruneEmptyParents(root *os.Root, dir, name string) {
+	for name != dir && name != "." {
+		if err := root.Remove(name); err != nil {
+			return // not empty, or gone
+		}
+		name = path.Dir(name)
+	}
+}
