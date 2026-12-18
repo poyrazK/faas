@@ -444,6 +444,44 @@ func cmdAccountsAbuseHold(args []string) int {
 	return 0
 }
 
+// cmdAccountsCloseSandboxes closes every sandbox session of an account,
+// paused ones included, so their stored bytes are freed (SandboxBeta runbook).
+func cmdAccountsCloseSandboxes(args []string) int {
+	const label = "accounts close-sandboxes"
+	fs := flag.NewFlagSet(label, flag.ContinueOnError)
+	accountID := fs.String("account-id", "", "account id (uuid)")
+	note := fs.String("note", "", "audit note (3..500 chars)")
+	ack := fs.Bool("yes", false, "acknowledge closing every sandbox session of the account")
+	if !parseOperatorFlags(fs, args) {
+		return 2
+	}
+	id, ok := validOperatorUUID(label, "account-id", *accountID)
+	if !ok {
+		return 2
+	}
+	text, ok := validOperatorNote(label, "note", *note)
+	if !ok {
+		return 2
+	}
+	if !*ack {
+		_, _ = fmt.Fprintf(osStderr, "gregalectl %s: --yes is required\n", label)
+		return 2
+	}
+	var response api.AccountSandboxCloseResponse
+	path := "/v1/admin/accounts/" + url.PathEscape(id) + "/sandbox-sessions/close"
+	if code := operatorAPIRequest(label, http.MethodPost, path, api.AccountSandboxCloseAction{Note: text}, &response, "", true); code != 0 {
+		return code
+	}
+	if jsonEnabled() {
+		return emitOperatorJSON(response)
+	}
+	_, _ = fmt.Fprintf(osStdout, "account_id=%s closed=%d\n", response.AccountID, len(response.Closed))
+	for _, sid := range response.Closed {
+		_, _ = fmt.Fprintf(osStdout, "sandbox_id=%s\n", sid)
+	}
+	return 0
+}
+
 func cmdAccountsEgressFlows(args []string) int {
 	const label = "accounts egress-flows"
 	fs := flag.NewFlagSet(label, flag.ContinueOnError)

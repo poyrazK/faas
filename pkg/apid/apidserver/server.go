@@ -5596,6 +5596,10 @@ func (s *server) handler() http.Handler {
 		s.authLimited(s.requireAdminMutation(s.placeAccountAbuseHold)))
 	mux.HandleFunc("DELETE /v1/admin/accounts/{id}/abuse-hold",
 		s.authLimited(s.requireAdminMutation(s.releaseAccountAbuseHold)))
+	// An operator closes every sandbox session of an account, paused ones
+	// included (sandbox beta runbook: revoking the agents flag ends none).
+	mux.HandleFunc("POST /v1/admin/accounts/{id}/sandbox-sessions/close",
+		s.authLimited(s.requireAdminMutation(s.closeAccountSandboxes)))
 
 	// PR-D / ADR-012 §7 amendment: per-tenant GitHub App webhook
 	// secret rotation. Same two-layer gate as issueCredit (scope +
