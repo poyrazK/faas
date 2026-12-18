@@ -3178,6 +3178,7 @@ from .insight_cohort_list import InsightCohortList
 from .insight_cohort_request import InsightCohortRequest
 from .insight_cohort_request_kind import InsightCohortRequestKind
 from .insight_cohort_request_where import InsightCohortRequestWhere
+from .insight_cohort_update import InsightCohortUpdate
 from .insight_event_point import InsightEventPoint
 from .insight_event_series import InsightEventSeries
 from .insight_event_series_interval import InsightEventSeriesInterval
@@ -12189,6 +12190,7 @@ __all__ = (
     "InsightCohortRequest",
     "InsightCohortRequestKind",
     "InsightCohortRequestWhere",
+    "InsightCohortUpdate",
     "InsightEventPoint",
     "InsightEventSeries",
     "InsightEventSeriesInterval",
