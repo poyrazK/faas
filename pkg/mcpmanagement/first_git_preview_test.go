@@ -49,7 +49,7 @@ func TestFirstGitPreviewFreshOAuthDiscovery(t *testing.T) {
 			t.Fatalf("hosted consent %d", allowed.StatusCode)
 		}
 		var tokens tokenResponse
-		decodeResponse(t, f.exchange(callback.Query().Get("code"), testVerifier, f.resource, f.clientID), &tokens)
+		decodeResponse(t, f.exchange(callback.Query().Get("code"), testVerifier, f.resource, f.clientID), &tokens) //nolint:bodyclose // decodeResponse closes the response body.
 		for range 2 {
 			cs, ctx := f.connect(tokens, "2026-07-28")
 			tools := listedTools(t, ctx, cs)

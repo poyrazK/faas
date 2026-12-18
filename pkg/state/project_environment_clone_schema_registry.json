@@ -67,6 +67,17 @@
     "kind": "operational"
   },
   {
+    "table": "first_git_preview_reviews",
+    "kind": "operational",
+    "columns": [
+      "account_id",
+      "attempt_id",
+      "expires_at",
+      "operation_id",
+      "submitted"
+    ]
+  },
+  {
     "table": "project_postgres_promotion_capture_decisions",
     "columns": [
       "capture_expires_at",

@@ -103,7 +103,8 @@ func firstGitActions(out api.FirstGitPreview) []api.FirstGitNextAction {
 				add("review_activation", "Review public activation", false, "activate_production")
 			}
 		} else if out.HasExactPreviewProof() {
-			if out.HeadStatus == "current" {
+			switch out.HeadStatus {
+			case "current":
 				if out.RepositoryURL != "" && out.Proof != nil {
 					add("review_production", "Prepare production", false, "stage_production")
 				}
@@ -113,7 +114,7 @@ func firstGitActions(out api.FirstGitPreview) []api.FirstGitNextAction {
 				if !out.RepositoryPreviews {
 					add("enable_repository_previews", "Enable repository pull request previews", true, "enable_repository_previews")
 				}
-			} else if out.HeadStatus == "changed" || out.HeadStatus == "closed" {
+			case "changed", "closed":
 				add("review_source", "Review the current source", false)
 			}
 		}

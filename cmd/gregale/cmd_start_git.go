@@ -35,7 +35,7 @@ func runGitStart(raw, root, path, command string) (code int) {
 	if raw != "" {
 		input, err = api.FirstGitPreviewSource(raw)
 		if promote && err != nil && strings.HasPrefix(raw, "https://") {
-			releaseURL, err = raw, nil
+			releaseURL = raw
 		} else if err != nil || promote && input.PullRequest != "" {
 			if promote {
 				return printErr("Invalid promotion source", errors.New("provide a GitHub repository or the exact private preview URL"))
