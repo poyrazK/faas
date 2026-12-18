@@ -376,6 +376,9 @@ var NonSecretColumns = []Column{
 	{Table: "response_cache_preparations", Name: "payload"},
 	{Table: "response_cache_publication_undo", Name: "payload"},
 	{Table: "response_cache_publications", Name: "payload"},
+	// Only a SHA-256 digest of a consumer team invite token is persisted;
+	// the token itself goes to the invitee once and is never stored.
+	{Table: "api_consumer_members", Name: "invite_token_hash"},
 }
 
 // All returns every domain in registry order.

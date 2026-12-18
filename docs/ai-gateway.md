@@ -5,10 +5,10 @@ integration. Your app uses the provider's own SDK with a Gregale base URL; the
 gateway holds the provider key, enforces token and cost caps before a call
 reaches the provider, and records usage and cost per app, model and end user.
 
-The AI gateway, managed prompts ([SDK helpers](#sdk-helpers)) and access
-tokens ([Outside Gregale](#outside-gregale)) are in **beta** on Hobby, Pro
-and Scale. `gregale feature list` (or `GET /v1/capabilities`) shows whether
-they are on for your account.
+The AI gateway, [managed prompts](ai-gateway-managed-prompts.md) and access
+tokens ([Outside Gregale](#outside-gregale)) are in **beta** on Hobby, Pro and
+Scale. `gregale feature list` (or `GET /v1/capabilities`) shows whether they
+are on for your account.
 
 ## What you get
 
@@ -219,7 +219,9 @@ A call the provider received but never answered, because the timeout ran out
 or your app went away, counts toward your caps at its reservation: the
 provider may still bill it.
 
-Then set limits and policies with the `gregale ai` commands:
+## Caps and policies
+
+Set limits and policies with the `gregale ai` commands:
 
 ```sh
 gregale ai policy <id> --daily-tokens 2000000 --daily-cost 25 --request-log on
@@ -248,96 +250,7 @@ millicent of the price list per caller and model.
 Name the end user of a call with the `X-Gregale-AI-User` header (an opaque ID,
 not an e-mail address) to get per-user usage and limits.
 
-### Spend per customer
-
-If you resell to your own customers, name the customer a call serves with
-`X-Gregale-AI-Customer: ref:<external-ref>` (or the tenant's UUID) and see AI
-spend per customer. The Node, Python and Go SDKs fill the header in for you
-when your app handles a signed-in customer's request: use `createGregaleFetch`
-or `withAIGatewayHeaders` (Node), `GregaleReleaseTransport` (Python) or
-`NewGregaleReleaseTransport` (Go) for the AI client's HTTP calls. A header you
-set yourself wins.
-
-```sh
-gregale ai customers <id>
-gregale ai customers <id> --customer ref:acme --date 2026-12-01
-```
-
-Cap what each customer can spend per UTC day, and give a paying customer more
-than a trial one:
-
-```sh
-gregale ai policy <id> --customer-daily-tokens 500000 --customer-daily-cost 5
-gregale ai customer-limits <id> --set ref:acme:tokens=2000000 --set ref:acme:cost=20
-gregale ai customer-limits <id> --remove ref:acme
-```
-
-A customer's own limit replaces the integration's for that kind; at most
-1,000 customers per integration have their own. A call for a customer that
-reached a limit is refused before the provider with `429
-outbound_ai_customer_limit`, whose body carries `limit`, `observed` (the
-customer's settled use today) and `docs_url`; `Retry-After` points at the next
-UTC midnight. A call too large for what is left answers
-`outbound_ai_reservation_exceeds_budget` instead: set a smaller `max_tokens`.
-While the customer's calls in flight hold the rest of a limit, a call answers
-`429 outbound_ai_customer_limit_held` with a short `Retry-After`: the limit is
-not reached yet, and it frees as those calls settle. Batches count against the
-customer they were created for until they settle, and their usage is the
-customer's. Calls without the header are not limited per customer.
-
-Each limit also publishes [platform events](events.md) on source `gregale.ai`:
-`ai.customer_limit_threshold` when a customer's day first reaches 80% of a
-limit, and `ai.customer_limit_reached` on its first refused call of the day.
-Subscribe a workflow to email the customer or move them to a bigger plan.
-
-The customer overview (`gregale api tenant overview`) shows the month's AI
-spend per integration and app, and adds it to the customer's estimated cost
-and margin (see [Platform tenants](platform-tenants.md)).
-
-Bill the spend on: a USD tenant rate card with `ai_markup_basis_points`
-(`--ai-markup-basis-points 2000` for cost plus 20%) adds an AI line per
-integration and app to that customer's statements, in tokens, at your
-provider cost with the markup. The customer's own usage endpoint shows their
-tokens, never your cost. See
-[Bill AI gateway use to the customer](platform-tenants.md#bill-ai-gateway-use-to-the-customer).
-
-Tag a call with `X-Gregale-AI-Tags: feature=search,tier=free` to see its
-usage by tag, and cap one tag's daily cost:
-
-```sh
-gregale ai tags <id> --key feature
-gregale ai tag-limits <id> --set feature=search:20     # USD per UTC day
-gregale ai tags export <id> --since 2026-10-01 --until 2026-10-31 > ai-tags.csv
-```
-
-Send `X-Gregale-AI-Trace: <task-id>` on every call of one agent task (or just
-your usual `traceparent`) to see the task as one trace, and limit each task:
-
-```sh
-gregale ai traces <id>
-gregale ai traces <id> <trace-id>
-gregale ai policy <id> --trace-max-calls 50 --trace-max-cost 2 --trace-max-repeated-tool-calls 3
-```
-
-Each response carries `X-Gregale-AI-Call: <call-id>`. With the request log on,
-your app can rate the call through the gateway, the same way it calls the
-model:
-
-```sh
-curl -X POST "$GREGALE_OUTBOUND_URL/i/$INTEGRATION_ID/_gregale/feedback" \
-  -H 'Content-Type: application/json' \
-  -d '{"call_id": "<call-id>", "rating": "bad", "label": "wrong_answer"}'
-```
-
-Score a sample of calls with a judge model of your choice, and get
-`outbound.ai_quality.drift` webhooks when a model's quality drifts:
-
-```sh
-gregale ai policy <id> --request-log-content on --online-eval-percent 5 \
-  --online-eval-judge <openai-id> --online-eval-model gpt-5-mini --quality-alerts on
-gregale ai usage <id>            # QUALITY and SCORE columns
-gregale ai quality-alert list <id>
-```
+## Call the gateway from code
 
 ### SDK helpers
 
@@ -366,108 +279,8 @@ ai_gateway_feedback(integration=id, call_id=call_id, rating="bad", label="wrong_
 `opaqueAIUserId` / `opaque_ai_user_id` turns an e-mail address into an
 end-user ID that is not personal data.
 
-`aiPrompt` / `ai_prompt` calls a managed prompt by name. The result carries
-the answer text, the version that served it and the call ID for feedback:
-
-```ts
-import { aiPrompt } from '@gregale/sdk-node/preview';
-
-const { text, version, callId } = await aiPrompt('support-reply').run({ question }, { caller: { user } });
-const stream = await aiPrompt('support-reply').stream({ question }); // OpenAI chat completions SSE
-```
-
-```python
-from gregale.preview import ai_prompt
-
-result = ai_prompt("support-reply").run({"question": question}, user=user)
-print(result.text, result.version)
-```
-
-### Managed prompts
-
-A prompt file names the prompt, its messages with `{{variable}}`
-placeholders, default values, the integration and model it calls, and model
-parameters. YAML or JSON both work:
-
-```yaml
-# support-reply.yaml
-name: support-reply
-description: Answers a support question in two sentences.
-messages:
-  - role: system
-    content: You answer support questions for {{product}} in at most two sentences.
-  - role: user
-    content: "{{question}}"
-defaults:
-  product: Acme
-target:
-  integration_id: <integration-id>
-  model: gpt-5-nano
-params:
-  temperature: 0.2
-  max_tokens: 200
-note: first version
-```
-
-Each push stores a new immutable version. A prompt's first version goes live
-at once; later versions wait until you promote them:
-
-```sh
-gregale ai prompts push support-reply.yaml          # v1, live
-gregale ai prompts push support-reply.yaml          # v2; v1 stays live
-gregale ai prompts push support-reply.yaml --live   # push and make it live
-gregale ai prompts diff support-reply 1 2
-gregale ai prompts render support-reply --var question="How do I reset my password?"
-gregale ai prompts promote support-reply 2
-gregale ai prompts rollback support-reply           # back to the previous live version
-gregale ai prompts get support-reply                # live version, call path, version list
-gregale ai prompts list
-gregale ai prompts rm support-reply
-```
-
-`render` prints the messages and parameters a call would send, with the
-defaults and your `--var` values filled in, without calling the model;
-`--version` renders another version. `target` may name a `route_id` instead
-of an integration, so the prompt follows that route's strategy and canaries.
-
-Try a new version on part of the traffic before promoting it:
-
-```sh
-gregale ai prompts canary support-reply 2 --percent 10 --min-calls 50 --window 30
-gregale ai prompts stats support-reply
-gregale ai prompts canary support-reply promote
-gregale ai prompts canary support-reply stop
-```
-
-The canary version serves `--percent` (1 to 50) of the calls that do not pin
-a version. Once it has `--min-calls` calls in the last `--window` minutes,
-Gregale rolls it back on its own when its error rate is more than
-`--max-error-increase` points (default 5) worse than the live version's, or
-its time to first byte more than `--max-latency-increase` percent slower.
-`stats` shows each version's calls, errors, time to first byte, cost and
-feedback for the last day.
-
-To check a version against the live one first, list variable sets to try
-(a JSON array or JSON lines, up to 50) and let a judge model compare the
-answers:
-
-```sh
-gregale ai prompts evaluate support-reply 2 --cases cases.json \
-  --judge <integration-id> --judge-model gpt-5 --canary-percent 10
-```
-
-The evaluation passes when losses and errors are at most `--max-loss-rate`
-percent of the cases (default 20). With `--canary-percent`, a passing
-evaluation starts the canary.
-
-Apps call a prompt with a `POST` to `$GREGALE_OUTBOUND_URL/p/<name>`, which
-is what the SDK helpers above do. The body carries `variables`, optional
-extra `messages`, `stream`, and `version` to pin one version instead of the
-live or canary one.
-
-A version holds 1 to 32 messages and at most 50 variables; its messages,
-defaults and parameters are at most 64 KiB, and a prompt keeps at most 200
-versions.
+`aiPrompt` / `ai_prompt` calls a managed prompt by name; see
+[Call a prompt from your app](ai-gateway-managed-prompts.md#call-a-prompt-from-your-app).
 
 ### Outside Gregale
 
@@ -482,104 +295,48 @@ OPENAI_BASE_URL="https://ai.gregale.dev/i/$INTEGRATION_ID/v1"   OPENAI_API_KEY="
 The token is shown once. Revoke it with `gregale ai tokens revoke --app my-api
 <token-id>`.
 
-### Before a canary
+## Guides
 
-```sh
-gregale ai evaluate <route-id> --position 2 --judge <id> --judge-model gpt-5 --canary-percent 10
-```
+### Guardrails and content policy
 
-This replays up to 50 of your latest captured calls (turn on
-`--request-log-content` for the route's first integration) and starts the
-canary only if the new model does not do worse.
+Limit each app's models, rate and output, redact or block personal data and
+secrets, and moderate requests and answers. See
+[AI guardrails, content policy and moderation](ai-gateway-guardrails.md).
+
+### Spend per customer
+
+Count calls against the customer they serve, cap each customer's daily tokens
+and cost, and bill the spend on with a markup. See
+[Track and cap AI spend per customer](ai-gateway-customer-spend.md).
+
+### Managed prompts
+
+Keep prompts on Gregale as versions, call them by name, and canary, evaluate
+or roll back a version without a deploy. See
+[Managed prompts](ai-gateway-managed-prompts.md).
+
+### Model canaries and evaluations
+
+Split routes by weight, latency or cost, evaluate a new model with a judge,
+canary it, and gate releases on AI cost and errors. See
+[Model canaries, evaluations and replay](ai-gateway-model-canaries.md).
 
 ### Replay a call on other models
 
-To see how one real call would have gone elsewhere, resend it to up to five
-other integrations or models and compare the results side by side:
+Resend one captured call to up to five other models and compare status,
+tokens, cost, latency and output. See
+[Replay a call on other models](ai-gateway-model-canaries.md#replay-a-call-on-other-models).
 
-```sh
-gregale ai policy <id> --request-log-content on
-gregale ai replay <id> <call-id> --target <other-id> --target <id>:gpt-5-mini
-gregale ai replay show <replay-id>
-```
+### Tags, traces and quality
 
-The call must have been captured, so turn on `--request-log-content` for the
-integration first; captured content and replays are kept for 3 days. The
-call ID is the `X-Gregale-AI-Call` header of the original response. Each target
-is `<integration-id>` or `<integration-id>:<model>`. The replay compares
-status, tokens, cost, latency and output. It waits up to 3 minutes for the
-results (`--timeout`); `--no-wait` prints the replay at once, and `show`
-reads it later.
-
-Replayed calls go through each integration as ordinary calls, so their caps,
-guardrails and content policy apply and their cost counts toward your usage.
-They are recorded under the replay, not under a deployment.
-
-### By deployment
-
-Each call from one of your app's instances counts toward the deployment that
-instance runs. List the last 14 days by deployment:
-
-```bash
-gregale ai deployments --app my-api
-```
-
-```
-DEPLOYMENT                            LAST CALL             CALLS  ERRORS  FLAGGED  COST           PER CALL       MEAN TTFB
-6f1c0e1e-6c1b-4c7a-9c8e-2f0b7c1d9a10  2026-10-22T15:41:00Z  4210   0.40%   1.10%    USD 4.21000    USD 0.00100    380
-2b9d4c55-1f0e-4a3b-8d6e-5a7c9e0b1f22  2026-10-21T09:12:00Z  9877   0.35%   1.05%    USD 7.90160    USD 0.00080    365
-```
-
-Calls through an access token, a Run, a replay or the response cache have no
-deployment and are not counted. An `ai` release gate stops a canary, or rolls
-back a release, whose error rate, flagged rate, cost per call or time to first
-byte rises past a bound over the previous release's:
-
-```bash
-gregale release gate create --app my-api --name ai-cost --ai cost_per_call --max-increase 30
-```
-
-### In the dashboard
-
-`/dashboard/ai` lists your AI integrations with today's calls, cost, error
-rate and quality. Open one to see a UTC day by model and app, the most
-expensive tags and end users, latency and errors by model, drift alerts and
-recent traces. Its **Traces** page lists agent tasks, newest first; open one
-to see its calls on a timeline with their models, tokens, cost, requested
-tools, quality flags, ratings and scores.
-
-Latency and the trace timeline come from the request log, so turn it on with
-`gregale ai policy <id> --request-log on`.
+Cost by your own tags, agent tasks as traces with limits, call ratings, judge
+scores and quality drift alerts. See
+[Tags, traces and quality](ai-gateway-usage-quality.md).
 
 ### Semantic cache
 
-With the semantic cache on, a call the exact cache misses can still be
-answered from it when its last user message means the same as a cached
-call's. Everything else must match exactly: the model, system prompt,
-earlier turns, tools and parameters, and the calling app. By default each
-end user (`X-Gregale-AI-User`) has their own answers;
-`--semantic-share-users on` lets end users share them.
-
-- It needs the response cache (`response_cache_ttl_seconds` above 0) and a
-  Pro or Scale plan.
-- The gateway embeds the last user message through one of your OpenAI or
-  Gemini integrations, on that integration's key. Each candidate call the
-  exact cache misses costs one embedding call, shown in usage as
-  "Semantic cache embeddings".
-- A hit needs a cosine similarity of at least the threshold: 0.95 by
-  default, 0.85 to 0.99 with `--semantic-threshold`. Higher is safer. Two
-  differently worded questions can still need different answers, so turn
-  this on only where that risk is acceptable.
-- Chat completions, Responses, Claude messages and Gemini
-  `generateContent` calls are candidates when the last message is the
-  user's, is text only (no images, audio, files or tool results), is at most
-  8 KiB, and the conversation has at most 3 user messages. Batch calls and
-  calls sent with `Cache-Control: no-cache` are not.
-- A hit is billed like an exact cache hit and carries
-  `X-Gregale-AI-Cache: semantic` and `X-Gregale-AI-Similarity`. If the
-  embedding call fails or takes longer than 1 second, the call goes to the
-  provider.
-- The index is kept in memory; a gateway restart empties it.
+Serve repeated and similar calls from the gateway's caches. See
+[Cache AI responses](ai-gateway-caching.md#semantic-cache).
 
 ## Limits and errors
 

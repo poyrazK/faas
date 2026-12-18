@@ -1269,6 +1269,53 @@ func (c *Client) DeleteConsumerCredential(ctx context.Context, slug, name string
 	return c.do(ctx, "DELETE", "/v1/consumer-credentials/"+url.PathEscape(slug)+"/"+url.PathEscape(name), nil, nil)
 }
 
+// ConsumerTeam reads the caller's team (ADR-20261209184216); all lists
+// removed members too.
+func (c *Client) ConsumerTeam(ctx context.Context, slug string, all bool) (ConsumerTeamResponse, error) {
+	var out ConsumerTeamResponse
+	path := "/v1/consumer-team/" + url.PathEscape(slug) + "/members"
+	if all {
+		path += "?all=true"
+	}
+	return out, c.do(ctx, "GET", path, nil, &out)
+}
+
+// InviteConsumerTeamMember invites one address to the caller's team.
+func (c *Client) InviteConsumerTeamMember(ctx context.Context, slug string, req InviteConsumerTeamMemberRequest) (InviteConsumerTeamMemberResponse, error) {
+	var out InviteConsumerTeamMemberResponse
+	return out, c.do(ctx, "POST", "/v1/consumer-team/"+url.PathEscape(slug)+"/members", req, &out)
+}
+
+// UpdateConsumerTeamMember changes a member's role or monthly cap.
+func (c *Client) UpdateConsumerTeamMember(ctx context.Context, slug, memberID string, req UpdateConsumerTeamMemberRequest) (ConsumerTeamMember, error) {
+	var out ConsumerTeamMember
+	return out, c.do(ctx, "PATCH", "/v1/consumer-team/"+url.PathEscape(slug)+"/members/"+url.PathEscape(memberID), req, &out)
+}
+
+// RemoveConsumerTeamMember removes a member or cancels an invite.
+func (c *Client) RemoveConsumerTeamMember(ctx context.Context, slug, memberID string) (RemoveConsumerTeamMemberResponse, error) {
+	var out RemoveConsumerTeamMemberResponse
+	return out, c.do(ctx, "DELETE", "/v1/consumer-team/"+url.PathEscape(slug)+"/members/"+url.PathEscape(memberID), nil, &out)
+}
+
+// TransferConsumerTeam hands ownership to an active member.
+func (c *Client) TransferConsumerTeam(ctx context.Context, slug, memberID string) error {
+	return c.do(ctx, "POST", "/v1/consumer-team/"+url.PathEscape(slug)+"/transfer", TransferConsumerTeamRequest{MemberID: memberID}, nil)
+}
+
+// JoinConsumerTeam accepts a team invite with its token; no credential is
+// sent.
+func (c *Client) JoinConsumerTeam(ctx context.Context, slug, token string) (JoinConsumerTeamResponse, error) {
+	var out JoinConsumerTeamResponse
+	return out, c.do(ctx, "POST", "/v1/consumer-signup/"+url.PathEscape(slug)+"/join", JoinConsumerTeamRequest{Token: token}, &out)
+}
+
+// ConsumerTeamUsage reads per-member usage over the last months months.
+func (c *Client) ConsumerTeamUsage(ctx context.Context, slug string, months int) (ConsumerTeamUsageResponse, error) {
+	var out ConsumerTeamUsageResponse
+	return out, c.do(ctx, "GET", "/v1/consumer-team/"+url.PathEscape(slug)+"/usage?months="+strconv.Itoa(months), nil, &out)
+}
+
 // consumerCredentialPageRequest is a hosted-page write: the signed link
 // token and, for a put, the value.
 type consumerCredentialPageRequest struct {
