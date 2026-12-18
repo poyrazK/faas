@@ -52,3 +52,29 @@ func TestFlagTenantPlanHeaderIsAGuestIdentityHeader(t *testing.T) {
 		t.Fatalf("a client-authored tenant plan header survived: %q", got)
 	}
 }
+
+// ADR 20261119102741 amendment 1: edge-routed flags read cohorts by app and
+// environment, and a cohort change empties that cache too.
+func TestFlagEdgeCohortsHeader(t *testing.T) {
+	var calls atomic.Int32
+	members := map[string][]string{"app-1\x00production\x00cust-1": {"power", "beta"}}
+	b := (&PGBackend{}).WithFlagEdgeCohortLoader(func(_ context.Context, appID, environment, customerID string) ([]string, error) {
+		calls.Add(1)
+		return members[appID+"\x00"+environment+"\x00"+customerID], nil
+	})
+	ctx := context.Background()
+	if got := b.FlagEdgeCohortsHeader(ctx, "app-1", "production", "cust-1"); got != "beta,power" {
+		t.Fatalf("header = %q", got)
+	}
+	if got := b.FlagEdgeCohortsHeader(ctx, "app-1", "staging", "cust-1"); got != "-" {
+		t.Fatalf("header in another environment = %q; want -", got)
+	}
+	members["app-1\x00production\x00cust-1"] = []string{"churned"}
+	b.InvalidateFlagCohorts()
+	if got := b.FlagEdgeCohortsHeader(ctx, "app-1", "production", "cust-1"); got != "churned" || calls.Load() != 3 {
+		t.Fatalf("header after invalidation = %q after %d calls", got, calls.Load())
+	}
+	if got := b.FlagEdgeCohortsHeader(ctx, "", "production", "cust-1"); got != "" {
+		t.Fatalf("header without an app = %q", got)
+	}
+}

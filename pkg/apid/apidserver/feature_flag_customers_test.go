@@ -73,6 +73,14 @@ func TestFeatureFlagCustomerRefsAndTenantPlans(t *testing.T) {
 		t.Fatalf("inspect by ref: %d %s", res.Code, res.Body.String())
 	}
 
+	// Request evidence and outcomes take ref: too; an unknown one is a 404
+	// before any telemetry is read.
+	for _, sub := range []string{"/export/requests", "/export/outcomes"} {
+		if res := e.Do(t, http.MethodGet, path+sub+"?customer_id=ref:nobody", nil, nil); res.Code != http.StatusNotFound {
+			t.Fatalf("%s by an unknown ref: %d %s", sub, res.Code, res.Body.String())
+		}
+	}
+
 	rename := api.PlatformTenantPlanRequest{Name: "premium", Currency: "USD", PriceMillicentsPerUnit: 100}
 	problem := tenantJSON[api.Problem](t, e, http.MethodPut, "/v1/account/platform-tenant-plans/"+plan.ID, rename, http.StatusConflict)
 	if !strings.Contains(problem.Detail, "plan-tools") {
@@ -94,6 +102,20 @@ func TestFeatureFlagCustomerRefsAndTenantPlans(t *testing.T) {
 	res = e.Do(t, http.MethodPost, path+"/rollback", map[string]any{"expected_version": three, "version": 1}, nil)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "pro") {
 		t.Fatalf("rollback to a removed plan: %d %s", res.Code, res.Body.String())
+	}
+}
+
+// ADR 20261119102741 amendment 1: an SDK without cohort-targeting-v1
+// refuses a bundle naming gregale.cohort, so the runtime endpoint asks for
+// the capability.
+func TestFeatureFlagCapabilityRequiredForCohortRules(t *testing.T) {
+	config := flags.Config{Flags: []flags.Flag{{Key: "power", Enabled: true, Rules: []flags.Rule{{ID: "beta", Attributes: []flags.Condition{{Attribute: flags.AttributeCohort, Op: flags.OpIn, Values: []string{"beta"}}}}}}}}
+	if got := apidserver.FeatureFlagRequiredCapabilities(config); !slices.Contains(got, api.FlagSDKCohortCapability) {
+		t.Fatalf("cohort flag required %v", got)
+	}
+	config.Flags[0].Enabled = false
+	if got := apidserver.FeatureFlagRequiredCapabilities(config); len(got) != 0 {
+		t.Fatalf("disabled cohort flag required %v", got)
 	}
 }
 

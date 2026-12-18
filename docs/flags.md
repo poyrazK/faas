@@ -124,7 +124,8 @@ Rules and groups name platform tenants by UUID or by `ref:EXTERNAL_REF`
 (the tenant's external reference, for example `ref:acme`). Gregale resolves
 a reference to the tenant's UUID when the change is saved, so the stored rule
 keeps working if the reference is renamed; an unknown or inactive reference is
-refused. `gregale flag inspect --customer-id ref:acme` accepts one too.
+refused. `gregale flag inspect`, `flag requests` and `flag outcomes` accept
+`--customer-id ref:acme` too.
 
 A protected environment other than production takes flag changes, rollbacks and
 rollout promotions from an approved project plan or promotion, like its other
@@ -1154,7 +1155,9 @@ so rules use `in` and `not_in` on cohort keys like any other gateway
 attribute; `ends_with` is refused. Membership seen by a request can lag a
 refresh by up to a minute, and if the lookup fails the attribute is missing,
 so neither `in` nor `not_in` matches. Runtime SDKs need capability
-`cohort-targeting-v1`.
+`cohort-targeting-v1`; older SDKs receive `426 flags_sdk_capability_required`
+while an enabled flag targets a cohort. Edge-routed flags see a verified
+customer's cohorts and tenant plan too.
 
 ### Save, share and export an insight
 

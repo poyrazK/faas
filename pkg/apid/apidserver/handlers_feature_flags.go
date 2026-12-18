@@ -295,19 +295,10 @@ func (s *server) inspectFeatureFlag(w http.ResponseWriter, r *http.Request, acct
 		api.WriteProblem(w, api.ErrValidation("invalid decision context"))
 		return
 	}
-	if ref, isRef := strings.CutPrefix(req.CustomerID, "ref:"); isRef {
-		// ADR-20261217171317 §2: inspect a customer by its external reference.
-		resolver, ok := s.store.(state.PlatformTenantExternalRefResolver)
-		if !ok {
-			api.WriteProblem(w, api.ErrInternal("tenant store unavailable"))
-			return
-		}
-		tenant, err := resolver.ResolvePlatformTenantExternalRef(r.Context(), scope.AccountID, ref)
-		if err != nil {
-			writeFeatureFlagLookupError(w, err, fmt.Sprintf("customer %s is not a platform customer of this account", req.CustomerID))
-			return
-		}
-		req.CustomerID = tenant.ID
+	if id, ok := s.resolveFlagCustomerRef(w, r, scope.AccountID, req.CustomerID); ok {
+		req.CustomerID = id
+	} else {
+		return
 	}
 	if req.CustomerID != "" {
 		id, err := uuid.Parse(req.CustomerID)
@@ -452,7 +443,7 @@ type featureFlagCapability struct{ feature, capability string }
 // flag's rules depend on. An SDK without one would evaluate the rule without
 // its constraint, so the runtime endpoint refuses it with 426 instead.
 func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapability {
-	subjects, attributes, experiments, subjectExperiments, tenantPlans := false, false, false, false, false
+	subjects, attributes, experiments, subjectExperiments, cohorts, tenantPlans := false, false, false, false, false, false
 	for _, definition := range config.Flags {
 		if !definition.Enabled {
 			continue
@@ -460,6 +451,7 @@ func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapabilit
 		for _, rule := range definition.Rules {
 			subjects = subjects || len(rule.Subjects) > 0 || rule.RolloutUnit == "subject"
 			attributes = attributes || len(rule.Attributes) > 0
+			cohorts = cohorts || slices.ContainsFunc(rule.Attributes, func(c flags.Condition) bool { return c.Attribute == flags.AttributeCohort })
 			tenantPlans = tenantPlans || slices.ContainsFunc(rule.Attributes, func(c flags.Condition) bool { return c.Attribute == flags.AttributeTenantPlan })
 			experiments = experiments || rule.Experiment != nil
 			subjectExperiments = subjectExperiments || rule.Experiment != nil && rule.Experiment.Unit == flags.ExperimentUnitSubject
@@ -481,8 +473,12 @@ func featureFlagRequiredCapabilities(config flags.Config) []featureFlagCapabilit
 	if subjectExperiments {
 		out = append(out, featureFlagCapability{"subject experiment exposures", api.FlagSDKSubjectExposuresCapability})
 	}
-	// An SDK that does not know gregale.tenant_plan refuses the whole
-	// bundle (ADR-20261217171317 §1).
+	// An SDK that does not know gregale.cohort or gregale.tenant_plan
+	// refuses the whole bundle (ADR 20261119102741 amendment 1,
+	// ADR-20261217171317 §1).
+	if cohorts {
+		out = append(out, featureFlagCapability{"cohort targeting", api.FlagSDKCohortCapability})
+	}
 	if tenantPlans {
 		out = append(out, featureFlagCapability{"tenant plan targeting", api.FlagSDKTenantPlanCapability})
 	}
