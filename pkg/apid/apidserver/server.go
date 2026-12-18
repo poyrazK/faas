@@ -1043,6 +1043,13 @@ func (s *server) WithOpsMetrics(ctx context.Context, ops *wire.OpsMetrics) *serv
 		s.runtimeDiagnosticsMetrics.BindAdmission(&s.runtimeBuildAdmission)
 	}
 	s.configureInternalCIHealthMetrics(ctx)
+	if s.agentAPI != nil {
+		if ops == nil {
+			s.agentAPI.ToolMetrics = nil
+		} else if s.agentAPI.ToolMetrics.Registry() != ops.Registry() {
+			s.agentAPI.ToolMetrics = agents.NewToolMetrics(ops.Registry(), ops.MetricPrefix())
+		}
+	}
 	if ops == nil {
 		s.domainVerificationMetrics = nil
 		s.workloadCredentialMetrics = nil
@@ -3956,8 +3963,14 @@ func (s *server) handler() http.Handler {
 	// the imaged syft populator hasn't run for this build.
 	mux.HandleFunc("GET /v1/builds/{id}/sbom", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getBuildSbom)))
 	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/preflight", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.preflightCheckedRollback)))
+	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/targets", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.appRollbackTargets)))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/protect", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.protectAppRollback))))
 	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/{operation}", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.getCheckedRollback)))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.verifyRegressionRollback))))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.cancelCheckedRollback))))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/recheck", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.recheckRollbackHealth))))
+	mux.HandleFunc("GET /v1/apps/{slug}/rollbacks/{operation}/undo/preview", s.authLimited(s.requireScope(api.ScopesReadSurface...)(s.appRollbackUndo)))
+	mux.HandleFunc("POST /v1/apps/{slug}/rollbacks/{operation}/undo", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.appRollbackUndo))))
 	mux.HandleFunc("PUT /v1/apps/{slug}/regression-incidents/{id}/repair", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.registerRegressionIncidentRepair))))
 	mux.HandleFunc("POST /v1/apps/{slug}/rollback", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.rollbackApp)))))
 	// ADR-20261023181931: rollbacks that restore the database.
@@ -3977,6 +3990,7 @@ func (s *server) handler() http.Handler {
 	// Amendment 3: a restore that switches the app and keeps its code.
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.createDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/migration", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.activateManagedPostgresMigration))))
+	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/verify", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.idempotent(s.verifyDatabaseSwitch)))))
 	mux.HandleFunc("POST /v1/apps/{slug}/database-switches/{id}/cancel", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(func(w http.ResponseWriter, r *http.Request, acct state.Account) {
 		s.cancelDatabaseSwitch(w, r, acct, false)
 	}))))
@@ -4257,6 +4271,23 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/agent-tools/runs/{id}", s.agentCallbackCallerRoute(s.getAgentTaskReceipt))
 	mux.HandleFunc("GET /v1/agent-tools/runs/{id}/artifacts/{artifact...}", s.agentCallbackCallerRoute(s.downloadAgentTaskArtifact))
 	mux.HandleFunc("GET /v1/agent-tools/.well-known/rap-toolset", s.getAgentToolset)
+	mux.HandleFunc("GET /v1/agent-tools/inputs", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
+	mux.HandleFunc("GET /v1/apps/{slug}/agent-artifacts/{id}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.downloadAgentArtifact))))
+	mux.HandleFunc("POST /v1/agent-tools/inputs/{id}/answer", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.agentInputs))))
+	mux.HandleFunc("POST /v1/agent-tools/inbox/resolve", s.agentCallbackCallerRoute(func(w http.ResponseWriter, r *http.Request, caller agents.CallbackCaller) {
+		if s.agentAPI == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.agentAPI.ResolveInboxPayload(w, r, caller)
+	}))
+	mux.HandleFunc("POST /v1/agent-tools/webhooks/{id}/signing-key", s.agentCallbackCallerRoute(s.agentWebhookKey))
+	mux.Handle("POST /v1/agent-tools/webhooks/{id}", middleware.AuthLimit(middleware.AuthLimitConfig{
+		Log:           s.log,
+		Window:        time.Minute,
+		MaxFailures:   api.AgentCallbackFailuresPerIPPerMinute,
+		CountStatuses: []int{http.StatusNotFound},
+	})(http.HandlerFunc(s.receiveAgentWebhook)))
 	mux.Handle("POST /v1/agent-tools/invoke", middleware.AuthLimit(middleware.AuthLimitConfig{
 		Log:           s.log,
 		Window:        time.Minute,

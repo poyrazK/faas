@@ -26,28 +26,35 @@ const databaseSwitchDefaultTimeout = time.Hour
 // cmdRollbackRestoreDatabases sends a rollback that restores the database,
 // explains what it will do, asks for confirmation at a terminal, and follows
 // the switch until it ends unless noWait is set.
-func cmdRollbackRestoreDatabases(slug, to string, acknowledge, noWait bool, timeout, interval time.Duration) int {
+func cmdRollbackRestoreDatabases(slug, to string, restorePlanHash *string, healthPolicy *api.DatabaseSwitchHealthPolicy, acknowledge, noWait bool, timeout, interval time.Duration) int {
 	client, err := authedClient()
 	if err != nil {
 		return printErr("Not logged in", err)
 	}
-	req := api.RollbackRequest{RestoreDatabases: true, AcknowledgeReleases: acknowledge}
+	req := api.RollbackRequest{RestoreDatabases: true, AcknowledgeReleases: acknowledge, RestorePlanHash: restorePlanHash, HealthPolicy: healthPolicy}
 	if to != "" {
 		req.TargetDeploymentID = &to
 	}
 	resp, err := client.RollbackWithRequest(context.Background(), slug, req)
 	var apiErr *api.APIError
-	if errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeRollbackCrossesRelease {
-		if !jsonOutput {
-			writeDatabaseSwitchPlan(osStderr, slug, apiErr.Problem)
+	if !acknowledge && errors.As(err, &apiErr) && apiErr.Problem.Code == api.CodeRollbackCrossesRelease {
+		if jsonOutput {
+			return printErr("Rollback needs confirmation", apiErr)
 		}
-		if jsonOutput || nonInteractive || !stdinIsTTY() {
-			return printErr("Rollback needs confirmation", errors.New("pass --acknowledge-releases to restore the database and roll back"))
+		p := apiErr.Problem
+		if !api.ValidRollbackPlanHash(p.RestorePlanHash) || len(p.RestorePoints) != 1 || len(p.CrossedReleases) == 0 ||
+			p.RestorePoints[0].DatabaseID == "" || p.RestorePoints[0].DatabaseName == "" || p.RestorePoints[0].PointInTime == "" {
+			return printErr("Rollback stopped", errors.New("the server did not return a complete, verifiable restore plan. No database switch was requested"))
 		}
-		if !requireTyped(slug) {
+		writeDatabaseSwitchPlan(osStderr, slug, p)
+		if nonInteractive || !stdinIsTTY() {
+			return printErr("Rollback needs confirmation", fmt.Errorf("after review, add --acknowledge-releases --restore-plan-hash %s", p.RestorePlanHash))
+		}
+		if !requireTypedOr(slug, "--acknowledge-releases") {
 			return 1
 		}
 		req.AcknowledgeReleases = true
+		req.RestorePlanHash = &p.RestorePlanHash
 		resp, err = client.RollbackWithRequest(context.Background(), slug, req)
 	}
 	if err != nil {
@@ -71,7 +78,10 @@ func cmdRollbackRestoreDatabases(slug, to string, acknowledge, noWait bool, time
 // releases it undoes, the restore, the writes left in the source database and
 // the downtime.
 func writeDatabaseSwitchPlan(w io.Writer, slug string, p api.Problem) {
-	_, _ = fmt.Fprintln(w, "This rollback undoes the release commands that ran since its target's schema:")
+	if p.Detail != "" {
+		_, _ = fmt.Fprintln(w, p.Detail)
+	}
+	_, _ = fmt.Fprintln(w, "The restored copy excludes changes from these release commands")
 	for _, r := range p.CrossedReleases {
 		ref := r.DeploymentID
 		if r.Revision > 0 {
@@ -79,12 +89,10 @@ func writeDatabaseSwitchPlan(w io.Writer, slug string, p api.Problem) {
 		}
 		_, _ = fmt.Fprintf(w, "  %s  %s  started %s\n", ref, r.Status, r.StartedAt)
 	}
-	for _, rp := range p.RestorePoints {
-		_, _ = fmt.Fprintf(w, "%s is restored to %s as a new database; writes to %s after that moment stay only in %s.\n",
-			rp.DatabaseName, rp.PointInTime, rp.DatabaseName, rp.DatabaseName)
-	}
+	rp := p.RestorePoints[0]
+	_, _ = fmt.Fprintf(w, "The restore point for %s is %s. Later writes stay only in %s.\n",
+		rp.DatabaseName, rp.PointInTime, rp.DatabaseName)
 	_, _ = fmt.Fprintf(w, "%s stops serving while it switches (usually under a minute, then a cold start).\n", slug)
-	_, _ = fmt.Fprintln(w, "Pass --acknowledge-releases to restore the database and roll back without this prompt.")
 }
 
 // followDatabaseSwitch polls a switch, printing each phase, until it ends or
@@ -142,7 +150,22 @@ func databaseSwitchOutcome(slug string, sw api.MigrationDatabaseSwitch) int {
 		return 1
 	}
 	switch sw.Phase {
+	case "health_failed":
+		if status := latestSwitchRecheck(sw.DatabaseSwitch); status == "passed" || status == "checking" {
+			PrintWarn(osStderr, "The original verification failed (%s). The latest recheck is %s. Inspect both with gregale rollback diagnose %s %s.", sw.FailureCode, status, slug, sw.ID)
+			return 1
+		}
+		PrintWarn(osStderr, "Production verification failed (%s). %s", sw.FailureCode, sw.FailureDetail)
+		PrintWarn(osStderr, "Inspect the checks with gregale rollback diagnose %s %s. After resolving the issue, run gregale rollback verify %s %s.", slug, sw.ID, slug, sw.ID)
+		PrintWarn(osStderr, "The bindings moved to %s. Keep both %s and %s while you check traffic and application logs.", sw.TargetName, databaseName(sw.DatabaseSwitch), sw.TargetName)
+		return 1
 	case "completed":
+		switch sw.HealthStatus {
+		case "passed":
+			PrintOK(osStdout, "Verified production HTTP health on %s.", revisionRef(sw.TargetRevision, sw.TargetDeploymentID))
+		case "skipped":
+			PrintWarn(osStderr, "Automatic HTTP verification does not cover this workload. Check its health separately before retiring the original database.")
+		}
 		if sw.MigrationOperationID != "" {
 			PrintOK(osStdout, "%s now uses the native PostgreSQL database %s.", slug, sw.TargetName)
 			return 0
@@ -161,9 +184,6 @@ func databaseSwitchOutcome(slug string, sw api.MigrationDatabaseSwitch) int {
 		PrintWarn(osStderr, "Database switch failed (%s): %s %s still serves %s on %s.", sw.FailureCode, sw.FailureDetail, slug,
 			revisionRef(sw.FromRevision, sw.FromDeploymentID), databaseName(sw.DatabaseSwitch))
 	}
-	if sw.TargetDatabaseID != "" && sw.MigrationOperationID == "" {
-		PrintWarn(osStderr, "The restored copy %s was kept; delete it with gregale postgres delete %s if you do not need it.", sw.TargetName, sw.TargetDatabaseID)
-	}
 	return 1
 }
 
@@ -176,7 +196,7 @@ func databaseSwitchLine(slug string, sw api.DatabaseSwitch) string {
 	case "staging", "verifying":
 		return fmt.Sprintf("staging and verifying credentials for %s", sw.TargetName)
 	case "fencing":
-		return fmt.Sprintf("fencing %s; it stops serving until the switch ends", slug)
+		return fmt.Sprintf("fencing %s until the new bindings are ready", slug)
 	case "settling":
 		return "waiting for starting instances and running tasks to finish"
 	case "draining":
@@ -188,6 +208,16 @@ func databaseSwitchLine(slug string, sw api.DatabaseSwitch) string {
 		return fmt.Sprintf("switching %s to %s and %s", slug, target, sw.TargetName)
 	case "resuming":
 		return fmt.Sprintf("resuming %s on %s", slug, target)
+	case "checking_health":
+		if v := sw.Verification; v != nil && v.Current != nil {
+			return fmt.Sprintf("checking production HTTP health for %s on %s (%d consecutive successes, need %d over %ds)", slug, target, v.Current.Successes, v.Policy.ConsecutiveSuccesses, v.Policy.StabilizeSeconds)
+		}
+		return fmt.Sprintf("checking production HTTP health for %s on %s", slug, target)
+	case "health_failed":
+		if status := latestSwitchRecheck(sw); status != "" {
+			return fmt.Sprintf("original verification failed for %s on %s, latest recheck %s", slug, target, status)
+		}
+		return fmt.Sprintf("production health unconfirmed for %s on %s after the database switch", slug, target)
 	case "aborting":
 		return fmt.Sprintf("aborting (%s): %s", sw.FailureCode, sw.FailureDetail)
 	}
@@ -255,6 +285,12 @@ func cmdRollbackSwitches(args []string) int {
 	}
 	for _, sw := range switches {
 		outcome := sw.Phase
+		if status := latestSwitchRecheck(sw); status != "" {
+			outcome += " (recheck " + status + ")"
+		}
+		if sw.Phase == "completed" && sw.HealthStatus != "" {
+			outcome += " (health " + sw.HealthStatus + ")"
+		}
 		if sw.FailureCode != "" {
 			outcome += " (" + sw.FailureCode + ")"
 		}
@@ -341,6 +377,9 @@ func parseSwitchArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 func writeDatabaseSwitch(w io.Writer, slug string, sw api.MigrationDatabaseSwitch) {
 	_, _ = fmt.Fprintf(w, "switch:        %s\n", sw.ID)
 	_, _ = fmt.Fprintf(w, "phase:         %s\n", databaseSwitchLine(slug, sw.DatabaseSwitch))
+	if sw.HealthStatus != "" {
+		_, _ = fmt.Fprintf(w, "HTTP health:   %s\n", sw.HealthStatus)
+	}
 	if sw.KeepsRelease {
 		_, _ = fmt.Fprintf(w, "release:       %s (kept)\n", revisionRef(sw.TargetRevision, sw.TargetDeploymentID))
 	} else {
@@ -364,4 +403,5 @@ func writeDatabaseSwitch(w io.Writer, slug string, sw api.MigrationDatabaseSwitc
 	if sw.FinishedAt != "" {
 		_, _ = fmt.Fprintf(w, "finished:      %s\n", sw.FinishedAt)
 	}
+	writeSwitchVerification(w, sw.DatabaseSwitch)
 }

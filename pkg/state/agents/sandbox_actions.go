@@ -17,11 +17,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/db"
+	"github.com/onebox-faas/faas/pkg/sandboxproto"
 	"github.com/onebox-faas/faas/pkg/state/agents/sqlc"
 )
 
@@ -94,6 +96,15 @@ type SandboxActionArgs struct {
 	StorageState *api.SandboxBrowserStorageState `json:"storage_state,omitempty"`
 	// ADR-20261207200000 §2: an exec session action's fields.
 	Exec *api.SandboxExecAction `json:"exec,omitempty"`
+	// A capture names its reserved archive. A restored session's first
+	// listing names its source. Neither field goes to the guest.
+	CheckpointID  string `json:"checkpoint_id,omitempty"`
+	WorkspaceFork bool   `json:"workspace_fork,omitempty"`
+	ArtifactName  string `json:"artifact_name,omitempty"`
+	// Pin an asynchronous import to its original queue grant.
+	ArtifactAccessID  string     `json:"artifact_access_id,omitempty"`
+	ArtifactQueue     string     `json:"artifact_queue,omitempty"`
+	ArtifactExpiresAt *time.Time `json:"artifact_expires_at,omitempty"`
 	// ADR-20261208072512: a screenshot of the whole page (§1), and a pdf
 	// action's file and print options (§2).
 	FullPage bool                   `json:"full_page,omitempty"`
@@ -501,14 +512,20 @@ type SandboxAction struct {
 // retried invocation acts once.
 func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, kind string, args SandboxActionArgs,
 	call SandboxTaskCall) (a SandboxAction, existing bool, err error) {
-	if !isUUID(sessionID) || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
+	session, parseErr := uuid.Parse(sessionID)
+	if parseErr != nil || !isUUID(call.EndpointID) || call.ThreadID == "" || call.ToolCallID == "" || kind == "" {
 		return SandboxAction{}, false, errors.New("create sandbox action: incomplete action")
+	}
+	var actionID string
+	if kind == api.SandboxExecActionCheckpoint {
+		actionID = uuid.NewString()
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(session.String(), actionID)
 	}
 	raw, err := json.Marshal(args)
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("encode sandbox action: %w", err)
 	}
-	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{SessionID: sessionID, AccountID: accountID,
+	row, err := s.q.InsertSandboxAction(ctx, s.pool, sqlc.InsertSandboxActionParams{ActionID: optText(actionID), SessionID: sessionID, AccountID: accountID,
 		Kind: kind, Args: raw, EndpointID: call.EndpointID, ThreadID: call.ThreadID, ToolCallID: call.ToolCallID,
 		IssuedAt: pgtype.Timestamptz{Time: call.IssuedAt, Valid: true}})
 	if err == nil {
@@ -522,6 +539,9 @@ func (s *Store) CreateSandboxAction(ctx context.Context, accountID, sessionID, k
 		ThreadID: call.ThreadID, ToolCallID: call.ToolCallID})
 	if err != nil {
 		return SandboxAction{}, false, fmt.Errorf("read sandbox action: %w", err)
+	}
+	if kind == api.SandboxExecActionCheckpoint {
+		args.CheckpointID = sandboxproto.JobArchiveSnapshotID(found.SessionID, found.ID)
 	}
 	return SandboxAction{ID: found.ID, SessionID: found.SessionID, Seq: int(found.Seq), Kind: kind, Args: args}, true, nil
 }
