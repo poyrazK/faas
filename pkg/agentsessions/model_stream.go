@@ -29,6 +29,7 @@ type modelUpload struct {
 // The driver attempt is the actual invocation sent to the workflow, including
 // retries of a handler whose first response was lost. Derive the sequence
 // here, never from a client-supplied cursor. Session model steps are serial.
+// Count only this agent's turns: a workflow may run other agents first.
 func (s Store) beginDraft(ctx context.Context, scope Scope, id, run string, m modelUpload) (int, error) {
 	p := markerName.FindStringSubmatch(m.Step)
 	if p == nil || p[2] != "turn" || p[4] != "" || m.Invocation < 1 || m.Invocation > 2147483647 {
@@ -55,7 +56,8 @@ func (s Store) beginDraft(ctx context.Context, scope Scope, id, run string, m mo
  FROM current_run r JOIN workflow_steps w ON w.run_id=r.id AND w.step_name<>$4
  GROUP BY r.id
  HAVING bool_and((w.step_name<>$6 AND w.status IN ('succeeded','failed')) OR (w.step_name=$6 AND w.status='pending'))
- AND count(*) FILTER (WHERE w.status='succeeded' AND w.step_name ~ '^agent[.][A-Za-z0-9_-]+[.]turn[.][0-9]+$')=$8::int-1
+ AND count(*) FILTER (WHERE w.status='succeeded' AND starts_with(w.step_name,$11::text)
+   AND substr(w.step_name,length($11::text)+1) ~ '^[0-9]+$')=$8::int-1
 )
 INSERT INTO workflow_agent_drafts AS old(run_id,session_id,seq,invocation,turn)
  SELECT id,$9,seq,$5,$8 FROM position WHERE seq BETWEEN 1 AND $10::int-1
@@ -63,7 +65,7 @@ INSERT INTO workflow_agent_drafts AS old(run_id,session_id,seq,invocation,turn)
  invocation=excluded.invocation,first_slot=old.first_slot+cardinality(old.chunks)+1,chunks='{}'
  WHERE old.session_id=excluded.session_id AND old.invocation<excluded.invocation AND old.turn=excluded.turn
  AND old.first_slot+cardinality(old.chunks)+1<2048
- RETURNING seq`, run, scope.App, scope.Workflow, api.WorkflowCodeDriverStep, m.Invocation, m.Step, "agent."+p[1]+".budget.start", turn, id, api.WorkflowCodeMaxOps).Scan(&seq)
+ RETURNING seq`, run, scope.App, scope.Workflow, api.WorkflowCodeDriverStep, m.Invocation, m.Step, "agent."+p[1]+".budget.start", turn, id, api.WorkflowCodeMaxOps, "agent."+p[1]+".turn.").Scan(&seq)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrBusy
 	}

@@ -18,15 +18,23 @@ import (
 // Tool calls count every call a settled model turn asked for, which bounds
 // the SDK's reservations. Sandbox jobs count every tool that started; each
 // started tool came from one of those calls.
-const journalSpendSQL = `SELECT
- count(*) FILTER (WHERE step_name ~ '^agent[.][A-Za-z0-9_-]+[.]turn[.][0-9]+$' AND status<>'succeeded'),
+//
+// A workflow may run several agents, each with its own pricing, so each
+// agent's steps are tallied apart.
+const journalSpendSQL = `WITH steps AS (
+ SELECT substring(step_name FROM '^agent[.]([A-Za-z0-9_-]+)[.]') AS agent,
+  substring(step_name FROM '^agent[.][A-Za-z0-9_-]+[.](.*)$') AS rest, status, output
+ FROM workflow_steps WHERE run_id=$1 AND step_name LIKE 'agent.%'
+)
+SELECT
+ count(*) FILTER (WHERE rest ~ '^turn[.][0-9]+$' AND status<>'succeeded'),
  coalesce(sum(CASE WHEN jsonb_typeof(output->'tool_calls')='array' THEN jsonb_array_length(output->'tool_calls') ELSE 0 END)
-  FILTER (WHERE step_name ~ '^agent[.][A-Za-z0-9_-]+[.]turn[.][0-9]+$' AND status='succeeded'),0),
- count(*) FILTER (WHERE step_name ~ '^agent[.][A-Za-z0-9_-]+[.]tool[.][0-9]+[.][0-9]+([.]submit)?$'),
- coalesce(jsonb_agg(output->'usage') FILTER (WHERE step_name ~ '^agent[.][A-Za-z0-9_-]+[.]turn[.][0-9]+$'
+  FILTER (WHERE rest ~ '^turn[.][0-9]+$' AND status='succeeded'),0),
+ count(*) FILTER (WHERE rest ~ '^tool[.][0-9]+[.][0-9]+([.]submit)?$'),
+ coalesce(jsonb_agg(output->'usage') FILTER (WHERE rest ~ '^turn[.][0-9]+$'
   AND status='succeeded' AND jsonb_typeof(output)='object'),'[]'::jsonb),
- coalesce(jsonb_agg(output->'limits'->'pricing') FILTER (WHERE step_name ~ '^agent[.][A-Za-z0-9_-]+[.]budget[.]start$'),'[]'::jsonb)
- FROM workflow_steps WHERE run_id=$1`
+ coalesce(jsonb_agg(output->'limits'->'pricing') FILTER (WHERE rest='budget.start'),'[]'::jsonb)
+ FROM steps WHERE agent IS NOT NULL GROUP BY agent`
 
 type stepUsage struct {
 	Input  *int64 `json:"input_tokens"`
@@ -43,15 +51,47 @@ type journalTally struct {
 	usage, prices             []byte
 }
 
-func journalSpend(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, run string) (journalTally, error) {
-	var j journalTally
-	err := q.QueryRow(ctx, journalSpendSQL, run).Scan(&j.unsettled, &j.calls, &j.started, &j.usage, &j.prices)
+type rowQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func journalSpend(ctx context.Context, q rowQuerier, run string) (journalTallies, error) {
+	rows, err := q.Query(ctx, journalSpendSQL, run)
 	if err != nil {
-		return j, fmt.Errorf("read journal spend for run %s: %w", run, err)
+		return nil, fmt.Errorf("read journal spend for run %s: %w", run, err)
 	}
-	return j, nil
+	defer rows.Close()
+	var out journalTallies
+	for rows.Next() {
+		var j journalTally
+		if err = rows.Scan(&j.unsettled, &j.calls, &j.started, &j.usage, &j.prices); err != nil {
+			return nil, fmt.Errorf("scan journal spend for run %s: %w", run, err)
+		}
+		out = append(out, j)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("read journal spend for run %s: %w", run, err)
+	}
+	return out, nil
+}
+
+// One tally per agent that ran in the workflow.
+type journalTallies []journalTally
+
+// spent is nil when any agent's spend is unknown.
+func (t journalTallies) spent(b Limits) *Usage {
+	total := &Usage{}
+	for _, j := range t {
+		u := j.spent(b)
+		if u == nil {
+			return nil
+		}
+		total.Tokens += u.Tokens
+		total.EstimatedCostUSD += u.EstimatedCostUSD
+		total.ToolCalls += u.ToolCalls
+		total.SandboxJobs += u.SandboxJobs
+	}
+	return total
 }
 
 // spent returns nil when the journal cannot account for the turn under

@@ -238,7 +238,7 @@ func (r *record) refresh(ctx context.Context, tx pgx.Tx, scope Scope, expired bo
 	if r.State == "running" {
 		turn := &r.Turns[len(r.Turns)-1]
 		var raw []byte
-		err := tx.QueryRow(ctx, `SELECT CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' ELSE status END,output FROM workflow_runs
+		err := tx.QueryRow(ctx, `SELECT CASE WHEN cancelled_at IS NOT NULL AND status NOT IN ('pending','running','awaiting_event') THEN 'cancelled' ELSE status END,output FROM workflow_runs
    WHERE id=$1 AND app_id=$2 AND workflow_name=$3 AND platform_tenant_id IS NULL`, turn.RunID, scope.App, scope.Workflow).Scan(&turn.Status, &raw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			turn.Status = "missing"
@@ -300,12 +300,15 @@ func (s Store) change(ctx context.Context, scope Scope, id string, fn func(pgx.T
 		if err = r.refresh(ctx, tx, scope, expired); err != nil {
 			return err
 		}
+		read := fn == nil
 		if fn != nil {
-			if err = fn(tx, &r); err != nil {
+			if err = fn(tx, &r); errors.Is(err, errReadOnly) {
+				read = true
+			} else if err != nil {
 				return err
 			}
 		}
-		if fn == nil && r.State == before {
+		if read && r.State == before {
 			return nil
 		}
 		data, err := json.Marshal(r)
@@ -337,6 +340,35 @@ type Admit func(pgx.Tx, []byte) (string, error)
 
 func (s Store) Send(ctx context.Context, scope Scope, id, key, message string, admit Admit) (Turn, bool, error) {
 	return s.send(ctx, scope, id, key, message, "", admit)
+}
+
+// errReadOnly ends a change callback that made no change of its own.
+var errReadOnly = errors.New("read only")
+
+// Replayed finds the turn an Idempotency-Key already admitted, before any
+// deployment or plan gate runs, so a retried request gets the recorded turn
+// even if the workflow has since been redeployed or disabled. A key used
+// with different input is ErrConflict.
+func (s Store) Replayed(ctx context.Context, scope Scope, id, key, message, retryOf string) (Turn, bool, error) {
+	if !validKey(key) {
+		return Turn{}, false, ErrInvalid
+	}
+	var turn Turn
+	var found bool
+	digest := sha256.Sum256([]byte(key))
+	_, err := s.change(ctx, scope, id, func(_ pgx.Tx, r *record) error {
+		for i, k := range r.Keys {
+			if k == digest {
+				turn, found = r.Turns[i], true
+				if turn.RetryOf != retryOf || retryOf == "" && turn.Message != message {
+					return ErrConflict
+				}
+				break
+			}
+		}
+		return errReadOnly
+	})
+	return turn, found, err
 }
 
 func (s Store) send(ctx context.Context, scope Scope, id, key, message, retryOf string, admit Admit) (Turn, bool, error) {

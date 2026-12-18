@@ -130,6 +130,10 @@ func (h Handler) Serve(w http.ResponseWriter, r *http.Request, acct state.Accoun
 				api.WriteProblem(w, api.ErrValidation("expected a message"))
 				return
 			}
+			if turn, found, replayErr := h.Sessions.Replayed(ctx, scope, id, keys[0], body.Message, runID); replayErr != nil || found {
+				result, err, replay, status = turn, replayErr, true, http.StatusAccepted
+				break
+			}
 			started, startErr := workflowstart.Start(ctx, h.Workflows, workflowstart.Request{
 				Plan: acct.Plan, App: app, Workflow: scope.Workflow, RuntimeDisabled: h.RuntimeDisabled,
 				AdmitCode: func(run *state.WorkflowRun, maxActive, maxParked int) (int, bool, error) {

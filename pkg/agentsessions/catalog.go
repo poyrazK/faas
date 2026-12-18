@@ -96,7 +96,7 @@ func (s Store) history(ctx context.Context, scope Scope, params url.Values) (his
 	rows, err := s.Pool.Query(ctx, `SELECT s.id::text,s.created_at,s.expires_at<=statement_timestamp(),
  jsonb_build_object('state',s.data->'state','budget',s.data->'budget','used',s.data->'used','snapshotId',s.data->'snapshotId'),
  left(coalesce(s.data->'turns'->0->>'message',''),100),jsonb_array_length(s.data->'turns'),
- CASE WHEN r.cancelled_at IS NOT NULL THEN 'cancelled' ELSE coalesce(r.status,'missing') END, r.output, coalesce(r.id::text,'')
+ CASE WHEN r.cancelled_at IS NOT NULL AND r.status NOT IN ('pending','running','awaiting_event') THEN 'cancelled' ELSE coalesce(r.status,'missing') END, r.output, coalesce(r.id::text,'')
  FROM workflow_agent_sessions s
  LEFT JOIN workflow_runs r ON s.data->>'state'='running' AND r.id=(s.data->'turns'->-1->>'runId')::uuid
  AND r.app_id=s.app_id AND r.workflow_name=s.workflow_name AND r.platform_tenant_id IS NULL

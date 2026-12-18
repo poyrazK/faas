@@ -127,3 +127,20 @@ func TestNodeLiveGeneration(t *testing.T) {
 		})
 	}
 }
+
+// A second agent in the same workflow streams its first turn even though an
+// earlier agent's turns already succeeded.
+func TestModelPreviewSecondAgent(t *testing.T) {
+	h, s, id, run := modelFixture(t)
+	step(t, h, run, 2, "agent.repair.turn.1", json.RawMessage(`{"usage":{"input_tokens":1,"output_tokens":1}}`))
+	step(t, h, run, 3, "agent.repair.budget.end", json.RawMessage(`{}`))
+	step(t, h, run, 4, "agent.coder.budget.start", json.RawMessage(`{}`))
+	seq, err := h.Sessions.beginDraft(t.Context(), s, id, run, modelUpload{3, "agent.coder.turn.1"})
+	if err != nil || seq != 5 {
+		t.Fatal(seq, err)
+	}
+	// The earlier agent's count does not let a later turn number skip ahead.
+	if _, err = h.Sessions.beginDraft(t.Context(), s, id, run, modelUpload{3, "agent.coder.turn.2"}); err == nil {
+		t.Fatal("accepted a turn without its predecessor")
+	}
+}

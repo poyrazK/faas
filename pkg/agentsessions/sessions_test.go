@@ -268,9 +268,38 @@ func TestMeteredSessionAccountsFailedTurnsFromJournal(t *testing.T) {
 	if err != nil || retry.RetryOf != first.RunID {
 		t.Fatal(retry, err)
 	}
-	// A model step that never settled may have spent anything.
-	steps(retry.RunID, [3]string{"agent.review.turn.1", "running", `null`})
+	// A second agent in the run is priced by its own budget.start.
+	steps(retry.RunID,
+		[3]string{"agent.review.budget.start", "succeeded", `{"limits":{"pricing":{"inputUSDPerMillionTokens":1000,"outputUSDPerMillionTokens":1000}}}`},
+		[3]string{"agent.review.turn.1", "succeeded", `{"usage":{"input_tokens":10,"output_tokens":10}}`},
+		[3]string{"agent.coder.budget.start", "succeeded", `{"limits":{"pricing":{"inputUSDPerMillionTokens":0,"outputUSDPerMillionTokens":0}}}`},
+		[3]string{"agent.coder.turn.1", "succeeded", `{"usage":{"input_tokens":5,"output_tokens":5}}`})
 	end(retry.RunID, "failed")
+	check(t, call(h, s, "GET", id, "", ""), 200, &session)
+	want.Tokens += 30
+	want.EstimatedCostUSD += 20 * 1000.0 / 1e6
+	if session.State != "ready" || session.Used != want {
+		t.Fatalf("%+v %+v", session.Used, want)
+	}
+	third, _, err := h.Sessions.send(ctx, s, id, "third", "again", "", func(tx pgx.Tx, _ []byte) (string, error) {
+		run := uuid.NewString()
+		_, err := tx.Exec(ctx, `INSERT INTO workflow_runs(id,app_id,workflow_name,status) VALUES($1,$2,$3,'running')`, run, s.App, s.Workflow)
+		return run, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A cancelled run that is somehow still active keeps the session running.
+	if _, err = pool.Exec(ctx, `UPDATE workflow_runs SET cancelled_at=now() WHERE id=$1`, third.RunID); err != nil {
+		t.Fatal(err)
+	}
+	check(t, call(h, s, "GET", id, "", ""), 200, &session)
+	if session.State != "running" {
+		t.Fatalf("%+v", session)
+	}
+	// A model step that never settled may have spent anything.
+	steps(third.RunID, [3]string{"agent.review.turn.1", "running", `null`})
+	end(third.RunID, "failed")
 	check(t, call(h, s, "GET", id, "", ""), 200, &session)
 	if session.State != "incomplete" || session.Used != want {
 		t.Fatalf("%+v", session)
@@ -296,5 +325,25 @@ func TestJournalSpendFailsClosed(t *testing.T) {
 	// No model call ran: nothing was spent, so nothing needs pricing.
 	if got := (journalTally{usage: []byte(`[]`), prices: []byte(`[]`)}).spent(priced); got == nil || *got != (Usage{}) {
 		t.Fatal(got)
+	}
+}
+
+// A retried message gets its recorded turn even after the workflow was
+// redeployed away or the runtime switched off.
+func TestMessageReplayBeforeStartGates(t *testing.T) {
+	h, s := service(t)
+	var session Session
+	check(t, call(h, s, "POST", "", "create", "{}"), 201, &session)
+	var first, again Turn
+	check(t, call(h, s, "POST", session.ID, "same", `{"message":"fix"}`), 202, &first)
+	h.RuntimeDisabled = true
+	r := call(h, s, "POST", session.ID, "same", `{"message":"fix"}`)
+	check(t, r, 202, &again)
+	if again.RunID != first.RunID || r.Header().Get("Idempotent-Replayed") != "true" {
+		t.Fatal(again, r.Header())
+	}
+	check(t, call(h, s, "POST", session.ID, "same", `{"message":"other"}`), 409, nil)
+	if r = call(h, s, "POST", session.ID, "fresh", `{"message":"fix"}`); r.Code == 202 {
+		t.Fatal("a new key passed the disabled runtime")
 	}
 }
