@@ -15,11 +15,11 @@ const applicationResponseTool = "gregale_verify_application_response"
 type applicationResponseArgs struct {
 	App           string  `json:"app"`
 	DeploymentID  string  `json:"deployment_id"`
-	Path          string  `json:"path,omitempty" jsonschema:"Default /"`
-	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Whole JSON, max 4096 bytes"`
+	Path          string  `json:"path,omitempty"`
+	ExpectJSON    *string `json:"expect_json,omitempty" jsonschema:"Whole JSON, max 4 KiB"`
 	ExpectSHA256  *string `json:"expect_sha256,omitempty"`
 	Project       string  `json:"project,omitempty"`
-	Environment   string  `json:"environment,omitempty" jsonschema:"Requires project"`
+	Environment   string  `json:"environment,omitempty"`
 	ProjectID     string  `json:"project_id,omitempty"`
 	EnvironmentID string  `json:"environment_id,omitempty"`
 }
@@ -42,7 +42,7 @@ type applicationResponseSHA256Result struct {
 
 func registerApplicationResponse(s *mcp.Server, m *management) {
 	if m.opts.AllowWrites {
-		registerTool(s, m, applicationResponseTool, "GET an app deployment UUID with deploy access. May wake apps, run code, incur costs. Checks 2xx, expect_json or expect_sha256. Public access unverified. Max 4 KiB untrusted.", false, m.verifyApplicationResponse)
+		registerTool(s, m, applicationResponseTool, "Deploy-access GET of a deployment; may wake apps, run code, incur costs. Checks 2xx, expect_json or expect_sha256. Public access unverified. 4 KiB untrusted.", false, m.verifyApplicationResponse)
 	}
 }
 
