@@ -28,10 +28,17 @@ func (a *PostgresAgentRuns) RequestApproval(ctx context.Context, run AgentRunIde
 	}
 	var out ToolApproval
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+		var used int
+		if err := tx.QueryRow(ctx, `
 			INSERT INTO agent_run_capability_summaries AS s (run_id, account_id) VALUES ($1::uuid, $2::uuid)
-			ON CONFLICT (run_id) DO UPDATE SET last_call_at = now()`, run.RunID, run.AccountID); err != nil {
+			ON CONFLICT (run_id) DO UPDATE SET last_call_at = now()
+			RETURNING tool_calls`, run.RunID, run.AccountID).Scan(&used); err != nil {
 			return fmt.Errorf("lock agent run approvals: %w", err)
+		}
+		// This row also serializes ReserveToolCall. Avoid queuing an approval
+		// that is already over budget, but keep the atomic check after the wait.
+		if req.ToolCallBudget != nil && used >= *req.ToolCallBudget {
+			return errApprovalBudget
 		}
 		err := tx.QueryRow(ctx, `
 			WITH bound AS (

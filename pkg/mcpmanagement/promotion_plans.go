@@ -68,23 +68,23 @@ func (m *management) requireStagedPromotionChecks(ctx context.Context, d api.Dep
 // production approval gate.
 
 type planPromotionArgs struct {
-	PreviewComparisonURL     string `json:"preview_comparison_url,omitempty" jsonschema:"Passing route comparison for the staged merge"`
-	PreviewRoutePath         string `json:"preview_route_path,omitempty" jsonschema:"Original GET path of the comparison"`
-	Rollout                  string `json:"rollout,omitempty" jsonschema:"balanced starts at 1% with comparison_id"`
-	ComparisonID             string `json:"comparison_id,omitempty" jsonschema:"Selects the exact merged production repair"`
-	RepairPromotionAttemptID string `json:"repair_promotion_attempt_id,omitempty" jsonschema:"Failed attempt with a registered repair draft"`
-	RepairTrackingURL        string `json:"repair_tracking_url,omitempty" jsonschema:"Repair link from release submit-fix"`
-	PullRequestURL           string `json:"pull_request_url,omitempty" jsonschema:"Staged merge PR URL in place of deployment_id"`
-	VerifyProduction         bool   `json:"verify_production,omitempty" jsonschema:"Check the production URL after promotion"`
-	App                      string `json:"app" jsonschema:"App slug"`
-	DeploymentID             string `json:"deployment_id,omitempty" jsonschema:"Latest live release staged at 0%"`
-	Project                  string `json:"project,omitempty" jsonschema:"Required for named environments"`
-	Environment              string `json:"environment,omitempty" jsonschema:"Omit for default"`
-	Reason                   string `json:"reason" jsonschema:"Reason, up to 280 characters"`
+	PreviewComparisonURL     string `json:"preview_comparison_url,omitempty" jsonschema:"Passing staged merge"`
+	PreviewRoutePath         string `json:"preview_route_path,omitempty"`
+	Rollout                  string `json:"rollout,omitempty" jsonschema:"balanced starts at 1% with comparison"`
+	ComparisonID             string `json:"comparison_id,omitempty" jsonschema:"Merged repair"`
+	RepairPromotionAttemptID string `json:"repair_promotion_attempt_id,omitempty"`
+	RepairTrackingURL        string `json:"repair_tracking_url,omitempty" jsonschema:"From release submit-fix"`
+	PullRequestURL           string `json:"pull_request_url,omitempty"`
+	VerifyProduction         bool   `json:"verify_production,omitempty"`
+	App                      string `json:"app"`
+	DeploymentID             string `json:"deployment_id,omitempty"`
+	Project                  string `json:"project,omitempty"`
+	Environment              string `json:"environment,omitempty" jsonschema:"Requires project"`
+	Reason                   string `json:"reason" jsonschema:"Max 280 chars"`
 }
 
 func registerPromotionPlans(s *mcp.Server, m *management) {
-	register(s, m, "gregale_plan_promotion", "Review promoting an exact staged, merged or repaired release. Pins its predecessor and config. Apply with gregale_promote_deployment.", m.planPromotion)
+	register(s, m, "gregale_plan_promotion", "Review a staged PR, latest 0% deployment or repair by app slug. Pin predecessor and config for gregale_promote_deployment.", m.planPromotion)
 }
 
 func (m *management) planPromotion(ctx context.Context, a planPromotionArgs) (any, error) {
