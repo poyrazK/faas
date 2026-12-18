@@ -6084,6 +6084,20 @@ var cliCommands = []cliCommand{
 		},
 	},
 	{
+		// ADR-20261027090013 §12 amendment 2026-12-17: the beta SDK package files.
+		Name:    "sandbox-sdk",
+		DocSlug: "sandbox-sdk",
+		Short:   "List or download the sandbox SDK packages (E2B clients and framework adapters)",
+		Subcommands: []cliSub{
+			{Name: subList, Short: "List the package files and the SDK version"},
+			{Name: "download", Short: "Download package files, checking each checksum", Positionals: []string{"[NAME]..."}, Flags: []cliFlag{
+				{Name: "dir", Short: "write the files into this directory", Value: "DIR"},
+				{Name: "kind", Short: "only the npm or the python files", Value: "npm|python"},
+			}, Notes: []string{"No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command."},
+				Examples: []string{"gregale sandbox sdk download --kind npm --dir ./vendor", "gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl"}},
+		},
+	},
+	{
 		// ADR-20261117091026 §1, rule forms ADR-20261211105334.
 		Name:    "sandbox-egress-policy",
 		DocSlug: "sandbox-egress-policy",
