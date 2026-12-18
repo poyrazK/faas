@@ -227,3 +227,9 @@ func TestProductUsagePricingPostgres(t *testing.T) {
 	_, settle := productBillingPGWriters(t, s)
 	productUsagePricingContract(t, s, settle)
 }
+
+// adr: 20261217075549
+func TestProductDocumentWebhooksPostgres(t *testing.T) {
+	s := newPgStore(t)
+	productDocumentWebhooksContract(t, s, productBillingPGFixture(t, s))
+}
