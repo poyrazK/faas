@@ -209,18 +209,21 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 	out.Partial = provider == SearXNG && len(wire.UnresponsiveEngines) != 0
 	seen := map[string]bool{}
 	key := strings.TrimPrefix(auth, "Bearer ")
+	// Skip a malformed hit (real indexes return a few), but a response whose
+	// hits are all malformed is a broken wire format, not an empty search.
+	malformed := 0
 	for _, h := range hits {
-		// Check every URL, even after truncation. A broken wire format must
-		// not look like a successful query with no matching domains.
 		u, err := url.Parse(h.URL)
 		if err != nil || !u.IsAbs() {
-			return Response{}, invalid
+			malformed++
+			continue
 		}
 		if u.Scheme != "https" && u.Scheme != "http" {
 			continue
 		}
 		if !validResultHost(u) || strings.ContainsAny(h.URL, " \\") {
-			return Response{}, invalid
+			malformed++
+			continue
 		}
 		// Real pages carry malformed escapes (?q=50%off). Skip such a hit
 		// rather than failing the whole search and the provider's circuit.
@@ -254,6 +257,9 @@ func (p Policy) Normalize(provider string, limit int, data []byte, auth string) 
 		}
 		seen[link] = true
 		out.Results = append(out.Results, Result{Rank: len(out.Results) + 1, URL: link, Title: clean(h.Title, api.AgentSearchMaxTitleBytes), Snippet: clean(text, api.AgentSearchMaxSnippetBytes)})
+	}
+	if len(hits) > 0 && malformed == len(hits) {
+		return Response{}, invalid
 	}
 	out.ResultCount = len(out.Results)
 	return out, nil

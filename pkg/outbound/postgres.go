@@ -179,7 +179,12 @@ func (b *PostgresBackend) Admit(ctx context.Context, spec AdmissionSpec) (Decisi
 	// midnight a writer with an earlier clock must not roll the shared day or
 	// month back, which would reset the counters a second time.
 	if stored := state.usageDate.UTC().Truncate(24 * time.Hour); stored.After(today) {
+		// Treat this admission as at the start of the stored day, so
+		// retry hints measure to the end of that day, not a day later.
 		today = stored
+		if utcNow.Before(today) {
+			utcNow = today
+		}
 	}
 	if stored := state.usageMonth.UTC(); stored.After(thisMonth) {
 		thisMonth = stored

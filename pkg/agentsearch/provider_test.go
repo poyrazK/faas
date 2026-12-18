@@ -139,6 +139,14 @@ func TestSearchAcceptsJSONNulls(t *testing.T) {
 	}
 }
 
+func TestSearchSkipsMalformedHitsAmongGoodOnes(t *testing.T) {
+	input := `{"web":{"results":[{"url":"https://example.com/a b"},{"url":""},{"url":"/rel"},{"url":"https://bad..example.com/"},{"url":"https://example.org/ok"}]}}`
+	out, err := Policy{}.Normalize(Brave, 5, []byte(input), "")
+	if err != nil || out.ResultCount != 1 || out.Results[0].URL != "https://example.org/ok" {
+		t.Fatalf("results = %+v, %v; want the one well-formed hit", out, err)
+	}
+}
+
 func TestSearchQueryContract(t *testing.T) {
 	p := Policy{Binding: Binding{Provider: Exa}, MaxResults: api.AgentSearchMaxResults}
 	decode := func(query string) error {
@@ -199,15 +207,15 @@ func TestSearchResponseShapeBeforeFiltering(t *testing.T) {
 		{"bad port", Custom, `{"results":[{"url":"https://example.com:70000/path"}]}`, true},
 		{"valid port filtered", Custom, `{"results":[{"url":"https://allowed.example:8443/path"}]}`, false},
 		{"IP filtered", Custom, `{"results":[{"url":"https://[2001:db8::1]/path"}]}`, false},
-		{"broken host after cap", Brave, `{"web":{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},{"url":"https://bad..example.com/"}]}}`, true},
+		{"only broken hosts", Brave, `{"web":{"results":[{"url":"https://bad..example.com/"},{"url":"https://a b.example/"}]}}`, true},
 		{"invalid escape", Tavily, `{"results":[{"url":"https://other.example/%zz"}]}`, true},
 		{"broken query skipped", Custom, `{"results":[{"url":"https://allowed.example/?q=50%off"}]}`, false},
-		{"relative after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},{"url":"/c"}]}`, true},
+		{"relative and blank", Exa, `{"results":[{"url":"/c"},{"url":""}]}`, true},
 		{"null hit", Custom, `{"results":[null]}`, true},
 		{"wrong field", Custom, `{"results":[{"link":"https://allowed.example/"}]}`, true},
 		{"blank URL", Tavily, `{"results":[{"url":"   "}]}`, true},
 		{"null URL", Brave, `{"web":{"results":[{"url":null}]}}`, true},
-		{"malformed after cap", Exa, `{"results":[{"url":"https://allowed.example/a"},{"url":"https://allowed.example/b"},null]}`, true},
+		{"malformed and filtered", Exa, `{"results":[{"url":"https://other.example/a"},null]}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := p.Normalize(tc.provider, 1, []byte(tc.body), "")
