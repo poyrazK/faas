@@ -38,7 +38,7 @@ func TestProductControlKeys(t *testing.T) {
 	s := newStory(t)
 
 	s.step("reserve_app", func(t *testing.T) {
-		tg.ok(t, 2*time.Minute, "deploy", "--name", k.slug, "--create-only", "--no-require-authn")
+		tg.ok(t, 2*time.Minute, "deploy", "--name", k.slug, "--create-only", "--app", "--no-require-authn")
 	})
 	s.step("create_database", auth.createDatabase)
 	s.step("create_auth_app", auth.createApp)
