@@ -19,6 +19,8 @@ class FirstGitPreviewOperation:
     repository_scope: bool | Unset = UNSET
     """Opt in to automatic private previews for eligible pull requests on the reviewed base branch. Only accepted
     when enabling previews."""
+    fresh_probe: bool | Unset = UNSET
+    """Request a new GET on preview verify even if a saved proof exists."""
     stage_production: bool | Unset = UNSET
     """Stage or recover a first production build at zero traffic from this verified repository preview."""
     activate_production: bool | Unset = UNSET
@@ -31,6 +33,8 @@ class FirstGitPreviewOperation:
         operation_id = self.operation_id
 
         repository_scope = self.repository_scope
+
+        fresh_probe = self.fresh_probe
 
         stage_production = self.stage_production
 
@@ -47,6 +51,8 @@ class FirstGitPreviewOperation:
         )
         if repository_scope is not UNSET:
             field_dict["repository_scope"] = repository_scope
+        if fresh_probe is not UNSET:
+            field_dict["fresh_probe"] = fresh_probe
         if stage_production is not UNSET:
             field_dict["stage_production"] = stage_production
         if activate_production is not UNSET:
@@ -63,6 +69,8 @@ class FirstGitPreviewOperation:
 
         repository_scope = d.pop("repository_scope", UNSET)
 
+        fresh_probe = d.pop("fresh_probe", UNSET)
+
         stage_production = d.pop("stage_production", UNSET)
 
         activate_production = d.pop("activate_production", UNSET)
@@ -72,6 +80,7 @@ class FirstGitPreviewOperation:
         first_git_preview_operation = cls(
             operation_id=operation_id,
             repository_scope=repository_scope,
+            fresh_probe=fresh_probe,
             stage_production=stage_production,
             activate_production=activate_production,
             activation_review=activation_review,
