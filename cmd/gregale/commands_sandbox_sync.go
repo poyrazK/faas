@@ -533,8 +533,13 @@ func printSandboxSyncReport(report sandboxSyncReport) int {
 	if jsonOutput {
 		return jsonOut(writeJSON(report))
 	}
-	arrow := map[string]string{wsync.DirectionBoth: "↔", wsync.DirectionPush: "→", wsync.DirectionPull: "←"}[report.Direction]
-	pair := report.Local + " " + arrow + " " + report.Remote
+	pair := report.Local + " and " + report.Remote
+	switch report.Direction {
+	case wsync.DirectionPush:
+		pair = report.Local + " to " + report.Remote
+	case wsync.DirectionPull:
+		pair = report.Remote + " to " + report.Local
+	}
 	switch {
 	case report.DryRun:
 		_, _ = fmt.Fprintf(osStdout, "Would sync %s: %d change(s).\n", pair, len(report.Planned))

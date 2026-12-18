@@ -6028,7 +6028,7 @@ var cliCommands = []cliCommand{
 				Notes:    []string{"The link carries a short-lived preview token: open it once in your browser and do not share it. While you are connected to the interactive view after the agent asked for help, the agent's input waits; close the tab or press the hand-back button to give it back."},
 				Flags:    []cliFlag{{Name: "view-only", Short: "the view without mouse and keyboard", Bool: true}},
 				Examples: []string{"gregale sandbox session watch 0b0e6a1c-2f6a-4c8e-9d43-6f3f1d2a9b10"}},
-			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step, sending only what changed", Positionals: []string{"<id>", "[local-directory]"},
+			{Name: "sync", Short: "Keep a local directory and a session's workspace directory in step", Positionals: []string{"<id>", "[local-directory]"},
 				Flags: []cliFlag{
 					{Name: "to", Short: "directory inside the sandbox workspace to sync with (default /workspace)", Value: "WORKSPACE_DIRECTORY"},
 					{Name: "direction", Short: "both (default), push (local to sandbox only) or pull (sandbox to local only)", Value: "DIRECTION", ClosedSet: []string{"both", "push", "pull"}},
