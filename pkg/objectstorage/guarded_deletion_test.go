@@ -1,6 +1,7 @@
 package objectstorage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -221,5 +222,39 @@ func TestGuardedMarkerDeletionFailsUnusableHistoryAtOnce(t *testing.T) {
 	j, err := service.StartRequest(ctx, b, req, f.policy)
 	if !errors.Is(err, ErrUnavailable) || j.State != "failed" || j.LastErrorCode != "preparation_failed" {
 		t.Fatalf("unusable history must fail preparation at once: %+v, %v", j, err)
+	}
+}
+
+func TestGuardedMarkerDeletionFailsMeteringRefusalAtOnce(t *testing.T) {
+	ctx := t.Context()
+	f := newLifecycleServiceFixture(t, false)
+	f.enableVersioning(t)
+	b := f.bucket
+	refs, err := f.st.RecordObjectVersions(ctx, b.AccountID, b.ID, []state.ObjectVersionIdentity{{Key: "key", ProviderVersionID: "private-current"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := historyTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		if r.URL.Query().Has("versioning") {
+			_, _ = io.WriteString(w, `<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>`)
+			return
+		}
+		t.Errorf("history was listed after the metering refusal: %s %s", r.Method, r.URL)
+		w.WriteHeader(http.StatusInternalServerError)
+	})).(*S3)
+	refusal := errors.New("object budget reached")
+	calls := 0
+	// The versioning read is metered first; the history listing is refused.
+	service := DeletionService{Store: f.st, Provider: provider, BeforeRequest: func(context.Context) error {
+		if calls++; calls > 1 {
+			return refusal
+		}
+		return nil
+	}}
+	req := api.ObjectDeletionRequest{ID: uuid.NewString(), Key: "key", ExpectedCurrentVersionID: refs[0].ID}
+	j, err := service.StartRequest(ctx, b, req, f.policy)
+	if !errors.Is(err, refusal) || j.State != "failed" || j.LastErrorCode != "preparation_failed" {
+		t.Fatalf("a metering refusal must fail the guarded deletion at once: %+v, %v", j, err)
 	}
 }

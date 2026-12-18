@@ -261,8 +261,8 @@ func (s DeletionService) prepare(ctx context.Context, b state.ObjectBucket, j st
 	// cannot disappear while preparation binds the complete prior history.
 	entries, e := s.history(ctx, b, j.Key, api.ObjectDeletionHistoryPages)
 	if e != nil {
-		// Only a failed provider or metering call can heal on retry; a
-		// structurally unusable history or a missing capability cannot.
+		// Only a failed provider call can heal on retry; a structurally
+		// unusable history, a metering refusal or a missing capability cannot.
 		var listing deletionListingError
 		if j.ExpectedCurrentVersionID != "" && errors.As(e, &listing) && retryableGuardError(listing.cause) {
 			return nil, status, deletionPreparationPending{e}
@@ -348,8 +348,10 @@ func (s DeletionService) history(ctx context.Context, b state.ObjectBucket, key 
 	identities := map[string]bool{}
 	cursors := map[string]bool{}
 	for range pages {
+		// Metering and budget refusals are verdicts, not provider failures:
+		// they fail the deletion rather than defer it.
 		if e := s.before(ctx); e != nil {
-			return nil, deletionListingError{e}
+			return nil, e
 		}
 		page, e := p.ListObjectVersionPage(ctx, b.PhysicalName, request)
 		if e != nil {
@@ -430,8 +432,8 @@ type deletionPreparationPending struct{ cause error }
 func (e deletionPreparationPending) Error() string { return e.cause.Error() }
 func (e deletionPreparationPending) Unwrap() error { return e.cause }
 
-// deletionListingError marks a failed provider or metering call while reading
-// history, as opposed to a history the deletion cannot use.
+// deletionListingError marks a failed provider call while reading history,
+// as opposed to a history the deletion cannot use or a metering refusal.
 type deletionListingError struct{ cause error }
 
 func (e deletionListingError) Error() string { return e.cause.Error() }
