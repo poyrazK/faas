@@ -234,6 +234,12 @@
     {"query": "show original typescript source in minified node stack traces", "want": ["issues-source-maps"]},
     {"query": "merge two issues that are the same error", "want": ["issues-grouping#merge-issues-that-are-one-failure", "issues-grouping"]},
     {"query": "alert me when an error spikes 50 times in five minutes", "want": ["issues-alerts#alert-when-an-issue-spikes", "issues-alerts"]},
-    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]}
+    {"query": "assign new issues to a team from codeowners", "want": ["issues-ownership#import-rules-from-codeowners", "issues-ownership", "issues#route-issues-to-owners"]},
+    {"query": "stage each merge to production at zero traffic until checks pass", "want": ["github-staged-production"]},
+    {"query": "require a GitHub Actions job to pass before a release takes production traffic", "want": ["github-staged-production#require-a-github-actions-job", "github-staged-production"]},
+    {"query": "promote the staged release from a merged pull request URL", "want": ["github-production-promotion#promote-from-a-reviewed-pull-request", "github-production-promotion"]},
+    {"query": "turn on automatic promotion of staged releases with a canary", "want": ["github-production-promotion#promote-staged-releases-automatically", "github-production-promotion"]},
+    {"query": "find the last release that passed the production check", "want": ["github-production-checks"]},
+    {"query": "open a draft pull request with a fix for a failed production release", "want": ["github-production-repair"]}
   ]
 }
