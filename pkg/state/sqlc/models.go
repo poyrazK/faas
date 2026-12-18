@@ -741,6 +741,7 @@ type AgentMission struct {
 	MaxDepth      int32
 	MaxThreads    int32
 	MaxHandoffs   int32
+	MaxJobs       int32
 	AllowRevisits bool
 	CreatedAt     pgtype.Timestamptz
 	DeadlineAt    pgtype.Timestamptz
@@ -758,6 +759,7 @@ type AgentMissionEvent struct {
 	HandoffID pgtype.UUID
 	PeerApp   string
 	Reason    string
+	Ref       string
 }
 
 type AgentMissionThread struct {
@@ -768,7 +770,32 @@ type AgentMissionThread struct {
 	Depth      int32
 	Lineage    []pgtype.UUID
 	HandoffID  pgtype.UUID
+	WorkID     pgtype.UUID
 	JoinedAt   pgtype.Timestamptz
+}
+
+type AgentMissionWork struct {
+	ID              pgtype.UUID
+	MissionID       pgtype.UUID
+	Kind            string
+	EndpointID      pgtype.UUID
+	ThreadID        string
+	CallID          string
+	AppID           pgtype.UUID
+	App             string
+	Depth           int32
+	Lineage         []pgtype.UUID
+	Units           int32
+	Queue           string
+	Refs            []string
+	IssuedAt        pgtype.Timestamptz
+	IssuerOrg       string
+	IssuerAccount   string
+	IssuerRevision  int64
+	State           string
+	CreatedAt       pgtype.Timestamptz
+	CancelAttemptAt pgtype.Timestamptz
+	CancelledAt     pgtype.Timestamptz
 }
 
 // ADR-20261213183141 §4: emails about agent connection pauses; apid inserts, meterd sends.
@@ -1711,6 +1738,47 @@ type ApiConsumerIdentity struct {
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
 	EmailVerified bool
+	MemberID      pgtype.UUID
+}
+
+// People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.
+type ApiConsumerMember struct {
+	ID              pgtype.UUID
+	AccountID       pgtype.UUID
+	AppID           pgtype.UUID
+	ConsumerID      pgtype.UUID
+	Role            string
+	Status          string
+	Email           string
+	IdentityID      pgtype.UUID
+	MonthlyUnitCap  int64
+	InviteTokenHash []byte
+	InviteExpiresAt pgtype.Timestamptz
+	InvitedBy       pgtype.UUID
+	CreatedAt       pgtype.Timestamptz
+	JoinedAt        pgtype.Timestamptz
+	RemovedAt       pgtype.Timestamptz
+}
+
+// Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.
+type ApiConsumerMemberAdmission struct {
+	MemberID   pgtype.UUID
+	ConsumerID pgtype.UUID
+	AccountID  pgtype.UUID
+	MonthStart pgtype.Timestamptz
+	MonthUsed  int64
+}
+
+type ApiConsumerMemberUsageDay struct {
+	ConsumerID    pgtype.UUID
+	MemberID      pgtype.UUID
+	Day           pgtype.Date
+	AccountID     pgtype.UUID
+	AppID         pgtype.UUID
+	Requests      int64
+	Errors        int64
+	BillableUnits int64
+	UpdatedAt     pgtype.Timestamptz
 }
 
 // Units an app reported per consumer, meter and UTC minute for billable requests (ADR-1318).
@@ -1748,6 +1816,7 @@ type ApiConsumerPlan struct {
 	AlertThresholdsPercent []int32
 	// Per-route caps keyed by billing route label: {"MCP /tools/search": {"max_requests_per_minute": n, "max_requests_per_month": n}}.
 	RouteLimits []byte
+	MaxMembers  int32
 }
 
 // Cross-replica admission counters for plan limits: requests this minute and weighted units this UTC month.
@@ -4753,6 +4822,7 @@ type ConsumerKey struct {
 	ConsumerID    pgtype.UUID
 	EnvironmentID pgtype.UUID
 	SourceKeyID   pgtype.UUID
+	MemberID      pgtype.UUID
 }
 
 type ContainerHostPortLease struct {

@@ -40154,9 +40154,11 @@ CREATE TABLE public.agent_mission_events (
     handoff_id uuid,
     peer_app text DEFAULT ''::text NOT NULL,
     reason text DEFAULT ''::text NOT NULL,
+    ref text DEFAULT ''::text NOT NULL,
     CONSTRAINT agent_mission_events_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
-    CONSTRAINT agent_mission_events_kind_check CHECK ((kind = ANY (ARRAY['started'::text, 'handoff_offered'::text, 'handoff_accepted'::text, 'handoff_completed'::text, 'handoff_cancelled'::text, 'handoff_expired'::text, 'refused'::text, 'finished'::text, 'cancelled'::text, 'expired'::text]))),
+    CONSTRAINT agent_mission_events_kind_check CHECK ((kind = ANY (ARRAY['started'::text, 'handoff_offered'::text, 'handoff_accepted'::text, 'handoff_completed'::text, 'handoff_cancelled'::text, 'handoff_expired'::text, 'refused'::text, 'finished'::text, 'cancelled'::text, 'expired'::text, 'work_started'::text, 'job_claimed'::text, 'work_cancelled'::text]))),
     CONSTRAINT agent_mission_events_reason_check CHECK ((char_length(reason) <= 64)),
+    CONSTRAINT agent_mission_events_ref_check CHECK ((char_length(ref) <= 64)),
     CONSTRAINT agent_mission_events_thread_id_check CHECK ((char_length(thread_id) <= 64))
 );
 
@@ -40187,11 +40189,49 @@ CREATE TABLE public.agent_mission_threads (
     depth integer NOT NULL,
     lineage uuid[] DEFAULT '{}'::uuid[] NOT NULL,
     handoff_id uuid,
+    work_id uuid,
     joined_at timestamp with time zone NOT NULL,
     CONSTRAINT agent_mission_threads_check CHECK ((cardinality(lineage) = depth)),
-    CONSTRAINT agent_mission_threads_check1 CHECK (((depth = 0) = (handoff_id IS NULL))),
+    CONSTRAINT agent_mission_threads_check1 CHECK (((depth = 0) = ((handoff_id IS NULL) AND (work_id IS NULL)))),
+    CONSTRAINT agent_mission_threads_check2 CHECK (((handoff_id IS NULL) OR (work_id IS NULL))),
     CONSTRAINT agent_mission_threads_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
     CONSTRAINT agent_mission_threads_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64)))
+);
+
+
+--
+-- Name: agent_mission_work; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_mission_work (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    mission_id uuid NOT NULL,
+    kind text NOT NULL,
+    endpoint_id uuid NOT NULL,
+    thread_id text NOT NULL,
+    call_id text NOT NULL,
+    app_id uuid NOT NULL,
+    app text NOT NULL,
+    depth integer NOT NULL,
+    lineage uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    units integer NOT NULL,
+    queue text DEFAULT ''::text NOT NULL,
+    refs text[] DEFAULT '{}'::text[] NOT NULL,
+    issued_at timestamp with time zone NOT NULL,
+    issuer_org text DEFAULT ''::text NOT NULL,
+    issuer_account text DEFAULT ''::text NOT NULL,
+    issuer_revision bigint DEFAULT 0 NOT NULL,
+    state text DEFAULT 'reserved'::text NOT NULL,
+    created_at timestamp with time zone NOT NULL,
+    cancel_attempt_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    CONSTRAINT agent_mission_work_call_id_check CHECK (((char_length(call_id) >= 1) AND (char_length(call_id) <= 512))),
+    CONSTRAINT agent_mission_work_depth_check CHECK (((depth >= 0) AND (depth <= 8))),
+    CONSTRAINT agent_mission_work_kind_check CHECK ((kind = ANY (ARRAY['job'::text, 'run'::text, 'task'::text, 'pipeline'::text, 'sandbox'::text]))),
+    CONSTRAINT agent_mission_work_refs_check CHECK ((cardinality(refs) <= 16)),
+    CONSTRAINT agent_mission_work_state_check CHECK ((state = ANY (ARRAY['reserved'::text, 'started'::text, 'released'::text]))),
+    CONSTRAINT agent_mission_work_thread_id_check CHECK (((char_length(thread_id) >= 1) AND (char_length(thread_id) <= 64))),
+    CONSTRAINT agent_mission_work_units_check CHECK (((units >= 1) AND (units <= 16)))
 );
 
 
@@ -40215,6 +40255,7 @@ CREATE TABLE public.agent_missions (
     max_depth integer NOT NULL,
     max_threads integer NOT NULL,
     max_handoffs integer NOT NULL,
+    max_jobs integer DEFAULT 512 NOT NULL,
     allow_revisits boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone NOT NULL,
     deadline_at timestamp with time zone NOT NULL,
@@ -40223,6 +40264,7 @@ CREATE TABLE public.agent_missions (
     CONSTRAINT agent_missions_check1 CHECK (((state = 'open'::text) = (finished_at IS NULL))),
     CONSTRAINT agent_missions_max_depth_check CHECK (((max_depth >= 1) AND (max_depth <= 8))),
     CONSTRAINT agent_missions_max_handoffs_check CHECK (((max_handoffs >= 1) AND (max_handoffs <= 1024))),
+    CONSTRAINT agent_missions_max_jobs_check CHECK (((max_jobs >= 1) AND (max_jobs <= 4096))),
     CONSTRAINT agent_missions_max_threads_check CHECK (((max_threads >= 1) AND (max_threads <= 128))),
     CONSTRAINT agent_missions_root_call_check CHECK (((char_length(root_call) >= 1) AND (char_length(root_call) <= 512))),
     CONSTRAINT agent_missions_root_thread_check CHECK (((char_length(root_thread) >= 1) AND (char_length(root_thread) <= 64))),
@@ -41682,6 +41724,7 @@ CREATE TABLE public.api_consumer_identities (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     email_verified boolean DEFAULT false NOT NULL,
+    member_id uuid,
     CONSTRAINT api_consumer_identities_email_chk CHECK ((char_length(email) <= 254)),
     CONSTRAINT api_consumer_identities_issuer_chk CHECK (((char_length(issuer) >= 1) AND (char_length(issuer) <= 2048))),
     CONSTRAINT api_consumer_identities_subject_chk CHECK (((char_length(subject) >= 1) AND (char_length(subject) <= 255)))
@@ -41693,6 +41736,83 @@ CREATE TABLE public.api_consumer_identities (
 --
 
 COMMENT ON TABLE public.api_consumer_identities IS 'OAuth identities (issuer + subject) of an app''s API consumers: MCP oauth-proxy sign-ins enroll as consumers (ADR-20261124094745).';
+
+
+--
+-- Name: api_consumer_member_admissions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_admissions (
+    member_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    month_start timestamp with time zone NOT NULL,
+    month_used bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT api_consumer_member_admissions_used_chk CHECK ((month_used >= 0))
+);
+
+
+--
+-- Name: TABLE api_consumer_member_admissions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_member_admissions IS 'Cross-replica admission counters for team member monthly unit caps: units admitted this UTC month.';
+
+
+--
+-- Name: api_consumer_member_usage_days; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_member_usage_days (
+    consumer_id uuid NOT NULL,
+    member_id uuid NOT NULL,
+    day date NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    requests bigint DEFAULT 0 NOT NULL,
+    errors bigint DEFAULT 0 NOT NULL,
+    billable_units bigint DEFAULT 0 NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT api_consumer_member_usage_days_counts_chk CHECK (((requests >= 0) AND (errors >= 0) AND (errors <= requests) AND (billable_units >= 0)))
+);
+
+
+--
+-- Name: api_consumer_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.api_consumer_members (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    consumer_id uuid NOT NULL,
+    role text NOT NULL,
+    status text NOT NULL,
+    email text DEFAULT ''::text NOT NULL,
+    identity_id uuid,
+    monthly_unit_cap bigint DEFAULT 0 NOT NULL,
+    invite_token_hash bytea,
+    invite_expires_at timestamp with time zone,
+    invited_by uuid,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    joined_at timestamp with time zone,
+    removed_at timestamp with time zone,
+    CONSTRAINT api_consumer_members_active_chk CHECK (((status <> 'active'::text) OR ((joined_at IS NOT NULL) AND (removed_at IS NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_cap_chk CHECK ((monthly_unit_cap >= 0)),
+    CONSTRAINT api_consumer_members_email_chk CHECK ((char_length(email) <= 320)),
+    CONSTRAINT api_consumer_members_invited_chk CHECK (((status <> 'invited'::text) OR ((invite_token_hash IS NOT NULL) AND (invite_expires_at IS NOT NULL) AND (email <> ''::text)))),
+    CONSTRAINT api_consumer_members_owner_chk CHECK (((role <> 'owner'::text) OR (status = 'active'::text))),
+    CONSTRAINT api_consumer_members_removed_chk CHECK (((status <> 'removed'::text) OR ((removed_at IS NOT NULL) AND (invite_token_hash IS NULL)))),
+    CONSTRAINT api_consumer_members_role_chk CHECK ((role = ANY (ARRAY['owner'::text, 'admin'::text, 'member'::text]))),
+    CONSTRAINT api_consumer_members_status_chk CHECK ((status = ANY (ARRAY['invited'::text, 'active'::text, 'removed'::text])))
+);
+
+
+--
+-- Name: TABLE api_consumer_members; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.api_consumer_members IS 'People sharing one API consumer (ADR-20261209184216): role, status, attribution and per-member monthly unit cap. The consumer stays the billing unit.';
 
 
 --
@@ -41826,8 +41946,10 @@ CREATE TABLE public.api_consumer_plans (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     alert_thresholds_percent integer[] DEFAULT '{}'::integer[] NOT NULL,
     route_limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    max_members integer DEFAULT 1 NOT NULL,
     CONSTRAINT api_consumer_plans_alert_thresholds_chk CHECK (((cardinality(alert_thresholds_percent) <= 5) AND (1 <= ALL (alert_thresholds_percent)) AND (100 >= ALL (alert_thresholds_percent)) AND ((cardinality(alert_thresholds_percent) = 0) OR (max_units_per_month > 0)))),
     CONSTRAINT api_consumer_plans_limits_chk CHECK (((max_requests_per_minute >= 0) AND (max_units_per_month >= 0))),
+    CONSTRAINT api_consumer_plans_max_members_chk CHECK (((max_members >= 1) AND (max_members <= 100))),
     CONSTRAINT api_consumer_plans_name_chk CHECK ((name ~ '^[a-z0-9][a-z0-9-]{0,62}$'::text))
 );
 
@@ -44478,7 +44600,7 @@ CREATE TABLE public.app_webhook_event_outbox (
     payload jsonb NOT NULL,
     recipient_webhook_ids uuid[] NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT app_webhook_event_outbox_handler_retry_protection_warn_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text) OR (event = 'deployment.event_loss_detected'::text) OR (event = 'deployment.event_execution_failed'::text) OR (event = 'deployment.event_routing_drift_detected'::text) OR (event = 'deployment.event_routing_restored'::text) OR (event = 'deployment.event_routing_receipt_updated'::text) OR (event = 'deployment.event_routing_recovery_finished'::text) OR (event = 'deployment.event_routing_retry_batch_finished'::text) OR (event = 'deployment.event_routing_retry_handler_finished'::text) OR (event = 'deployment.event_routing_handler_retry_selection_finished'::text) OR (event = 'deployment.event_routing_handler_retry_protection_expiring'::text))),
+    CONSTRAINT app_webhook_event_outbox_consumer_team_chk CHECK (((event = ANY (ARRAY['issue.compound_threshold_reached'::text, 'usage_statement.finalized'::text, 'app.parked'::text, 'app.woken'::text, 'issue.created'::text, 'issue.assigned'::text, 'issue.resolved'::text, 'issue.reopened'::text, 'issue.ignored'::text, 'issue.regressed'::text, 'issue.impact_threshold_reached'::text, 'routes.requirements.violated'::text, 'routes.requirements.recovered'::text, 'routes.requirements.changed'::text, 'routes.health.blocked'::text, 'routes.health.resumed'::text, 'routes.health.aborted'::text, 'routes.monitor.violated'::text, 'routes.monitor.escalated'::text, 'routes.monitor.recovered'::text, 'workflow.finished'::text, 'app.health.changed'::text, 'event_recovery.completed'::text, 'event_recovery.cancelled'::text, 'event_recovery.expired'::text, 'event_recovery.execution_finished'::text, 'profile.route_regressed'::text, 'profile.route_recovered'::text])) OR (event = 'stored_workflow.paused'::text) OR (event = 'event_recovery.execution_attention'::text) OR (event = 'stored_workflow.recovery_review_ready'::text) OR (event = 'stored_workflow.recovery_review_finished'::text) OR (event = 'stored_workflow.recovery_policy_paused'::text) OR (event = 'stored_workflow.recovery_queue_blocked'::text) OR (event = ANY (ARRAY['stored_workflow.recovery_health_alert'::text, 'stored_workflow.recovery_health_recovered'::text])) OR (event = 'outbound.ai_budget.threshold'::text) OR (event = 'realtime.channel.published'::text) OR (event = 'realtime.channel.acknowledged'::text) OR (event = 'realtime.consumer_group.dead_lettered'::text) OR (event = ANY (ARRAY['realtime.consumer_group.lag_exceeded'::text, 'realtime.consumer_group.lag_recovered'::text])) OR (event = 'realtime.consumer_group.dead_letter_expiring'::text) OR (event = 'realtime.consumer_group.delivery_expired'::text) OR (event = ANY (ARRAY['realtime.consumer_group.worker_lost'::text, 'realtime.consumer_group.worker_recovered'::text])) OR (event = ANY (ARRAY['realtime.consumer_group.circuit_opened'::text, 'realtime.consumer_group.circuit_half_open'::text, 'realtime.consumer_group.circuit_closed'::text])) OR (event = ANY (ARRAY['realtime.replay_job.completed'::text, 'realtime.replay_job.cancelled'::text, 'realtime.replay_job.processing_failed'::text])) OR (event = 'stored_workflow.recovery_polling_status'::text) OR (event = ANY (ARRAY['issue.tracker_sync.attention'::text, 'issue.tracker_sync.recovered'::text])) OR (event = 'issue.frequency_threshold_reached'::text) OR (event = ANY (ARRAY['consumer.usage_threshold'::text, 'consumer.signed_up'::text, 'consumer.plan_changed'::text, 'consumer.closed'::text])) OR (event = 'profile.capture_ready'::text) OR (event = 'profile.capture_oom_linked'::text) OR (event = 'outbound.ai_quality.drift'::text) OR (event = 'deployment.event_loss_detected'::text) OR (event = 'deployment.event_execution_failed'::text) OR (event = 'deployment.event_routing_drift_detected'::text) OR (event = 'deployment.event_routing_restored'::text) OR (event = 'deployment.event_routing_receipt_updated'::text) OR (event = 'deployment.event_routing_recovery_finished'::text) OR (event = 'deployment.event_routing_retry_batch_finished'::text) OR (event = 'deployment.event_routing_retry_handler_finished'::text) OR (event = 'deployment.event_routing_handler_retry_selection_finished'::text) OR (event = 'deployment.event_routing_handler_retry_protection_expiring'::text) OR (event = ANY (ARRAY['consumer.member_joined'::text, 'consumer.member_removed'::text])))),
     CONSTRAINT app_webhook_event_outbox_payload_chk CHECK ((jsonb_typeof(payload) = 'object'::text)),
     CONSTRAINT app_webhook_event_outbox_recipients_chk CHECK ((cardinality(recipient_webhook_ids) > 0))
 );
@@ -47070,6 +47192,7 @@ CREATE TABLE public.consumer_keys (
     consumer_id uuid,
     environment_id uuid,
     source_key_id uuid,
+    member_id uuid,
     CONSTRAINT consumer_keys_expires_after_created_chk CHECK (((expires_at IS NULL) OR (expires_at > created_at))),
     CONSTRAINT consumer_keys_hashed_secret_credhash_chk CHECK ((octet_length(hashed_secret) = ANY (ARRAY[32, 33]))),
     CONSTRAINT consumer_keys_name_len_chk CHECK (((length(name) >= 1) AND (length(name) <= 64))),
@@ -80310,6 +80433,22 @@ ALTER TABLE ONLY public.agent_mission_threads
 
 
 --
+-- Name: agent_mission_work agent_mission_work_endpoint_id_thread_id_call_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_work
+    ADD CONSTRAINT agent_mission_work_endpoint_id_thread_id_call_id_key UNIQUE (endpoint_id, thread_id, call_id);
+
+
+--
+-- Name: agent_mission_work agent_mission_work_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_work
+    ADD CONSTRAINT agent_mission_work_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: agent_missions agent_missions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -80971,6 +81110,30 @@ ALTER TABLE ONLY public.api_consumer_email_optouts
 
 ALTER TABLE ONLY public.api_consumer_identities
     ADD CONSTRAINT api_consumer_identities_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_pkey PRIMARY KEY (member_id);
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_pkey PRIMARY KEY (consumer_id, member_id, day);
+
+
+--
+-- Name: api_consumer_members api_consumer_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_pkey PRIMARY KEY (id);
 
 
 --
@@ -98499,6 +98662,27 @@ CREATE INDEX agent_mission_threads_mission_idx ON public.agent_mission_threads U
 
 
 --
+-- Name: agent_mission_work_cancel_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_work_cancel_idx ON public.agent_mission_work USING btree (mission_id) WHERE ((state = 'started'::text) AND (cancelled_at IS NULL));
+
+
+--
+-- Name: agent_mission_work_mission_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_work_mission_idx ON public.agent_mission_work USING btree (mission_id, created_at);
+
+
+--
+-- Name: agent_mission_work_refs_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_mission_work_refs_idx ON public.agent_mission_work USING gin (refs) WHERE (kind = 'job'::text);
+
+
+--
 -- Name: agent_missions_deadline_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -99336,6 +99520,76 @@ CREATE UNIQUE INDEX api_consumer_identities_app_subject_uniq ON public.api_consu
 --
 
 CREATE INDEX api_consumer_identities_consumer_idx ON public.api_consumer_identities USING btree (consumer_id);
+
+
+--
+-- Name: api_consumer_member_admissions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_account_idx ON public.api_consumer_member_admissions USING btree (account_id);
+
+
+--
+-- Name: api_consumer_member_admissions_consumer_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_admissions_consumer_idx ON public.api_consumer_member_admissions USING btree (consumer_id);
+
+
+--
+-- Name: api_consumer_member_usage_days_day_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_day_idx ON public.api_consumer_member_usage_days USING btree (day);
+
+
+--
+-- Name: api_consumer_member_usage_days_member_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_member_usage_days_member_idx ON public.api_consumer_member_usage_days USING btree (member_id, day);
+
+
+--
+-- Name: api_consumer_members_active_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_active_idx ON public.api_consumer_members USING btree (consumer_id) WHERE (status = 'active'::text);
+
+
+--
+-- Name: api_consumer_members_app_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX api_consumer_members_app_idx ON public.api_consumer_members USING btree (app_id);
+
+
+--
+-- Name: api_consumer_members_email_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_email_uq ON public.api_consumer_members USING btree (consumer_id, lower(email)) WHERE ((status <> 'removed'::text) AND (email <> ''::text));
+
+
+--
+-- Name: api_consumer_members_identity_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_identity_uq ON public.api_consumer_members USING btree (consumer_id, identity_id) WHERE ((status <> 'removed'::text) AND (identity_id IS NOT NULL));
+
+
+--
+-- Name: api_consumer_members_invite_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_invite_uq ON public.api_consumer_members USING btree (invite_token_hash) WHERE (invite_token_hash IS NOT NULL);
+
+
+--
+-- Name: api_consumer_members_owner_uq; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX api_consumer_members_owner_uq ON public.api_consumer_members USING btree (consumer_id) WHERE (role = 'owner'::text);
 
 
 --
@@ -122968,6 +123222,30 @@ ALTER TABLE ONLY public.agent_mission_threads
 
 
 --
+-- Name: agent_mission_work agent_mission_work_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_work
+    ADD CONSTRAINT agent_mission_work_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_work agent_mission_work_endpoint_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_work
+    ADD CONSTRAINT agent_mission_work_endpoint_id_fkey FOREIGN KEY (endpoint_id) REFERENCES public.managed_realtime_endpoints(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_mission_work agent_mission_work_mission_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_mission_work
+    ADD CONSTRAINT agent_mission_work_mission_id_fkey FOREIGN KEY (mission_id) REFERENCES public.agent_missions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: agent_missions agent_missions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -123965,6 +124243,62 @@ ALTER TABLE ONLY public.api_consumer_identities
 
 ALTER TABLE ONLY public.api_consumer_identities
     ADD CONSTRAINT api_consumer_identities_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_admissions api_consumer_member_admissions_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_admissions
+    ADD CONSTRAINT api_consumer_member_admissions_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_member_usage_days api_consumer_member_usage_days_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_member_usage_days
+    ADD CONSTRAINT api_consumer_member_usage_days_member_id_fkey FOREIGN KEY (member_id) REFERENCES public.api_consumer_members(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: api_consumer_members api_consumer_members_consumer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.api_consumer_members
+    ADD CONSTRAINT api_consumer_members_consumer_id_fkey FOREIGN KEY (consumer_id) REFERENCES public.api_consumers(id) ON DELETE CASCADE;
 
 
 --

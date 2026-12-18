@@ -97,6 +97,10 @@ func cmdMCP(args []string) int {
 		// Consumers run the set/unset/status verbs with a consumer key and
 		// no Gregale login; the seller verbs check the release themselves.
 		return cmdMCPCredentials(args[1:])
+	case "team":
+		// Team members run every verb with their own consumer key and no
+		// Gregale login (ADR-20261209184216).
+		return cmdMCPTeam(args[1:])
 	case "auth", "replay", "insights", "keys":
 		// MCP gateway surfaces: shown to the accounts mcp_gateway_auth
 		// releases them to.
