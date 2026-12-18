@@ -87,7 +87,7 @@ func newTree(t *testing.T) tree {
 
 type openCase struct {
 	name    string
-	from    string // "tree" (the tree's descriptor), "cwd", "/" or "file" (dir/file)
+	from    string // "tree" (the tree's descriptor), "cwd", "/", "proc" or "file" (dir/file)
 	path    string // $ROOT stands for the tree's absolute path
 	flags   int
 	resolve uint64
@@ -127,6 +127,10 @@ func openCases() []openCase {
 		{name: "proc self is a symlink", from: "cwd", path: "/proc/self/status", flags: readFile, resolve: noLinks, want: unix.ELOOP, needs: "proc-mount"},
 		{name: "mount crossing", from: "/", path: "proc", flags: readDir, resolve: beneath, want: unix.EXDEV, needs: "proc-mount"},
 		{name: "absolute path may cross mounts without NO_XDEV", from: "cwd", path: "/proc", flags: readDir, resolve: noLinks, same: "/proc", needs: "proc-mount"},
+		// openat2 ignores dirfd for an absolute path, mount included: with
+		// NO_XDEV the root's mount is the one crossings are measured from.
+		{name: "absolute path with NO_XDEV from a dirfd on another mount", from: "proc", path: "/", flags: readDir, resolve: noLinks | unix.RESOLVE_NO_XDEV, same: "/", needs: "proc-mount"},
+		{name: "absolute path with NO_XDEV crossing from the root's mount", from: "proc", path: "/proc", flags: readDir, resolve: noLinks | unix.RESOLVE_NO_XDEV, want: unix.EXDEV, needs: "proc-mount"},
 	}
 }
 
@@ -152,9 +156,12 @@ func (c openCase) dirfd(t *testing.T, tr tree) int {
 		return tr.fd
 	case "cwd":
 		return unix.AT_FDCWD
-	case "/", "file":
+	case "/", "proc", "file":
 		path, flags := "/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC
-		if c.from == "file" {
+		switch c.from {
+		case "proc":
+			path = "/proc"
+		case "file":
 			path, flags = filepath.Join(tr.root, "dir/file"), unix.O_PATH|unix.O_CLOEXEC
 		}
 		fd, err := unix.Open(path, flags, 0)

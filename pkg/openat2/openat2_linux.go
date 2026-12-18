@@ -138,46 +138,29 @@ func (w *walker) close() {
 	}
 }
 
-// start takes hold of the directory resolution begins in. RESOLVE_NO_XDEV
-// compares every component with the mount of dirfd, or of the working
-// directory for AT_FDCWD, as openat2 does; an absolute path then starts by
-// stepping to "/", which must be on that mount too.
+// start takes hold of the directory resolution begins in: dirfd (or the
+// working directory for AT_FDCWD) for a relative path, "/" for an absolute
+// one, whose dirfd openat2 ignores. RESOLVE_NO_XDEV then compares every
+// component with the mount of that starting directory, as openat2 does: the
+// kernel lets an absolute path jump to "/" whatever mount dirfd is on
+// (nd_jump_root) and measures crossings from the root's mount.
 func (w *walker) start(dirfd int, absolute bool) error {
-	if !absolute || w.noXDev {
-		cur, err := unix.Openat(dirfd, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return err
-		}
-		w.cur = cur
-		if w.noXDev {
-			id, err := inspect(cur, true)
-			if err != nil {
-				return err
-			}
-			w.mount = id.mount
-		}
+	path := "."
+	if absolute {
+		dirfd, path = unix.AT_FDCWD, "/"
 	}
-	if !absolute {
-		return nil
-	}
-	root, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	cur, err := unix.Openat(dirfd, path, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
+	w.cur = cur
 	if w.noXDev {
-		id, err := inspect(root, true)
-		if err == nil && id.mount != w.mount {
-			err = unix.EXDEV
-		}
+		id, err := inspect(cur, true)
 		if err != nil {
-			_ = unix.Close(root)
 			return err
 		}
+		w.mount = id.mount
 	}
-	if w.cur >= 0 {
-		_ = unix.Close(w.cur)
-	}
-	w.cur = root
 	return nil
 }
 
