@@ -24,7 +24,7 @@ func WrapOrganization(store Store, next authmw.AccountHandler) authmw.AccountHan
 			return
 		}
 		if _, key, _ := authmw.AccountFromContext(r); key != nil && !keyMayActOnOrg(r, store, key, org, actor.ID) {
-			api.WriteProblem(w, api.ErrOrgRoleForbidden("use this API key outside the application or organization it is bound to"))
+			api.WriteProblem(w, api.ErrOrgRoleForbidden("this API key is bound to another application or organization; manage this organization after `gregale login` or with a key minted in it"))
 			return
 		}
 		if org.Personal {
@@ -53,11 +53,13 @@ func WrapOrganization(store Store, next authmw.AccountHandler) authmw.AccountHan
 
 // keyMayActOnOrg confines a bound API key to the organization routes it was
 // minted for, as authorize does for app routes. An app-bound key never
-// administers an organization. A key bound to a company organization acts
-// only on that organization. Account keys (no organization) and keys bound to
-// the holder's personal organization, which the CLI mints at login, keep
-// acting on the organizations their holder belongs to; the route's scope
-// and the holder's role still decide what they may do there.
+// administers an organization. A key bound to an organization acts on that
+// organization. Elsewhere only account keys (no organization, which predate
+// organizations) and the key `gregale login` mints act as their holder, on
+// the organizations the holder belongs to; the route's scope and the
+// holder's role still decide what they may do there. Other keys bound to the
+// holder's personal organization (MCP login keys, keys minted for CI or an
+// agent) stay inside it (ADR-20261129100000 amendment 1).
 func keyMayActOnOrg(r *http.Request, store Store, key *state.APIKey, org state.Org, actorID string) bool {
 	switch {
 	case key.AppID != "":
@@ -65,6 +67,6 @@ func keyMayActOnOrg(r *http.Request, store Store, key *state.APIKey, org state.O
 	case key.OrgID == "" || key.OrgID == org.ID:
 		return true
 	default:
-		return personalKey(r.Context(), store, key.OrgID, actorID)
+		return authmw.LoginKeyActsAsPerson(r.Context(), store, key, actorID)
 	}
 }

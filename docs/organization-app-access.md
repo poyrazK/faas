@@ -160,6 +160,11 @@ account, keys or sessions (`/v1/keys`, `/v1/auth/sessions`, account deletion,
 restore, export, email, MFA, sign-in methods, billing and plan); it can still
 read `GET /v1/account`. A company key cannot access personal
 projects or another company's project, even when its human belongs to both.
+From your personal workspace, only the key `gregale login` saves acts as you in
+a company organization; other personal keys (the MCP sign-in key, keys you
+minted for CI or an agent) cannot reach the company's projects, apps or
+`/v1/orgs/{slug}/…` routes, and protected environments treat them as keys, not
+as you. Mint a key in the organization for automation.
 The API rechecks current membership before replaying responses; promotion and
 rollback operation keys are partitioned by actor and credential.
 

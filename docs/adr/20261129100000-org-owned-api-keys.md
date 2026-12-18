@@ -72,3 +72,31 @@ Data first: the migration adds the column, triggers and backfill (expand).
 apid N-1 ignores the column and keeps checking the minter's membership, so
 during the window a departed minter's key is refused by old apids and
 accepted by new ones. The CLI's `--role` needs the new apid.
+
+## Amendment 1 (2026-12-18): only the CLI login key crosses into a company organization
+
+Organization routes (`/v1/orgs/{slug}/…`: members, invites, keys, plan,
+billing, settings) admitted any key bound to the caller's personal
+organization as the caller (`appaccess.keyMayActOnOrg`), and protected
+environments counted any such key as the person (`keyActsAsHolder`,
+ADR-20261205155648 decision 4). Project and app routes had already been
+narrowed to the key `gregale login` mints (ADR-20261205155648 amendment 3),
+so an MCP login key or a CI key minted in a personal workspace could not
+deploy a company app but could still invite members, mint company keys or
+approve a held change.
+
+The owner chose the same rule everywhere:
+
+1. On a company organization's routes, and when deciding whether a key acts
+   as its holder in a protected environment, a key bound to the caller's
+   personal organization acts as the caller only when it is the CLI login key
+   (`authmw.LoginKeyActsAsPerson`: label `cli-login`, bound to the caller's
+   personal organization, no app or project limit). Every other such key,
+   MCP login keys included, answers 403 on organization routes and counts as
+   a key, not a person, for protected environments (its deploys are held,
+   its approvals refused unless it has the direct scope).
+2. Account keys (no organization, which predate organizations) keep acting
+   as their holder.
+3. Keys bound to the organization, and app-bound keys, are unchanged.
+
+Automation that manages a company organization uses a key minted in it.
