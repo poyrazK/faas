@@ -436,6 +436,64 @@ type AgentConnectionPause struct {
 	NotifiedAt  pgtype.Timestamptz
 }
 
+// ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.
+type AgentContextBlob struct {
+	AccountID pgtype.UUID
+	Sha256    string
+	Body      []byte
+	Size      int32
+	CreatedAt pgtype.Timestamptz
+}
+
+// ADR-20261218233807 §1 agent context packages; apid only.
+type AgentContextPackage struct {
+	ID                  pgtype.UUID
+	AccountID           pgtype.UUID
+	Name                string
+	Description         string
+	LiveVersion         pgtype.Int4
+	PreviousLiveVersion pgtype.Int4
+	NextVersion         int32
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type AgentContextPackageVersion struct {
+	PackageID   pgtype.UUID
+	Version     int32
+	AccountID   pgtype.UUID
+	Digest      string
+	Manifest    []byte
+	Warnings    []byte
+	FileCount   int32
+	TotalBytes  int64
+	TotalTokens int32
+	Note        string
+	CreatedAt   pgtype.Timestamptz
+}
+
+type AgentContextResolution struct {
+	ID            pgtype.UUID
+	AccountID     pgtype.UUID
+	Digest        string
+	RootPackageID pgtype.UUID
+	RootVersion   int32
+	Body          []byte
+	CreatedAt     pgtype.Timestamptz
+}
+
+type AgentContextVersionFile struct {
+	PackageID   pgtype.UUID
+	Version     int32
+	AccountID   pgtype.UUID
+	Path        string
+	Sha256      string
+	Size        int32
+	Tokens      int32
+	Title       string
+	Description string
+}
+
 // ADR-20261027090010 §8 deliveries of succeeded agent runs; agentd's delivery worker (ADR-20261027090014) is the only writer.
 type AgentDelivery struct {
 	ID             pgtype.UUID

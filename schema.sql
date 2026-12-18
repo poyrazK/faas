@@ -39096,6 +39096,126 @@ COMMENT ON TABLE public.agent_connection_pauses IS 'ADR-20261213183141 §4: the 
 
 
 --
+-- Name: agent_context_blobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_blobs (
+    account_id uuid NOT NULL,
+    sha256 text NOT NULL,
+    body bytea NOT NULL,
+    size integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_blobs_body_check CHECK ((octet_length(body) <= 16777216)),
+    CONSTRAINT agent_context_blobs_check CHECK ((size = octet_length(body))),
+    CONSTRAINT agent_context_blobs_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: TABLE agent_context_blobs; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_blobs IS 'ADR-20261218233807 §1 content-addressed package file bytes per account; plain text, never sealed; apid only.';
+
+
+--
+-- Name: agent_context_package_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_package_versions (
+    package_id uuid NOT NULL,
+    version integer NOT NULL,
+    account_id uuid NOT NULL,
+    digest text NOT NULL,
+    manifest jsonb NOT NULL,
+    warnings jsonb DEFAULT '[]'::jsonb NOT NULL,
+    file_count integer NOT NULL,
+    total_bytes bigint NOT NULL,
+    total_tokens integer NOT NULL,
+    note text DEFAULT ''::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_package_versions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_package_versions_file_count_check CHECK (((file_count >= 1) AND (file_count <= 1024))),
+    CONSTRAINT agent_context_package_versions_manifest_check CHECK ((octet_length((manifest)::text) <= 65536)),
+    CONSTRAINT agent_context_package_versions_note_check CHECK ((octet_length(note) <= 280)),
+    CONSTRAINT agent_context_package_versions_total_bytes_check CHECK (((total_bytes >= 0) AND (total_bytes <= 16777216))),
+    CONSTRAINT agent_context_package_versions_total_tokens_check CHECK ((total_tokens >= 0)),
+    CONSTRAINT agent_context_package_versions_version_check CHECK ((version >= 1)),
+    CONSTRAINT agent_context_package_versions_warnings_check CHECK ((jsonb_typeof(warnings) = 'array'::text))
+);
+
+
+--
+-- Name: agent_context_packages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_packages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    live_version integer,
+    previous_live_version integer,
+    next_version integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_packages_description_check CHECK ((octet_length(description) <= 280)),
+    CONSTRAINT agent_context_packages_live_version_check CHECK (((live_version IS NULL) OR (live_version >= 1))),
+    CONSTRAINT agent_context_packages_name_check CHECK ((name ~ '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)),
+    CONSTRAINT agent_context_packages_next_version_check CHECK ((next_version >= 1)),
+    CONSTRAINT agent_context_packages_previous_live_version_check CHECK (((previous_live_version IS NULL) OR (previous_live_version >= 1)))
+);
+
+
+--
+-- Name: TABLE agent_context_packages; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.agent_context_packages IS 'ADR-20261218233807 §1 agent context packages; apid only.';
+
+
+--
+-- Name: agent_context_resolutions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_resolutions (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    account_id uuid NOT NULL,
+    digest text NOT NULL,
+    root_package_id uuid NOT NULL,
+    root_version integer NOT NULL,
+    body jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT agent_context_resolutions_body_check CHECK ((octet_length((body)::text) <= 1048576)),
+    CONSTRAINT agent_context_resolutions_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_resolutions_root_version_check CHECK ((root_version >= 1))
+);
+
+
+--
+-- Name: agent_context_version_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.agent_context_version_files (
+    package_id uuid NOT NULL,
+    version integer NOT NULL,
+    account_id uuid NOT NULL,
+    path text NOT NULL,
+    sha256 text NOT NULL,
+    size integer NOT NULL,
+    tokens integer NOT NULL,
+    title text DEFAULT ''::text NOT NULL,
+    description text DEFAULT ''::text NOT NULL,
+    CONSTRAINT agent_context_version_files_description_check CHECK ((octet_length(description) <= 512)),
+    CONSTRAINT agent_context_version_files_path_check CHECK (((octet_length(path) >= 1) AND (octet_length(path) <= 512))),
+    CONSTRAINT agent_context_version_files_sha256_check CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT agent_context_version_files_size_check CHECK ((size >= 0)),
+    CONSTRAINT agent_context_version_files_title_check CHECK ((octet_length(title) <= 512)),
+    CONSTRAINT agent_context_version_files_tokens_check CHECK ((tokens >= 0))
+);
+
+
+--
 -- Name: agent_deliveries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -80118,6 +80238,62 @@ ALTER TABLE ONLY public.agent_connection_pauses
 
 
 --
+-- Name: agent_context_blobs agent_context_blobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_blobs
+    ADD CONSTRAINT agent_context_blobs_pkey PRIMARY KEY (account_id, sha256);
+
+
+--
+-- Name: agent_context_package_versions agent_context_package_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_package_versions
+    ADD CONSTRAINT agent_context_package_versions_pkey PRIMARY KEY (package_id, version);
+
+
+--
+-- Name: agent_context_packages agent_context_packages_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_packages
+    ADD CONSTRAINT agent_context_packages_name_key UNIQUE (account_id, name);
+
+
+--
+-- Name: agent_context_packages agent_context_packages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_packages
+    ADD CONSTRAINT agent_context_packages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_resolutions agent_context_resolutions_digest_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_resolutions
+    ADD CONSTRAINT agent_context_resolutions_digest_key UNIQUE (account_id, digest);
+
+
+--
+-- Name: agent_context_resolutions agent_context_resolutions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_resolutions
+    ADD CONSTRAINT agent_context_resolutions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_context_version_files agent_context_version_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_version_files
+    ADD CONSTRAINT agent_context_version_files_pkey PRIMARY KEY (package_id, version, path);
+
+
+--
 -- Name: agent_deliveries agent_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -98193,6 +98369,27 @@ CREATE INDEX agent_artifact_sweep_idx ON public.agent_artifacts USING btree (swe
 --
 
 CREATE INDEX agent_callback_revocations_account_idx ON public.agent_callback_revocations USING btree (account_id);
+
+
+--
+-- Name: agent_context_package_versions_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_package_versions_account_idx ON public.agent_context_package_versions USING btree (account_id);
+
+
+--
+-- Name: agent_context_resolutions_root_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_resolutions_root_idx ON public.agent_context_resolutions USING btree (root_package_id, root_version);
+
+
+--
+-- Name: agent_context_version_files_blob_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX agent_context_version_files_blob_idx ON public.agent_context_version_files USING btree (account_id, sha256);
 
 
 --
@@ -122697,6 +122894,70 @@ ALTER TABLE ONLY public.agent_connection_limits
 
 ALTER TABLE ONLY public.agent_connection_pauses
     ADD CONSTRAINT agent_connection_pauses_key_id_fkey FOREIGN KEY (key_id) REFERENCES public.api_keys(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_blobs agent_context_blobs_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_blobs
+    ADD CONSTRAINT agent_context_blobs_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_package_versions agent_context_package_versions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_package_versions
+    ADD CONSTRAINT agent_context_package_versions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_package_versions agent_context_package_versions_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_package_versions
+    ADD CONSTRAINT agent_context_package_versions_package_id_fkey FOREIGN KEY (package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_packages agent_context_packages_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_packages
+    ADD CONSTRAINT agent_context_packages_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_resolutions agent_context_resolutions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_resolutions
+    ADD CONSTRAINT agent_context_resolutions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_resolutions agent_context_resolutions_root_package_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_resolutions
+    ADD CONSTRAINT agent_context_resolutions_root_package_id_fkey FOREIGN KEY (root_package_id) REFERENCES public.agent_context_packages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_version_files agent_context_version_files_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_version_files
+    ADD CONSTRAINT agent_context_version_files_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_context_version_files agent_context_version_files_package_id_version_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.agent_context_version_files
+    ADD CONSTRAINT agent_context_version_files_package_id_version_fkey FOREIGN KEY (package_id, version) REFERENCES public.agent_context_package_versions(package_id, version) ON DELETE CASCADE;
 
 
 --
