@@ -48,7 +48,7 @@ print(env.from_string(pathlib.Path(sys.argv[1]).read_text()).render(**json.loads
 		"faas_agent_egress_tunnel_cidr6": "fd64:fa01::a4e:0/112", "faas_agent_egress_node_slice6": "fd64:fa01::a4e:800/118",
 		"faas_agent_egress_node_address6": "fd64:fa01::a4e:801/128", "faas_agent_egress_gateway_address6": "fd64:fa01::a4e:1",
 		"faas_agent_egress_node_gateway_tunnel_address6": "fd64:fa01::a4e:1/128",
-		"faas_agent_egress_node_uplink_host6": "fd64:fa02::a4f:ff05/126", "faas_agent_egress_node_uplink_gateway6": "fd64:fa02::a4f:ff06/126",
+		"faas_agent_egress_node_uplink_host6":            "fd64:fa02::a4f:ff05/126", "faas_agent_egress_node_uplink_gateway6": "fd64:fa02::a4f:ff06/126",
 		"faas_agent_egress_node_uplink_network6": "fd64:fa02::a4f:ff04/126", "faas_agent_egress_address6": "fd64:fa02::a4f:ff06",
 	}
 	for _, tc := range []struct {
