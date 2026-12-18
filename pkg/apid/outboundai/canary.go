@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apid/httpkit"
 	"github.com/onebox-faas/faas/pkg/state"
@@ -16,7 +17,7 @@ const canaryInvalidDetail = "a canary needs a target from 2 to the route's last 
 func canaryResponse(canary state.OutboundAIRouteCanary) api.OutboundAIRouteCanary {
 	out := api.OutboundAIRouteCanary{
 		Target: canary.Position, Percent: canary.Percent, MaxErrorRateIncrease: canary.MaxErrorRateIncrease,
-		MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent, MinCalls: canary.MinCalls,
+		MaxCostIncreasePercent: canary.MaxCostIncreasePercent, MaxFlaggedRateIncrease: canary.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: canary.MaxLatencyIncreasePercent, MinCalls: canary.MinCalls,
 		WindowMinutes: canary.WindowMinutes, State: canary.State, StartedAt: canary.StartedAt, DecidedAt: canary.DecidedAt,
 	}
 	if canary.Reason != "" {
@@ -50,7 +51,7 @@ func (s *Service) PutRouteCanary(w http.ResponseWriter, r *http.Request, acct st
 		return
 	}
 	var req api.PutOutboundAIRouteCanaryRequest
-	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() {
+	if err := httpkit.DecodeJSONSized(r, &req, 4<<10); err != nil || !req.Valid() || ((req.MaxCostIncreasePercent != nil || req.MaxFlaggedRateIncrease != nil) && !s.comparisonsEnabled(acct)) {
 		problem(w, http.StatusBadRequest, api.CodeValidation, canaryInvalidDetail)
 		return
 	}
@@ -58,14 +59,38 @@ func (s *Service) PutRouteCanary(w http.ResponseWriter, r *http.Request, acct st
 	if !ok {
 		return
 	}
+	if req.ComparisonID != "" {
+		comparisons, _, allowed := s.comparisonStore(w, r, acct)
+		if !allowed {
+			return
+		}
+		if _, err := uuid.Parse(req.ComparisonID); err != nil || req.Percent != 5 {
+			problem(w, http.StatusBadRequest, api.CodeValidation, "Choose a passing comparison for a 5% canary.")
+			return
+		}
+		_, app, err := comparisons.GetComparison(r.Context(), acct.ID, routeID, req.ComparisonID)
+		if errors.Is(err, state.ErrNotFound) {
+			problem(w, http.StatusConflict, api.CodeConflict, "This comparison is no longer available.")
+			return
+		}
+		if err != nil {
+			comparisonUnavailable(w)
+			return
+		}
+		if !s.comparisonApp(w, r, acct, app) {
+			return
+		}
+	}
 	req = req.Normalized()
 	canary, err := store.SetOutboundAIRouteCanary(r.Context(), acct.ID, routeID, state.OutboundAIRouteCanary{
-		Position: req.Target, Percent: req.Percent, MaxErrorRateIncrease: *req.MaxErrorRateIncrease,
-		MaxLatencyIncreasePercent: req.MaxLatencyIncreasePercent, MinCalls: *req.MinCalls, WindowMinutes: *req.WindowMinutes,
+		ComparisonID: req.ComparisonID, Position: req.Target, Percent: req.Percent, MaxErrorRateIncrease: *req.MaxErrorRateIncrease,
+		MaxCostIncreasePercent: req.MaxCostIncreasePercent, MaxFlaggedRateIncrease: req.MaxFlaggedRateIncrease, MaxLatencyIncreasePercent: req.MaxLatencyIncreasePercent, MinCalls: *req.MinCalls, WindowMinutes: *req.WindowMinutes,
 	})
 	switch {
 	case errors.Is(err, state.ErrNotFound):
 		httpkit.NotFound(w, "AI route not found")
+	case errors.Is(err, state.ErrComparisonChanged):
+		problem(w, http.StatusConflict, api.CodeConflict, "Review a new comparison before starting this canary.")
 	case errors.Is(err, state.ErrInvalidArgument):
 		problem(w, http.StatusBadRequest, api.CodeValidation, canaryInvalidDetail)
 	case err != nil:
@@ -95,9 +120,14 @@ func (s *Service) GetRouteCanary(w http.ResponseWriter, r *http.Request, acct st
 		problem(w, http.StatusServiceUnavailable, "outbound_ai_routes_unavailable", "Outbound AI routes are unavailable")
 	default:
 		w.Header().Set("Cache-Control", "no-store")
+		base, candidate := targetStatsResponse(status.Baseline), targetStatsResponse(status.CanaryStats)
+		if s.comparisonsEnabled(acct) {
+			base.FlaggedCalls = &status.Baseline.FlaggedCalls
+			candidate.FlaggedCalls = &status.CanaryStats.FlaggedCalls
+		}
 		httpkit.WriteJSON(w, http.StatusOK, api.OutboundAIRouteCanaryStatus{
 			Canary: canaryResponse(status.Canary), WindowStart: status.WindowStart,
-			Baseline: targetStatsResponse(status.Baseline), CanaryStats: targetStatsResponse(status.CanaryStats),
+			Baseline: base, CanaryStats: candidate,
 		})
 	}
 }

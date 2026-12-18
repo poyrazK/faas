@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/onebox-faas/faas/pkg/aidev"
 	"github.com/onebox-faas/faas/pkg/api"
 	"github.com/onebox-faas/faas/pkg/apidgrpc"
 	"github.com/onebox-faas/faas/pkg/credhash"
@@ -261,6 +262,10 @@ func run(ctx context.Context, log *slog.Logger) error {
 	handler.MaxBodyBytes = cfg.MaxBodyBytes
 	// ADR-1700: the gate and rollout are the live ai_gateway platform flag.
 	handler.AIGatewayFlags = aiGatewayFlags
+	handler.Development = aidev.New(pool)
+	backend.ComparisonEnabled = func(account string) bool {
+		return aiGatewayFlags.Enabled(platformflags.AIGatewayModelComparisons, platformflags.Subject{AccountID: account})
+	}
 	_, flagVersion, _ := aiGatewayFlags.Snapshot().Definition(platformflags.AIGateway)
 	log.Info("outbound AI gateway release gate", "enabled", aiGatewayFlags.Snapshot().GloballyEnabled(platformflags.AIGateway),
 		"platform_flag_version", flagVersion)
@@ -309,6 +314,8 @@ func run(ctx context.Context, log *slog.Logger) error {
 	go batchWorker.Run(ctx)
 	evaluationWorker := &outbound.AIEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go evaluationWorker.Run(ctx)
+	go backend.RunComparisons(ctx, handler)
+	go backend.RunAgentTrials(ctx, handler)
 	promptEvaluationWorker := &outbound.AIPromptEvaluationWorker{Store: backend, Handler: handler, Log: log}
 	go promptEvaluationWorker.Run(ctx)
 	// ADR 20261021171712: sampled calls are scored by the integration's

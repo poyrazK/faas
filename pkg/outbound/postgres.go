@@ -18,7 +18,9 @@ import (
 // integration row is locked for the short transaction, so twenty gateway
 // processes still consume one token bucket and one lease set.
 type PostgresBackend struct {
-	pool *pgxpool.Pool
+	// ComparisonEnabled reads the live operator release gate. Nil keeps all extensions dark.
+	ComparisonEnabled func(accountID string) bool
+	pool              *pgxpool.Pool
 }
 
 func NewPostgresBackend(pool *pgxpool.Pool) (*PostgresBackend, error) {

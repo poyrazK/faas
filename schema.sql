@@ -62638,6 +62638,22 @@ CREATE TABLE public.outbound_ai_access_tokens (
 
 
 --
+-- Name: outbound_ai_agent_trials; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_agent_trials (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    state text NOT NULL,
+    plan jsonb NOT NULL,
+    report jsonb,
+    CONSTRAINT outbound_ai_agent_trials_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text])))
+);
+
+
+--
 -- Name: outbound_ai_batches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -62692,6 +62708,23 @@ CREATE TABLE public.outbound_ai_budget_alerts (
     CONSTRAINT outbound_ai_budget_alerts_tag_chk CHECK ((((budget = 'tag_daily_cost'::text) = (tag IS NOT NULL)) AND ((tag IS NULL) OR (tag ~ '^[a-z][a-z0-9_.-]{0,31}=[A-Za-z0-9._:@+/-]{1,64}$'::text)))),
     CONSTRAINT outbound_ai_budget_alerts_threshold_chk CHECK ((threshold_percent = ANY (ARRAY[80, 100]))),
     CONSTRAINT outbound_ai_budget_alerts_values_chk CHECK (((limit_value >= 1) AND (used_value >= 0)))
+);
+
+
+--
+-- Name: outbound_ai_comparisons; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_comparisons (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    route_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    state text NOT NULL,
+    request jsonb,
+    result jsonb,
+    CONSTRAINT outbound_ai_comparisons_state_check CHECK ((state = ANY (ARRAY['planning'::text, 'ready'::text, 'pending'::text, 'running'::text, 'done'::text, 'failed'::text])))
 );
 
 
@@ -62785,6 +62818,68 @@ CREATE TABLE public.outbound_ai_deployment_minutes (
     ttfb_calls bigint DEFAULT 0 NOT NULL,
     ttfb_ms_total bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_deployment_minutes_values_chk CHECK (((calls >= 0) AND ((error_calls >= 0) AND (error_calls <= calls)) AND ((flagged_calls >= 0) AND (flagged_calls <= calls)) AND (cost_millicents >= 0) AND (input_tokens >= 0) AND (output_tokens >= 0) AND ((ttfb_calls >= 0) AND (ttfb_calls <= calls)) AND (ttfb_ms_total >= 0)))
+);
+
+
+--
+-- Name: outbound_ai_dev_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_dev_calls (
+    id uuid NOT NULL,
+    token_id uuid NOT NULL,
+    model text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    reserved_millicents bigint NOT NULL,
+    cost_millicents bigint,
+    status integer,
+    cached boolean DEFAULT false NOT NULL,
+    CONSTRAINT outbound_ai_dev_calls_cost_millicents_check CHECK ((cost_millicents >= 0)),
+    CONSTRAINT outbound_ai_dev_calls_reserved_millicents_check CHECK ((reserved_millicents > 0))
+);
+
+
+--
+-- Name: outbound_ai_dev_suites; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_dev_suites (
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    name text NOT NULL,
+    version integer NOT NULL,
+    digest text NOT NULL,
+    approved_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_dev_suites_digest_check CHECK ((digest ~ '^[0-9a-f]{64}$'::text)),
+    CONSTRAINT outbound_ai_dev_suites_version_check CHECK ((version > 0))
+);
+
+
+--
+-- Name: outbound_ai_dev_tokens; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_dev_tokens (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    integration_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    name text NOT NULL,
+    environment text NOT NULL,
+    preview_revision bigint NOT NULL,
+    models text[] NOT NULL,
+    budget_millicents bigint NOT NULL,
+    pilot boolean NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT outbound_ai_dev_tokens_budget_millicents_check CHECK (((budget_millicents >= 1) AND (budget_millicents <= 1000000))),
+    CONSTRAINT outbound_ai_dev_tokens_check CHECK ((expires_at > created_at)),
+    CONSTRAINT outbound_ai_dev_tokens_check1 CHECK (((NOT pilot) OR ((environment <> 'production'::text) AND (budget_millicents <= 10000)))),
+    CONSTRAINT outbound_ai_dev_tokens_environment_check CHECK ((environment = ANY (ARRAY['development'::text, 'production'::text, 'preview'::text]))),
+    CONSTRAINT outbound_ai_dev_tokens_models_check CHECK (((cardinality(models) >= 1) AND (cardinality(models) <= 8))),
+    CONSTRAINT outbound_ai_dev_tokens_token_hash_check CHECK ((octet_length(token_hash) = ANY (ARRAY[32, 33])))
 );
 
 
@@ -62954,8 +63049,10 @@ CREATE TABLE public.outbound_ai_prompt_canaries (
     reason text,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
+    max_cost_increase_percent integer,
+    max_flagged_rate_increase integer,
     CONSTRAINT outbound_ai_prompt_canaries_config_chk CHECK (((version >= 1) AND ((percent >= 1) AND (percent <= 50)) AND ((max_error_rate_increase >= 0) AND (max_error_rate_increase <= 100)) AND ((max_latency_increase_percent IS NULL) OR ((max_latency_increase_percent >= 1) AND (max_latency_increase_percent <= 1000))) AND ((min_calls >= 10) AND (min_calls <= 100000)) AND ((window_minutes >= 5) AND (window_minutes <= 1440)))),
-    CONSTRAINT outbound_ai_prompt_canaries_state_chk CHECK ((((state = 'active'::text) AND (reason IS NULL) AND (decided_at IS NULL)) OR ((state = 'rolled_back'::text) AND (reason = ANY (ARRAY['error_rate'::text, 'latency'::text])) AND (decided_at IS NOT NULL))))
+    CONSTRAINT outbound_ai_prompt_canaries_state_chk CHECK ((((state = 'active'::text) AND (reason IS NULL) AND (decided_at IS NULL)) OR ((state = 'rolled_back'::text) AND (reason = ANY (ARRAY['error_rate'::text, 'latency'::text, 'cost_per_call'::text, 'flagged_rate'::text])) AND (decided_at IS NOT NULL))))
 );
 
 
@@ -63046,6 +63143,7 @@ CREATE TABLE public.outbound_ai_prompt_version_minutes (
     ttfb_calls bigint DEFAULT 0 NOT NULL,
     ttfb_ms_total bigint DEFAULT 0 NOT NULL,
     cost_millicents bigint DEFAULT 0 NOT NULL,
+    flagged_calls bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_prompt_version_minutes_chk CHECK (((version >= 1) AND (calls >= 0) AND ((errors >= 0) AND (errors <= calls)) AND ((ttfb_calls >= 0) AND (ttfb_calls <= calls)) AND (ttfb_ms_total >= 0) AND (cost_millicents >= 0)))
 );
 
@@ -63233,6 +63331,79 @@ CREATE TABLE public.outbound_ai_request_log (
 
 
 --
+-- Name: outbound_ai_rollout_calls; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_rollout_calls (
+    id uuid NOT NULL,
+    rollout_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    finished_at timestamp with time zone,
+    status integer
+);
+
+
+--
+-- Name: outbound_ai_rollout_charges; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_rollout_charges (
+    lease_id uuid NOT NULL,
+    call_id uuid NOT NULL,
+    target_position integer NOT NULL,
+    integration_id uuid NOT NULL,
+    model text NOT NULL,
+    cost_millicents bigint NOT NULL,
+    attempts integer NOT NULL,
+    failed boolean NOT NULL,
+    uncertain boolean NOT NULL,
+    CONSTRAINT outbound_ai_rollout_charges_cost_millicents_check CHECK ((cost_millicents >= 0))
+);
+
+
+--
+-- Name: outbound_ai_rollout_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_rollout_tasks (
+    rollout_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    arm text NOT NULL,
+    trace_id text NOT NULL,
+    started_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    event_id uuid,
+    reported_at timestamp with time zone,
+    completed boolean,
+    quality_passed boolean,
+    CONSTRAINT outbound_ai_rollout_tasks_arm_check CHECK ((arm = ANY (ARRAY['control'::text, 'candidate'::text, 'normal'::text, 'promoted'::text]))),
+    CONSTRAINT outbound_ai_rollout_tasks_check CHECK ((((event_id IS NULL) = (reported_at IS NULL)) AND ((completed IS NULL) = (reported_at IS NULL)) AND ((completed IS TRUE) = (quality_passed IS NOT NULL))))
+);
+
+
+--
+-- Name: outbound_ai_rollouts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_rollouts (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    config jsonb NOT NULL,
+    prompt_name text NOT NULL,
+    control_revision timestamp with time zone NOT NULL,
+    candidate_revision timestamp with time zone NOT NULL,
+    starts_at timestamp with time zone DEFAULT now() NOT NULL,
+    closes_at timestamp with time zone NOT NULL,
+    state text DEFAULT 'running'::text NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    revision bigint DEFAULT 1 NOT NULL,
+    decided_at timestamp with time zone,
+    CONSTRAINT outbound_ai_rollouts_state_check CHECK ((state = ANY (ARRAY['running'::text, 'stopped'::text, 'promoted'::text])))
+);
+
+
+--
 -- Name: outbound_ai_route_canaries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -63248,8 +63419,10 @@ CREATE TABLE public.outbound_ai_route_canaries (
     reason text,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     decided_at timestamp with time zone,
+    max_cost_increase_percent integer,
+    max_flagged_rate_increase integer,
     CONSTRAINT outbound_ai_route_canaries_config_chk CHECK (((("position" >= 2) AND ("position" <= 5)) AND ((percent >= 1) AND (percent <= 50)) AND ((max_error_rate_increase >= 0) AND (max_error_rate_increase <= 100)) AND ((max_latency_increase_percent IS NULL) OR ((max_latency_increase_percent >= 1) AND (max_latency_increase_percent <= 1000))) AND ((min_calls >= 10) AND (min_calls <= 100000)) AND ((window_minutes >= 5) AND (window_minutes <= 1440)))),
-    CONSTRAINT outbound_ai_route_canaries_state_chk CHECK ((((state = 'active'::text) AND (reason IS NULL) AND (decided_at IS NULL)) OR ((state = 'rolled_back'::text) AND (reason = ANY (ARRAY['error_rate'::text, 'latency'::text])) AND (decided_at IS NOT NULL))))
+    CONSTRAINT outbound_ai_route_canaries_state_chk CHECK ((((state = 'active'::text) AND (reason IS NULL) AND (decided_at IS NULL)) OR ((state = 'rolled_back'::text) AND (reason = ANY (ARRAY['error_rate'::text, 'latency'::text, 'cost_per_call'::text, 'flagged_rate'::text])) AND (decided_at IS NOT NULL))))
 );
 
 
@@ -63266,6 +63439,7 @@ CREATE TABLE public.outbound_ai_route_target_minutes (
     ttfb_calls bigint DEFAULT 0 NOT NULL,
     ttfb_ms_total bigint DEFAULT 0 NOT NULL,
     cost_millicents bigint DEFAULT 0 NOT NULL,
+    flagged_calls bigint DEFAULT 0 NOT NULL,
     CONSTRAINT outbound_ai_route_target_minutes_values_chk CHECK (((("position" >= 1) AND ("position" <= 5)) AND (calls >= 0) AND ((errors >= 0) AND (errors <= calls)) AND ((ttfb_calls >= 0) AND (ttfb_calls <= calls)) AND (ttfb_ms_total >= 0) AND (cost_millicents >= 0)))
 );
 
@@ -63346,6 +63520,64 @@ CREATE TABLE public.outbound_ai_tag_usage_daily (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT outbound_ai_tag_usage_daily_tag_chk CHECK ((tag ~ '^[a-z][a-z0-9_.-]{0,31}=([A-Za-z0-9._:@+/-]{1,64}|~other)$'::text)),
     CONSTRAINT outbound_ai_tag_usage_daily_values_chk CHECK (((requests >= 0) AND ((error_requests >= 0) AND (error_requests <= requests)) AND (input_tokens >= 0) AND (output_tokens >= 0) AND (cost_millicents >= 0)))
+);
+
+
+--
+-- Name: outbound_ai_task_studies; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_task_studies (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    app_id uuid NOT NULL,
+    task_type text NOT NULL,
+    control_route uuid NOT NULL,
+    candidate_route uuid NOT NULL,
+    control_revision timestamp with time zone NOT NULL,
+    candidate_revision timestamp with time zone NOT NULL,
+    min_completion_percent integer NOT NULL,
+    min_quality_percent integer NOT NULL,
+    max_p95_ms bigint NOT NULL,
+    deadline_minutes integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbound_ai_task_studies_check CHECK ((control_route <> candidate_route)),
+    CONSTRAINT outbound_ai_task_studies_deadline_minutes_check CHECK (((deadline_minutes >= 1) AND (deadline_minutes <= 10080))),
+    CONSTRAINT outbound_ai_task_studies_max_p95_ms_check CHECK (((max_p95_ms >= 1) AND (max_p95_ms <= 604800000))),
+    CONSTRAINT outbound_ai_task_studies_min_completion_percent_check CHECK (((min_completion_percent >= 1) AND (min_completion_percent <= 100))),
+    CONSTRAINT outbound_ai_task_studies_min_quality_percent_check CHECK (((min_quality_percent >= 1) AND (min_quality_percent <= 100))),
+    CONSTRAINT outbound_ai_task_studies_task_type_check CHECK ((task_type ~ '^[a-z][a-z0-9_-]{0,47}$'::text))
+);
+
+
+--
+-- Name: outbound_ai_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.outbound_ai_tasks (
+    app_id uuid NOT NULL,
+    study_id uuid NOT NULL,
+    task_id uuid NOT NULL,
+    trace_id text NOT NULL,
+    candidate boolean NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    event_id uuid,
+    completed boolean,
+    quality_passed boolean,
+    reported_at timestamp with time zone,
+    calls bigint DEFAULT 0 NOT NULL,
+    attempts bigint DEFAULT 0 NOT NULL,
+    failed_calls bigint DEFAULT 0 NOT NULL,
+    cost_millicents bigint DEFAULT 0 NOT NULL,
+    uncertain boolean DEFAULT false NOT NULL,
+    off_route boolean DEFAULT false NOT NULL,
+    first_call_at timestamp with time zone,
+    model text,
+    prompt_id uuid,
+    prompt_version integer,
+    deployment_id uuid,
+    CONSTRAINT outbound_ai_tasks_check CHECK ((((event_id IS NULL) = (reported_at IS NULL)) AND ((event_id IS NULL) = (completed IS NULL)) AND ((completed IS TRUE) = (quality_passed IS NOT NULL)))),
+    CONSTRAINT outbound_ai_tasks_check1 CHECK (((calls >= 0) AND (attempts >= 0) AND ((failed_calls >= 0) AND (failed_calls <= calls)) AND (cost_millicents >= 0)))
 );
 
 
@@ -89082,6 +89314,14 @@ ALTER TABLE ONLY public.outbound_ai_access_tokens
 
 
 --
+-- Name: outbound_ai_agent_trials outbound_ai_agent_trials_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_trials
+    ADD CONSTRAINT outbound_ai_agent_trials_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: outbound_ai_batches outbound_ai_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89095,6 +89335,14 @@ ALTER TABLE ONLY public.outbound_ai_batches
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_comparisons outbound_ai_comparisons_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_comparisons
+    ADD CONSTRAINT outbound_ai_comparisons_pkey PRIMARY KEY (id);
 
 
 --
@@ -89127,6 +89375,38 @@ ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
 
 ALTER TABLE ONLY public.outbound_ai_deployment_minutes
     ADD CONSTRAINT outbound_ai_deployment_minutes_pkey PRIMARY KEY (deployment_id, minute);
+
+
+--
+-- Name: outbound_ai_dev_calls outbound_ai_dev_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_calls
+    ADD CONSTRAINT outbound_ai_dev_calls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_dev_suites outbound_ai_dev_suites_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_suites
+    ADD CONSTRAINT outbound_ai_dev_suites_pkey PRIMARY KEY (account_id, app_id, name, version);
+
+
+--
+-- Name: outbound_ai_dev_tokens outbound_ai_dev_tokens_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_tokens
+    ADD CONSTRAINT outbound_ai_dev_tokens_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_dev_tokens outbound_ai_dev_tokens_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_tokens
+    ADD CONSTRAINT outbound_ai_dev_tokens_token_hash_key UNIQUE (token_hash);
 
 
 --
@@ -89282,6 +89562,54 @@ ALTER TABLE ONLY public.outbound_ai_request_log
 
 
 --
+-- Name: outbound_ai_rollout_calls outbound_ai_rollout_calls_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_calls
+    ADD CONSTRAINT outbound_ai_rollout_calls_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_rollout_charges outbound_ai_rollout_charges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_charges
+    ADD CONSTRAINT outbound_ai_rollout_charges_pkey PRIMARY KEY (lease_id);
+
+
+--
+-- Name: outbound_ai_rollout_tasks outbound_ai_rollout_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_tasks
+    ADD CONSTRAINT outbound_ai_rollout_tasks_pkey PRIMARY KEY (rollout_id, task_id);
+
+
+--
+-- Name: outbound_ai_rollout_tasks outbound_ai_rollout_tasks_rollout_id_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_tasks
+    ADD CONSTRAINT outbound_ai_rollout_tasks_rollout_id_event_id_key UNIQUE (rollout_id, event_id);
+
+
+--
+-- Name: outbound_ai_rollout_tasks outbound_ai_rollout_tasks_trace_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_tasks
+    ADD CONSTRAINT outbound_ai_rollout_tasks_trace_id_key UNIQUE (trace_id);
+
+
+--
+-- Name: outbound_ai_rollouts outbound_ai_rollouts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollouts
+    ADD CONSTRAINT outbound_ai_rollouts_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: outbound_ai_route_canaries outbound_ai_route_canaries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -89343,6 +89671,46 @@ ALTER TABLE ONLY public.outbound_ai_tag_limits
 
 ALTER TABLE ONLY public.outbound_ai_tag_usage_daily
     ADD CONSTRAINT outbound_ai_tag_usage_daily_pkey PRIMARY KEY (integration_id, usage_date, tag);
+
+
+--
+-- Name: outbound_ai_task_studies outbound_ai_task_studies_id_app_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_task_studies
+    ADD CONSTRAINT outbound_ai_task_studies_id_app_id_key UNIQUE (id, app_id);
+
+
+--
+-- Name: outbound_ai_task_studies outbound_ai_task_studies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_task_studies
+    ADD CONSTRAINT outbound_ai_task_studies_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbound_ai_tasks outbound_ai_tasks_app_id_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_tasks
+    ADD CONSTRAINT outbound_ai_tasks_app_id_event_id_key UNIQUE (app_id, event_id);
+
+
+--
+-- Name: outbound_ai_tasks outbound_ai_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_tasks
+    ADD CONSTRAINT outbound_ai_tasks_pkey PRIMARY KEY (app_id, task_id);
+
+
+--
+-- Name: outbound_ai_tasks outbound_ai_tasks_trace_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_tasks
+    ADD CONSTRAINT outbound_ai_tasks_trace_id_key UNIQUE (trace_id);
 
 
 --
@@ -105008,6 +105376,20 @@ CREATE UNIQUE INDEX outbound_ai_access_tokens_name_idx ON public.outbound_ai_acc
 
 
 --
+-- Name: outbound_ai_agent_trials_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_agent_trials_account ON public.outbound_ai_agent_trials USING btree (account_id, created_at);
+
+
+--
+-- Name: outbound_ai_agent_trials_queue; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_agent_trials_queue ON public.outbound_ai_agent_trials USING btree (state, created_at);
+
+
+--
 -- Name: outbound_ai_batches_poll_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105050,6 +105432,20 @@ CREATE INDEX outbound_ai_budget_alerts_recent_idx ON public.outbound_ai_budget_a
 
 
 --
+-- Name: outbound_ai_comparisons_queue; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_comparisons_queue ON public.outbound_ai_comparisons USING btree (state, created_at);
+
+
+--
+-- Name: outbound_ai_comparisons_route; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_comparisons_route ON public.outbound_ai_comparisons USING btree (route_id, created_at);
+
+
+--
 -- Name: outbound_ai_customer_limit_events_prune_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105082,6 +105478,20 @@ CREATE INDEX outbound_ai_deployment_minutes_app ON public.outbound_ai_deployment
 --
 
 CREATE INDEX outbound_ai_deployment_minutes_minute ON public.outbound_ai_deployment_minutes USING btree (minute);
+
+
+--
+-- Name: outbound_ai_dev_calls_token; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_dev_calls_token ON public.outbound_ai_dev_calls USING btree (token_id, created_at);
+
+
+--
+-- Name: outbound_ai_dev_token_scope; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_dev_token_scope ON public.outbound_ai_dev_tokens USING btree (account_id, app_id, created_at);
 
 
 --
@@ -105232,6 +105642,27 @@ CREATE INDEX outbound_ai_request_log_trace_idx ON public.outbound_ai_request_log
 
 
 --
+-- Name: outbound_ai_rollout_call_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_rollout_call_task ON public.outbound_ai_rollout_calls USING btree (rollout_id, task_id, started_at);
+
+
+--
+-- Name: outbound_ai_rollout_charge_call; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_rollout_charge_call ON public.outbound_ai_rollout_charges USING btree (call_id);
+
+
+--
+-- Name: outbound_ai_rollouts_app; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_rollouts_app ON public.outbound_ai_rollouts USING btree (account_id, app_id, starts_at);
+
+
+--
 -- Name: outbound_ai_route_target_minutes_prune_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -105253,10 +105684,24 @@ CREATE INDEX outbound_ai_settlements_settled_at_idx ON public.outbound_ai_settle
 
 
 --
+-- Name: outbound_ai_study_scope; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_study_scope ON public.outbound_ai_task_studies USING btree (account_id, app_id, created_at);
+
+
+--
 -- Name: outbound_ai_tag_usage_daily_prune_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX outbound_ai_tag_usage_daily_prune_idx ON public.outbound_ai_tag_usage_daily USING btree (usage_date);
+
+
+--
+-- Name: outbound_ai_tasks_study; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX outbound_ai_tasks_study ON public.outbound_ai_tasks USING btree (study_id, started_at);
 
 
 --
@@ -132077,6 +132522,22 @@ ALTER TABLE ONLY public.outbound_ai_access_tokens
 
 
 --
+-- Name: outbound_ai_agent_trials outbound_ai_agent_trials_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_trials
+    ADD CONSTRAINT outbound_ai_agent_trials_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_agent_trials outbound_ai_agent_trials_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_agent_trials
+    ADD CONSTRAINT outbound_ai_agent_trials_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: outbound_ai_batches outbound_ai_batches_integration_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -132098,6 +132559,22 @@ ALTER TABLE ONLY public.outbound_ai_budget_alerts
 
 ALTER TABLE ONLY public.outbound_ai_budget_alerts
     ADD CONSTRAINT outbound_ai_budget_alerts_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_comparisons outbound_ai_comparisons_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_comparisons
+    ADD CONSTRAINT outbound_ai_comparisons_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_comparisons outbound_ai_comparisons_route_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_comparisons
+    ADD CONSTRAINT outbound_ai_comparisons_route_id_fkey FOREIGN KEY (route_id) REFERENCES public.outbound_ai_routes(id) ON DELETE CASCADE;
 
 
 --
@@ -132130,6 +132607,30 @@ ALTER TABLE ONLY public.outbound_ai_customer_limits
 
 ALTER TABLE ONLY public.outbound_ai_customer_usage_daily
     ADD CONSTRAINT outbound_ai_customer_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_dev_calls outbound_ai_dev_calls_token_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_calls
+    ADD CONSTRAINT outbound_ai_dev_calls_token_id_fkey FOREIGN KEY (token_id) REFERENCES public.outbound_ai_dev_tokens(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_dev_suites outbound_ai_dev_suites_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_suites
+    ADD CONSTRAINT outbound_ai_dev_suites_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_dev_tokens outbound_ai_dev_tokens_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_dev_tokens
+    ADD CONSTRAINT outbound_ai_dev_tokens_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
 
 
 --
@@ -132309,6 +132810,46 @@ ALTER TABLE ONLY public.outbound_ai_request_log
 
 
 --
+-- Name: outbound_ai_rollout_calls outbound_ai_rollout_calls_rollout_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_calls
+    ADD CONSTRAINT outbound_ai_rollout_calls_rollout_id_task_id_fkey FOREIGN KEY (rollout_id, task_id) REFERENCES public.outbound_ai_rollout_tasks(rollout_id, task_id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_rollout_charges outbound_ai_rollout_charges_call_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_charges
+    ADD CONSTRAINT outbound_ai_rollout_charges_call_id_fkey FOREIGN KEY (call_id) REFERENCES public.outbound_ai_rollout_calls(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_rollout_tasks outbound_ai_rollout_tasks_rollout_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollout_tasks
+    ADD CONSTRAINT outbound_ai_rollout_tasks_rollout_id_fkey FOREIGN KEY (rollout_id) REFERENCES public.outbound_ai_rollouts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_rollouts outbound_ai_rollouts_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollouts
+    ADD CONSTRAINT outbound_ai_rollouts_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_rollouts outbound_ai_rollouts_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_rollouts
+    ADD CONSTRAINT outbound_ai_rollouts_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
 -- Name: outbound_ai_route_canaries outbound_ai_route_canaries_route_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -132362,6 +132903,30 @@ ALTER TABLE ONLY public.outbound_ai_tag_limits
 
 ALTER TABLE ONLY public.outbound_ai_tag_usage_daily
     ADD CONSTRAINT outbound_ai_tag_usage_daily_integration_id_fkey FOREIGN KEY (integration_id) REFERENCES public.outbound_integrations(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_task_studies outbound_ai_task_studies_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_task_studies
+    ADD CONSTRAINT outbound_ai_task_studies_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_task_studies outbound_ai_task_studies_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_task_studies
+    ADD CONSTRAINT outbound_ai_task_studies_app_id_fkey FOREIGN KEY (app_id) REFERENCES public.apps(id) ON DELETE CASCADE;
+
+
+--
+-- Name: outbound_ai_tasks outbound_ai_tasks_study_id_app_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.outbound_ai_tasks
+    ADD CONSTRAINT outbound_ai_tasks_study_id_app_id_fkey FOREIGN KEY (study_id, app_id) REFERENCES public.outbound_ai_task_studies(id, app_id) ON DELETE CASCADE;
 
 
 --

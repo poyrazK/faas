@@ -73,17 +73,19 @@ func chooseRouteCanary(route AIRoute, r *http.Request) bool {
 // AIRouteCanaryJudgement is one active canary with its first target's and
 // its own counts over its window.
 type AIRouteCanaryJudgement struct {
-	RouteID                   string
-	Position                  int
-	MaxErrorRateIncrease      int
-	MaxLatencyIncreasePercent *int
-	MinCalls                  int
-	Baseline, Canary          AIRouteTargetCounts
+	MaxCostIncreasePercent, MaxFlaggedRateIncrease *int
+	RouteID                                        string
+	Position                                       int
+	MaxErrorRateIncrease                           int
+	MaxLatencyIncreasePercent                      *int
+	MinCalls                                       int
+	Baseline, Canary                               AIRouteTargetCounts
 }
 
 // AIRouteTargetCounts sums one target's settled attempts. CostMillicents
 // is their cost, which cost routes rank by (ADR-1434).
 type AIRouteTargetCounts struct {
+	FlaggedCalls                          int64
 	Calls, Errors, TTFBCalls, TTFBMSTotal int64
 	CostMillicents                        int64
 }
@@ -94,7 +96,8 @@ type AIRouteTargetCounts struct {
 // of successful attempts and needs both targets to have one.
 func (j AIRouteCanaryJudgement) rollbackReason() string {
 	canary, baseline := j.Canary, j.Baseline
-	if canary.Calls < int64(j.MinCalls) {
+	extended := j.MaxCostIncreasePercent != nil || j.MaxFlaggedRateIncrease != nil
+	if canary.Calls < int64(j.MinCalls) || (extended && baseline.Calls < int64(j.MinCalls)) {
 		return ""
 	}
 	// canaryErrors/canaryCalls - baselineErrors/baselineCalls > margin/100,
@@ -108,6 +111,16 @@ func (j AIRouteCanaryJudgement) rollbackReason() string {
 		if 100*canary.TTFBMSTotal*baseline.TTFBCalls > (100+int64(*j.MaxLatencyIncreasePercent))*baseline.TTFBMSTotal*canary.TTFBCalls {
 			return api.OutboundAIRouteCanaryReasonLatency
 		}
+	}
+	if j.MaxCostIncreasePercent != nil && baseline.Calls > 0 && canary.Calls > 0 {
+		// Compare unrounded per-call means. Avoid multiplying large monetary totals.
+		base, next := float64(baseline.CostMillicents)/float64(baseline.Calls), float64(canary.CostMillicents)/float64(canary.Calls)
+		if next-base > api.AIComparisonMinCostDelta && (next-base)*100 > base*float64(*j.MaxCostIncreasePercent) {
+			return "cost_per_call"
+		}
+	}
+	if j.MaxFlaggedRateIncrease != nil && 100*(canary.FlaggedCalls*baseline.Calls-baseline.FlaggedCalls*canary.Calls) > int64(max(1, *j.MaxFlaggedRateIncrease))*canary.Calls*baseline.Calls {
+		return "flagged_rate"
 	}
 	return ""
 }

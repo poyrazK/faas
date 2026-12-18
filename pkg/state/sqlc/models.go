@@ -13805,6 +13805,16 @@ type OutboundAiAccessToken struct {
 	RevokedAt      pgtype.Timestamptz
 }
 
+type OutboundAiAgentTrial struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	AppID     pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	State     string
+	Plan      []byte
+	Report    []byte
+}
+
 type OutboundAiBatch struct {
 	ID                     pgtype.UUID
 	IntegrationID          pgtype.UUID
@@ -13843,6 +13853,17 @@ type OutboundAiBudgetAlert struct {
 	CrossedAt        pgtype.Timestamptz
 	EndUser          pgtype.Text
 	Tag              pgtype.Text
+}
+
+type OutboundAiComparison struct {
+	ID        pgtype.UUID
+	AccountID pgtype.UUID
+	RouteID   pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+	State     string
+	Request   []byte
+	Result    []byte
 }
 
 // Per-customer daily AI limits overriding the integration's (ADR-20261212122309); written by apid.
@@ -13893,6 +13914,43 @@ type OutboundAiDeploymentMinute struct {
 	OutputTokens   int64
 	TtfbCalls      int64
 	TtfbMsTotal    int64
+}
+
+type OutboundAiDevCall struct {
+	ID                 pgtype.UUID
+	TokenID            pgtype.UUID
+	Model              string
+	CreatedAt          pgtype.Timestamptz
+	ReservedMillicents int64
+	CostMillicents     pgtype.Int8
+	Status             pgtype.Int4
+	Cached             bool
+}
+
+type OutboundAiDevSuite struct {
+	AccountID  pgtype.UUID
+	AppID      pgtype.UUID
+	Name       string
+	Version    int32
+	Digest     string
+	ApprovedAt pgtype.Timestamptz
+}
+
+type OutboundAiDevToken struct {
+	ID               pgtype.UUID
+	AccountID        pgtype.UUID
+	AppID            pgtype.UUID
+	IntegrationID    pgtype.UUID
+	TokenHash        []byte
+	Name             string
+	Environment      string
+	PreviewRevision  int64
+	Models           []string
+	BudgetMillicents int64
+	Pilot            bool
+	CreatedAt        pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+	RevokedAt        pgtype.Timestamptz
 }
 
 type OutboundAiEvaluation struct {
@@ -14011,6 +14069,8 @@ type OutboundAiPromptCanary struct {
 	Reason                    pgtype.Text
 	StartedAt                 pgtype.Timestamptz
 	DecidedAt                 pgtype.Timestamptz
+	MaxCostIncreasePercent    pgtype.Int4
+	MaxFlaggedRateIncrease    pgtype.Int4
 }
 
 type OutboundAiPromptEvaluation struct {
@@ -14088,6 +14148,7 @@ type OutboundAiPromptVersionMinute struct {
 	TtfbCalls      int64
 	TtfbMsTotal    int64
 	CostMillicents int64
+	FlaggedCalls   int64
 }
 
 type OutboundAiQualityAlert struct {
@@ -14183,6 +14244,55 @@ type OutboundAiRequestLog struct {
 	PlatformTenantID    pgtype.UUID
 }
 
+type OutboundAiRollout struct {
+	ID                pgtype.UUID
+	AccountID         pgtype.UUID
+	AppID             pgtype.UUID
+	Config            []byte
+	PromptName        string
+	ControlRevision   pgtype.Timestamptz
+	CandidateRevision pgtype.Timestamptz
+	StartsAt          pgtype.Timestamptz
+	ClosesAt          pgtype.Timestamptz
+	State             string
+	Reason            string
+	Revision          int64
+	DecidedAt         pgtype.Timestamptz
+}
+
+type OutboundAiRolloutCall struct {
+	ID         pgtype.UUID
+	RolloutID  pgtype.UUID
+	TaskID     pgtype.UUID
+	StartedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+	Status     pgtype.Int4
+}
+
+type OutboundAiRolloutCharge struct {
+	LeaseID        pgtype.UUID
+	CallID         pgtype.UUID
+	TargetPosition int32
+	IntegrationID  pgtype.UUID
+	Model          string
+	CostMillicents int64
+	Attempts       int32
+	Failed         bool
+	Uncertain      bool
+}
+
+type OutboundAiRolloutTask struct {
+	RolloutID     pgtype.UUID
+	TaskID        pgtype.UUID
+	Arm           string
+	TraceID       string
+	StartedAt     pgtype.Timestamptz
+	EventID       pgtype.UUID
+	ReportedAt    pgtype.Timestamptz
+	Completed     pgtype.Bool
+	QualityPassed pgtype.Bool
+}
+
 type OutboundAiRoute struct {
 	ID        pgtype.UUID
 	AccountID pgtype.UUID
@@ -14206,6 +14316,8 @@ type OutboundAiRouteCanary struct {
 	Reason                    pgtype.Text
 	StartedAt                 pgtype.Timestamptz
 	DecidedAt                 pgtype.Timestamptz
+	MaxCostIncreasePercent    pgtype.Int4
+	MaxFlaggedRateIncrease    pgtype.Int4
 }
 
 type OutboundAiRouteTarget struct {
@@ -14225,6 +14337,7 @@ type OutboundAiRouteTargetMinute struct {
 	TtfbCalls      int64
 	TtfbMsTotal    int64
 	CostMillicents int64
+	FlaggedCalls   int64
 }
 
 type OutboundAiSettlement struct {
@@ -14250,6 +14363,46 @@ type OutboundAiTagUsageDaily struct {
 	OutputTokens   int64
 	CostMillicents int64
 	UpdatedAt      pgtype.Timestamptz
+}
+
+type OutboundAiTask struct {
+	AppID          pgtype.UUID
+	StudyID        pgtype.UUID
+	TaskID         pgtype.UUID
+	TraceID        string
+	Candidate      bool
+	StartedAt      pgtype.Timestamptz
+	EventID        pgtype.UUID
+	Completed      pgtype.Bool
+	QualityPassed  pgtype.Bool
+	ReportedAt     pgtype.Timestamptz
+	Calls          int64
+	Attempts       int64
+	FailedCalls    int64
+	CostMillicents int64
+	Uncertain      bool
+	OffRoute       bool
+	FirstCallAt    pgtype.Timestamptz
+	Model          pgtype.Text
+	PromptID       pgtype.UUID
+	PromptVersion  pgtype.Int4
+	DeploymentID   pgtype.UUID
+}
+
+type OutboundAiTaskStudy struct {
+	ID                   pgtype.UUID
+	AccountID            pgtype.UUID
+	AppID                pgtype.UUID
+	TaskType             string
+	ControlRoute         pgtype.UUID
+	CandidateRoute       pgtype.UUID
+	ControlRevision      pgtype.Timestamptz
+	CandidateRevision    pgtype.Timestamptz
+	MinCompletionPercent int32
+	MinQualityPercent    int32
+	MaxP95Ms             int64
+	DeadlineMinutes      int32
+	CreatedAt            pgtype.Timestamptz
 }
 
 type OutboundAiTrace struct {

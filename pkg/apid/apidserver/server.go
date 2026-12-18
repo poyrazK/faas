@@ -124,6 +124,7 @@ import (
 	"github.com/onebox-faas/faas/pkg/objectstorage"
 	"github.com/onebox-faas/faas/pkg/oidc"
 	"github.com/onebox-faas/faas/pkg/openapidiff"
+	"github.com/onebox-faas/faas/pkg/outbound"
 	"github.com/onebox-faas/faas/pkg/platformflags"
 	"github.com/onebox-faas/faas/pkg/preflight"
 	"github.com/onebox-faas/faas/pkg/profiling"
@@ -2005,6 +2006,35 @@ func newServerWithDeps(
 	s.realtime.DrainWake = make(chan struct{}, 1)
 	s.appEvents.Host = appEventsHost{s}
 	s.outboundAI.Host = outboundAIHost{s}
+	s.outboundAI.FallbackAnalysisEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayFallbackAnalysis, acct)
+	}
+	s.outboundAI.TrialsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewaySimulatedToolTrials, acct)
+	}
+	s.outboundAI.PlanningEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayCanaryPlanning, acct)
+	}
+	s.outboundAI.QualityCostEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayCostPerQualityPass, acct)
+	}
+	s.outboundAI.AgentChecksEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayAgentRehearsals, acct)
+	}
+	s.outboundAI.RolloutsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayTaskCanaries, acct) && s.platformFlagEnabled(platformflags.AIGateway, acct) && outbound.AIGatewayEntitled(acct.Plan)
+	}
+	s.outboundAI.TasksEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayTaskOutcomes, acct) &&
+			s.platformFlagEnabled(platformflags.AIGateway, acct) && outbound.AIGatewayEntitled(acct.Plan)
+	}
+	s.outboundAI.DevelopmentEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayDevCredentialsAndCI, acct) && s.platformFlagEnabled(platformflags.AIGateway, acct) &&
+			(acct.Plan == api.PlanFree || outbound.AIGatewayEntitled(acct.Plan))
+	}
+	s.outboundAI.ComparisonsEnabled = func(acct state.Account) bool {
+		return s.platformFlagEnabled(platformflags.AIGatewayModelComparisons, acct)
+	}
 	s.statementInvoices.Host = statementInvoicesHost{s}
 	s.statementInvoices.ProductControlEnabled = s.productControlFor
 	s.billingRuns.Host = billingRunsHost{s}
@@ -5016,6 +5046,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /v1/outbound/ai-replays/{replay}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetReplay)))))
 	// ADR-1431: evaluations before a canary, and access tokens for callers
 	// outside Gregale.
+	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/comparisons", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.Compare)))))
+	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/comparisons/{comparison}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesAIContentReadSurface...)(s.aiGateway(s.outboundAI.GetComparison)))))
 	mux.HandleFunc("POST /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreateEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-routes/{route}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListEvaluations)))))
 	mux.HandleFunc("GET /v1/outbound/ai-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetEvaluation)))))
@@ -5035,6 +5067,24 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /v1/outbound/ai-prompts/{prompt}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.outboundAI.CreatePromptEvaluation)))))
 	mux.HandleFunc("GET /v1/outbound/ai-prompts/{prompt}/evaluations", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListPromptEvaluations)))))
 	mux.HandleFunc("GET /v1/outbound/ai-prompt-evaluations/{evaluation}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.GetPromptEvaluation)))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/trials", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.AgentTrials))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts/trials/{trial}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.AgentTrials))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/agent-pins", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.AgentPins))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/plan", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.PlanRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-rollouts/{rollout}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-rollouts/{rollout}/decision", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskRollout))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-task-studies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskStudies))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-task-studies", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskStudies))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-task-studies/{study}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.TaskReport))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.StartTask))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-task-studies/{study}/tasks/{task}/outcome", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.TaskOutcome))))
+	mux.HandleFunc("GET /v1/apps/{slug}/ai-development", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.DevelopmentOverview))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-development/tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiDevelopmentTokenHost(s.outboundAI.IssueDevelopmentToken)))))
+	mux.HandleFunc("DELETE /v1/apps/{slug}/ai-development/tokens/{token}", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.RevokeDevelopmentToken))))
+	mux.HandleFunc("PUT /v1/apps/{slug}/ai-development/suites", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.outboundAI.DevelopmentSuite))))
+	mux.HandleFunc("POST /v1/apps/{slug}/ai-development/checks", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.outboundAI.DevelopmentSuite))))
 	mux.HandleFunc("POST /v1/apps/{slug}/ai-access-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesDeployWriteSurface...)(s.aiGateway(s.aiAccessTokenHost(s.outboundAI.CreateAccessToken))))))
 	mux.HandleFunc("GET /v1/apps/{slug}/ai-access-tokens", s.authLimited(s.requireMFA(s.requireScope(api.ScopesReadSurface...)(s.aiGateway(s.outboundAI.ListAccessTokens)))))
 	// ADR 20261022153155: an app's AI calls by deployment.

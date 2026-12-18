@@ -75,7 +75,7 @@ func (b *PostgresBackend) RecordAIUsageAlerts(ctx context.Context, record AIUsag
 	if err != nil || opened.settled {
 		return nil, err
 	}
-	crossings, err := settleAIUsageRows(ctx, tx, integrationID, leaseID, record, opened)
+	crossings, err := b.settleAIUsageRows(ctx, tx, integrationID, leaseID, record, opened)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,7 @@ func queueAIRequestLogCost(batch *pgx.Batch, logID uuid.UUID, costMillicents int
 // limited budget's before and after values. The rollup is written before the admission
 // counter so the transaction takes locks in the same order as admission and
 // integration deletion: integration, then state.
-func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord,
+func (b *PostgresBackend) settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uuid.UUID, record AIUsageRecord,
 	opened openedAISettlement) ([]aiBudgetCrossing, error) {
 	plan := aiSettlementPlan{
 		endUser:  record.EndUser != "",
@@ -238,11 +238,15 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 	if plan.evaluation {
 		queueAIOnlineEvaluation(batch, integrationID, opened.logID)
 	}
+	var flaggedCount int64
+	if (plan.route || plan.prompt) && len(record.QualityFlags) > 0 && b.ComparisonEnabled != nil && b.ComparisonEnabled(opened.limits.accountID.String()) {
+		flaggedCount = 1
+	}
 	if plan.route {
-		queueAIRouteAttempt(batch, record)
+		queueAIRouteAttempt(batch, record, flaggedCount)
 	}
 	if plan.prompt {
-		queueAIPromptAttempt(batch, record)
+		queueAIPromptAttempt(batch, record, flaggedCount)
 	}
 	if plan.deployment {
 		queueAIDeploymentMinute(batch, record)
@@ -252,6 +256,12 @@ func settleAIUsageRows(ctx context.Context, tx pgx.Tx, integrationID, leaseID uu
 	}
 	if plan.export {
 		queueAILogExport(batch, record.Export, record.CostMillicents)
+	}
+	if plan.lease && record.rollout != nil {
+		queueRolloutCharge(batch, record)
+	}
+	if plan.lease && record.task != nil {
+		queueTaskCall(batch, opened.limits.accountID, record)
 	}
 	results := tx.SendBatch(ctx, batch)
 	crossings, err := scanAIUsageRows(results, record, opened, plan)
@@ -307,7 +317,7 @@ func queueAIDeploymentMinute(batch *pgx.Batch, record AIUsageRecord) {
 // strategy judges targets by these rows (ADR-1434). Otherwise, or for a
 // route deleted meanwhile, it writes nothing: the table has no foreign key,
 // so a settlement never fails on it.
-func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord) {
+func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord, flagged int64) {
 	attempt := record.Route
 	var errorCount, ttfbCalls, ttfbMS int64
 	if attempt.Error {
@@ -318,8 +328,8 @@ func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	}
 	batch.Queue(`
 		INSERT INTO outbound_ai_route_target_minutes AS stats
-		    (route_id, position, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint)
+		    (route_id, position, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents, flagged_calls)
+		SELECT $1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint),$7
 		 WHERE EXISTS (SELECT 1 FROM outbound_ai_route_canaries canary WHERE canary.route_id = $1 AND canary.state = 'active')
 		    OR EXISTS (SELECT 1 FROM outbound_ai_routes route WHERE route.id = $1 AND route.strategy IN ('latency', 'cost'))
 		ON CONFLICT (route_id, position, minute) DO UPDATE SET
@@ -327,14 +337,14 @@ func queueAIRouteAttempt(batch *pgx.Batch, record AIUsageRecord) {
 		    errors = stats.errors + EXCLUDED.errors,
 		    ttfb_calls = stats.ttfb_calls + EXCLUDED.ttfb_calls,
 		    ttfb_ms_total = stats.ttfb_ms_total + EXCLUDED.ttfb_ms_total,
-		    cost_millicents = stats.cost_millicents + EXCLUDED.cost_millicents`,
-		uuid.MustParse(attempt.RouteID), attempt.Position, errorCount, ttfbCalls, ttfbMS, record.CostMillicents)
+		    flagged_calls=stats.flagged_calls+EXCLUDED.flagged_calls, cost_millicents = stats.cost_millicents + EXCLUDED.cost_millicents`,
+		uuid.MustParse(attempt.RouteID), attempt.Position, errorCount, ttfbCalls, ttfbMS, record.CostMillicents, flagged)
 }
 
 // queueAIPromptAttempt adds a prompt call attempt to its version's row for
 // the current UTC minute (ADR 20261114180740). The table has no foreign
 // key, so a settlement never fails because the prompt was deleted.
-func queueAIPromptAttempt(batch *pgx.Batch, record AIUsageRecord) {
+func queueAIPromptAttempt(batch *pgx.Batch, record AIUsageRecord, flagged int64) {
 	attempt := record.Prompt
 	var errorCount, ttfbCalls, ttfbMS int64
 	if attempt.Error {
@@ -345,15 +355,15 @@ func queueAIPromptAttempt(batch *pgx.Batch, record AIUsageRecord) {
 	}
 	batch.Queue(`
 		INSERT INTO outbound_ai_prompt_version_minutes AS stats
-		    (prompt_id, version, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents)
-		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint))
+		    (prompt_id, version, minute, calls, errors, ttfb_calls, ttfb_ms_total, cost_millicents, flagged_calls)
+		VALUES ($1, $2, date_trunc('minute', now()), 1, $3, $4, $5, COALESCE(NULLIF(current_setting('faas.ai_call_cost_millicents', true), '')::bigint, $6::bigint),$7)
 		ON CONFLICT (prompt_id, version, minute) DO UPDATE SET
 		    calls = stats.calls + 1,
 		    errors = stats.errors + EXCLUDED.errors,
 		    ttfb_calls = stats.ttfb_calls + EXCLUDED.ttfb_calls,
 		    ttfb_ms_total = stats.ttfb_ms_total + EXCLUDED.ttfb_ms_total,
-		    cost_millicents = stats.cost_millicents + EXCLUDED.cost_millicents`,
-		uuid.MustParse(attempt.PromptID), attempt.Version, errorCount, ttfbCalls, ttfbMS, max(record.CostMillicents, 0))
+		    flagged_calls=stats.flagged_calls+EXCLUDED.flagged_calls, cost_millicents = stats.cost_millicents + EXCLUDED.cost_millicents`,
+		uuid.MustParse(attempt.PromptID), attempt.Version, errorCount, ttfbCalls, ttfbMS, max(record.CostMillicents, 0), flagged)
 }
 
 // queueAIUsageCounters adds the call to the admission and binding counters.
@@ -818,6 +828,11 @@ func (b *PostgresBackend) PruneAIUsage(ctx context.Context) (int64, error) {
 		// ADR-1120: a settled call's key only has to outlive its retries.
 		{`DELETE FROM outbound_ai_settlements WHERE settled_at < now() - make_interval(mins => $1::int)`, api.OutboundAISettlementKeyRetentionMinutes},
 		// ADR-1340: canary rows and export lines.
+		// Expire content independently of the route's rolling daily run limit.
+		{`UPDATE outbound_ai_comparisons SET request=NULL, result=NULL
+		   WHERE created_at < now() - make_interval(mins => $1::int) AND (request IS NOT NULL OR result IS NOT NULL)`, api.AIComparisonLifetimeMinutes},
+		{`DELETE FROM outbound_ai_agent_trials WHERE created_at < now() - make_interval(days => $1::int)`, 1},
+		{`DELETE FROM outbound_ai_comparisons WHERE created_at < now() - make_interval(days => $1::int)`, 1},
 		{`DELETE FROM outbound_ai_route_target_minutes WHERE minute < now() - make_interval(hours => $1::int)`, api.OutboundAIRouteStatsRetentionHours},
 		// ADR 20261114180740: prompt version rows outlive the stats window
 		// and the longest canary window; evaluations follow route ones.

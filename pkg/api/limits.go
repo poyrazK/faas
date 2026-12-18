@@ -4344,6 +4344,16 @@ const (
 	// run before it fails as interrupted, how many samples run at once, and
 	// the share of judge errors above which an evaluation fails.
 	OutboundAIEvaluationSampleMax               = 50
+	AIComparisonMaxCases                        = 10
+	AIComparisonMaxBytes                        = 64 << 10
+	AIComparisonMaxText                         = 8192
+	AIComparisonOutputTokens                    = 1024
+	AIComparisonCoverage                        = 80
+	AIComparisonMaxCost                         = 1_000_000 // USD 10 per run, further restricted by integration budgets.
+	AIComparisonCaptureWindow                   = 100
+	AIComparisonLifetimeMinutes                 = 30
+	AIComparisonMinCostDelta                    = 1 // millicent per call
+	AIComparisonMaxCostIncrease                 = 1000
 	OutboundAIEvaluationSampleDefault           = 20
 	OutboundAIEvaluationMaxLossRateDefault      = 20
 	OutboundAIEvaluationsPerDay                 = 20
