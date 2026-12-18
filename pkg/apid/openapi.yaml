@@ -78994,7 +78994,7 @@ paths:
       tags: [flags]
       operationId: updateProjectInsightCohort
       summary: Change a cohort's settings.
-      description: "Turns membership events on or off (ADR-20261218100941). Requires deploy write scope and MFA."
+      description: "Turns membership events on or off. Requires deploy write scope and MFA."
       parameters:
         - { $ref: '#/components/parameters/FlagsProjectSlug' }
         - { $ref: '#/components/parameters/FlagsEnvironment' }
