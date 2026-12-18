@@ -34,7 +34,7 @@ GREGALE_FLAG_CONTEXT_HEADER = "X-Faas-Platform-Tenant-Id"
 GREGALE_FLAG_PROPAGATION_HEADER = "X-Faas-Flag-Context"
 GREGALE_CLIENT_COUNTRY_HEADER = "X-Faas-Client-Country"
 GREGALE_CLIENT_UA_FAMILY_HEADER = "X-Faas-Client-Ua-Family"
-_FLAG_CAPABILITIES = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, experiment-layers-v1, subject-exposures-v1"
+_FLAG_CAPABILITIES = "subject-targeting-v1, attribute-targeting-v1, kill-v1, track-v1, track-v2, cohort-targeting-v1, tenant-plan-targeting-v1, experiment-layers-v1, subject-exposures-v1"
 # Conversion events for experiments (ADR 20261115163113).
 _EVENT_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,63}$")
 _EVENT_BATCH = 100
@@ -64,8 +64,11 @@ def _valid_event_properties(properties: Any) -> bool:
     )
 GREGALE_FLAG_KILLS_HEADER = "X-Faas-Flag-Kills"
 GREGALE_FLAG_COHORTS_HEADER = "X-Faas-Flag-Cohorts"
+# The verified customer's tenant plan name, or "-" for none (gregale.tenant_plan).
+GREGALE_FLAG_TENANT_PLAN_HEADER = "X-Faas-Flag-Tenant-Plan"
+_TENANT_PLAN = re.compile(r"^([a-z0-9][a-z0-9-]{0,62}|-)$")
 _APP_ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
-_ATTRIBUTE_NAME = re.compile(r"^(gregale\.(country|ua_family|cohort)|app\.[a-z][a-z0-9_]{0,31})$")
+_ATTRIBUTE_NAME = re.compile(r"^(gregale\.(country|ua_family|cohort|tenant_plan)|app\.[a-z][a-z0-9_]{0,31})$")
 _COUNTRY = re.compile(r"^[A-Z]{2}$")
 _MAX_APP_ATTRIBUTES = 16
 _MAX_CONDITIONS = 8
@@ -1171,6 +1174,9 @@ class GregaleFlags:
         cohorts = _single_header(headers, GREGALE_FLAG_COHORTS_HEADER)
         if parse_cohorts(cohorts) is not None:
             attributes["gregale.cohort"] = cohorts
+        tenant_plan = _single_header(headers, GREGALE_FLAG_TENANT_PLAN_HEADER)
+        if _TENANT_PLAN.fullmatch(tenant_plan) is not None:
+            attributes["gregale.tenant_plan"] = tenant_plan
         request = _RequestState(
             attributes=attributes,
             kills=parse_kills(_single_header(headers, GREGALE_FLAG_KILLS_HEADER)),
@@ -1470,6 +1476,7 @@ __all__ = [
     "GREGALE_CLIENT_UA_FAMILY_HEADER",
     "GREGALE_FLAG_KILLS_HEADER",
     "GREGALE_FLAG_COHORTS_HEADER",
+    "GREGALE_FLAG_TENANT_PLAN_HEADER",
     "AsyncGregaleFlagsTransport",
     "FlagDecision",
     "GregaleFlags",
