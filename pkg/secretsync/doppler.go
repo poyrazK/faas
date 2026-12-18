@@ -8,6 +8,7 @@ package secretsync
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -98,8 +99,15 @@ func NewDoppler(client *http.Client) Doppler {
 
 // Fetch downloads the config the service token is bound to and returns its
 // pairs, sorted by key, with Doppler's own DOPPLER_* descriptors left out
-// (the same parser as `env import`).
-func (d Doppler) Fetch(ctx context.Context, token string) ([]secretimport.Pair, error) {
+// (the same parser as `env import`). source is the sync's
+// doppler:<project>/<config>: a service token names its own config, so the
+// download's DOPPLER_PROJECT and DOPPLER_CONFIG must match it, or a token for
+// another config would sync that config's values under this label.
+func (d Doppler) Fetch(ctx context.Context, token, source string) ([]secretimport.Pair, error) {
+	project, config, ok := strings.Cut(strings.TrimPrefix(source, "doppler:"), "/")
+	if !strings.HasPrefix(source, "doppler:") || !ok || project == "" || config == "" {
+		return nil, &FetchError{Code: CodeSourceInvalid, Err: errors.New("source must be doppler:<project>/<config>")}
+	}
 	if err := ValidateDopplerToken(token); err != nil {
 		return nil, &FetchError{Code: CodeProviderAuthFailed, Err: err}
 	}
@@ -135,6 +143,9 @@ func (d Doppler) Fetch(ctx context.Context, token string) ([]secretimport.Pair, 
 	if len(body) > secretimport.MaxOutputBytes {
 		return nil, &FetchError{Code: CodeSourceInvalid, Err: fmt.Errorf("Doppler answered more than %d bytes", secretimport.MaxOutputBytes)}
 	}
+	if err := checkDopplerConfig(body, project, config); err != nil {
+		return nil, err
+	}
 	pairs, err := secretimport.Parse(secretimport.Doppler, body, "")
 	if err != nil {
 		return nil, &FetchError{Code: CodeSourceInvalid, Err: fmt.Errorf("could not read Doppler output: %w", err)}
@@ -161,4 +172,24 @@ func statusCode(status int) string {
 	default:
 		return CodeProviderUnavailable
 	}
+}
+
+// checkDopplerConfig compares the download's own DOPPLER_PROJECT and
+// DOPPLER_CONFIG with the sync's source. A download without them is refused:
+// the token's config cannot be confirmed.
+func checkDopplerConfig(body []byte, project, config string) error {
+	var descriptors struct {
+		Project *string `json:"DOPPLER_PROJECT"`
+		Config  *string `json:"DOPPLER_CONFIG"`
+	}
+	if json.Unmarshal(body, &descriptors) != nil {
+		return &FetchError{Code: CodeSourceInvalid, Err: errors.New("could not read Doppler output")}
+	}
+	if descriptors.Project == nil || descriptors.Config == nil {
+		return &FetchError{Code: CodeSourceInvalid, Err: errors.New("Doppler did not name the token's project and config")}
+	}
+	if *descriptors.Project != project || *descriptors.Config != config {
+		return &FetchError{Code: CodeSourceInvalid, Err: fmt.Errorf("the token reads doppler:%s/%s, not doppler:%s/%s", *descriptors.Project, *descriptors.Config, project, config)}
+	}
+	return nil
 }

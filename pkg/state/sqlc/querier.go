@@ -902,6 +902,9 @@ type Querier interface {
 	// Claims one weekly digest for a direct send (ADR-20261205144951 amendment
 	// 2026-12-10); zero rows when this owner, recipient and week was mailed.
 	ClaimSecretRotationDigestNotice(ctx context.Context, db DBTX, arg ClaimSecretRotationDigestNoticeParams) (int64, error)
+	// Leases one sync for a run asked for by hand, if its lease is free or
+	// expired. No row: missing, another owner's, or leased.
+	ClaimSecretSync(ctx context.Context, db DBTX, arg ClaimSecretSyncParams) (SecretSync, error)
 	// Records that sync_id owns key in target. A key another sync owns in the
 	// same target is left alone: zero rows tells the caller.
 	ClaimSecretSyncKey(ctx context.Context, db DBTX, arg ClaimSecretSyncKeyParams) (int64, error)

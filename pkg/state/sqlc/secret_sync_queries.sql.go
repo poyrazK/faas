@@ -90,6 +90,67 @@ func (q *Queries) ClaimDueSecretSyncs(ctx context.Context, db DBTX, arg ClaimDue
 	return items, nil
 }
 
+const claimSecretSync = `-- name: ClaimSecretSync :one
+UPDATE secret_syncs SET
+    lease_owner = $1::text,
+    lease_until = $2::timestamptz
+WHERE account_id = $3::uuid AND id = $4::uuid
+  AND (lease_until IS NULL OR lease_until <= $5::timestamptz)
+RETURNING id, account_id, provider, source_ref, target_kind, app_id, scope, project_environment_id, key_prefix, only_keys, restart_on_change, token_sealed, webhook_secret_sealed, interval_seconds, status, applied_digest, last_error_code, last_changed_keys, last_run_at, last_success_at, failing_since, next_run_at, lease_owner, lease_until, created_by, created_at, updated_at, secret_group_id
+`
+
+type ClaimSecretSyncParams struct {
+	Owner      string
+	LeaseUntil pgtype.Timestamptz
+	AccountID  pgtype.UUID
+	ID         pgtype.UUID
+	Now        pgtype.Timestamptz
+}
+
+// Leases one sync for a run asked for by hand, if its lease is free or
+// expired. No row: missing, another owner's, or leased.
+func (q *Queries) ClaimSecretSync(ctx context.Context, db DBTX, arg ClaimSecretSyncParams) (SecretSync, error) {
+	row := db.QueryRow(ctx, claimSecretSync,
+		arg.Owner,
+		arg.LeaseUntil,
+		arg.AccountID,
+		arg.ID,
+		arg.Now,
+	)
+	var i SecretSync
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Provider,
+		&i.SourceRef,
+		&i.TargetKind,
+		&i.AppID,
+		&i.Scope,
+		&i.ProjectEnvironmentID,
+		&i.KeyPrefix,
+		&i.OnlyKeys,
+		&i.RestartOnChange,
+		&i.TokenSealed,
+		&i.WebhookSecretSealed,
+		&i.IntervalSeconds,
+		&i.Status,
+		&i.AppliedDigest,
+		&i.LastErrorCode,
+		&i.LastChangedKeys,
+		&i.LastRunAt,
+		&i.LastSuccessAt,
+		&i.FailingSince,
+		&i.NextRunAt,
+		&i.LeaseOwner,
+		&i.LeaseUntil,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SecretGroupID,
+	)
+	return i, err
+}
+
 const claimSecretSyncKey = `-- name: ClaimSecretSyncKey :execrows
 INSERT INTO secret_sync_keys (sync_id, target, key)
 VALUES ($1::uuid, $2::text, $3::text)

@@ -161,13 +161,17 @@ func TestDopplerFetch(t *testing.T) {
 		want   []secretimport.Pair
 		code   string
 	}{
-		{name: "ok", status: 200, body: `{"B":"2","A":"1","DOPPLER_CONFIG":"prd"}`, want: pairs("A", "1", "B", "2")},
+		{name: "ok", status: 200, body: `{"B":"2","A":"1","DOPPLER_PROJECT":"shop","DOPPLER_CONFIG":"prd"}`, want: pairs("A", "1", "B", "2")},
+		{name: "token for another config", status: 200, body: `{"A":"1","DOPPLER_PROJECT":"shop","DOPPLER_CONFIG":"dev"}`, code: secretsync.CodeSourceInvalid},
+		{name: "token for another project", status: 200, body: `{"A":"1","DOPPLER_PROJECT":"blog","DOPPLER_CONFIG":"prd"}`, code: secretsync.CodeSourceInvalid},
+		{name: "no descriptors", status: 200, body: `{"A":"1"}`, code: secretsync.CodeSourceInvalid},
 		{name: "revoked token", status: 401, body: `{"messages":["Invalid token dp.st.x"]}`, code: secretsync.CodeProviderAuthFailed},
 		{name: "config gone", status: 404, code: secretsync.CodeProviderNotFound},
 		{name: "rate limited", status: 429, code: secretsync.CodeProviderRateLimited},
 		{name: "outage", status: 503, code: secretsync.CodeProviderUnavailable},
 		{name: "not JSON", status: 200, body: `<html>`, code: secretsync.CodeSourceInvalid},
-		{name: "empty config", status: 200, body: `{}`, code: secretsync.CodeSourceInvalid},
+		{name: "empty config", status: 200, body: `{"DOPPLER_PROJECT":"shop","DOPPLER_CONFIG":"prd"}`, code: secretsync.CodeSourceInvalid},
+		{name: "empty object", status: 200, body: `{}`, code: secretsync.CodeSourceInvalid},
 		{name: "null", status: 200, body: `null`, code: secretsync.CodeSourceInvalid},
 		{name: "only Doppler's own keys", status: 200, body: `{"DOPPLER_CONFIG":"prd","DOPPLER_PROJECT":"shop"}`, code: secretsync.CodeSourceInvalid},
 	}
@@ -183,7 +187,7 @@ func TestDopplerFetch(t *testing.T) {
 			defer srv.Close()
 			d := secretsync.NewDoppler(srv.Client())
 			d.BaseURL = srv.URL
-			got, err := d.Fetch(context.Background(), "dp.st.prd.token")
+			got, err := d.Fetch(context.Background(), "dp.st.prd.token", "doppler:shop/prd")
 			if tc.code != "" {
 				if secretsync.ErrorCode(err) != tc.code || strings.Contains(err.Error(), "dp.st.") {
 					t.Fatalf("err = %v, want code %s and no token", err, tc.code)
@@ -204,7 +208,7 @@ func TestDopplerFetchFollowsNoRedirect(t *testing.T) {
 	defer srv.Close()
 	d := secretsync.NewDoppler(srv.Client())
 	d.BaseURL = srv.URL
-	_, err := d.Fetch(context.Background(), "dp.st.prd.token")
+	_, err := d.Fetch(context.Background(), "dp.st.prd.token", "doppler:shop/prd")
 	var fe *secretsync.FetchError
 	if !errors.As(err, &fe) || fe.Code != secretsync.CodeProviderUnavailable {
 		t.Fatalf("err = %v", err)
@@ -213,7 +217,7 @@ func TestDopplerFetchFollowsNoRedirect(t *testing.T) {
 
 func TestDopplerFetchRefusesANonServiceTokenWithoutCalling(t *testing.T) {
 	d := secretsync.Doppler{BaseURL: "http://127.0.0.1:1"}
-	if _, err := d.Fetch(context.Background(), "dp.pt.personal"); secretsync.ErrorCode(err) != secretsync.CodeProviderAuthFailed {
+	if _, err := d.Fetch(context.Background(), "dp.pt.personal", "doppler:shop/prd"); secretsync.ErrorCode(err) != secretsync.CodeProviderAuthFailed {
 		t.Fatalf("err = %v", err)
 	}
 }

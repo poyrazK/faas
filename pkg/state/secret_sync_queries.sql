@@ -98,3 +98,13 @@ WHERE sync_id = sqlc.arg(sync_id)::uuid AND key = ANY(sqlc.arg(keys)::text[]);
 -- name: SecretSyncOwningKey :one
 SELECT sync_id FROM secret_sync_keys
 WHERE target = sqlc.arg(target)::text AND key = sqlc.arg(key)::text;
+
+-- name: ClaimSecretSync :one
+-- Leases one sync for a run asked for by hand, if its lease is free or
+-- expired. No row: missing, another owner's, or leased.
+UPDATE secret_syncs SET
+    lease_owner = sqlc.arg(owner)::text,
+    lease_until = sqlc.arg(lease_until)::timestamptz
+WHERE account_id = sqlc.arg(account_id)::uuid AND id = sqlc.arg(id)::uuid
+  AND (lease_until IS NULL OR lease_until <= sqlc.arg(now)::timestamptz)
+RETURNING *;

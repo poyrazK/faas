@@ -108,6 +108,26 @@ func testSecretSyncs(t *testing.T, store secretSyncTestStore) {
 		t.Fatalf("a sync marked due was not claimed: %+v", due)
 	}
 
+	// Finish the scheduled run claimed above, then a run asked for by hand
+	// leases the sync; a second lease is refused until it is recorded.
+	if err := store.RecordSecretSyncRun(ctx, state.SecretSyncRun{SyncID: a.ID, LeaseOwner: "runner-1", Status: state.SecretSyncActive,
+		ChangedKeys: []string{}, Succeeded: true, At: time.Now().UTC(), NextRunAt: time.Now().UTC().Add(5 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimSecretSync(ctx, f.account.ID, a.ID, "api-1", time.Now().UTC(), time.Minute); err != nil {
+		t.Fatalf("claim by hand = %v", err)
+	}
+	if _, err := store.ClaimSecretSync(ctx, f.account.ID, a.ID, "api-2", time.Now().UTC(), time.Minute); !errors.Is(err, state.ErrConflict) {
+		t.Fatalf("second claim by hand = %v, want conflict", err)
+	}
+	if _, err := store.ClaimSecretSync(ctx, "00000000-0000-0000-0000-000000000000", a.ID, "api-1", time.Now().UTC(), time.Minute); !errors.Is(err, state.ErrNotFound) {
+		t.Fatalf("claim of another owner's sync = %v", err)
+	}
+	if err := store.RecordSecretSyncRun(ctx, state.SecretSyncRun{SyncID: a.ID, LeaseOwner: "api-1", Status: state.SecretSyncActive,
+		ChangedKeys: []string{}, Succeeded: true, At: time.Now().UTC(), NextRunAt: time.Now().UTC().Add(5 * time.Minute)}); err != nil {
+		t.Fatalf("record a hand run = %v", err)
+	}
+
 	b, err := store.CreateSecretSync(ctx, newSync(), 2)
 	if err != nil {
 		t.Fatal(err)

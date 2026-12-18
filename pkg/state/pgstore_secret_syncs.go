@@ -3,10 +3,12 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/onebox-faas/faas/pkg/state/sqlc"
 )
@@ -145,6 +147,29 @@ func (s *PgStore) ClaimDueSecretSyncs(ctx context.Context, owner string, now tim
 		out = append(out, secretSyncFromRow(r))
 	}
 	return out, nil
+}
+
+func (s *PgStore) ClaimSecretSync(ctx context.Context, accountID, id, owner string, now time.Time, lease time.Duration) (SecretSync, error) {
+	if owner == "" || lease <= 0 {
+		return SecretSync{}, ErrInvalidArgument
+	}
+	if !validUUID(accountID) || !validUUID(id) {
+		return SecretSync{}, ErrNotFound
+	}
+	row, err := sqlc.New().ClaimSecretSync(ctx, s.pool, sqlc.ClaimSecretSyncParams{
+		Owner: owner, LeaseUntil: secretSyncTime(now.Add(lease)), AccountID: mustPgUUID(accountID), ID: mustPgUUID(id), Now: secretSyncTime(now),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Missing and leased look alike here; tell them apart.
+		if _, getErr := s.GetSecretSync(ctx, accountID, id); getErr != nil {
+			return SecretSync{}, getErr
+		}
+		return SecretSync{}, ErrConflict
+	}
+	if err != nil {
+		return SecretSync{}, mapErr(err)
+	}
+	return secretSyncFromRow(row), nil
 }
 
 func (s *PgStore) RecordSecretSyncRun(ctx context.Context, run SecretSyncRun) error {

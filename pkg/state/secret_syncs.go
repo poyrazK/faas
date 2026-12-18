@@ -114,6 +114,9 @@ type SecretSyncStore interface {
 	// MarkSecretSyncDue makes an enabled sync due now.
 	MarkSecretSyncDue(ctx context.Context, accountID, id string) error
 	ClaimDueSecretSyncs(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]SecretSync, error)
+	// ClaimSecretSync leases one sync for a run asked for by hand:
+	// ErrNotFound when missing, ErrConflict while another lease holds it.
+	ClaimSecretSync(ctx context.Context, accountID, id, owner string, now time.Time, lease time.Duration) (SecretSync, error)
 	RecordSecretSyncRun(ctx context.Context, run SecretSyncRun) error
 	ListSecretSyncKeys(ctx context.Context, syncID string) ([]string, error)
 	ClaimSecretSyncKeys(ctx context.Context, syncID, target string, keys []string) error
@@ -271,6 +274,26 @@ func (m *MemStore) ClaimDueSecretSyncs(_ context.Context, owner string, now time
 		due[i] = cloneSecretSync(s)
 	}
 	return due, nil
+}
+
+func (m *MemStore) ClaimSecretSync(_ context.Context, accountID, id, owner string, now time.Time, lease time.Duration) (SecretSync, error) {
+	if owner == "" || lease <= 0 {
+		return SecretSync{}, ErrInvalidArgument
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.secretSyncs[id]
+	if !ok || s.AccountID != accountID {
+		return SecretSync{}, ErrNotFound
+	}
+	if l, held := m.secretSyncLeases[id]; held && l.until.After(now) {
+		return SecretSync{}, ErrConflict
+	}
+	if m.secretSyncLeases == nil {
+		m.secretSyncLeases = map[string]memSecretSyncLease{}
+	}
+	m.secretSyncLeases[id] = memSecretSyncLease{owner: owner, until: now.Add(lease)}
+	return cloneSecretSync(s), nil
 }
 
 func (m *MemStore) RecordSecretSyncRun(_ context.Context, run SecretSyncRun) error {
