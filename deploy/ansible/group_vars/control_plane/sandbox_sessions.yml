@@ -49,7 +49,10 @@ faas_sandbox_browser_request_rules: true
 # TLS requests to the credential's hosts. apid seals to the fleet recipient
 # (FAAS_FLEET_AGE_RECIPIENT_PATH), vmmd opens with its host identities. Metal
 # PASS 2026-12-09 (#8625); every node runs agentproxyd and a release that
-# carries it since rc.409. Secret-group values stay off until
+# carries it since rc.409. vmmd brokers only with FAAS_AGENT_EGRESS_GATEWAY=1
+# (agent-egress-production-rollout.md step 5) and refuses credentials
+# (credential_broker_unsupported) without it, so turn this on only once every
+# agent-run node's vmmd has it. Secret-group values stay off until
 # faas_sandbox_group_credentials_enabled gives apid its secretd leaf.
 faas_sandbox_credentials: true
 

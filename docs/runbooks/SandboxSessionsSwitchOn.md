@@ -303,6 +303,12 @@ which gives apid its secretd leaf. Before the switch:
 
 - every agent-run node runs `faas-agentproxyd` (`systemctl is-active
   faas-agentproxyd`) on a release with brokering (#8625, rc.409 and later);
+- every agent-run node's vmmd sends sessions through the agent gateway:
+  `systemctl show faas-vmmd -p Environment` has `FAAS_AGENT_EGRESS_GATEWAY=1`
+  and `FAAS_AGENT_EGRESS_PROXY_URL` ([agent-egress-production-rollout.md](agent-egress-production-rollout.md)
+  step 5). Without the gateway switch vmmd refuses every session with
+  credentials, typed ones included (`credential_broker_unsupported`), even
+  though agentproxyd is running;
 - apid has `FAAS_FLEET_AGE_RECIPIENT_PATH`; vmmd opens with its host
   identities, as for sealed app secrets.
 
