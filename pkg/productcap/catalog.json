@@ -118,7 +118,7 @@
       "name": "AI access tokens",
       "category": "data",
       "description": "Let callers outside Gregale use the AI gateway with tokens.",
-      "maturity": "preview",
+      "maturity": "beta",
       "plans": [
         "hobby",
         "pro",

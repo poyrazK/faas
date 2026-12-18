@@ -44,6 +44,7 @@ Read retries: put `--http-retries 3` before the command for up to three addition
 | [`registry`](#registry) | Manage registry credentials, signing keys and published images |
 | [`test`](#test) | Run scenario suites, lifecycle checks, load tests and chaos |
 | [`app`](#app) | Inspect, change, scale and operate apps |
+| [`sandbox`](#sandbox) | Run code in disposable sandboxes and inspect past runs |
 | [`invocation`](#invocation) | Run apps and functions, inspect calls and wait for results |
 | [`function`](#function) | Generate typed clients for calls between a project&#39;s functions |
 | [`env`](#env) | Set, list and sync an app&#39;s sealed variables |
@@ -4884,6 +4885,43 @@ List blocked outbound connections, with why and how to allow each
 Show policy convergence and fresh gateway traffic wiring
 
 `gregale app traffic-status [<app>]`
+
+
+## sandbox
+
+Run code in disposable sandboxes and inspect past runs
+
+`gregale sandbox [<subcommand>]`
+
+### sandbox sdk
+
+List or download the sandbox SDK packages (E2B clients and framework adapters)
+
+#### sandbox sdk list
+
+List the package files and the SDK version
+
+`gregale sandbox sdk list`
+
+#### sandbox sdk download
+
+Download package files, checking each checksum
+
+`gregale sandbox sdk download [--dir <DIR>] [--kind <npm|python>] [NAME]...`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--dir <DIR>` | write the files into this directory |  |
+| `--kind <npm|python>` | only the npm or the python files |  |
+
+Examples:
+
+```sh
+gregale sandbox sdk download --kind npm --dir ./vendor
+gregale sandbox sdk download gregale_sandbox_e2b-0.1.0b1-py3-none-any.whl
+```
+
+No NAME downloads every file. Install an adapter together with the E2B client of the same version, in one npm or pip command.
 
 
 ## invocation
@@ -11480,6 +11518,21 @@ Manage versioned prompts that apps call by name
 | `--timeout <duration>` | evaluate: how long to wait for the verdict (default 30m) |  |
 
 Push a prompt file, diff and render versions, make one live, roll back, canary or evaluate a version.
+
+### ai tokens
+
+Manage tokens that let dev, CI or notebooks call the AI gateway
+
+`gregale ai tokens [--app <SLUG>] [--name <NAME>] [--expires-in-hours <N>] [--integration <INTEGRATION>] <list|create|revoke> [<token-id>]`
+
+| Flag | Meaning | |
+|---|---|---|
+| `--app <SLUG>` | the app the token acts as |  |
+| `--name <NAME>` | token name for create |  |
+| `--expires-in-hours <N>` | token lifetime for create, 1 to 2160 (default 168) |  |
+| `--integration <INTEGRATION>` | limit the token to this AI integration (repeat) |  |
+
+List, create or revoke tokens; a token acts as the app.
 
 ### ai logs
 

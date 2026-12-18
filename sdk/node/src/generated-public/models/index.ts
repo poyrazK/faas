@@ -376,6 +376,7 @@ export type { CreateObjectStorageComputeBindingRequest } from './CreateObjectSto
 export type { CreateObjectUploadRouteRequest } from './CreateObjectUploadRouteRequest.js';
 export type { CreateOrgAPIKeyRequest } from './CreateOrgAPIKeyRequest.js';
 export type { CreateOrgRequest } from './CreateOrgRequest.js';
+export type { CreateOutboundAIAccessTokenRequest } from './CreateOutboundAIAccessTokenRequest.js';
 export type { CreateOutboundAIEvaluationRequest } from './CreateOutboundAIEvaluationRequest.js';
 export type { CreateOutboundAIPromptEvaluationRequest } from './CreateOutboundAIPromptEvaluationRequest.js';
 export type { CreateOutboundAIReplayRequest } from './CreateOutboundAIReplayRequest.js';
@@ -389,6 +390,7 @@ export type { CreateScenarioPostgresRequest } from './CreateScenarioPostgresRequ
 export type { CreateSecretGroupLinkRequest } from './CreateSecretGroupLinkRequest.js';
 export type { CreateSecretGroupRequest } from './CreateSecretGroupRequest.js';
 export type { CreateWorkflowCallbackWebhookBindingRequest } from './CreateWorkflowCallbackWebhookBindingRequest.js';
+export type { CreatedOutboundAIAccessToken } from './CreatedOutboundAIAccessToken.js';
 export type { CronResponse } from './CronResponse.js';
 export type { CronRun } from './CronRun.js';
 export type { CustomDomainHostsResponse } from './CustomDomainHostsResponse.js';
@@ -1411,6 +1413,8 @@ export type { OrgResponse } from './OrgResponse.js';
 export type { OrgSecurityPolicy } from './OrgSecurityPolicy.js';
 export type { OrgSlug } from './OrgSlug.js';
 export type { OrgWithRole } from './OrgWithRole.js';
+export type { OutboundAIAccessToken } from './OutboundAIAccessToken.js';
+export type { OutboundAIAccessTokenList } from './OutboundAIAccessTokenList.js';
 export type { OutboundAIBudgetAlert } from './OutboundAIBudgetAlert.js';
 export type { OutboundAIBudgetAlertList } from './OutboundAIBudgetAlertList.js';
 export type { OutboundAIBudgetThresholdWebhookPayload } from './OutboundAIBudgetThresholdWebhookPayload.js';

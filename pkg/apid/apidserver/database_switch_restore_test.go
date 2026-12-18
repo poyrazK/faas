@@ -544,7 +544,7 @@ func TestRestoreSwitchEvidenceExpiresDuringCurrentTargetCheck(t *testing.T) {
 			Verification: api.PostgresRestoreSwitchProbe{Status: api.RestoreSwitchVerificationPassed, CheckedAt: &checkedAt},
 		},
 	}
-	check := evaluateRestoreSwitchVerification(status, time.Hour, func() time.Time { return clock }, func(check *api.PostgresRestoreSwitchCheck) {
+	check := apidserver.EvaluateRestoreSwitchVerificationForTest(status, time.Hour, func() time.Time { return clock }, func(check *api.PostgresRestoreSwitchCheck) {
 		if !check.Passed {
 			t.Fatalf("fresh receipt did not reach target confirmation: %+v", check)
 		}
