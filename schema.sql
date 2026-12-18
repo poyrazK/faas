@@ -112057,6 +112057,13 @@ CREATE INDEX sandbox_sessions_browser_profile_idx ON public.sandbox_sessions USI
 
 
 --
+-- Name: sandbox_sessions_claim_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX sandbox_sessions_claim_idx ON public.sandbox_sessions USING btree (account_id, created_at, id) WHERE ((state = 'queued'::text) OR ((state = 'paused'::text) AND (resume_requested_at IS NOT NULL)));
+
+
+--
 -- Name: sandbox_sessions_created_by_key_closed_idx; Type: INDEX; Schema: public; Owner: -
 --
 

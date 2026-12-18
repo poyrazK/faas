@@ -8862,9 +8862,24 @@ func (q *Queries) ListClaimableAgentRuns(ctx context.Context, db DBTX, maxRows i
 }
 
 const listClaimableSandboxSessions = `-- name: ListClaimableSandboxSessions :many
-WITH heads AS (
-SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbox_sessions sb
- WHERE ($2::uuid IS NULL OR sb.account_id=$2::uuid)
+WITH RECURSIVE accounts AS (
+ -- Step through the accounts with queued or resuming sessions on
+ -- sandbox_sessions_claim_idx: one index probe per account.
+ (SELECT q.account_id FROM sandbox_sessions q
+  WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
+  AND ($2::uuid IS NULL OR q.account_id=$2::uuid)
+  ORDER BY q.account_id LIMIT 1)
+ UNION ALL
+ SELECT (SELECT q.account_id FROM sandbox_sessions q
+  WHERE (q.state='queued' OR (q.state='paused' AND q.resume_requested_at IS NOT NULL))
+  AND q.account_id > a.account_id AND $2::uuid IS NULL
+  ORDER BY q.account_id LIMIT 1)
+ FROM accounts a WHERE a.account_id IS NOT NULL
+), heads AS (
+SELECT h.id,h.account_id,h.created_at FROM accounts a
+CROSS JOIN LATERAL (SELECT sb.id,sb.account_id,sb.created_at FROM sandbox_sessions sb
+ WHERE sb.account_id=a.account_id
+ AND (sb.state='queued' OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL))
  AND ((sb.state='queued' AND sb.expires_at > now()
  AND NOT EXISTS (SELECT 1 FROM sandbox_job_waiters w WHERE w.sandbox_id=sb.id)
  AND (sb.image_ref IS NULL OR sb.pinned_template_rootfs_key IS NOT NULL OR sb.pinned_registry_rootfs_key IS NOT NULL
@@ -8880,7 +8895,7 @@ SELECT DISTINCT ON (sb.account_id) sb.id,sb.account_id,sb.created_at FROM sandbo
    WHERE c.id=sb.fork_capture_id AND (c.uploaded_at IS NOT NULL OR sb.fork_local_refused_at IS NULL))))
  OR (sb.state='paused' AND sb.resume_requested_at IS NOT NULL AND sb.close_requested_at IS NULL AND sb.expires_at > now()
    AND (sb.resume_not_before IS NULL OR sb.resume_not_before <= now())))
- ORDER BY sb.account_id,sb.created_at,sb.id
+ ORDER BY sb.created_at,sb.id LIMIT 1) h
 )
 SELECT h.id::text AS id,h.account_id::text AS account_id FROM heads h
 LEFT JOIN sandbox_dispatch_turns t ON t.account_id=h.account_id
@@ -8899,7 +8914,8 @@ type ListClaimableSandboxSessionsRow struct {
 }
 
 // One eligible head per account prevents a single backlog from filling
-// the claim window. Rotate accounts, retaining FIFO within each account.
+// the claim window. The cost follows the number of accounts with work, not
+// the length of any one account's queue. Rotate accounts, retaining FIFO within each account.
 // The list locks nothing, so a replica claiming one account never hides
 // the other accounts' heads from another replica. ClaimSandbox takes the
 // account's advisory lock, which serializes its claims, then reads the
