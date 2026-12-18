@@ -149,6 +149,7 @@ var AllowedAppWebhookEvents = []string{
 	"consumer.signed_up",
 	"consumer.plan_changed",
 	"consumer.closed",
+	WebhookEventConsumerMemberJoined, WebhookEventConsumerMemberRemoved,
 	"mcp.contract.changed",
 	"outbound.ai_budget.threshold",
 	"outbound.ai_quality.drift",

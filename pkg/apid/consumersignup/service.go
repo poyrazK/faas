@@ -65,6 +65,10 @@ type Host interface {
 	// releases server status to the account (ADR-20261209184217). An
 	// account that cannot be read is an error, never a quiet no.
 	ServerStatusReleased(ctx context.Context, accountID string) (bool, error)
+	// TeamsReleased reports whether the api_consumer_teams flag releases
+	// consumer teams to the account (ADR-20261209184216); false when the
+	// account cannot be read.
+	TeamsReleased(ctx context.Context, accountID string) bool
 }
 
 // Service serves sign-up settings, the public sign-up API and page, and

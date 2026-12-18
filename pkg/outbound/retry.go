@@ -298,7 +298,7 @@ func (h *Handler) recordProviderCooldown(ctx context.Context, integrationID, met
 	}
 	observeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
-	if err := backend.RecordProviderCooldown(observeCtx, integrationID, policyRevision, delay); err != nil {
+	if err := recordProviderCooldownCurrent(observeCtx, backend, integrationID, policyRevision, delay); err != nil {
 		h.Metrics.ObserveProviderCooldown(metricIntegrationID, "state_error")
 		return
 	}

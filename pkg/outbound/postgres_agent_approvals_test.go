@@ -57,6 +57,23 @@ func TestPostgresAgentRunApprovals(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// An exhausted search must not persist an approval or a webhook. The
+	// summary row is shared with reservations by other tools.
+	budget := 1
+	if ok, err := a.ReserveToolCall(ctx, identity, budget); err != nil || !ok {
+		t.Fatalf("consume budget: %v %v", ok, err)
+	}
+	search := req
+	search.Tool, search.ToolCallBudget = api.AgentCapabilityWebSearch, &budget
+	if _, err := a.RequestApproval(ctx, identity, search); !errors.Is(err, errApprovalBudget) {
+		t.Fatalf("over-budget approval: %v", err)
+	}
+	var approvals, deliveries int
+	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM agent_run_approvals WHERE run_id = $1),
+		(SELECT count(*) FROM app_webhook_deliveries WHERE webhook_id = $2)`, run.ID, hook).Scan(&approvals, &deliveries); err != nil || approvals != 0 || deliveries != 0 {
+		t.Fatalf("over-budget approvals=%d webhooks=%d err=%v", approvals, deliveries, err)
+	}
+
 	first, err := a.RequestApproval(ctx, identity, req)
 	if err != nil {
 		t.Fatal(err)

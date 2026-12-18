@@ -4528,6 +4528,7 @@ var cliCommands = []cliCommand{
 				{Name: "alert-at", Short: "percentages of the monthly limit that fire consumer.usage_threshold webhooks; none clears", Value: "80,100"},
 				{Name: "route-limit", Short: "per-consumer cap on one route; =none removes it", Value: "\"METHOD /template=100/minute,5000/month\"", Repeatable: true},
 				{Name: "tool-limit", Short: "per-consumer cap on one MCP tool; =none removes it", Value: "TOOL=1000/month", Repeatable: true},
+				{Name: "members", Short: "seats per consumer team, 1 to 100; above 1 needs the api_consumer_teams release", Value: "N"},
 			}},
 			{Name: "set-plan", Short: "Move a consumer onto a plan from a minute", Positionals: []string{"<slug>", "<consumer-id>"}, Flags: []cliFlag{
 				{Name: "plan", Short: "plan name; use default for the app default plan", Value: "NAME", Req: true},

@@ -899,6 +899,10 @@ type ConsumerKey struct {
 	// EnvironmentID is the key's consumer's environment; empty is
 	// production (ADR-20261104120000 amendment 2026-11-22).
 	EnvironmentID string
+	// MemberID is the team member the key's usage is attributed to: the
+	// key's own member, or for a member-less key the consumer's owner
+	// member. Empty when the consumer has no team (ADR-20261209184216 §3).
+	MemberID string
 }
 
 // APIConsumerUsageEvent is the durable, billing-oriented usage increment
@@ -2827,6 +2831,7 @@ func (m AppManifest) MarshalJSON() ([]byte, error) {
 
 // Deployment is one attempt to ship a version of an app.
 type Deployment struct {
+	historySequence uint64 // MemStore insertion order, preserved on status changes.
 	// ProjectDeployGroupID is a server-assigned production fan-out identity used during creation only.
 	ProjectDeployGroupID   string `json:"-"`
 	projectDeployProjectID string
@@ -4531,6 +4536,8 @@ const (
 	AppWebhookEventConsumerSignedUp                        AppWebhookEvent = "consumer.signed_up"
 	AppWebhookEventConsumerPlanChanged                     AppWebhookEvent = "consumer.plan_changed"
 	AppWebhookEventConsumerClosed                          AppWebhookEvent = "consumer.closed"
+	AppWebhookEventConsumerMemberJoined                    AppWebhookEvent = api.WebhookEventConsumerMemberJoined
+	AppWebhookEventConsumerMemberRemoved                   AppWebhookEvent = api.WebhookEventConsumerMemberRemoved
 	AppWebhookEventStoredWorkflowPaused                    AppWebhookEvent = "stored_workflow.paused"
 	AppWebhookEventRealtimeConsumerGroupLagExceeded        AppWebhookEvent = "realtime.consumer_group.lag_exceeded"
 	AppWebhookEventRealtimeConsumerGroupLagRecovered       AppWebhookEvent = "realtime.consumer_group.lag_recovered"
@@ -4702,6 +4709,8 @@ var AllAppWebhookEvents = []AppWebhookEvent{
 	AppWebhookEventConsumerSignedUp,
 	AppWebhookEventConsumerPlanChanged,
 	AppWebhookEventConsumerClosed,
+	AppWebhookEventConsumerMemberJoined,
+	AppWebhookEventConsumerMemberRemoved,
 	AppWebhookEventOutboundAIBudgetThreshold,
 	AppWebhookEventOutboundAIQualityDrift,
 	AppWebhookEventPlatformTenantStatementFinalized,
