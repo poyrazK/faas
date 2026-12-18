@@ -28068,5 +28068,60 @@
       "updated_at"
     ],
     "kind": "operational"
+  },
+  {
+    "table": "agent_missions",
+    "columns": [
+      "account_id",
+      "allow_revisits",
+      "created_at",
+      "deadline_at",
+      "finished_at",
+      "id",
+      "max_depth",
+      "max_handoffs",
+      "max_threads",
+      "org_id",
+      "root_account",
+      "root_app",
+      "root_app_id",
+      "root_call",
+      "root_endpoint",
+      "root_org",
+      "root_thread",
+      "state",
+      "title"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_threads",
+    "columns": [
+      "app_id",
+      "depth",
+      "endpoint_id",
+      "handoff_id",
+      "joined_at",
+      "lineage",
+      "mission_id",
+      "thread_id"
+    ],
+    "kind": "operational"
+  },
+  {
+    "table": "agent_mission_events",
+    "columns": [
+      "app",
+      "at",
+      "depth",
+      "handoff_id",
+      "id",
+      "kind",
+      "mission_id",
+      "peer_app",
+      "reason",
+      "thread_id"
+    ],
+    "kind": "operational"
   }
 ]

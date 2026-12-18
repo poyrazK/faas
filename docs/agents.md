@@ -23,6 +23,8 @@ Web Watch or a signed webhook to a conversation thread. To run a check
 at a fixed interval, [schedule recurring wake-ups](agent-schedules.md). Use
 [agent handoffs](agent-handoffs.md) to pass a task to another hosted
 agent and receive the result on the original thread.
+To run several agents toward one goal with shared limits, a timeline and
+one cancel for all of it, [start a mission](agent-missions.md).
 When a task needs a person's decision or more context, [ask a person for
 input](agent-human-input.md) and resume when their reply arrives.
 When several threads need the same staging environment or test fixture,

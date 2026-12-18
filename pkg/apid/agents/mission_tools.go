@@ -171,30 +171,10 @@ func (h *Handler) missionTool(ctx context.Context, g CallbackToken, inv rapInvoc
 	}
 	owner := agentstore.EventOwner{AccountID: g.AccountID, EndpointID: g.EndpointID, ThreadID: g.ThreadID,
 		IssuerOrg: g.IssuerOrgID, IssuerAccount: g.IssuerAccountID, IssuerRevision: g.IssuerOrgVersion, RevokedBefore: revoked}
-	now := h.now().UTC().Truncate(time.Microsecond)
 	if inv.Operation == toolGetMissionTimeline {
 		return h.missionTimeline(ctx, g, inv, caller, store, owner)
 	}
-	var v agentstore.MissionView
-	switch inv.Operation {
-	case toolStartMission:
-		var in agentstore.MissionStart
-		if in, err = parseMissionStart(inv, owner); err == nil {
-			v, err = store.StartMission(ctx, in, now)
-		}
-	case toolGetMission, toolFinishMission, toolCancelMission:
-		if !eventArgs(inv.Arguments, &struct{}{}) {
-			err = fmt.Errorf("%w: this tool takes no arguments", errMissionArgs)
-		} else if inv.Operation == toolGetMission {
-			v, err = store.MissionFor(ctx, owner, now)
-		} else {
-			final := agentstore.MissionFinished
-			if inv.Operation == toolCancelMission {
-				final = agentstore.MissionCancelled
-			}
-			v, err = store.CloseMission(ctx, owner, final, now)
-		}
-	}
+	v, err := h.doMission(ctx, store, owner, inv)
 	if err != nil {
 		return h.missionError(ctx, g, inv, caller, err)
 	}
@@ -203,6 +183,27 @@ func (h *Handler) missionTool(ctx context.Context, g CallbackToken, inv rapInvoc
 		return api.ErrCapacity("could not encode mission")
 	}
 	return h.answerTool(privateInbox(ctx, g), g, inv, string(body))
+}
+
+func (h *Handler) doMission(ctx context.Context, store missionStore, owner agentstore.EventOwner, inv rapInvocation) (agentstore.MissionView, error) {
+	now := h.now().UTC().Truncate(time.Microsecond)
+	if inv.Operation == toolStartMission {
+		in, err := parseMissionStart(inv, owner)
+		if err != nil {
+			return agentstore.MissionView{}, err
+		}
+		return store.StartMission(ctx, in, now)
+	}
+	if !eventArgs(inv.Arguments, &struct{}{}) {
+		return agentstore.MissionView{}, fmt.Errorf("%w: this tool takes no arguments", errMissionArgs)
+	}
+	switch inv.Operation {
+	case toolFinishMission:
+		return store.CloseMission(ctx, owner, agentstore.MissionFinished, now)
+	case toolCancelMission:
+		return store.CloseMission(ctx, owner, agentstore.MissionCancelled, now)
+	}
+	return store.MissionFor(ctx, owner, now)
 }
 
 func (h *Handler) missionTimeline(ctx context.Context, g CallbackToken, inv rapInvocation, caller *CallbackCaller, store missionStore, owner agentstore.EventOwner) *api.Problem {
