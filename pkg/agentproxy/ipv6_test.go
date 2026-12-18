@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/onebox-faas/faas/pkg/manifest"
 )
 
 func TestMapIPv4(t *testing.T) {
@@ -139,5 +141,13 @@ func TestProxyRefusesIPv6WithoutIPv6Egress(t *testing.T) {
 		if got, _ := ipv6Harness(t, netip.MustParseAddrPort(dst), []netip.Addr{netip.MustParseAddr("fd64:fa02::a4f:ff06")}); got != "" {
 			t.Errorf("%s: proxied %q", dst, got)
 		}
+	}
+}
+
+// The manifest renders the same prefixes the proxy maps sources back from.
+func TestIPv6PrefixesMatchTheManifest(t *testing.T) {
+	if TunnelIPv6Prefix != manifest.AgentTunnelIPv6Prefix || UplinkIPv6Prefix != manifest.AgentUplinkIPv6Prefix {
+		t.Fatalf("agentproxy %s/%s, manifest %s/%s", TunnelIPv6Prefix, UplinkIPv6Prefix,
+			manifest.AgentTunnelIPv6Prefix, manifest.AgentUplinkIPv6Prefix)
 	}
 }

@@ -27,6 +27,9 @@ func (m *Manager) WithTenantIPv6(enabled bool) *Manager {
 	return m
 }
 
+// TenantIPv6 reports whether the node gives VMs IPv6 egress (WithTenantIPv6).
+func (m *Manager) TenantIPv6() bool { return m.tenantIPv6 }
+
 // tenantIPv6Default is whether a VM leaving from the node gets IPv6 on this
 // node: the switch is on and tenant egress is not routed through the
 // gateway interface, whose host masquerade is IPv4 only (§1, §9).
@@ -40,7 +43,8 @@ func (m *Manager) tenantIPv6Default() bool {
 
 // tenantIPv6For decides one VM's IPv6 egress (§1): apps without a static
 // egress address, and registries- or web-mode sandbox sessions that leave
-// from the node rather than through the agent egress gateway. Builders,
+// from the node, or through an agent egress gateway that carries IPv6
+// (amendment 2026-12-18). Builders,
 // executions, quarantined and rehearsal VMs stay IPv4.
 func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 	if !m.tenantIPv6Default() || req.Quarantine || req.RehearsalRunID != "" || req.ExportDir != "" || req.environmentBranch != nil {
@@ -49,7 +53,12 @@ func (m *Manager) tenantIPv6For(req WakeRequest) bool {
 	}
 	switch req.sandboxNetwork {
 	case api.SandboxNetworkWeb, api.SandboxNetworkRegistries:
-		return !m.agentEgressOn()
+		if m.agentEgressOn() {
+			// Through the agent tunnel only when it carries IPv6
+			// (ADR-20261213134629 amendment 2026-12-18, G1).
+			return m.agentEgressIPv6Ready()
+		}
+		return true
 	}
 	if req.ExecutionOnly || req.StaticEgressIP != "" {
 		return false

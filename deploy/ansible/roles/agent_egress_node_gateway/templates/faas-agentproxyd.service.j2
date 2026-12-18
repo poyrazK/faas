@@ -30,6 +30,11 @@ ExecStart=/opt/faas/current/bin/agentproxyd \
   -tls-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_tls_port }} \
   -registration-listen {{ faas_agent_egress_node_gateway_tunnel_address | regex_replace('/.*$', '') }}:{{ faas_agentproxyd_registration_port }} \
   -metrics-listen {{ faas_agent_egress_node_uplink_gateway | regex_replace('/.*$', '') }}:9473 \
+{% if (faas_agent_egress_ipv6 | default(false) | string | lower) in ["true", "yes", "on", "1"] %}
+  -addresses6 {{ faas_agent_egress_node_uplink_gateway6 | regex_replace('/.*$', '') }} \
+  -http-listen6 [{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_http_port }} \
+  -tls-listen6 [{{ faas_agent_egress_gateway_address6 }}]:{{ faas_agentproxyd_tls_port }} \
+{% endif %}
   -blocklist /etc/faas-agentproxyd/blocklist.txt
 ExecReload=/bin/kill -HUP $MAINPID
 # The connection log (ADR-20261117185346 §5): read it with
