@@ -100,6 +100,28 @@ type Handler struct {
 	// tool answers that browser sandboxes are off.
 	Browse       BrowseAdmitter
 	SandboxTasks SandboxTaskStore
+	// RunCalls checks the run behind a capability gateway tool call
+	// (run_calls.go, ADR-20261027090016 amendment 4) and RunAccount loads
+	// its account when the agents capability is on for it; without both the
+	// route answers capacity_unavailable. RunBrowse admits a run's
+	// gregale_browse task.
+	RunCalls   RunCallStore
+	RunAccount func(ctx context.Context, accountID string) (state.Account, bool)
+	RunBrowse  RunBrowseAdmitter
+	// RunBrowserOpen and RunSessionAct admit an agent run's gregale_browser
+	// session and record its actions (amendment 4, rollout step 5); the
+	// sandboxes handler's AdmitRunBrowserSession and RunSessionAction.
+	RunBrowserOpen RunBrowserOpener
+	RunSessionAct  RunSessionActor
+	// RunExecOpen admits an agent run's gregale_sandbox session; the
+	// sandboxes handler's AdmitRunExecSession, once exec sessions are on.
+	RunExecOpen RunExecOpener
+	// RunDesktopOpen admits an agent run's gregale_desktop session, and
+	// RunScreenshots reads its actions' screenshots for the gateway; the
+	// sandboxes handler's AdmitRunDesktopSession and RunActionScreenshot,
+	// once desktops are on.
+	RunDesktopOpen RunDesktopOpener
+	RunScreenshots RunScreenshotReader
 	// BrowserOpen admits gregale_browser's sessions (browser_tool.go) and
 	// BrowserSessions records their actions and settles the ended ones;
 	// without both the tool answers that browser sessions are off.

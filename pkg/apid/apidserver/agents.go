@@ -126,6 +126,15 @@ func (s *server) configureAgentCallbacks(h *agents.Handler) {
 		}
 		return s.agentStepsAllowed(acct), nil
 	}
+	// ADR-20261027090016 amendment 4: a run's tool calls through the
+	// capability gateway, for accounts with the agents capability.
+	if runs, ok := h.Store.(agents.RunCallStore); ok {
+		h.RunCalls = runs
+	}
+	h.RunAccount = func(ctx context.Context, accountID string) (state.Account, bool) {
+		acct, err := s.store.AccountByID(ctx, accountID)
+		return acct, err == nil && s.agentStepsAllowed(acct)
+	}
 }
 
 // agentsCapability is the product capability of the agent API, the
@@ -427,6 +436,28 @@ func (s *server) runAgentRunCallbacks(ctx context.Context) {
 	if s.agentAPI != nil {
 		s.agentAPI.RunRunCallbacks(ctx)
 	}
+}
+
+// agentRunToolCall serves the capability gateway's request to admit one
+// tool call of an agent run (ADR-20261027090016 amendment 4). It carries no
+// account credential: the handler checks the run's lease.
+func (s *server) agentRunToolCall(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunCall(w, r)
+}
+
+// agentRunScreenshot serves the capability gateway the screenshot an
+// action of a run's gregale_desktop session kept. Like agentRunToolCall it
+// carries no account credential: the handler checks the run's lease.
+func (s *server) agentRunScreenshot(w http.ResponseWriter, r *http.Request) {
+	if s.agentAPI == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.agentAPI.RunScreenshot(w, r)
 }
 
 func (s *server) closeAgentToolThread(w http.ResponseWriter, r *http.Request) {

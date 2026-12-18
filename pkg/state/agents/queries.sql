@@ -1882,6 +1882,119 @@ INSERT INTO agent_sandbox_task_calls (sandbox_id, account_id, endpoint_id, threa
 VALUES (sqlc.arg(sandbox_id)::text::uuid, sqlc.arg(account_id)::text::uuid, sqlc.arg(endpoint_id)::text::uuid,
   sqlc.arg(thread_id)::text, sqlc.arg(tool_call_id)::text, sqlc.arg(issued_at)::timestamptz);
 
+-- name: RunCapabilityPolicy :one
+-- The capability policy of a run that is running under the caller's lease
+-- (ADR-20261027090016 amendment 4): the check outboundd makes for every
+-- gateway call, made again by apid before it admits a tool's session.
+SELECT v.capability_policy
+  FROM agent_runs r JOIN agent_versions v ON v.agent_id=r.agent_id AND v.version=r.agent_version
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.agent_id=sqlc.arg(agent_id)::text::uuid
+ AND r.agent_version=sqlc.arg(agent_version)::integer AND coalesce(r.tenant_id::text, '')=sqlc.arg(tenant_id)::text
+ AND r.state='running' AND r.lease_expires_at > clock_timestamp() AND r.cancel_requested_at IS NULL;
+
+-- name: RunSandboxTaskCallByCall :one
+-- The task a run's gateway call admitted, if it admitted one.
+SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_task_calls
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND call_id=sqlc.arg(call_id)::text;
+
+-- name: InsertRunSandboxTaskCall :execrows
+-- Links a task to a run's gateway call while the run is still running under
+-- the caller's lease; no row means the run ended since it was checked.
+INSERT INTO agent_run_sandbox_task_calls (sandbox_id, account_id, run_id, call_id, tool)
+SELECT sqlc.arg(sandbox_id)::text::uuid, r.account_id, r.id, sqlc.arg(call_id)::text, sqlc.arg(tool)::text
+  FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL;
+
+-- name: GetRunSandboxTaskResult :one
+-- A task a run's gateway call admitted, read by that run only: the link is
+-- the proof, so no ID a run sends can name another run's task.
+SELECT sb.state, coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.outcome_message, '')::text AS outcome_message,
+  coalesce(sb.task_kind, '')::text AS task_kind, coalesce(sb.task_url, '')::text AS task_url, sb.task_exit_code, sb.task_output
+ FROM agent_run_sandbox_task_calls c JOIN sandbox_sessions sb ON sb.id=c.sandbox_id
+ WHERE c.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND c.run_id=sqlc.arg(run_id)::text::uuid
+ AND c.account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: RunSandboxSessionByCall :one
+-- The session a run's opening call admitted, if it admitted one
+-- (ADR-20261027090016 amendment 4, rollout step 5).
+SELECT sandbox_id::text AS sandbox_id FROM agent_run_sandbox_sessions
+ WHERE run_id=sqlc.arg(run_id)::text::uuid AND account_id=sqlc.arg(account_id)::text::uuid AND call_id=sqlc.arg(call_id)::text;
+
+-- name: CountOpenRunSandboxSessions :one
+-- The sessions a run holds open through the gateway's tools, against
+-- AgentRunToolSessionsMax. The caller holds the account's admission lock.
+SELECT count(*)::integer FROM agent_run_sandbox_sessions l JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
+ WHERE l.run_id=sqlc.arg(run_id)::text::uuid AND sb.closed_at IS NULL;
+
+-- name: InsertRunSandboxSession :execrows
+-- Links a session to the run that opened it while the run is still running
+-- under the caller's lease; no row means the run ended since it was checked.
+INSERT INTO agent_run_sandbox_sessions (sandbox_id, account_id, run_id, call_id, tool)
+SELECT sqlc.arg(sandbox_id)::text::uuid, r.account_id, r.id, sqlc.arg(call_id)::text, sqlc.arg(tool)::text
+  FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL;
+
+-- name: LockRunUnderLease :one
+-- Holds a run that is running under the caller's lease until the caller's
+-- transaction ends, so the run cannot end while an action of a session it
+-- opened is recorded (ADR-20261027090016 amendment 4). No row means the run
+-- is not running under that lease.
+SELECT r.id::text AS id FROM agent_runs r
+ WHERE r.id=sqlc.arg(run_id)::text::uuid AND r.account_id=sqlc.arg(account_id)::text::uuid
+ AND r.lease_token=sqlc.arg(lease_token)::text AND r.state='running' AND r.lease_expires_at > clock_timestamp()
+ AND r.cancel_requested_at IS NULL
+ FOR SHARE;
+
+-- name: GetRunSandboxSession :one
+-- The tool that opened a run's session. The link is the proof of whose the
+-- session is: a session another run opened, or no run did, has no row.
+SELECT tool FROM agent_run_sandbox_sessions
+ WHERE sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND run_id=sqlc.arg(run_id)::text::uuid
+ AND account_id=sqlc.arg(account_id)::text::uuid;
+
+-- name: GetRunSandboxAction :one
+-- One action of a session a run opened, read by that run only.
+SELECT a.id::text AS id, a.kind, a.args, a.state, a.exit_code, a.output, sb.state AS session_state,
+  coalesce(sb.outcome_code, '')::text AS outcome_code, coalesce(sb.record, false)::boolean AS record,
+  coalesce(a.screenshot_bytes, 0)::bigint AS screenshot_bytes
+ FROM agent_run_sandbox_sessions l JOIN sandbox_actions a ON a.session_id=l.sandbox_id
+  JOIN sandbox_sessions sb ON sb.id=l.sandbox_id
+ WHERE l.sandbox_id=sqlc.arg(sandbox_id)::text::uuid AND l.run_id=sqlc.arg(run_id)::text::uuid
+ AND l.account_id=sqlc.arg(account_id)::text::uuid AND a.seq=sqlc.arg(seq)::integer;
+
+-- name: CloseQueuedSandboxSessionsOfEndedRuns :execrows
+-- ADR-20261027090016 amendment 4: a session a run opened through the
+-- gateway ends with the run. A queued one has no VM, so it closes here.
+-- The pass starts from the live sessions (sandbox_sessions_live_idx) and
+-- looks each one's link up by its key, so it costs what is live, not every
+-- link a run ever wrote: the links are kept with their sessions.
+UPDATE sandbox_sessions sb SET state='closed', outcome_code='run_ended',
+  outcome_message='the agent run that opened this session ended', closed_at=now(), updated_at=now()
+ WHERE sb.state='queued' AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
+
+-- name: RequestSandboxSessionsCloseOfEndedRuns :execrows
+-- A claimed session is its agentd's: this asks for the close, with the
+-- reason its end records, and the holder tears the VM down. A session a run
+-- opens is ephemeral and never pauses, so the live states are all it can be
+-- in; they are also what sandbox_sessions_live_idx covers, which keeps this
+-- pass off the ended sessions and off the links of runs long gone.
+UPDATE sandbox_sessions sb SET close_requested_at=now(), close_reason_code='run_ended',
+  close_reason_message='the agent run that opened this session ended', updated_at=now()
+ WHERE sb.close_requested_at IS NULL AND sb.state IN ('starting','ready','frozen') AND (
+   EXISTS (SELECT 1 FROM agent_run_sandbox_task_calls c JOIN agent_runs r ON r.id=c.run_id
+            WHERE c.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL))
+   OR EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l JOIN agent_runs r ON r.id=l.run_id
+            WHERE l.sandbox_id=sb.id AND (r.state <> 'running' OR r.cancel_requested_at IS NOT NULL)));
+
 -- name: ListUndeliveredSandboxTaskCalls :many
 -- Ended gregale_browse tasks whose result apid has not yet published into
 -- their thread. The mark is written after the publish, which is
@@ -2031,7 +2144,10 @@ SELECT sb.state, coalesce(a.endpoint_id::text, '')::text AS endpoint_id, coalesc
     ORDER BY s.seq DESC LIMIT 1), 0)::integer AS last_shot_seq,
   -- ADR-20261207200000 §2: whether the session runs a browser, and the kind
   -- of its first action, which says the tool that opened it.
-  sb.browser, a.kind AS first_kind
+  sb.browser, a.kind AS first_kind,
+  -- ADR-20261027090016 amendment 4: an agent run opened the session through
+  -- the capability gateway, so only that run acts on it.
+  EXISTS (SELECT 1 FROM agent_run_sandbox_sessions l WHERE l.sandbox_id = sb.id)::boolean AS run_opened
  FROM sandbox_sessions sb JOIN sandbox_actions a ON a.session_id = sb.id AND a.seq = 1
  WHERE sb.id = sqlc.arg(session_id)::text::uuid AND sb.account_id = sqlc.arg(account_id)::text::uuid;
 
